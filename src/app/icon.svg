@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <!-- Tò He app icon — que tò he tĩnh trên nền giấy dó ấm (khớp DESIGN.md tokens) -->
+  <rect width="64" height="64" rx="14" fill="#F7F5EE"/>
+  <rect x="1" y="1" width="62" height="62" rx="13" fill="none" stroke="#E2DFD5" stroke-width="2"/>
+  <!-- Que tre -->
+  <line x1="32" y1="30" x2="32" y2="57" stroke="#92400E" stroke-width="3.5" stroke-linecap="round"/>
+  <line x1="30" y1="45" x2="34" y2="45" stroke="#78350F" stroke-width="2" stroke-linecap="round"/>
+  <line x1="30.5" y1="52" x2="33.5" y2="52" stroke="#78350F" stroke-width="2" stroke-linecap="round"/>
+  <!-- Cục bột đế xanh lục (Chàm) -->
+  <ellipse cx="32" cy="30" rx="10" ry="5.5" fill="#059669"/>
+  <ellipse cx="32" cy="29" rx="8" ry="4" fill="#10B981"/>
+  <!-- Tầng bột vàng (Dành dành) -->
+  <ellipse cx="32" cy="24" rx="8.5" ry="5" fill="#D97706"/>
+  <ellipse cx="32" cy="23" rx="6.5" ry="3.5" fill="#FBBF24"/>
+  <!-- Tầng bột đỏ son (Gấc) -->
+  <ellipse cx="32" cy="17" rx="7" ry="5.5" fill="#E11D48"/>
+  <ellipse cx="32" cy="16" rx="5.5" ry="4" fill="#FB7185"/>
+  <!-- Chỏm nụ trên đỉnh (Xanh lam ULIS) -->
+  <circle cx="32" cy="9.5" r="4" fill="#1D4ED8"/>
+  <circle cx="30.5" cy="8.3" r="1.2" fill="#FFFFFF" opacity="0.8"/>
+</svg>

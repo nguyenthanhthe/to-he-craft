@@ -1,0 +1,20 @@
+Tò He Craft
+Copyright (C) 2026 Nguyễn Thanh Thế (https://github.com/nguyenthanhthe)
+
+This project is original independent open-source software licensed under the
+GNU Affero General Public License v3.0 (AGPL-3.0-only). See LICENSE for terms.
+
+Repository (Source of Truth): https://github.com/nguyenthanhthe/to-he-craft
+Live Web Game:                https://tohe-ulis.pages.dev
+
+Cultural Attribution:
+Tò He Craft is lovingly inspired by traditional Vietnamese folk rice-dough
+figurine artistry (nặn tò he). It is an independent creative software work
+and is not affiliated with or endorsed by any geographic indication or
+collective village trademark.
+
+Requirements for Redistribution / Network Deployment:
+Under AGPL-3.0-only (Sections 5, 7, and 13), anyone who modifies, redistributes,
+or runs a modified version of this software over a network must retain this
+copyright and attribution notice and make the corresponding source code
+available under AGPL-3.0-only.

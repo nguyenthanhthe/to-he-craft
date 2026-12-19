@@ -1,0 +1,16 @@
+# Security headers cho Cloudflare Pages (file này được phục vụ tại root của out/)
+/*
+  X-Frame-Options: DENY
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: strict-origin-when-cross-origin
+  Permissions-Policy: camera=(self), microphone=(self), geolocation=(), interest-cohort=()
+  Cross-Origin-Opener-Policy: same-origin
+
+/art/*
+  Cache-Control: public, max-age=31536000, immutable
+
+/game-art/*
+  Cache-Control: public, max-age=31536000, immutable
+
+/audio/*
+  Cache-Control: public, max-age=31536000, immutable

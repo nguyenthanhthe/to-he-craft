@@ -1,0 +1,65 @@
+{
+  "figurines": {
+    "tohe-en": {
+      "width": 512,
+      "height": 512,
+      "avif": "/art/tohe-en-512.avif",
+      "webp": "/art/tohe-en-512.webp",
+      "thumbAvif": "/art/tohe-en-160.avif",
+      "thumbWebp": "/art/tohe-en-160.webp",
+      "blurDataURL": "data:image/webp;base64,UklGRj4BAABXRUJQVlA4WAoAAAAQAAAADwAADwAAQUxQSJEAAAABgFpt2/Lm/t7/j+PI2JSZ2x1a1QGYLamo7oEj1OIkTJps6Cm8X2aIiAkACJTXFwLxQOVOuioRvIQV1RtaJPFSdtWsa5vUM0Yepbt+zMO4kG6NqLGnVkuHmGN0f6vd1kcV86Ya/77GPIwltdWax3ADpWfpKUuIcSVdEogmnEvHWMw4en+qdUJK7YAMHQaG5jAHAFZQOCCGAAAAUAIAnQEqEAAQAAOAWiWwAnR/A9i0iEBWmBsgANzRNGVMF4iivtdpc4diPOR86BS/zpPHj/IBauarBm88nNn5fLbLrXH9pfQr0viLzHRgfrO1Laiyw2AtdUXGp/iZjJZ1N5vShp4ZfBL/i7KI/0uSIQ5yF8BqRsYA7+RZA25465OTtnTAAAA="
+    },
+    "tohe-jp": {
+      "width": 512,
+      "height": 512,
+      "avif": "/art/tohe-jp-512.avif",
+      "webp": "/art/tohe-jp-512.webp",
+      "thumbAvif": "/art/tohe-jp-160.avif",
+      "thumbWebp": "/art/tohe-jp-160.webp",
+      "blurDataURL": "data:image/webp;base64,UklGRlIBAABXRUJQVlA4WAoAAAAQAAAADwAADwAAQUxQSJwAAAABgGJt2zLlft9vNE4bLHKoDtndaVSnEidCZhNk2wRsYRKHZNWdbx7k+2cNETEBAEZ1d9rIdrqupbMSlgrs6SNqCM+q6TtqiZByxh+keieeInAorRFIBzZiQ/fDeMKoXClGXTj2L7CubzX02o6nDvStqHoZ++dULxW/dIyRdGb0rbuOLKP9/OXxKJcFOfZnCTSZo7ZKyZowuvtx/gNWUDggkAAAAJACAJ0BKhAAEAADgFolsAJ0fwYn+N4Ful2gPS80AP5aedjvxXJSNT/zk4xrCmVyC8H+VtUTlG9mjbTRfnZ87+S9oWmOzEaVuwROLAB518rfhzzJlTyiVCLW9mw9mgdD626NuWVCbkNHKXFKEFHvHIbGOjOzDorwKRNrO4/5wt4U9ymgQ6N2SB9H5FxzRgkAAA=="
+    },
+    "tohe-kr": {
+      "width": 512,
+      "height": 512,
+      "avif": "/art/tohe-kr-512.avif",
+      "webp": "/art/tohe-kr-512.webp",
+      "thumbAvif": "/art/tohe-kr-160.avif",
+      "thumbWebp": "/art/tohe-kr-160.webp",
+      "blurDataURL": "data:image/webp;base64,UklGRkABAABXRUJQVlA4WAoAAAAQAAAADwAADwAAQUxQSIkAAAABgGJtm0Ll/WeuXyQRSZbdkiVrLp090NiBwxqcziIsenQnuXxlZtYQERMAYNTMDhWIG5UH0r7HQp4BfeuzCRdydOtfXy0xo7QhrRewEI5RvffjSNiTbmuxiDGvH02SSeh802MdLmRUX0rHRtyxK63iYp4FaQ6fMnRy1ZOCY2YYT6JnaiTNqG/EAgBWUDggkAAAAHACAJ0BKhAAEAADgFolsAJ0MErIggnMMuhqagAA+xd6nh3g85zKfIHaUcITT68+Xnz4cTMIivASmr3UeCBeHd5q+j6UBjwlgBqJFPLRtHq40famkJHmcY6phyBuNBakgx5Z5l1Dd3ToiOob5m53zNrNubUhrkLYh5EeKng9AkqchzwJaFyCKcil1Noa0iZYAA=="
+    },
+    "tohe-fr": {
+      "width": 512,
+      "height": 512,
+      "avif": "/art/tohe-fr-512.avif",
+      "webp": "/art/tohe-fr-512.webp",
+      "thumbAvif": "/art/tohe-fr-160.avif",
+      "thumbWebp": "/art/tohe-fr-160.webp",
+      "blurDataURL": "data:image/webp;base64,UklGRlYBAABXRUJQVlA4WAoAAAAQAAAADwAADwAAQUxQSJsAAAABgFtt2/Lked8/uoAOkF5w6Cjd3YfQ1p1ZfAKH2qF3q+LJg3zfP0NETAD+e2paRuMQmBVNn+SJTdGQYYE3QYil/oklFqrhGAR6xEKJ/RYIUvcszcGlInGV7vWLRTD1eF/mNByDor5AFnkKsVS8lovkItQARS2L3IHCLIh9l7kNx0X4nVxzFTpM305CLRDgcr5xQGwQtHZVRCEAAABWUDgglAAAAJACAJ0BKhAAEAADgFolsAJ0ME2IgQoT5049ODgAAP3Rp5izPAVw8g0MX6QeNb462jcTY8Ysiz5+Cbr+yLk5U6lnqbzCNEv8wBOGX5mxRoXakDx1cr3AikI/evfAKutdULTtIw5wWWKmZXO+fa+F0E2AuUpaX9ociXZxUZG+c3I7tdmwuwxe3ysD54gHuCigASgAAAA="
+    },
+    "tohe-cn": {
+      "width": 512,
+      "height": 512,
+      "avif": "/art/tohe-cn-512.avif",
+      "webp": "/art/tohe-cn-512.webp",
+      "thumbAvif": "/art/tohe-cn-160.avif",
+      "thumbWebp": "/art/tohe-cn-160.webp",
+      "blurDataURL": "data:image/webp;base64,UklGRjABAABXRUJQVlA4WAoAAAAQAAAADwAADwAAQUxQSI8AAAABgGLb2rLlPu/7u7ukf/1NyA6dStZMcsgkmid3GIJXOkyBAbg7XOx5xxAREwAAgnRvFgLdYpgbAnGZJMdhXY7IY0AUg7Zz9sEDh4Yr7iQgisUu33nSCKPN8+OV7bDaIj/f+gMQbY28K8FAGyPPMhCHCX49lGEcOni6We8AQWUOBropZhbZBauJL9I5WAf5AwBWUDggegAAANACAJ0BKhAAEAADgFolsAJ0fwYn/ZChEKFvk8xQXgAA/p78iR132k6GsfFv64xpy2ROCFVJI2rxdqpSAlp9BLMM4PqvhHYXwBk+nYxS/grCQjZiS8fQR71kG1aJaJVvo7lgNqX0LGUlNxdKMgrO5/uyl/TrXw3fKwAA"
+    },
+    "tohe-ru": {
+      "width": 512,
+      "height": 512,
+      "avif": "/art/tohe-ru-512.avif",
+      "webp": "/art/tohe-ru-512.webp",
+      "thumbAvif": "/art/tohe-ru-160.avif",
+      "thumbWebp": "/art/tohe-ru-160.webp",
+      "blurDataURL": "data:image/webp;base64,UklGRj4BAABXRUJQVlA4WAoAAAAQAAAADwAADwAAQUxQSKAAAAABgFpt2/Lmeb8vjC6RSWmAujrmBeqrGBwzM6xRy61jGIAHYHThPOb7/hkiYgJg9DVWQmAVRG7IESiLRgtzfNBwsMNsgc3QJoVdFrPFdosgOPRCnrdBGSCYYIH/1RZB7ItMnW55IKboHfl3dQgFowudzBSztU4GmeNrwiYIV+3NlCs41Jirg7YJKtbvz/rcNhc6mS9yCcokCLZ2dzTGIQAAVlA4IHgAAABQAgCdASoQABAAA4BaJZgCdAYsFqftljQEvUgA/fpFubIH647OT/0NE/8gHHSPq+T9VxDn463XUtsJ03jyt8iywVX6myQG5WjbPOhGcniDmRyLyIypOnVGDOGgRHfNHYJEstn4FFzdlFMcBiu20J5J+baDBJXKAAA="
+    }
+  },
+  "hero": {
+    "width": 1280,
+    "height": 720,
+    "avif": "/art/tohe-atelier-hero.avif",
+    "webp": "/art/tohe-atelier-hero.webp",
+    "blurDataURL": "data:image/webp;base64,UklGRogAAABXRUJQVlA4IHwAAABwBACdASoYAA4APwFqrU8rJiQiMAgBYCAJYgCdDBLwmdiyDQHBVrpBWjE2AAD+/HnO3G1B+h5UL5za4AvFZuGOsCUU6KvGovYeO7t9ALANy/tEERnZSMB8WOWzkTxjqem36Jjq4bAzCG7kLg81OIMFrR7qXyW7fsmDAAAA"
+  }
+}

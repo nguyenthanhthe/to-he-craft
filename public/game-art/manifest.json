@@ -1,0 +1,118 @@
+{
+  "scenes": {
+    "landing-village": {
+      "webp": "/game-art/landing-village.webp",
+      "width": 1600,
+      "height": 900,
+      "bytes": 225534
+    },
+    "stall-workbench": {
+      "webp": "/game-art/stall-workbench.webp",
+      "width": 1600,
+      "height": 900,
+      "bytes": 218430
+    }
+  },
+  "sprites": {
+    "clay-carp": {
+      "webp": "/game-art/clay-carp.webp",
+      "size": 560,
+      "bytes": 19096
+    },
+    "clay-lotus": {
+      "webp": "/game-art/clay-lotus.webp",
+      "size": 560,
+      "bytes": 19704
+    },
+    "clay-dragon": {
+      "webp": "/game-art/clay-dragon.webp",
+      "size": 560,
+      "bytes": 21466
+    },
+    "clay-cat": {
+      "webp": "/game-art/clay-cat.webp",
+      "size": 560,
+      "bytes": 18494
+    },
+    "clay-dragonfly": {
+      "webp": "/game-art/clay-dragonfly.webp",
+      "size": 560,
+      "bytes": 30254
+    },
+    "clay-rabbit": {
+      "webp": "/game-art/clay-rabbit.webp",
+      "size": 560,
+      "bytes": 16856
+    },
+    "clay-raw-dough": {
+      "webp": "/game-art/clay-raw-dough.webp",
+      "size": 560,
+      "bytes": 39568
+    },
+    "guest-en": {
+      "webp": "/game-art/guest-en.webp",
+      "size": 420,
+      "bytes": 29916
+    },
+    "guest-kr": {
+      "webp": "/game-art/guest-kr.webp",
+      "size": 420,
+      "bytes": 27802
+    },
+    "guest-jp": {
+      "webp": "/game-art/guest-jp.webp",
+      "size": 420,
+      "bytes": 33502
+    },
+    "guest-fr": {
+      "webp": "/game-art/guest-fr.webp",
+      "size": 420,
+      "bytes": 32534
+    },
+    "guest-cn": {
+      "webp": "/game-art/guest-cn.webp",
+      "size": 420,
+      "bytes": 28884
+    },
+    "guest-ru": {
+      "webp": "/game-art/guest-ru.webp",
+      "size": 420,
+      "bytes": 30858
+    },
+    "guest-vi": {
+      "webp": "/game-art/guest-vi.webp",
+      "size": 420,
+      "bytes": 30990
+    },
+    "acc-nonla": {
+      "webp": "/game-art/acc-nonla.webp",
+      "size": 320,
+      "bytes": 11386
+    },
+    "acc-hanbok": {
+      "webp": "/game-art/acc-hanbok.webp",
+      "size": 320,
+      "bytes": 19810
+    },
+    "acc-sensu": {
+      "webp": "/game-art/acc-sensu.webp",
+      "size": 320,
+      "bytes": 13946
+    },
+    "acc-beret": {
+      "webp": "/game-art/acc-beret.webp",
+      "size": 320,
+      "bytes": 11302
+    },
+    "acc-lantern": {
+      "webp": "/game-art/acc-lantern.webp",
+      "size": 320,
+      "bytes": 11148
+    },
+    "acc-ushanka": {
+      "webp": "/game-art/acc-ushanka.webp",
+      "size": 320,
+      "bytes": 17454
+    }
+  }
+}
