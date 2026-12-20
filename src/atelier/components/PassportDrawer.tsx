@@ -3,7 +3,7 @@
 /**
  * Bilingual Craft & 6-Language Phrase Passport Drawer (`tohe-atelier-v1`).
  * Houses unlocked multilingual phrases with TTS replay, player's Tò He Shelf,
- * authentic 5 Folk Clay pigment heritage cards, and subtle links to `/stage` & `/study`.
+ * authentic 5 botanical pigment heritage cards, and subtle links to `/stage` & `/study`.
  */
 import Link from 'next/link';
 import { useEffect, useState } from 'react';
@@ -21,7 +21,7 @@ import {
 } from 'lucide-react';
 import { getUlisLangMeta } from '@/atelier/data/atelierCatalog';
 import { getAtelierCopy, type Locale } from '@/atelier/data/i18n';
-import { XUAN_LA_PIGMENTS } from '@/atelier/engine/pigmentRecipes';
+import { FOLK_PIGMENTS } from '@/atelier/engine/pigmentRecipes';
 import {
   useAtelierStore,
   type SavedFigurineItem,
@@ -231,7 +231,7 @@ export function PassportDrawer({
 
           {tab === 'pigments' && (
             <div className="space-y-2">
-              {XUAN_LA_PIGMENTS.map((pig) => (
+              {FOLK_PIGMENTS.map((pig) => (
                 <div key={pig.id} className="bento-card flex items-start gap-3 p-3">
                   <span
                     className="mt-0.5 size-10 shrink-0 rounded-full border border-black/15 shadow-inner"

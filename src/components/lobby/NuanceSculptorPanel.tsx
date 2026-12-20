@@ -5,7 +5,7 @@
  *
  * Cú đột phá cốt lõi của Tò He:
  * Nhập hoặc bấm Mic nói BẤT KỲ câu khó xử nào ngoài đời thật (bằng tiếng Việt hoặc ngoại ngữ)
- * → Kéo thanh trượt 5 màu bột Folk Clay (A2 → C2) để xem câu nói biến hình theo đúng kính ngữ & thể diện
+ * → Kéo thanh trượt 5 màu bột thảo mộc (A2 → C2) để xem câu nói biến hình theo đúng kính ngữ & thể diện
  * → Soi X-Quang 3 trục ngữ dụng (Dùng với ai · Rủi ro sập bẫy · Bí quyết bản ngữ)
  * → Nghe phát âm bản ngữ 6 ngôn ngữ, sao chép gửi ngay, hoặc 1 chạm mở Phòng QR 60s cho cả lớp.
  */
@@ -346,11 +346,11 @@ export function NuanceSculptorPanel({
           </div>
         </div>
 
-        {/* 5-Color Folk Clay Clay Slider */}
+        {/* 5-Color Botanical Clay Slider */}
         <div className="paper-craft-surface space-y-3 rounded-xl border border-[#E2DFD5] p-3.5 sm:p-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="text-xs font-bold text-[#0F172A]">
-              Thanh trượt 5 màu bột Tò He Craft
+              Thanh trượt 5 màu bột Tò He thảo mộc
             </span>
             <span
               className="rounded-md px-2 py-0.5 font-mono text-xs font-bold"
@@ -521,7 +521,7 @@ export function NuanceSculptorPanel({
               <div className="rounded-xl border border-[#E2DFD5] bg-[#F7F5EE] p-3 text-xs">
                 <p className="flex items-center gap-1.5 font-bold text-[#0F172A]">
                   <Sparkles className="size-3.5 text-[#E11D48]" aria-hidden="true" />
-                  <span>Bí quyết bản ngữ Folk Clay</span>
+                  <span>Bí quyết bản ngữ Tò He</span>
                 </p>
                 <p className="mt-1 leading-relaxed text-[#334155]">{activeTier.craftTip}</p>
               </div>

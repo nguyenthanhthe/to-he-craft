@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Studio Audio Pipeline for Tò He: Làng Nghề Xuân La (v3).
+Studio Audio Pipeline for Tò He Craft (v3).
 
 1. Generates studio-rendered Vietnamese folk music (Karplus-Strong physical-modeled
    Đàn Tranh zither + soft breathy pentatonic Sáo Trúc bamboo flute + warm room reverb)
@@ -243,7 +243,7 @@ VOICE_SCRIPT = {
         "greet_order": "Xin chào! Nặn giúp mình một que Tò He thật xinh nhé!",
         "greet_blunt": "Cầm lấy đi!",
         "greet_friendly": "Của bạn đây! Chúc bạn thật nhiều may mắn nhé!",
-        "greet_respectful": "Cháu kính biếu que Tò He làng Xuân La ạ!",
+        "greet_respectful": "Cháu kính biếu que Tò He thủ công ạ!",
         "cheer": "Tò te! Đẹp quá, cảm ơn bạn nhiều lắm!",
     },
 }
@@ -350,7 +350,7 @@ def add_warm_reverb(stereo: np.ndarray) -> np.ndarray:
 
 
 def build_village_bgm() -> None:
-    """28-second seamless cozy Xuân La village music loop (Đàn Tranh + Sáo Trúc + wooden phách)."""
+    """28-second seamless cozy Vietnamese folk stall music loop (Đàn Tranh + Sáo Trúc + wooden phách)."""
     beat = 0.4375  # ~137 eighth-note pulse -> 64 steps = 28.0s exact seamless loop
     total_steps = 64
     total_sec = total_steps * beat
@@ -406,7 +406,7 @@ def build_village_bgm() -> None:
         mix_wrap(f_note, pos, pan=0.22 if idx_f % 2 == 0 else -0.22, gain=0.85)
 
     buf = add_warm_reverb(buf)
-    write_mp3_from_float(buf * 0.62, SFX_DIR / "bgm-xuanla-village.mp3", bitrate="96k")
+    write_mp3_from_float(buf * 0.62, SFX_DIR / "bgm-folk-stall.mp3", bitrate="96k")
 
 
 def build_foley_sfx() -> None:
@@ -454,7 +454,7 @@ def build_foley_sfx() -> None:
     whistle = (reed + air) * (env1 + env2)
     write_mp3_from_float(whistle * 0.76, SFX_DIR / "sfx-whistle-tote.mp3", bitrate="64k")
 
-    # 5. Celebratory Xuân La Đàn Tranh arpeggio + chime
+    # 5. Celebratory Vietnamese Đàn Tranh arpeggio + chime
     n = int(1.45 * SR)
     cel = np.zeros((n, 2), dtype=np.float32)
     arp = [587.33, 659.25, 783.99, 880.00, 1174.66]

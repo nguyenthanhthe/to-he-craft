@@ -4,9 +4,9 @@
 /**
  * AR Hand-Tracking Camera Photo Booth Modal (`PhotoBoothModal`).
  *
- * Follows Stitch & Figma "Lacquer & Lantern" (`02 · AR Hand-Track Photo Booth`):
+ * Light Dó paper dialog (`02 · AR Hand-Track Photo Booth`):
  *  - Opens live phone/desktop camera (`getUserMedia`, front/rear camera toggle) with graceful
- *    instant fallback to the golden-hour Folk Clay village backdrop when camera is unavailable.
+ *    instant fallback to the illustrated folk-village stall backdrop when camera is unavailable.
  *  - Optional lazy-loaded Google MediaPipe HandLandmarker (`@mediapipe/tasks-vision`) detects
  *    21 real hand landmarks and snaps the player's dynamically tinted Nano Banana clay Tò He
  *    right into their hand — zero bundle weight until toggled ON!
@@ -30,6 +30,7 @@ import {
   ensureFigurineSpritesReady,
   renderIllustratedFigurine,
 } from '@/game/engine/claySpriteRenderer';
+import { renderToHe3DSnapshot } from '@/game/engine/tohe3d/ToHe3DScene';
 import {
   computeCoverDrawRect,
   mapVideoLandmarkToViewfinder,
@@ -38,12 +39,15 @@ import { fireHeritageConfetti } from '@/game/engine/confettiBurst';
 import { playGameSfx } from '@/game/audio/soundEngine';
 import type { GameLangId } from '@/game/data/lexicon';
 import { getUiStrings } from '@/game/data/uiStrings';
+import type { GlossLang } from '@/game/store/game-ui-store';
 import { cn } from '@/lib/utils';
 
 export interface PhotoBoothModalProps {
   open: boolean;
   dna: FigurineDNA;
-  uiLang: GameLangId;
+  lang: GameLangId;
+  /** 'off' (default) hides the gloss line so only the target-language greeting shows. */
+  glossLang?: GlossLang;
   nativeLine: string;
   glossLine: string;
   onClose: () => void;
@@ -63,12 +67,14 @@ const SNAP_H = 1350;
 export function PhotoBoothModal({
   open,
   dna,
-  uiLang,
+  lang,
+  glossLang = 'off',
   nativeLine,
   glossLine,
   onClose,
 }: PhotoBoothModalProps) {
-  const ui = getUiStrings(uiLang);
+  const ui = getUiStrings(lang);
+  const shownGloss = glossLang === 'off' ? '' : glossLine;
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -231,13 +237,15 @@ export function PhotoBoothModal({
     };
   }, []);
 
+  const snap3dRef = useRef<{ key: string; canvas: HTMLCanvasElement | null }>({ key: '', canvas: null });
+
   // Render composite helper (shared between live preview & high-res 1080×1350 snapshot!)
   const drawCompositeFrame = useCallback(
     (ctx: CanvasRenderingContext2D, w: number, h: number, timeSec: number) => {
       ctx.save();
       ctx.clearRect(0, 0, w, h);
 
-      // 1. Live mirrored camera video OR warm golden-hour Folk Clay village fallback
+      // 1. Live mirrored camera video OR illustrated folk-village stall fallback
       const vid = videoRef.current;
       const hasVideo =
         cameraState === 'live' && vid && vid.readyState >= 2 && vid.videoWidth > 0 && vid.videoHeight > 0;
@@ -257,42 +265,53 @@ export function PhotoBoothModal({
           const { dx, dy, dw, dh } = computeCoverDrawRect(bg.naturalWidth, bg.naturalHeight, w, h);
           ctx.drawImage(bg, dx, dy, dw, dh);
         } else {
-          ctx.fillStyle = '#2C1C13';
+          ctx.fillStyle = '#F3E6CC';
           ctx.fillRect(0, 0, w, h);
         }
       }
 
-      // Soft warm lacquer vignette around frame edges
-      const vig = ctx.createRadialGradient(w * 0.5, h * 0.5, w * 0.28, w * 0.5, h * 0.5, w * 0.78);
-      vig.addColorStop(0, 'rgba(30, 16, 8, 0)');
-      vig.addColorStop(1, 'rgba(20, 10, 4, 0.42)');
+      // Soft warm daylight vignette around frame edges
+      const vig = ctx.createRadialGradient(w * 0.5, h * 0.5, w * 0.3, w * 0.5, h * 0.5, w * 0.8);
+      vig.addColorStop(0, 'rgba(255, 248, 232, 0)');
+      vig.addColorStop(1, 'rgba(96, 62, 28, 0.22)');
       ctx.fillStyle = vig;
       ctx.fillRect(0, 0, w, h);
 
-      // 2. Sculpted Nano Banana Tò He + Clay Prop positioned at hand/drag anchor
-      const figBox = Math.min(w, h) * 0.62 * scaleRef.current;
+      // 2. Sculpted 3D Tò He + Attached 3D Prop positioned at hand/drag anchor
+      const figBox = Math.min(w, h) * 0.66 * scaleRef.current;
       const cx = posRef.current.x * w;
       const cy = posRef.current.y * h;
+      const dnaKey = `${dna.baseId}|${dna.p1}|${dna.p2}|${dna.mix}|${dna.faceId}|${dna.accId}|${dna.squash}|${dna.grooves.length}`;
+      if (snap3dRef.current.key !== dnaKey) {
+        snap3dRef.current = {
+          key: dnaKey,
+          canvas: renderToHe3DSnapshot(dna, { size: 512, transparentBg: true, yaw: 0.16 }),
+        };
+      }
       ctx.save();
       ctx.translate(cx, cy);
       ctx.rotate((tiltRef.current * Math.PI) / 180);
-      renderIllustratedFigurine(
-        ctx,
-        dna,
-        { x: -figBox * 0.5, y: -figBox * 0.58, w: figBox, h: figBox },
-        { timeSec, whistlePulse: 0 },
-      );
+      if (snap3dRef.current.canvas) {
+        ctx.drawImage(snap3dRef.current.canvas, -figBox * 0.5, -figBox * 0.56, figBox, figBox);
+      } else {
+        renderIllustratedFigurine(
+          ctx,
+          dna,
+          { x: -figBox * 0.5, y: -figBox * 0.58, w: figBox, h: figBox },
+          { timeSec, whistlePulse: 0 },
+        );
+      }
       ctx.restore();
 
-      // 3. Red Folk Clay folk chop seal in top-right corner
+      // 3. Red "TÒ HE · CRAFT" folk chop seal in top-right corner
       const sealSize = Math.round(w * 0.13);
       const sx = w - sealSize * 0.78;
       const sy = sealSize * 0.85;
       ctx.save();
       ctx.translate(sx, sy);
       ctx.rotate(-0.08);
-      ctx.fillStyle = 'rgba(201, 59, 43, 0.9)';
-      ctx.strokeStyle = '#FDBA49';
+      ctx.fillStyle = 'rgba(201, 59, 43, 0.94)';
+      ctx.strokeStyle = '#8F2217';
       ctx.lineWidth = Math.max(2, w * 0.003);
       ctx.beginPath();
       ctx.roundRect(-sealSize * 0.5, -sealSize * 0.5, sealSize, sealSize, sealSize * 0.14);
@@ -304,34 +323,41 @@ export function PhotoBoothModal({
       ctx.font = `700 ${Math.round(sealSize * 0.21)}px "Fraunces", Georgia, serif`;
       ctx.fillText('TÒ HE', 0, -sealSize * 0.13);
       ctx.font = `700 ${Math.round(sealSize * 0.17)}px "JetBrains Mono", monospace`;
-      ctx.fillStyle = '#FDBA49';
+      ctx.fillStyle = '#FFE7C2';
       ctx.fillText('CRAFT', 0, sealSize * 0.16);
       ctx.restore();
 
-      // 4. Warm Dó parchment bilingual greeting strip along bottom edge
+      // 4. Warm Dó paper greeting strip along bottom edge (gloss line only when enabled)
       const pad = Math.round(w * 0.045);
-      const barH = Math.round(h * 0.105);
+      const barH = Math.round(h * (shownGloss ? 0.105 : 0.078));
       const barY = h - barH - pad;
-      ctx.fillStyle = 'rgba(251, 242, 222, 0.94)';
-      ctx.strokeStyle = '#C89F65';
+      ctx.fillStyle = 'rgba(255, 253, 248, 0.95)';
+      ctx.strokeStyle = '#DFD2B8';
       ctx.lineWidth = Math.max(2, w * 0.0035);
       ctx.beginPath();
       ctx.roundRect(pad, barY, w - pad * 2, barH, Math.round(w * 0.03));
       ctx.fill();
       ctx.stroke();
 
-      ctx.fillStyle = '#291800';
+      ctx.fillStyle = '#1C140D';
       ctx.textAlign = 'left';
       ctx.textBaseline = 'middle';
       ctx.font = `700 ${Math.round(w * 0.036)}px "Plus Jakarta Sans", system-ui, sans-serif`;
-      ctx.fillText(`“${nativeLine}”`, pad + Math.round(w * 0.035), barY + barH * 0.38, w - pad * 2 - Math.round(w * 0.07));
-      ctx.fillStyle = '#6E4B23';
-      ctx.font = `600 ${Math.round(w * 0.024)}px "Plus Jakarta Sans", system-ui, sans-serif`;
-      ctx.fillText(glossLine, pad + Math.round(w * 0.035), barY + barH * 0.72, w - pad * 2 - Math.round(w * 0.07));
+      ctx.fillText(
+        `“${nativeLine}”`,
+        pad + Math.round(w * 0.035),
+        barY + barH * (shownGloss ? 0.38 : 0.5),
+        w - pad * 2 - Math.round(w * 0.07),
+      );
+      if (shownGloss) {
+        ctx.fillStyle = '#5B4A3A';
+        ctx.font = `600 ${Math.round(w * 0.024)}px "Plus Jakarta Sans", system-ui, sans-serif`;
+        ctx.fillText(shownGloss, pad + Math.round(w * 0.035), barY + barH * 0.72, w - pad * 2 - Math.round(w * 0.07));
+      }
 
       ctx.restore();
     },
-    [cameraState, dna, facingMode, glossLine, nativeLine],
+    [cameraState, dna, facingMode, shownGloss, nativeLine],
   );
 
   // Live 30-60fps viewfinder render loop + optional MediaPipe HandLandmarker tracking
@@ -414,6 +440,7 @@ export function PhotoBoothModal({
     const dlg = dialogRef.current;
     if (!dlg) return;
     if (open) {
+      const opener = document.activeElement as HTMLElement | null;
       if (!dlg.open) {
         try {
           dlg.showModal();
@@ -421,6 +448,10 @@ export function PhotoBoothModal({
           // Fallback if browser disallows showModal in synthetic test environments
         }
       }
+      return () => {
+        if (dlg.open) dlg.close();
+        opener?.focus?.();
+      };
     } else if (dlg.open) {
       dlg.close();
     }
@@ -487,6 +518,7 @@ export function PhotoBoothModal({
       snapshotBlob,
       snapshotUrl,
       `to-he-ar-photo-${dna.baseId}-${dna.lang}.png`,
+      lang,
     );
     if (res === 'shared' || res === 'downloaded') setShareStatus(res);
   };
@@ -494,7 +526,7 @@ export function PhotoBoothModal({
   return (
     <dialog
       ref={dialogRef}
-      aria-label={ui.arTitle}
+      aria-labelledby="photobooth-title"
       onCancel={(e) => {
         e.preventDefault();
         onClose();
@@ -502,14 +534,16 @@ export function PhotoBoothModal({
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
-      className="m-auto max-h-[94dvh] w-[calc(100%-1.5rem)] max-w-md overflow-visible bg-transparent p-0 text-[#F6EBD8] backdrop:bg-[#140B06]/82 backdrop:backdrop-blur-xs"
+      className="m-auto max-h-[94dvh] w-[calc(100%-1.5rem)] max-w-md overflow-visible bg-transparent p-0 text-[#1C140D]"
     >
-      <div className="teak-panel lantern-crest flex max-h-[94dvh] w-full flex-col overflow-hidden rounded-2xl border-2 border-[#C89F65]/55 text-[#F6EBD8]">
+      <div className="paper-dialog flex max-h-[94dvh] w-full flex-col overflow-hidden rounded-[22px]">
         {/* Header */}
-        <header className="flex items-center justify-between gap-2 border-b border-[#C89F65]/25 bg-[#1E1008]/90 px-3.5 py-2.5">
-          <div className="flex min-w-0 items-center gap-2">
-            <Camera className="size-4.5 shrink-0 text-[#FDBA49]" aria-hidden="true" />
-            <h2 className="truncate font-serif text-base font-bold text-[#FFDDAF]">
+        <header className="paper-dialog-header flex items-center justify-between gap-2 px-4 py-3">
+          <div className="flex min-w-0 items-center gap-2.5">
+            <span className="inline-flex size-8 shrink-0 items-center justify-center rounded-full bg-[#FBE0DB] text-[#C93B2B] ring-1 ring-[#EFA79C]">
+              <Camera className="size-4" aria-hidden="true" />
+            </span>
+            <h2 id="photobooth-title" className="truncate font-serif text-lg font-bold text-[#1C140D]">
               {ui.arTitle}
             </h2>
           </div>
@@ -517,9 +551,9 @@ export function PhotoBoothModal({
             type="button"
             onClick={onClose}
             aria-label={ui.arCloseAria}
-            className="inline-flex size-9 cursor-pointer items-center justify-center rounded-xl border border-[#C89F65]/30 bg-[#37261D] text-[#F6EBD8] hover:text-[#FDBA49]"
+            className="paper-icon-btn size-10"
           >
-            <X className="size-4" aria-hidden="true" />
+            <X className="size-4.5" aria-hidden="true" />
           </button>
         </header>
 
@@ -534,7 +568,7 @@ export function PhotoBoothModal({
 
         {/* Viewfinder / Captured Preview */}
         <div className="flex-1 overflow-y-auto p-3">
-          <div className="relative mx-auto aspect-[4/5] w-full max-w-[330px] overflow-hidden rounded-2xl border-2 border-[#FDBA49]/50 bg-[#1E1008] shadow-xl">
+          <div className="relative mx-auto aspect-[4/5] w-full max-w-[330px] overflow-hidden rounded-2xl border border-[#DFD2B8] bg-[#F3E6CC] shadow-[0_3px_0_#CBB896,0_16px_30px_-18px_rgba(60,36,14,0.5)]">
             {snapshotUrl ? (
               <img
                 src={snapshotUrl}
@@ -554,20 +588,20 @@ export function PhotoBoothModal({
 
                 {/* Top-Left Live Status Pill */}
                 <div className="pointer-events-none absolute left-2.5 top-2.5 flex flex-wrap items-center gap-1.5">
-                  <span className="inline-flex items-center gap-1 rounded-full border border-[#C89F65]/40 bg-[#1E1008]/88 px-2.5 py-1 font-mono text-[10px] font-bold text-[#FFDDAF]">
+                  <span className="inline-flex items-center gap-1 rounded-full border border-[#DFD2B8] bg-[#FFFDF8]/95 px-2.5 py-1 text-[10.5px] font-bold text-[#1C140D] shadow-[0_1px_0_#CBB896]">
                     {cameraState === 'starting' ? (
                       <>
-                        <Loader2 className="size-3 animate-spin text-[#FDBA49]" aria-hidden="true" />
+                        <Loader2 className="size-3 animate-spin text-[#C93B2B]" aria-hidden="true" />
                         <span>{ui.arStartingCam}</span>
                       </>
                     ) : cameraState === 'live' ? (
                       <>
-                        <span className="size-2 rounded-full bg-[#22C55E]" />
+                        <span className="size-2 rounded-full bg-[#16A34A]" />
                         <span>{ui.arLiveCam}</span>
                       </>
                     ) : (
                       <>
-                        <Sparkles className="size-3 text-[#FDBA49]" aria-hidden="true" />
+                        <Sparkles className="size-3 text-[#916033]" aria-hidden="true" />
                         <span>{ui.arVillageBackdrop}</span>
                       </>
                     )}
@@ -576,10 +610,10 @@ export function PhotoBoothModal({
                   {arEnabled && (
                     <span
                       className={cn(
-                        'inline-flex items-center gap-1 rounded-full border px-2 py-1 font-mono text-[10px] font-bold',
+                        'inline-flex items-center gap-1 rounded-full border px-2 py-1 text-[10.5px] font-bold shadow-[0_1px_0_#CBB896]',
                         arStatus === 'tracking'
-                          ? 'border-[#22C55E]/60 bg-[#14532D]/90 text-[#86EFAC]'
-                          : 'border-[#FDBA49]/50 bg-[#2C1C13]/90 text-[#FDBA49]',
+                          ? 'border-[#9BD3AE] bg-[#DCF2E3] text-[#14532D]'
+                          : 'border-[#DFD2B8] bg-[#FFFDF8]/95 text-[#5B3A12]',
                       )}
                     >
                       <Hand className="size-3" aria-hidden="true" />
@@ -602,7 +636,7 @@ export function PhotoBoothModal({
           {!snapshotUrl ? (
             <div className="mt-3 space-y-2.5">
               {/* Sliders: Size & Tilt */}
-              <div className="grid grid-cols-2 gap-2.5 rounded-xl bg-[#180B04]/75 px-3 py-2 text-[11px] font-bold text-[#EBBF82]">
+              <div className="paper-inset grid grid-cols-2 gap-3 rounded-2xl px-3 py-2.5 text-xs font-bold text-[#3F3024]">
                 <label className="flex flex-col gap-1">
                   <span>{ui.arSizeLabel}</span>
                   <input
@@ -612,7 +646,7 @@ export function PhotoBoothModal({
                     step={0.05}
                     value={scale}
                     onChange={(e) => setScale(Number(e.target.value))}
-                    className="h-2 accent-[#FDBA49]"
+                    className="h-2 accent-[#C93B2B]"
                   />
                 </label>
                 <label className="flex flex-col gap-1">
@@ -624,7 +658,7 @@ export function PhotoBoothModal({
                     step={2}
                     value={tiltDeg}
                     onChange={(e) => setTiltDeg(Number(e.target.value))}
-                    className="h-2 accent-[#FDBA49]"
+                    className="h-2 accent-[#C93B2B]"
                   />
                 </label>
               </div>
@@ -636,7 +670,7 @@ export function PhotoBoothModal({
                       type="button"
                       onClick={() => setFacingMode((m) => (m === 'user' ? 'environment' : 'user'))}
                       aria-label={ui.arFlipCamAria}
-                      className="teak-btn inline-flex min-h-11 items-center justify-center gap-1 rounded-xl px-3 text-xs font-bold text-[#FFDDAF]"
+                      className="teak-btn inline-flex min-h-11 items-center justify-center gap-1 rounded-xl px-3 text-xs font-bold"
                     >
                       <RefreshCw className="size-4" aria-hidden="true" />
                     </button>
@@ -645,8 +679,8 @@ export function PhotoBoothModal({
                       onClick={() => setArEnabled((v) => !v)}
                       aria-pressed={arEnabled}
                       className={cn(
-                        'teak-btn inline-flex min-h-11 items-center justify-center gap-1.5 rounded-xl px-3 text-xs font-bold',
-                        arEnabled ? 'text-[#86EFAC] ring-1 ring-[#22C55E]/60' : 'text-[#FDBA49]',
+                        'bamboo-chip min-h-11 rounded-xl px-3 text-xs',
+                        arEnabled ? 'text-[#14532D]' : 'text-[#1C140D]',
                       )}
                     >
                       <Hand className="size-4" aria-hidden="true" />
@@ -658,13 +692,13 @@ export function PhotoBoothModal({
                 <button
                   type="button"
                   onClick={() => void handleCapture()}
-                  className="lacquer-btn inline-flex min-h-12 flex-1 items-center justify-center gap-2 rounded-xl px-4 text-sm font-extrabold text-[#FFF5EE]"
+                  className="lacquer-btn inline-flex min-h-12 flex-1 items-center justify-center gap-2 rounded-xl px-4 text-sm font-extrabold"
                 >
                   <Camera className="size-4.5" aria-hidden="true" />
                   <span>{ui.arSnapBtn}</span>
                 </button>
               </div>
-              <p className="text-center text-[10px] text-[#C8A89A]">
+              <p className="text-center text-[11px] text-[#5B4A3A]">
                 {ui.arDragTip}
               </p>
             </div>
@@ -678,7 +712,7 @@ export function PhotoBoothModal({
                   setSnapshotBlob(null);
                   setShareStatus('idle');
                 }}
-                className="teak-btn inline-flex min-h-12 items-center justify-center gap-1.5 rounded-xl px-3 text-xs font-bold text-[#FFDDAF]"
+                className="teak-btn inline-flex min-h-12 items-center justify-center gap-1.5 rounded-xl px-3 text-xs font-bold"
               >
                 <RefreshCw className="size-4" aria-hidden="true" />
                 <span>{ui.arRetakeBtn}</span>
@@ -686,7 +720,7 @@ export function PhotoBoothModal({
               <button
                 type="button"
                 onClick={() => void handleSaveSnapshot()}
-                className="lacquer-btn inline-flex min-h-12 items-center justify-center gap-1.5 rounded-xl px-3 text-xs font-extrabold text-[#FFF5EE]"
+                className="lacquer-btn inline-flex min-h-12 items-center justify-center gap-1.5 rounded-xl px-3 text-xs font-extrabold"
               >
                 {shareStatus !== 'idle' ? (
                   <Check className="size-4" aria-hidden="true" />

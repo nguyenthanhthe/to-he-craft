@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Game Studio Art Asset Pipeline for Tò He: Làng Nghề Xuân La (v3).
+Game Studio Art Asset Pipeline for Tò He Craft (v3).
 
 Takes Nano Banana generated artworks from the conversation artifact directory:
   - 16:9 widescreen hero scenes (`landing_village`, `stall_workbench`) -> optimized crisp WebP

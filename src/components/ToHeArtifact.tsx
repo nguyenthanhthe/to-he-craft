@@ -22,7 +22,7 @@ export interface ToHeArtifactProps {
   /** 'thumb' uses 160w (~6KB), 'stage' uses 512w (~24KB). */
   variant?: 'thumb' | 'stage';
   size?: number;
-  /** 0 = pale uncolored rice dough (A2 raw), 1 = vibrant 5-pigment Folk Clay figurine (C2 mastered). */
+  /** 0 = pale uncolored rice dough (A2 raw), 1 = vibrant 5-pigment folk Tò He figurine (C2 mastered). */
   moldingProgress?: number;
   state?: ArtifactState;
   interactiveTilt?: boolean;
@@ -155,8 +155,8 @@ export function ToHeArtifact({
 }
 
 /**
- * Con dấu Triện Đỏ Folk Clay — đóng dấu lò xo khi hoàn thành tượng Tò He
- * hoặc hiển thị chứng thực thẩm định chuyên môn Festival.
+ * Con dấu Triện Đỏ Tò He — đóng dấu lò xo khi hoàn thành tượng Tò He
+ * hoặc hiển thị chứng thực thẩm định chuyên môn ULIS.
  */
 export function ToHeSealStamp({
   label = 'Đã Nặn',

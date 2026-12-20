@@ -693,7 +693,7 @@ export function ClayBenchCanvas({
         )}
       />
 
-      {/* Top-left live Folk Clay pigment recipe pill (shows raw rice dough cleanly on Step 1) */}
+      {/* Top-left live botanical pigment recipe pill (shows raw rice dough cleanly on Step 1) */}
       <div className="pointer-events-none absolute left-2.5 top-2.5 flex items-center gap-2 rounded-full border border-[#DFD8C8]/90 bg-white/94 px-2.5 py-1 shadow-xs backdrop-blur-xs">
         <span
           className="size-4 shrink-0 rounded-full border border-black/15 shadow-inner"
@@ -704,7 +704,7 @@ export function ClayBenchCanvas({
         <span className="text-xs font-bold text-[#0F172A]">
           {mode === 'raw-dough'
             ? locale === 'vi'
-              ? 'Bột Nếp Folk Clay'
+              ? 'Bột Nếp Thảo Mộc'
               : 'Raw Rice Dough'
             : locale === 'vi'
               ? blend.nameVi

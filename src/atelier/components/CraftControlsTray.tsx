@@ -49,7 +49,7 @@ import type {
 import {
   getPigmentMeta,
   mixPigments,
-  XUAN_LA_PIGMENTS,
+  FOLK_PIGMENTS,
   type PigmentId,
 } from '@/atelier/engine/pigmentRecipes';
 import { playClaySnap } from '@/atelier/engine/folkAudio';
@@ -193,7 +193,7 @@ export function CraftControlsTray({
             <div className="flex items-center justify-between gap-2">
               <div>
                 <p className="text-[11px] font-bold uppercase tracking-wider text-[#64748B]">
-                  {locale === 'vi' ? 'Từ vựng làng nghề Folk Clay' : 'Vietnamese Craft Vocabulary'}
+                  {locale === 'vi' ? 'Từ vựng nghề nặn Tò He' : 'Vietnamese Craft Vocabulary'}
                 </p>
                 <p className="mt-0.5 font-serif text-base font-bold text-[#0F172A]">
                   {order.viCraftWord}
@@ -255,9 +255,9 @@ export function CraftControlsTray({
             </div>
           </div>
 
-          {/* 5 Authentic Folk Clay Natural Pigment Orbs (>= 48px touch targets) */}
+          {/* 5 Authentic Botanical Natural Pigment Orbs (>= 48px touch targets) */}
           <div className="grid grid-cols-5 gap-1.5 sm:gap-2">
-            {XUAN_LA_PIGMENTS.map((pig) => {
+            {FOLK_PIGMENTS.map((pig) => {
               const isP1 = dna.p1 === pig.id;
               const isP2 = dna.p2 === pig.id;
               const isSelected = isP1 || isP2;
@@ -538,7 +538,7 @@ export function CraftControlsTray({
         {/* Active Tool Panel */}
         {activeSculptTab === 'color' && (
           <div className="grid grid-cols-5 gap-1.5">
-            {XUAN_LA_PIGMENTS.map((pig) => {
+            {FOLK_PIGMENTS.map((pig) => {
               const active = dna.p1 === pig.id || dna.p2 === pig.id;
               return (
                 <button

@@ -1,10 +1,11 @@
 'use client';
 
 /**
- * Bilingual PNG Souvenir Postcard Modal with Web Share API, Direct Download & iOS Safari Press-and-Hold Preview.
+ * PNG Souvenir Postcard Modal (light Dó paper dialog) with Web Share API,
+ * direct download & iOS Safari press-and-hold preview.
  */
-import { useEffect, useState } from 'react';
-import { Check, Download, Loader2, Send, Share2, X } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Check, Download, Loader2, Mail, Send, Share2, X } from 'lucide-react';
 import {
   renderPostcardImage,
   shareOrDownloadPostcard,
@@ -12,12 +13,16 @@ import {
 } from '@/atelier/engine/postcardExporter';
 import type { GameLangId } from '@/game/data/lexicon';
 import { getUiStrings } from '@/game/data/uiStrings';
+import type { GlossLang } from '@/game/store/game-ui-store';
 import { playButtonPress } from '@/lib/audioFeedback';
 
 interface PostcardModalProps {
   open: boolean;
   payload: PostcardPayload | null;
-  uiLang?: GameLangId;
+  /** UI + postcard label language (falls back to `payload.lang`, then `payload.locale`). */
+  lang?: GameLangId;
+  /** Gloss line on the card; falls back to `payload.glossLang`, then 'off'. */
+  glossLang?: GlossLang;
   wallCode?: string;
   onPlantToWall?: () => void;
   onClose: () => void;
@@ -37,33 +42,44 @@ function getPayloadKey(payload: PostcardPayload | null): string {
     payload.titleEn,
     payload.nativeLine,
     payload.locale,
+    payload.lang,
+    payload.glossLang,
   ]);
 }
 
 export function PostcardModal({
   open,
   payload,
-  uiLang,
+  lang,
+  glossLang,
   wallCode,
   onPlantToWall,
   onClose,
 }: PostcardModalProps) {
   const [rendered, setRendered] = useState<RenderedCard | null>(null);
   const [status, setStatus] = useState<'idle' | 'shared' | 'downloaded' | 'fallback'>('idle');
-  const payloadKey = getPayloadKey(payload);
+  const panelRef = useRef<HTMLDivElement | null>(null);
+  const closeBtnRef = useRef<HTMLButtonElement | null>(null);
+
+  // Effective payload: modal-level lang/glossLang override the payload's own values.
+  const effectiveLang = lang ?? payload?.lang;
+  const effectivePayload = useMemo<PostcardPayload | null>(
+    () =>
+      payload
+        ? { ...payload, lang: effectiveLang, glossLang: glossLang ?? payload.glossLang ?? 'off' }
+        : null,
+    [payload, effectiveLang, glossLang],
+  );
+  const payloadKey = getPayloadKey(effectivePayload);
 
   useEffect(() => {
-    if (!open || !payload || !payloadKey) return;
+    if (!open || !effectivePayload || !payloadKey) return;
     let cancelled = false;
 
-    void renderPostcardImage(payload)
+    void renderPostcardImage(effectivePayload)
       .then((result) => {
         if (cancelled) return;
-        setRendered({
-          key: payloadKey,
-          blob: result.blob,
-          dataUrl: result.dataUrl,
-        });
+        setRendered({ key: payloadKey, blob: result.blob, dataUrl: result.dataUrl });
         setStatus('idle');
       })
       .catch((err) => {
@@ -76,27 +92,54 @@ export function PostcardModal({
     return () => {
       cancelled = true;
     };
-  }, [open, payload, payloadKey]);
+  }, [open, effectivePayload, payloadKey]);
 
+  // Escape to close, Tab focus trap inside the panel, restore focus to opener on close.
   useEffect(() => {
     if (!open) return;
+    const opener = document.activeElement as HTMLElement | null;
+    closeBtnRef.current?.focus();
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        onClose();
+        return;
+      }
+      if (e.key !== 'Tab' || !panelRef.current) return;
+      const focusables = Array.from(
+        panelRef.current.querySelectorAll<HTMLElement>(
+          'button:not([disabled]), [href], input, select, textarea, [tabindex]:not([tabindex="-1"])',
+        ),
+      );
+      if (focusables.length === 0) return;
+      const first = focusables[0];
+      const last = focusables[focusables.length - 1];
+      if (e.shiftKey && document.activeElement === first) {
+        e.preventDefault();
+        last.focus();
+      } else if (!e.shiftKey && document.activeElement === last) {
+        e.preventDefault();
+        first.focus();
+      }
     };
     window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      opener?.focus?.();
+    };
   }, [open, onClose]);
 
   if (!open || !payload) return null;
-  const ui = getUiStrings(uiLang ?? payload.locale);
+  const uiLang: GameLangId = effectiveLang ?? payload.locale;
+  const ui = getUiStrings(uiLang);
   const isReady = rendered?.key === payloadKey && Boolean(rendered.dataUrl);
   const dataUrl = isReady ? rendered.dataUrl : '';
   const blob = isReady ? rendered.blob : null;
-  const filename = `to-he-atelier-${payload.dna.baseId}-${payload.dna.lang}.png`;
+  const filename = `to-he-craft-${payload.dna.baseId}-${uiLang}.png`;
 
   const handleShare = async () => {
     playButtonPress();
-    const res = await shareOrDownloadPostcard(blob, dataUrl, filename);
+    const res = await shareOrDownloadPostcard(blob, dataUrl, filename, uiLang);
     setStatus(res);
   };
 
@@ -118,56 +161,57 @@ export function PostcardModal({
     <div
       role="dialog"
       aria-modal="true"
-      aria-label={modalTitle}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-[#140B06]/75 p-3 backdrop-blur-xs sm:p-5"
+      aria-labelledby="postcard-title"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-[#2A1C0E]/45 p-3 backdrop-blur-[3px] sm:p-5"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="teak-panel lantern-crest flex max-h-[92dvh] w-full max-w-md flex-col overflow-hidden rounded-2xl border-2 border-[#C89F65]/55 text-[#F6EBD8]">
-        <header className="flex items-center justify-between gap-2 border-b border-[#C89F65]/25 bg-[#1E1008]/85 px-4 py-3">
-          <h2 className="font-serif text-base font-bold text-[#FFDDAF]">
-            {modalTitle}
-          </h2>
+      <div
+        ref={panelRef}
+        className="paper-dialog flex max-h-[92dvh] w-full max-w-md flex-col overflow-hidden rounded-[22px]"
+      >
+        <header className="paper-dialog-header flex items-center justify-between gap-2 px-4 py-3">
+          <div className="flex min-w-0 items-center gap-2.5">
+            <span className="inline-flex size-8 shrink-0 items-center justify-center rounded-full bg-[#F7E2B8] text-[#916033] ring-1 ring-[#D7A764]">
+              <Mail className="size-4" aria-hidden="true" />
+            </span>
+            <h2 id="postcard-title" className="truncate font-serif text-lg font-bold text-[#1C140D]">
+              {modalTitle}
+            </h2>
+          </div>
           <button
+            ref={closeBtnRef}
             type="button"
             onClick={onClose}
             aria-label={ui.postcardCloseAria}
-            className="inline-flex size-10 cursor-pointer items-center justify-center rounded-xl border border-[#C89F65]/30 bg-[#37261D] text-[#F6EBD8] hover:border-[#FDBA49] hover:text-[#FDBA49]"
+            className="paper-icon-btn size-10"
           >
-            <X className="size-4" aria-hidden="true" />
+            <X className="size-4.5" aria-hidden="true" />
           </button>
         </header>
 
-        <div className="flex-1 overflow-y-auto p-3.5 sm:p-4">
-          <div className="mx-auto aspect-[4/5] w-full max-w-[320px] overflow-hidden rounded-2xl border-2 border-[#C89F65]/45 bg-[#FBF2DE] shadow-md">
+        <div className="flex-1 overflow-y-auto p-4">
+          <div className="mx-auto aspect-[4/5] w-full max-w-[320px] overflow-hidden rounded-2xl border border-[#DFD2B8] bg-[#FAF6EE] shadow-[0_3px_0_#CBB896,0_16px_30px_-18px_rgba(60,36,14,0.5)]">
             {!isReady ? (
-              <div className="flex h-full w-full flex-col items-center justify-center gap-2 text-[#5F410F]">
+              <div className="flex h-full w-full flex-col items-center justify-center gap-2 text-[#5B4A3A]">
                 <Loader2 className="size-7 animate-spin text-[#C93B2B]" aria-hidden="true" />
-                <span className="text-xs font-semibold">
-                  {ui.postcardPrinting}
-                </span>
+                <span className="text-xs font-semibold">{ui.postcardPrinting}</span>
               </div>
             ) : (
               // eslint-disable-next-line @next/next/no-img-element
-              <img
-                src={dataUrl}
-                alt={modalTitle}
-                className="h-full w-full object-contain"
-              />
+              <img src={dataUrl} alt={modalTitle} className="h-full w-full object-contain" />
             )}
           </div>
 
-          <p className="mt-2.5 text-center text-[11px] text-[#E2BEB9]">
-            {ui.postcardIosTip}
-          </p>
+          <p className="mt-3 text-center text-[11px] text-[#5B4A3A]">{ui.postcardIosTip}</p>
 
           <div className="mt-3 grid grid-cols-2 gap-2">
             <button
               type="button"
               disabled={!isReady}
               onClick={handleShare}
-              className="lacquer-btn inline-flex min-h-12 items-center justify-center gap-1.5 rounded-xl px-3 text-xs font-bold text-[#FFF5EE]"
+              className="lacquer-btn inline-flex min-h-12 items-center justify-center gap-1.5 rounded-xl px-3 text-xs font-bold"
             >
               {status === 'shared' ? (
                 <Check className="size-4 shrink-0" aria-hidden="true" />
@@ -181,12 +225,12 @@ export function PostcardModal({
               type="button"
               disabled={!isReady}
               onClick={handleDownloadOnly}
-              className="teak-btn inline-flex min-h-12 items-center justify-center gap-1.5 rounded-xl px-3 text-xs font-bold text-[#FDBA49]"
+              className="teak-btn inline-flex min-h-12 items-center justify-center gap-1.5 rounded-xl px-3 text-xs font-bold"
             >
               {status === 'downloaded' ? (
-                <Check className="size-4 shrink-0" aria-hidden="true" />
+                <Check className="size-4 shrink-0 text-[#15803D]" aria-hidden="true" />
               ) : (
-                <Download className="size-4 shrink-0" aria-hidden="true" />
+                <Download className="size-4 shrink-0 text-[#916033]" aria-hidden="true" />
               )}
               <span>{ui.postcardDownloadBtn}</span>
             </button>
@@ -200,7 +244,7 @@ export function PostcardModal({
                 onPlantToWall();
                 onClose();
               }}
-              className="tactile-btn mt-2 min-h-12 w-full gap-1.5 rounded-xl border-[#059669] border-b-[#065F46] bg-[#059669] px-3 text-xs font-bold text-white hover:bg-[#047857]"
+              className="tactile-btn mt-2 min-h-12 w-full gap-1.5 rounded-xl border-[#15803D] border-b-[#14532D] bg-[#15803D] px-3 text-xs font-bold text-white hover:bg-[#166534]"
             >
               <Send className="size-4 shrink-0" aria-hidden="true" />
               <span>

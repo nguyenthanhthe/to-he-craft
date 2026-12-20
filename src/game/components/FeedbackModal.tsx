@@ -3,7 +3,7 @@
 /**
  * 7-Language 5-Star Community Review & Feedback Modal -> GitHub Issues (`FeedbackModal.tsx`).
  *
- * Follows the exact Lacquer & Lantern visual system + tuvi-master / Vận Mệnh zero-PII
+ * Light Dó paper dialog with vermilion lacquer CTA + zero-PII
  * GitHub Issues pipeline (`POST /api/feedback` -> Cloudflare D1 + GitHub Issues REST API
  * with instant pre-filled GitHub Issue fallback).
  */
@@ -18,6 +18,7 @@ import {
   X,
 } from 'lucide-react';
 import type { GameLangId } from '@/game/data/lexicon';
+import type { GlossLang } from '@/game/store/game-ui-store';
 import {
   getUiStringsV6,
   type FeedbackCategoryId,
@@ -36,7 +37,9 @@ const CATEGORY_ORDER: readonly FeedbackCategoryId[] = [
 
 export interface FeedbackModalProps {
   open: boolean;
-  uiLang: GameLangId;
+  lang: GameLangId;
+  /** Accepted for API symmetry with the other modals; feedback copy is fully localized. */
+  glossLang?: GlossLang;
   initialRating?: number;
   onClose: () => void;
 }
@@ -51,11 +54,11 @@ export function FeedbackModal(props: FeedbackModalProps) {
 }
 
 function FeedbackModalDialog({
-  uiLang,
+  lang,
   initialRating = 0,
   onClose,
 }: FeedbackModalProps) {
-  const ui = getUiStringsV6(uiLang);
+  const ui = getUiStringsV6(lang);
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   const abortRef = useRef<AbortController | null>(null);
 
@@ -78,6 +81,7 @@ function FeedbackModalDialog({
   useEffect(() => {
     const dlg = dialogRef.current;
     if (!dlg) return;
+    const opener = document.activeElement as HTMLElement | null;
     if (!dlg.open) {
       try {
         dlg.showModal();
@@ -86,6 +90,7 @@ function FeedbackModalDialog({
     return () => {
       abortRef.current?.abort();
       if (dlg.open) dlg.close();
+      opener?.focus?.();
     };
   }, []);
 
@@ -117,7 +122,7 @@ function FeedbackModalDialog({
         body: JSON.stringify({
           rating: rating > 0 ? rating : null,
           category,
-          lang: uiLang,
+          lang,
           message: trimmed,
           website,
           pagePath: typeof window !== 'undefined' ? window.location.pathname : '/',
@@ -154,7 +159,7 @@ function FeedbackModalDialog({
       window.clearTimeout(timer);
       // Graceful offline/local static preview fallback: still offer direct pre-filled GitHub Issue link!
       const title = `[PlayerFeedback]${rating > 0 ? `[${rating}★]` : ''}[${category}] ${(trimmed || ui.feedbackCats[category]).slice(0, 64)}`;
-      const body = `Rating: ${rating > 0 ? `${rating}/5` : 'N/A'}\nCategory: ${category}\nLanguage: ${uiLang}\n\n${trimmed}`;
+      const body = `Rating: ${rating > 0 ? `${rating}/5` : 'N/A'}\nCategory: ${category}\nLanguage: ${lang}\n\n${trimmed}`;
       const prefill = `https://github.com/nguyenthanhthe/to-he-craft/issues/new?title=${encodeURIComponent(title)}&body=${encodeURIComponent(body)}&labels=${encodeURIComponent(`user-feedback,cat:${category}`)}`;
       setResult({
         referenceId: makeLocalReferenceId(),
@@ -170,7 +175,7 @@ function FeedbackModalDialog({
   return (
     <dialog
       ref={dialogRef}
-      aria-label={ui.feedbackTitle}
+      aria-labelledby="feedback-title"
       onCancel={(e) => {
         e.preventDefault();
         onClose();
@@ -178,13 +183,15 @@ function FeedbackModalDialog({
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
-      className="m-auto max-h-[92dvh] w-[calc(100%-1.5rem)] max-w-md overflow-visible bg-transparent p-0 text-[#F6EBD8] backdrop:bg-[#140B06]/80 backdrop:backdrop-blur-xs"
+      className="m-auto max-h-[92dvh] w-[calc(100%-1.5rem)] max-w-md overflow-visible bg-transparent p-0 text-[#1C140D]"
     >
-      <div className="teak-panel lantern-crest flex max-h-[92dvh] w-full flex-col overflow-hidden rounded-2xl border-2 border-[#C89F65]/55 text-[#F6EBD8]">
-        <header className="flex items-center justify-between gap-2 border-b border-[#C89F65]/25 bg-[#1E1008]/90 px-4 py-3">
-          <div className="flex min-w-0 items-center gap-2">
-            <MessageSquareHeart className="size-5 shrink-0 text-[#FDBA49]" aria-hidden="true" />
-            <h2 className="truncate font-serif text-base font-bold text-[#FFDDAF]">
+      <div className="paper-dialog flex max-h-[92dvh] w-full flex-col overflow-hidden rounded-[22px]">
+        <header className="paper-dialog-header flex items-center justify-between gap-2 px-4 py-3">
+          <div className="flex min-w-0 items-center gap-2.5">
+            <span className="inline-flex size-8 shrink-0 items-center justify-center rounded-full bg-[#FBE0DB] text-[#C93B2B] ring-1 ring-[#EFA79C]">
+              <MessageSquareHeart className="size-4" aria-hidden="true" />
+            </span>
+            <h2 id="feedback-title" className="truncate font-serif text-lg font-bold text-[#1C140D]">
               {ui.feedbackTitle}
             </h2>
           </div>
@@ -192,22 +199,22 @@ function FeedbackModalDialog({
             type="button"
             onClick={onClose}
             aria-label={ui.feedbackCloseAria}
-            className="inline-flex size-9 cursor-pointer items-center justify-center rounded-xl border border-[#C89F65]/30 bg-[#37261D] text-[#F6EBD8] hover:text-[#FDBA49]"
+            className="paper-icon-btn size-10"
           >
-            <X className="size-4" aria-hidden="true" />
+            <X className="size-4.5" aria-hidden="true" />
           </button>
         </header>
 
         <div className="flex-1 overflow-y-auto p-4">
           {result ? (
             <div className="flex flex-col items-center gap-3 py-3 text-center">
-              <div className="inline-flex size-12 items-center justify-center rounded-full bg-[#2E7D4F]/30 text-[#86EFAC] ring-1 ring-[#86EFAC]/50">
+              <div className="inline-flex size-12 items-center justify-center rounded-full bg-[#DCF2E3] text-[#15803D] ring-1 ring-[#9BD3AE]">
                 <Check className="size-6" aria-hidden="true" />
               </div>
-              <p className="font-serif text-base font-bold text-[#FFDDAF]">
+              <p className="font-serif text-lg font-bold text-[#1C140D]">
                 {ui.feedbackSuccessTitle}
               </p>
-              <p className="font-mono text-xs font-semibold text-[#FDBA49]">
+              <p className="font-mono text-xs font-semibold text-[#916033]">
                 {result.delivered && result.issueNumber
                   ? ui.feedbackSuccessIssue(result.issueNumber)
                   : ui.feedbackSuccessSaved(result.referenceId)}
@@ -217,7 +224,7 @@ function FeedbackModalDialog({
                   href={result.issueUrl}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="teak-btn inline-flex min-h-11 items-center justify-center gap-1.5 rounded-xl px-3 text-xs font-bold text-[#FDBA49]"
+                  className="teak-btn inline-flex min-h-11 items-center justify-center gap-1.5 rounded-xl px-3 text-xs font-bold text-[#1C140D]"
                 >
                   <ExternalLink className="size-4" aria-hidden="true" />
                   <span>{ui.feedbackOpenGithubBtn}</span>
@@ -225,7 +232,7 @@ function FeedbackModalDialog({
                 <button
                   type="button"
                   onClick={onClose}
-                  className="lacquer-btn inline-flex min-h-11 items-center justify-center rounded-xl px-4 text-xs font-extrabold text-[#FFF5EE]"
+                  className="lacquer-btn inline-flex min-h-11 items-center justify-center rounded-xl px-4 text-xs font-extrabold"
                 >
                   {ui.feedbackDoneBtn}
                 </button>
@@ -233,10 +240,10 @@ function FeedbackModalDialog({
             </div>
           ) : (
             <form onSubmit={(e) => void handleSubmit(e)} className="space-y-3.5">
-              <p className="text-xs text-[#E2BEB9]">{ui.feedbackSubtitle}</p>
+              <p className="text-[13px] leading-snug text-[#3F3024]">{ui.feedbackSubtitle}</p>
 
               {/* 5 Glowing Golden Stars */}
-              <div className="flex flex-col items-center gap-1.5 rounded-xl border border-[#C89F65]/30 bg-[#180B04]/80 py-3">
+              <div className="paper-inset flex flex-col items-center gap-1.5 rounded-2xl py-3">
                 <div className="flex items-center gap-1.5" role="radiogroup" aria-label={ui.feedbackTitle}>
                   {[1, 2, 3, 4, 5].map((star) => {
                     const lit = star <= activeStars;
@@ -255,14 +262,14 @@ function FeedbackModalDialog({
                         aria-label={`${star}/5`}
                         aria-checked={rating === star}
                         role="radio"
-                        className="cursor-pointer rounded-lg p-1 transition-transform hover:scale-115 active:scale-95"
+                        className="cursor-pointer rounded-lg p-1 transition-transform hover:scale-110 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#1D4ED8] active:scale-95 motion-reduce:transition-none"
                       >
                         <Star
                           className={cn(
                             'size-8 transition-colors',
                             lit
-                              ? 'fill-[#FDBA49] text-[#FDBA49] drop-shadow-[0_0_8px_rgba(253,186,73,0.65)]'
-                              : 'text-[#6A4C3C]',
+                              ? 'fill-[#E9A23B] text-[#B97A1E] drop-shadow-[0_2px_0_rgba(145,96,51,0.35)]'
+                              : 'text-[#C9B89A]',
                           )}
                           aria-hidden="true"
                         />
@@ -270,14 +277,14 @@ function FeedbackModalDialog({
                     );
                   })}
                 </div>
-                <span className="min-h-4 font-mono text-[11px] font-bold text-[#FDBA49]">
+                <span className="min-h-4 text-xs font-bold text-[#916033]">
                   {activeStars > 0 ? ui.feedbackStarLabels[activeStars - 1] : ''}
                 </span>
               </div>
 
               {/* Category Pills */}
               <div className="space-y-1.5">
-                <span className="font-mono text-[10px] font-bold uppercase tracking-wider text-[#C89F65]">
+                <span className="text-[11px] font-bold uppercase tracking-wider text-[#5B4A3A]">
                   {ui.feedbackCatHeading}
                 </span>
                 <div className="flex flex-wrap gap-1.5">
@@ -291,12 +298,8 @@ function FeedbackModalDialog({
                           playGameSfx('sfx-bamboo-tap', 0.4);
                           setCategory(cat);
                         }}
-                        className={cn(
-                          'min-h-8 cursor-pointer rounded-full border px-2.5 text-[11px] font-bold transition-all',
-                          active
-                            ? 'border-[#FDBA49] bg-[#C93B2B] text-[#FFF5EE]'
-                            : 'border-[#C89F65]/30 bg-[#180B04]/75 text-[#E2BEB9] hover:border-[#FDBA49]/60',
-                        )}
+                        aria-pressed={active}
+                        className="bamboo-chip min-h-9 px-3 text-[11.5px]"
                       >
                         {ui.feedbackCats[cat]}
                       </button>
@@ -312,7 +315,8 @@ function FeedbackModalDialog({
                 value={message}
                 onChange={(e) => setMessage(e.target.value)}
                 placeholder={ui.feedbackPlaceholder}
-                className="w-full resize-none rounded-xl border border-[#C89F65]/35 bg-[#180B04]/85 px-3 py-2 text-xs text-[#FFF4E4] placeholder:text-[#A98984] focus:border-[#FDBA49] focus:outline-none"
+                aria-label={ui.feedbackPlaceholder}
+                className="paper-inset w-full resize-none rounded-2xl px-3 py-2.5 text-[13px] text-[#1C140D] placeholder:text-[#8A7660] focus:border-[#916033] focus:outline-2 focus:outline-offset-1 focus:outline-[#1D4ED8]"
               />
 
               {/* Hidden anti-spam honeypot */}
@@ -327,7 +331,7 @@ function FeedbackModalDialog({
               />
 
               {errorMsg && (
-                <p className="rounded-lg bg-[#4A2F20] px-2.5 py-1.5 text-[11px] font-bold text-[#FFDDAF]">
+                <p role="alert" className="rounded-xl border border-[#EFA79C] bg-[#FDECE9] px-3 py-2 text-xs font-bold text-[#8F2217]">
                   {errorMsg}
                 </p>
               )}
@@ -336,7 +340,7 @@ function FeedbackModalDialog({
                 type="submit"
                 disabled={submitting}
                 data-testid="feedback-submit-btn"
-                className="lacquer-btn inline-flex min-h-12 w-full items-center justify-center gap-2 rounded-xl px-4 text-sm font-extrabold text-[#FFF5EE] disabled:opacity-60"
+                className="lacquer-btn inline-flex min-h-12 w-full items-center justify-center gap-2 rounded-2xl px-4 text-sm font-extrabold"
               >
                 {submitting ? (
                   <Loader2 className="size-4 animate-spin" aria-hidden="true" />
@@ -346,7 +350,7 @@ function FeedbackModalDialog({
                 <span>{submitting ? ui.feedbackSendingBtn : ui.feedbackSubmitBtn}</span>
               </button>
 
-              <p className="text-center font-mono text-[10px] text-[#B8988A]">
+              <p className="text-center text-[11px] text-[#5B4A3A]">
                 {ui.feedbackZeroPiiNote}
               </p>
             </form>
@@ -359,16 +363,16 @@ function FeedbackModalDialog({
 
 /** Compact inline 5-star quick-rate strip placed on Victory / Rush Finale cards (opens FeedbackModal pre-filled!). */
 export function InlineStarRatingBar({
-  uiLang,
+  lang,
   onPickStar,
 }: {
-  uiLang: GameLangId;
+  lang: GameLangId;
   onPickStar: (star: number) => void;
 }) {
-  const ui = getUiStringsV6(uiLang);
+  const ui = getUiStringsV6(lang);
   return (
-    <div className="flex items-center justify-between gap-2 rounded-xl border border-[#C89F65]/25 bg-[#180B04]/70 px-2.5 py-1.5">
-      <span className="truncate text-[10px] font-semibold text-[#E2BEB9]">
+    <div className="paper-inset flex items-center justify-between gap-2 rounded-xl px-2.5 py-1.5">
+      <span className="truncate text-[11px] font-semibold text-[#3F3024]">
         {ui.feedbackQuickPrompt}
       </span>
       <div className="flex shrink-0 items-center gap-0.5">
@@ -381,9 +385,9 @@ export function InlineStarRatingBar({
               onPickStar(s);
             }}
             aria-label={`${s}/5`}
-            className="cursor-pointer rounded p-0.5 text-[#FDBA49] transition-transform hover:scale-120 active:scale-95"
+            className="cursor-pointer rounded p-0.5 text-[#B97A1E] transition-transform hover:scale-110 focus-visible:outline-2 focus-visible:outline-[#1D4ED8] active:scale-95 motion-reduce:transition-none"
           >
-            <Star className="size-4 fill-[#FDBA49]/25 hover:fill-[#FDBA49]" aria-hidden="true" />
+            <Star className="size-4.5 fill-[#E9A23B]/25 hover:fill-[#E9A23B]" aria-hidden="true" />
           </button>
         ))}
       </div>

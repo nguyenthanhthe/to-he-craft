@@ -2700,7 +2700,7 @@ export function LobbyScreen({ onOpenRoom }: { onOpenRoom?: () => void } = {}) {
                   })}
                 </div>
                 <p className="text-[10px] leading-tight text-[#475569]">
-                  Nặn trên que tre bằng 5 sắc màu Folk Clay (bột gạo, lá chàm, hoa hòe, quả gấc, lam cổ).
+                  Nặn trên que tre bằng 5 sắc màu thảo mộc (bột gạo, lá chàm, hoa hòe, quả gấc, lam cổ).
                 </p>
               </div>
             </div>
@@ -3263,7 +3263,7 @@ export function LobbyScreen({ onOpenRoom }: { onOpenRoom?: () => void } = {}) {
             <div className="flex flex-wrap items-center gap-2">
               <span className="inline-flex items-center gap-1.5 rounded-full border border-[#E11D48]/30 bg-[#FFF1F2] px-2.5 py-0.5 font-mono text-[11px] font-bold text-[#BE123C]">
                 <Award className="size-3.5" aria-hidden="true" />
-                MẸT TÒ HE CRAFT · {unlockedFacultyCount}/6 ĐÃ NẶN
+                MẸT TÒ HE DÂN GIAN · {unlockedFacultyCount}/6 ĐÃ NẶN
               </span>
             </div>
             <h2 className="font-serif text-lg font-bold tracking-tight text-[#0F172A] sm:text-xl">
@@ -3271,7 +3271,7 @@ export function LobbyScreen({ onOpenRoom }: { onOpenRoom?: () => void } = {}) {
             </h2>
             <p className="text-xs leading-relaxed text-[#475569]">
               Mỗi tượng Tò He gắn trên <strong>que tre</strong> và pha từ <strong>4 màu thực vật gốc</strong>{' '}
-              làng Folk Clay (bột gạo, lá chàm, hoa hòe, quả gấc, nhọ nồi). Mở khóa tượng nào là vào thẳng
+              thảo mộc tự nhiên (bột gạo, lá chàm, hoa hòe, quả gấc, nhọ nồi). Mở khóa tượng nào là vào thẳng
               hội thoại <strong>AI Parry</strong> của khoa đó.
             </p>
           </div>
@@ -3283,7 +3283,7 @@ export function LobbyScreen({ onOpenRoom }: { onOpenRoom?: () => void } = {}) {
                 src={TOHE_HERO_ART.webp}
                 width={TOHE_HERO_ART.width}
                 height={TOHE_HERO_ART.height}
-                alt="Xưởng nặn Tò He thủ công Folk Clay với que tre và 4 màu thực vật gốc"
+                alt="Xưởng nặn Tò He thủ công dân gian với que tre và 4 màu thực vật gốc"
                 loading="lazy"
                 decoding="async"
                 className="h-full w-full object-cover"
@@ -3570,7 +3570,7 @@ export function LobbyScreen({ onOpenRoom }: { onOpenRoom?: () => void } = {}) {
         <div className="space-y-4">
           <p className="text-xs leading-relaxed text-[#475569]">
             Hoàn thành tối thiểu 1 câu ở bất kỳ chế độ nào của một khoa để nặn xong tượng Tò He gắn
-            que tre với 4 màu thực vật làng Folk Clay (bột gạo, lá chàm, hoa hòe, quả gấc, nhọ nồi).
+            que tre với 4 màu thực vật thảo mộc (bột gạo, lá chàm, hoa hòe, quả gấc, nhọ nồi).
           </p>
           <MetToHeGrid
             progress={progress}

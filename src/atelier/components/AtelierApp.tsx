@@ -135,7 +135,7 @@ const PRESET_CARVE_PATTERNS: readonly GrooveStroke[] = [
   [204, 130, 164, 150],
 ];
 
-const SIGNATURE_XUAN_LA_BLENDS: ReadonlyArray<{
+const SIGNATURE_FOLK_BLENDS: ReadonlyArray<{
   p1: PigmentId;
   p2: PigmentId;
   shortVi: string;
@@ -232,7 +232,7 @@ export function AtelierApp() {
     createStarterDnaForOrder(GUEST_ORDERS[0], 20260831),
   );
 
-  // Track which pigment slot updates next when tapping 2 of 5 Folk Clay pigment balls
+  // Track which pigment slot updates next when tapping 2 of 5 natural pigment balls
   const pigmentSlotRef = useRef<1 | 2>(1);
   const wallMutedInitRef = useRef(false);
   const menuRef = useRef<HTMLDivElement | null>(null);
@@ -624,7 +624,7 @@ export function AtelierApp() {
             : 'present'
       : 'sculpt';
 
-  // Active botanical ingredients, folk silhouette & cultural accessory for Desktop Folk Clay Heritage Lore Card
+  // Active botanical ingredients, folk silhouette & cultural accessory for Desktop Folk Heritage Lore Card
   const lorePigment1 = getPigmentMeta(
     mode === 'orders' && step === 1 ? currentOrder.targetP1 : dna.p1,
   );
@@ -995,7 +995,7 @@ export function AtelierApp() {
           />
         </div>
 
-        {/* Right Balanced Stack on Desktop (`GuestOrderHeader` -> `CraftControlsTray` -> Stall Queue + Folk Clay Botanical Lore) */}
+        {/* Right Balanced Stack on Desktop (`GuestOrderHeader` -> `CraftControlsTray` -> Stall Queue + Botanical Lore) */}
         <div className="atelier-right-col contents lg:col-start-8 lg:col-span-5 lg:row-start-1 lg:row-span-2 lg:flex lg:min-h-0 lg:flex-col lg:gap-2.5 lg:overflow-y-auto">
           {mode === 'orders' && (
             <div data-tour="guest-ticket" className="order-2 shrink-0 lg:order-none">
@@ -1052,7 +1052,7 @@ export function AtelierApp() {
             />
           </div>
 
-          {/* Desktop Bottom Anchor: Clean 2-Row Stall Queue (`1/12`) + Rich Bilingual Folk Clay Heritage Craft Notebook */}
+          {/* Desktop Bottom Anchor: Clean 2-Row Stall Queue (`1/12`) + Rich Bilingual Folk Heritage Craft Notebook */}
           <aside className="atelier-landscape-hide hidden min-h-0 flex-1 flex-col gap-2 lg:flex">
             {mode === 'orders' && (
               <div className="bento-card flex shrink-0 flex-col gap-1.5 px-3 py-2">
@@ -1096,9 +1096,9 @@ export function AtelierApp() {
               </div>
             )}
 
-            {/* Warm Bilingual Folk Clay Cultural Lore & Botanical Pigment Guide Card (zero hollow voids) */}
+            {/* Warm Bilingual Folk Cultural Lore & Botanical Pigment Guide Card (zero hollow voids) */}
             <section
-              aria-label={locale === 'vi' ? 'Cẩm nang làng nghề Folk Clay' : 'Folk Clay Craft Guide'}
+              aria-label={locale === 'vi' ? 'Cẩm nang nghề nặn Tò He' : 'Folk Tò He Craft Guide'}
               className="flex min-h-0 flex-1 flex-col gap-2 rounded-2xl border border-[#DFD8C8] bg-[#FAF7F0] p-3 shadow-2xs"
             >
               <div className="flex items-center justify-between gap-2">
@@ -1106,8 +1106,8 @@ export function AtelierApp() {
                   <span className="inline-block size-2 shrink-0 rounded-full bg-[#E11D48]" aria-hidden="true" />
                   <h3 className="truncate font-mono text-[10px] font-bold uppercase tracking-wider text-[#9F1239]">
                     {locale === 'vi'
-                      ? 'Sổ Tay Làng Nghề Folk Clay · Phú Xuyên'
-                      : 'Folk Clay Heritage Craft Notebook'}
+                      ? 'Sổ Tay Nghề Nặn Tò He Dân Gian'
+                      : 'Vietnamese Folk Tò He Craft Notebook'}
                   </h3>
                 </div>
                 <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-[#DFD8C8] bg-white px-2 py-0.5 text-[10px] font-bold text-[#334155]">
@@ -1195,16 +1195,16 @@ export function AtelierApp() {
                   <p className="mt-0.5 text-[11px] leading-snug text-[#475569]">
                     {loreAcc.id === 'none'
                       ? locale === 'vi'
-                        ? 'Còi tre gắn bột gấc đỏ thổi kêu “tò te” — nguồn gốc tên gọi Tò He Craft.'
+                        ? 'Còi tre gắn bột gấc đỏ thổi kêu “tò te” — nguồn gốc tên gọi Tò He dân gian Việt Nam.'
                         : 'Signature red clay reed below each skewer whose “tò te” note named Tò He.'
                       : locale === 'vi'
-                        ? `Giao lưu văn hóa ${loreAcc.cultureVi} × làng nghề Folk Clay trên từng que tò he.`
-                        : `Cross-cultural ${loreAcc.cultureEn} × Folk Clay craft keepsake on a bamboo skewer.`}
+                        ? `Giao lưu văn hóa ${loreAcc.cultureVi} × nghề nặn Tò He trên từng que bột nếp.`
+                        : `Cross-cultural ${loreAcc.cultureEn} × Vietnamese folk Tò He keepsake on a bamboo skewer.`}
                   </p>
                 </div>
               </div>
 
-              {/* Signature Folk Clay Natural Dye Chart (1-tap recipe presets in Free/Stage modes; visual chart in Orders) */}
+              {/* Signature Botanical Natural Dye Chart (1-tap recipe presets in Free/Stage modes; visual chart in Orders) */}
               <div className="rounded-xl border border-[#E7E1D3] bg-white/85 px-2.5 py-2">
                 <div className="flex items-center justify-between gap-2">
                   <span className="font-mono text-[9px] font-bold uppercase tracking-wider text-[#64748B]">
@@ -1213,15 +1213,15 @@ export function AtelierApp() {
                         ? 'Bảng Công Thức 5 Sắc Màu Thảo Mộc'
                         : '5 Traditional Botanical Blend Formulas'
                       : locale === 'vi'
-                        ? 'Chạm chọn nhanh 5 sắc bột Folk Clay'
-                        : '1-Tap Folk Clay Botanical Recipes'}
+                        ? 'Chạm chọn nhanh 5 sắc bột thảo mộc'
+                        : '1-Tap Botanical Rice-Dough Recipes'}
                   </span>
                   <span className="text-[9px] font-semibold text-[#9A6327]">
                     {locale === 'vi' ? '100% ăn được' : '100% edible'}
                   </span>
                 </div>
                 <div className="mt-1.5 grid grid-cols-5 gap-1">
-                  {SIGNATURE_XUAN_LA_BLENDS.map(({ p1: p1Id, p2: p2Id, shortVi, shortEn }) => {
+                  {SIGNATURE_FOLK_BLENDS.map(({ p1: p1Id, p2: p2Id, shortVi, shortEn }) => {
                     const b = mixPigments(p1Id, p2Id, 1);
                     const isActive = loreBlend.recipeKey === b.recipeKey;
                     const interactive = mode !== 'orders';

@@ -1,7 +1,7 @@
 /**
- * Tò He — Danh mục Tác phẩm Đất Nặn Thủ Công Folk Clay & Nghệ nhân 6 Khoa Festival.
+ * Tò He — Danh mục Tác phẩm Đất Nặn Tò He Thủ Công & Nghệ nhân 6 Ngôn ngữ.
  * Ẩn dụ cốt lõi: "Nặn Tò He = Nặn Sắc Thái Từ Vựng"
- * Bột gạo thô (A2) → 4 màu thực vật gốc làng Folk Clay (Chàm · Nghệ/Hòe · Gấc · Nhọ nồi + Lam Festival) → Tượng ngũ sắc (C2).
+ * Bột gạo thô (A2) → 4 màu thực vật gốc bột nếp thảo mộc (Chàm · Nghệ/Hòe · Gấc · Nhọ nồi + Lam Chàm) → Tượng ngũ sắc (C2).
  * Toàn bộ ảnh tách nền alpha AVIF/WebP được nén tại scripts/optimize-art.mjs (~153 KB tổng cho 7 tác phẩm).
  */
 

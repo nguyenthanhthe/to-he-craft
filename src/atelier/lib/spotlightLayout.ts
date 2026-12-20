@@ -38,14 +38,14 @@ export const SPOTLIGHT_TOUR_STEPS: readonly SpotlightStepDef[] = [
   },
   {
     id: 'clay-bench',
-    topicVi: 'Bàn nặn Folk Clay',
-    topicEn: 'Folk Clay Bench',
-    badgeVi: 'Bước 2 · Bàn nặn Folk Clay',
-    badgeEn: 'Step 2 · Folk Clay Bench',
+    topicVi: 'Bàn nặn Tò He',
+    topicEn: 'Craft Bench',
+    badgeVi: 'Bước 2 · Bàn nặn Tò He',
+    badgeEn: 'Step 2 · Craft Bench',
     titleVi: 'Xoay nhào bột & chạm còi “tò te”',
     titleEn: 'Swirl-knead clay & tap the crimson whistle',
     bodyVi:
-      'Mẹt tre Folk Clay là nơi bạn xoay tròn nhào bột màu, quẹt lược tre khắc hoa văn, và thử chạm còi đất đỏ để nghe tiếng “tò te” vui tai!',
+      'Mẹt tre thủ công là nơi bạn xoay tròn nhào bột màu, quẹt lược tre khắc hoa văn, và thử chạm còi đất đỏ để nghe tiếng “tò te” vui tai!',
     bodyEn:
       'Swirl on this woven bamboo mat to blend rice dough, swipe bamboo-comb lines, and tap the red clay whistle for a playful “tò te” note!',
   },
@@ -58,9 +58,9 @@ export const SPOTLIGHT_TOUR_STEPS: readonly SpotlightStepDef[] = [
     titleVi: '5 sắc thảo mộc, tạo hình & trao quà',
     titleEn: '5 natural dyes, folk forms & greeting',
     bodyVi:
-      'Chọn 2 viên màu từ 5 nguyên liệu Folk Clay, nặn dáng & phụ kiện văn hóa, rồi chọn lời chào lịch sự phù hợp để nhận đủ 3 sao!',
+      'Chọn 2 viên màu từ 5 nguyên liệu thảo mộc, nặn dáng & phụ kiện văn hóa, rồi chọn lời chào lịch sự phù hợp để nhận đủ 3 sao!',
     bodyEn:
-      'Mix 2 of the 5 Folk Clay plant dyes, pick folk forms & cultural accessories, then choose the polite greeting tier to earn 3 stars!',
+      'Mix 2 of the 5 natural plant dyes, pick folk forms & cultural accessories, then choose the polite greeting tier to earn 3 stars!',
   },
   {
     id: 'top-tools',
@@ -79,7 +79,7 @@ export const SPOTLIGHT_TOUR_STEPS: readonly SpotlightStepDef[] = [
 
 /**
  * Dynamically format step badge label using the active 0-based position in the visible tour
- * so replaying in Free Atelier / Stage Express (`1/3`) reads "Bước 1 · Bàn nặn Folk Clay" instead of "Bước 2".
+ * so replaying in Free Atelier / Stage Express (`1/3`) reads "Bước 1 · Bàn nặn Tò He" instead of "Bước 2".
  */
 export function formatSpotlightBadge(
   step: SpotlightStepDef,

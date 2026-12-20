@@ -1,6 +1,6 @@
 /**
  * Pure geometry helpers for Tò He v4:
- *  1. `foldGain` (ported from `codex/tohe-xuanla`): sample-rate independent kneading chord length.
+ *  1. `foldGain` (ported from the codex fold-gain branch): sample-rate independent kneading chord length.
  *  2. `computeCoverDrawRect` & `mapVideoLandmarkToViewfinder`: exact center-crop mapping between
  *     MediaPipe HandLandmarker source-video coordinates and the 4:5 AR Photo Booth viewfinder.
  */

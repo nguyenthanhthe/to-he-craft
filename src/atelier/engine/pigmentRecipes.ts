@@ -1,5 +1,5 @@
 /**
- * Folk Clay Traditional Natural Pigment System & Curated Two-Dye Clay Mixing Engine.
+ * Traditional Vietnamese Folk Natural Pigment System & Curated Two-Dye Clay Mixing Engine.
  * Pure framework-free TypeScript — shared by Canvas renderer, Postcard exporter, and Stage wall.
  */
 
@@ -32,7 +32,7 @@ export interface PigmentBlendResult {
   recipeKey: string;
 }
 
-export const XUAN_LA_PIGMENTS: readonly PigmentMeta[] = [
+export const FOLK_PIGMENTS: readonly PigmentMeta[] = [
   {
     id: 'rice',
     hex: '#F8F4EA',
@@ -111,11 +111,11 @@ export const XUAN_LA_PIGMENTS: readonly PigmentMeta[] = [
 ] as const;
 
 const PIGMENT_MAP: Record<PigmentId, PigmentMeta> = {
-  rice: XUAN_LA_PIGMENTS[0],
-  gac: XUAN_LA_PIGMENTS[1],
-  hoe: XUAN_LA_PIGMENTS[2],
-  cham: XUAN_LA_PIGMENTS[3],
-  nhonoi: XUAN_LA_PIGMENTS[4],
+  rice: FOLK_PIGMENTS[0],
+  gac: FOLK_PIGMENTS[1],
+  hoe: FOLK_PIGMENTS[2],
+  cham: FOLK_PIGMENTS[3],
+  nhonoi: FOLK_PIGMENTS[4],
 };
 
 interface CuratedRecipe {
@@ -212,7 +212,7 @@ const PAIR_RECIPES: Record<string, CuratedRecipe> = {
 };
 
 export function getPigmentMeta(id: PigmentId): PigmentMeta {
-  return PIGMENT_MAP[id] ?? XUAN_LA_PIGMENTS[0];
+  return PIGMENT_MAP[id] ?? FOLK_PIGMENTS[0];
 }
 
 export function getRecipeKey(p1: PigmentId, p2: PigmentId): string {
@@ -250,7 +250,7 @@ export function isDarkClayHex(hex: string): boolean {
 }
 
 /**
- * Deterministic order-invariant Folk Clay pigment blending.
+ * Deterministic order-invariant botanical pigment blending.
  * Optional `ratio` (`0..1`, default `1`) interpolates from raw `p1` toward the curated blend.
  */
 export function mixPigments(

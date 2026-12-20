@@ -25,8 +25,13 @@ export type GameSfxId =
   | 'sfx-whistle-tote'
   | 'sfx-celebrate'
   | 'sfx-oops-wood'
-  | 'sfx-bamboo-tap';
+  | 'sfx-bamboo-tap'
+  | 'sfx-sculpt-pop'
+  | 'sfx-acc-snap'
+  | 'sfx-coin-chime'
+  | 'sfx-fever-up';
 
+const BGM_URL = '/audio/sfx/bgm-folk-stall.mp3';
 const MUTE_KEY = 'tohe_v4_muted';
 const BGM_KEY = 'tohe_v4_bgm';
 const BGM_BASE_VOL = 0.22;
@@ -131,7 +136,7 @@ async function loadAudioBuffer(url: string): Promise<AudioBuffer | null> {
       const decoded = await ctx.decodeAudioData(arr.slice(0));
       if (bufferCache.size > 96) {
         const oldest = bufferCache.keys().next().value;
-        if (oldest && oldest !== '/audio/sfx/bgm-xuanla-village.mp3') {
+        if (oldest && oldest !== BGM_URL) {
           bufferCache.delete(oldest);
         }
       }
@@ -302,7 +307,7 @@ export function unlockAndStartBgm(): void {
     // Fallback to Howler only on environments without Web Audio API
     if (!bgmHowlFallback) {
       bgmHowlFallback = new Howl({
-        src: ['/audio/sfx/bgm-xuanla-village.mp3'],
+        src: [BGM_URL],
         loop: true,
         volume: BGM_BASE_VOL,
         html5: true,
@@ -322,7 +327,7 @@ export function unlockAndStartBgm(): void {
   }
   if (bgmLoading) return;
   bgmLoading = true;
-  void loadAudioBuffer('/audio/sfx/bgm-xuanla-village.mp3').then((buf) => {
+  void loadAudioBuffer(BGM_URL).then((buf) => {
     bgmLoading = false;
     if (buf) {
       bgmBuffer = buf;
@@ -388,6 +393,125 @@ export function setGameBgmEnabled(nextBgm: boolean): void {
   notify();
 }
 
+function playSynthSfx(
+  ctx: AudioContext,
+  dest: GainNode,
+  id: 'sfx-sculpt-pop' | 'sfx-acc-snap' | 'sfx-coin-chime' | 'sfx-fever-up',
+  volume: number,
+): void {
+  const vol = Math.max(0.05, Math.min(1, volume));
+  const t0 = ctx.currentTime + 0.005;
+  try {
+    if (id === 'sfx-sculpt-pop') {
+      // Soft elastic clay-shaping bubble pop
+      const osc = ctx.createOscillator();
+      const harm = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = 'sine';
+      harm.type = 'triangle';
+      osc.frequency.setValueAtTime(240, t0);
+      osc.frequency.exponentialRampToValueAtTime(590, t0 + 0.095);
+      harm.frequency.setValueAtTime(480, t0);
+      harm.frequency.exponentialRampToValueAtTime(1180, t0 + 0.085);
+      g.gain.setValueAtTime(0.001, t0);
+      g.gain.linearRampToValueAtTime(vol * 0.42, t0 + 0.015);
+      g.gain.exponentialRampToValueAtTime(0.001, t0 + 0.13);
+      const hg = ctx.createGain();
+      hg.gain.value = 0.22;
+      osc.connect(g);
+      harm.connect(hg);
+      hg.connect(g);
+      g.connect(dest);
+      osc.start(t0);
+      harm.start(t0);
+      osc.stop(t0 + 0.14);
+      harm.stop(t0 + 0.14);
+      return;
+    }
+
+    if (id === 'sfx-acc-snap') {
+      // Tactile wooden magnetic snap + crisp harmonic lock
+      const click = ctx.createOscillator();
+      const cg = ctx.createGain();
+      click.type = 'triangle';
+      click.frequency.setValueAtTime(1180, t0);
+      click.frequency.exponentialRampToValueAtTime(420, t0 + 0.032);
+      cg.gain.setValueAtTime(vol * 0.36, t0);
+      cg.gain.exponentialRampToValueAtTime(0.001, t0 + 0.038);
+      click.connect(cg);
+      cg.connect(dest);
+      click.start(t0);
+      click.stop(t0 + 0.042);
+
+      const lock = ctx.createOscillator();
+      const lg = ctx.createGain();
+      lock.type = 'sine';
+      lock.frequency.setValueAtTime(660, t0 + 0.018);
+      lock.frequency.exponentialRampToValueAtTime(990, t0 + 0.11);
+      lg.gain.setValueAtTime(0.001, t0 + 0.018);
+      lg.gain.linearRampToValueAtTime(vol * 0.32, t0 + 0.03);
+      lg.gain.exponentialRampToValueAtTime(0.001, t0 + 0.15);
+      lock.connect(lg);
+      lg.connect(dest);
+      lock.start(t0 + 0.018);
+      lock.stop(t0 + 0.16);
+      return;
+    }
+
+    if (id === 'sfx-coin-chime') {
+      // Bright sparkling double-bell coin chime (B5 -> E6)
+      const notes = [
+        { hz: 987.77, off: 0, dur: 0.24 },
+        { hz: 1318.51, off: 0.058, dur: 0.32 },
+      ];
+      for (const n of notes) {
+        const s = t0 + n.off;
+        const osc = ctx.createOscillator();
+        const over = ctx.createOscillator();
+        const g = ctx.createGain();
+        const og = ctx.createGain();
+        osc.type = 'sine';
+        over.type = 'triangle';
+        osc.frequency.setValueAtTime(n.hz, s);
+        over.frequency.setValueAtTime(n.hz * 2, s);
+        og.gain.value = 0.2;
+        g.gain.setValueAtTime(0.001, s);
+        g.gain.linearRampToValueAtTime(vol * 0.34, s + 0.01);
+        g.gain.exponentialRampToValueAtTime(0.001, s + n.dur);
+        osc.connect(g);
+        over.connect(og);
+        og.connect(g);
+        g.connect(dest);
+        osc.start(s);
+        over.start(s);
+        osc.stop(s + n.dur + 0.02);
+        over.stop(s + n.dur + 0.02);
+      }
+      return;
+    }
+
+    if (id === 'sfx-fever-up') {
+      // Energetic rising Vietnamese Ngũ Cung pentatonic fanfare (D5-E5-G5-A5-D6)
+      const scale = [587.33, 659.25, 783.99, 880.0, 1174.66];
+      scale.forEach((hz, idx) => {
+        const s = t0 + idx * 0.048;
+        const dur = idx === scale.length - 1 ? 0.38 : 0.18;
+        const osc = ctx.createOscillator();
+        const g = ctx.createGain();
+        osc.type = idx === scale.length - 1 ? 'triangle' : 'sine';
+        osc.frequency.setValueAtTime(hz, s);
+        g.gain.setValueAtTime(0.001, s);
+        g.gain.linearRampToValueAtTime(vol * (0.28 + idx * 0.03), s + 0.012);
+        g.gain.exponentialRampToValueAtTime(0.001, s + dur);
+        osc.connect(g);
+        g.connect(dest);
+        osc.start(s);
+        osc.stop(s + dur + 0.02);
+      });
+    }
+  } catch {}
+}
+
 export function playGameSfx(id: GameSfxId, volume = 0.65, minGapMs = 65): void {
   if (typeof window === 'undefined') return;
   hydrateGameAudioPrefs();
@@ -399,8 +523,19 @@ export function playGameSfx(id: GameSfxId, volume = 0.65, minGapMs = 65): void {
   lastPlayAt.set(id, now);
 
   const ctx = unlockContextSync();
-  const url = `/audio/sfx/${id}.mp3`;
   if (!ctx || !sfxGain) return;
+
+  if (
+    id === 'sfx-sculpt-pop' ||
+    id === 'sfx-acc-snap' ||
+    id === 'sfx-coin-chime' ||
+    id === 'sfx-fever-up'
+  ) {
+    playSynthSfx(ctx, sfxGain, id, volume);
+    return;
+  }
+
+  const url = `/audio/sfx/${id}.mp3`;
 
   const playBuf = (buf: AudioBuffer) => {
     if (muted || !sfxGain) return;

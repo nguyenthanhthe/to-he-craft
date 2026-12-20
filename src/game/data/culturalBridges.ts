@@ -32,32 +32,32 @@ const BASE_BRIDGES: Record<FolkBaseId, LocalizedBridge> = {
     badgeTag: 'VN × JP',
     byLang: {
       vi: {
-        title: 'Cá Chép Folk Clay × Cờ Koinobori',
-        body: 'Ở làng Folk Clay, Tò He cá chép mang lời chúc kiên trì vượt vũ môn hóa rồng. Sang Nhật Bản, cờ cá chép Koinobori cũng tung bay chúc trẻ em lớn khôn mạnh mẽ.',
+        title: 'Cá Chép Tò He × Cờ Koinobori',
+        body: 'Trong nghề nặn Tò He dân gian Việt Nam, cá chép mang lời chúc kiên trì vượt vũ môn hóa rồng. Sang Nhật Bản, cờ cá chép Koinobori cũng tung bay chúc trẻ em lớn khôn mạnh mẽ.',
       },
       en: {
-        title: 'Folk Clay Carp × Japanese Koinobori',
-        body: 'In Folk Clay village, a clay carp wishes perseverance to leap the Dragon Gate. Across Japan, Koinobori carp streamers fly with the very same hope for growing courage.',
+        title: 'Vietnamese Folk Carp × Japanese Koinobori',
+        body: 'In Vietnamese folk Tò He craft, a rice-dough carp wishes perseverance to leap the Dragon Gate. Across Japan, Koinobori carp streamers fly with the very same hope for growing courage.',
       },
       jp: {
-        title: 'スアンラの鯉 × 日本の鯉のぼり',
-        body: 'スアンラ村の鯉のトーヘは登竜門を越える粘り強さの象徴です。日本の鯉のぼりも同じく、子どもたちの健やかな成長を願って空に泳ぎます。',
+        title: 'ベトナム伝統の鯉 × 日本の鯉のぼり',
+        body: 'ベトナム伝統のトーヘの鯉は登竜門を越える粘り強さの象徴です。日本の鯉のぼりも同じく、子どもたちの健やかな成長を願って空に泳ぎます。',
       },
       kr: {
-        title: '쑤언라 잉어 × 동아시아 등용문 전설',
-        body: '쑤언라 마을의 잉어 또헤는 용문을 뛰어넘는 끈기와 성장을 응원합니다. 동아시아 전역에서 잉어는 행운과 도약의 상징으로 사랑받습니다.',
+        title: '베트남 전통 잉어 × 동아시아 등용문 전설',
+        body: '베트남 전통 또헤의 잉어는 용문을 뛰어넘는 끈기와 성장을 응원합니다. 동아시아 전역에서 잉어는 행운과 도약의 상징으로 사랑받습니다.',
       },
       fr: {
-        title: 'Carpe de Folk Clay × Koinobori',
-        body: 'Dans le village de Folk Clay, la carpe en pâte de riz incarne la persévérance. Au Japon, les manches à air Koinobori portent exactement le même vœu de courage.',
+        title: 'Carpe Tò He × Koinobori',
+        body: 'Dans l’art du Tò He traditionnel vietnamien, la carpe en pâte de riz incarne la persévérance. Au Japon, les manches à air Koinobori portent exactement le même vœu de courage.',
       },
       cn: {
-        title: '春罗鲤鱼 × 鲤跃龙门',
-        body: '在春罗村，米粉捏成的鲤鱼寓意不畏艰难、鱼跃龙门。在东亚文化中，鲤鱼同样承载着祝福孩童勇敢成长的美好心愿。',
+        title: '越南面人鲤鱼 × 鲤跃龙门',
+        body: '在越南传统面人艺术中，米粉捏成的鲤鱼寓意不畏艰难、鱼跃龙门。在东亚文化中，鲤鱼同样承载着祝福孩童勇敢成长的美好心愿。',
       },
       ru: {
-        title: 'Карп Суан Ла × Коинобори',
-        body: 'В деревне Суан Ла глиняный карп символизирует упорство и преодоление преград. В Японии флаги-карпы Коинобори несут точно такое же пожелание смелости.',
+        title: 'Вьетнамский карп То Хе × Коинобори',
+        body: 'Во вьетнамском искусстве То Хе карп из рисового теста символизирует упорство и преодоление преград. В Японии флаги-карпы Коинобори несут точно такое же пожелание смелости.',
       },
     },
   },
@@ -365,31 +365,31 @@ const ACC_BRIDGES: Partial<Record<AccessoryId, LocalizedBridge>> = {
     badgeTag: 'VN × KR',
     byLang: {
       vi: {
-        title: 'Bột Nếp Folk Clay × Mũ Lễ Hội Jokduri',
+        title: 'Bột Nếp Thảo Mộc × Mũ Lễ Hội Jokduri',
         body: 'Chiếc mũ Jokduri đính ngọc đặt trên tượng Tò He gợi nhớ nét trang trọng của Hanbok ngày lễ. Sự kết hợp tạo nên món quà giao lưu Việt – Hàn đầy duyên dáng.',
       },
       en: {
-        title: 'Folk Clay Rice Dough × Korean Jokduri',
+        title: 'Botanical Rice Dough × Korean Jokduri',
         body: 'A miniature jeweled Jokduri crown perched on rice-dough clay evokes Korean festive Hanbok grace—creating a charming Vietnam–Korea friendship keepsake.',
       },
       kr: {
-        title: '쑤언라 쌀점토 × 한국 전통 족두리',
+        title: '쌀점토 공예 × 한국 전통 족두리',
         body: '쌀점토 인형 위에 얹은 작은 족두리는 한국 명절 한복의 우아한 멋을 담아냅니다. 베트남과 한국의 공예가 만나 특별한 우정의 선물이 됩니다.',
       },
       jp: {
-        title: 'スアンラ米粉粘土 × 韓国のチョクトゥリ',
+        title: '米粉の伝統工芸 × 韓国のチョクトゥリ',
         body: '米粉細工にのせた小さなチョクトゥリ冠は、韓国の晴れの日の韓服の気品を映します。ベトナムと韓国の工芸が響き合う素敵な贈り物です。',
       },
       fr: {
-        title: 'Pâte de Folk Clay × Couronne Jokduri',
+        title: 'Pâte de Riz × Couronne Jokduri',
         body: 'Une couronne Jokduri miniature posée sur la pâte de riz évoque l’élégance du Hanbok coréen—un souvenir d’amitié entre le Vietnam et la Corée.',
       },
       cn: {
-        title: '春罗米塑 × 韩国传统簇头里',
+        title: '米粉手工艺 × 韩国传统簇头里',
         body: '戴在米粉面人头上的小巧簇头里花冠，展现韩国传统韩服的端庄之美，化作一份别致的中越韩友好纪念。',
       },
       ru: {
-        title: 'Тесто Суан Ла × Корейский чокту́ри',
+        title: 'Рисовое тесто × Корейский чокту́ри',
         body: 'Миниатюрный праздничный венец чоктури на фигурке То Хе передаёт изящество корейского ханбока и объединяет традиции двух культур.',
       },
     },
@@ -398,31 +398,31 @@ const ACC_BRIDGES: Partial<Record<AccessoryId, LocalizedBridge>> = {
     badgeTag: 'VN × FR',
     byLang: {
       vi: {
-        title: 'Làng Nghề Folk Clay × Mũ Nồi Nghệ Sĩ Paris',
+        title: 'Nghề Nặn Tò He × Mũ Nồi Nghệ Sĩ Paris',
         body: 'Nghệ nhân nặn Tò He bằng tay không khác gì họa sĩ tự do đội mũ nồi Béret trên phố cổ Paris. Hai nét đẹp thủ công gặp nhau ở niềm vui sáng tạo không biên giới.',
       },
       en: {
-        title: 'Folk Clay Craft × Parisian Artist Beret',
+        title: 'Artisan Rice-Dough Craft × Parisian Artist Beret',
         body: 'A Tò He artisan shaping rice dough by hand shares the free spirit of a Parisian beret painter—two craft traditions united by borderless creativity.',
       },
       fr: {
-        title: 'Artisanat de Folk Clay × Béret de Paris',
+        title: 'Artisanat en Pâte de Riz × Béret de Paris',
         body: 'L’artisan Tò He qui façonne la pâte à la main partage l’esprit libre du peintre parisien au béret : deux traditions unies par la joie de créer.',
       },
       jp: {
-        title: 'スアンラの職人 × パリのベレー帽',
+        title: 'トーヘの職人 × パリのベレー帽',
         body: '素手で粘土を形づくるトーヘ職人と、パリのベレー帽をかぶる画家は同じ創造の喜びを分かち合います。国境を越えた手仕事の出会いです。',
       },
       kr: {
-        title: '쑤언라 장인 × 파리 예술가 베레모',
+        title: '쌀점토 공예 장인 × 파리 예술가 베레모',
         body: '손끝으로 점토를 빚는 또헤 장인과 베레모를 쓴 파리의 화가는 국경 없는 창작의 즐거움을 함께 나눕니다.',
       },
       cn: {
-        title: '春罗手艺 × 巴黎画家贝雷帽',
-        body: '用双手捏塑面人的春罗匠人，正如戴着贝雷帽在巴黎街头作画的艺术家，两份手工之美在创意中相遇。',
+        title: '越南面人手艺 × 巴黎画家贝雷帽',
+        body: '用双手捏塑面人的越南匠人，正如戴着贝雷帽在巴黎街头作画的艺术家，两份手工之美在创意中相遇。',
       },
       ru: {
-        title: 'Мастера Суан Ла × Парижский берет',
+        title: 'Мастера То Хе × Парижский берет',
         body: 'Мастер То Хе, лепящий фигурки вручную, близок по духу свободному парижскому художнику в берете — творчество не знает границ.',
       },
     },
@@ -439,7 +439,7 @@ const ACC_BRIDGES: Partial<Record<AccessoryId, LocalizedBridge>> = {
         body: 'Russia’s cozy earflap Ushanka becomes a tiny sculpted clay charm atop a Vietnamese Tò He, sending warm village sunshine to friends from the land of birch forests.',
       },
       ru: {
-        title: 'Тёплое тесто Суан Ла × Русская ушанка',
+        title: 'Тёплое рисовое тесто × Русская ушанка',
         body: 'Уютная русская шапка-ушанка превратилась в миниатюрное украшение из рисового теста — тёплый привет от солнечного Вьетнама друзьям из России.',
       },
       jp: {
@@ -455,7 +455,7 @@ const ACC_BRIDGES: Partial<Record<AccessoryId, LocalizedBridge>> = {
         body: '温暖俄罗斯冬天的护耳毛帽化作小巧米粉配饰，将越南乡村的明媚阳光化作亲切问候送给远方朋友。',
       },
       fr: {
-        title: 'Pâte de Folk Clay × Ouchanka Russe',
+        title: 'Pâte de Riz × Ouchanka Russe',
         body: 'La chaleureuse chapka russe devient un charmant chapeau modelé sur pâte de riz, envoyant le soleil du village vietnamien vers les forêts de bouleaux.',
       },
     },
@@ -464,31 +464,31 @@ const ACC_BRIDGES: Partial<Record<AccessoryId, LocalizedBridge>> = {
     badgeTag: 'VN × JP',
     byLang: {
       vi: {
-        title: 'Lược Tre Folk Clay × Quạt Giấy Sensu Nhật',
-        body: 'Cả que Tò He Craft lẫn chiếc quạt xếp Sensu Nhật Bản đều dùng thân tre mộc mạc làm khung nâng đỡ nghệ thuật—một làn gió văn hóa nối liền hai đất nước Á Đông.',
+        title: 'Lược Tre Tò He × Quạt Giấy Sensu Nhật',
+        body: 'Cả que Tò He thủ công lẫn chiếc quạt xếp Sensu Nhật Bản đều dùng thân tre mộc mạc làm khung nâng đỡ nghệ thuật—một làn gió văn hóa nối liền hai đất nước Á Đông.',
       },
       en: {
-        title: 'Folk Clay Bamboo × Japanese Sensu Fan',
-        body: 'Both Folk Clay Tò He sticks and Japanese Sensu folding fans rely on humble bamboo to carry delicate artistry—a gentle cultural breeze linking two East Asian traditions.',
+        title: 'Vietnamese Folk Bamboo × Japanese Sensu Fan',
+        body: 'Both Vietnamese folk Tò He sticks and Japanese Sensu folding fans rely on humble bamboo to carry delicate artistry—a gentle cultural breeze linking two East Asian traditions.',
       },
       jp: {
-        title: 'スアンラの竹細工 × 日本の扇子',
-        body: 'スアンラのトーヘの竹串も日本の扇子も、しなやかな竹が繊細な美を支えています。二つの東アジアの工芸を結ぶ爽やかな文化の風です。',
+        title: 'ベトナム伝統の竹細工 × 日本の扇子',
+        body: 'ベトナム伝統のトーヘの竹串も日本の扇子も、しなやかな竹が繊細な美を支えています。二つの東アジアの工芸を結ぶ爽やかな文化の風です。',
       },
       kr: {
-        title: '쑤언라 대나무 × 일본 전통 부채 센스',
-        body: '쑤언라 또헤의 대나무 꼬치와 일본의 접이식 부채 센스는 모두 소박한 대나무로 섬세한 예술을 지탱합니다.',
+        title: '베트남 전통 대나무 × 일본 전통 부채 센스',
+        body: '베트남 전통 또헤의 대나무 꼬치와 일본의 접이식 부채 센스는 모두 소박한 대나무로 섬세한 예술을 지탱합니다.',
       },
       fr: {
-        title: 'Bambou de Folk Clay × Éventail Sensu',
+        title: 'Bambou du Tò He × Éventail Sensu',
         body: 'Les baguettes de Tò He comme les éventails Sensu japonais s’appuient sur l’humble bambou pour porter un art délicat entre deux cultures d’Asie.',
       },
       cn: {
-        title: '春罗竹签 × 日本折扇',
-        body: '无论是春罗面人的细竹签，还是日本折扇的竹骨，都以朴实翠竹托起精巧匠心，串起东亚工艺之美。',
+        title: '传统面人竹签 × 日本折扇',
+        body: '无论是越南传统面人的细竹签，还是日本折扇的竹骨，都以朴实翠竹托起精巧匠心，串起东亚工艺之美。',
       },
       ru: {
-        title: 'Бамбук Суан Ла × Японский веер Сэнсу',
+        title: 'Бамбук То Хе × Японский веер Сэнсу',
         body: 'И палочки То Хе, и японские складные веера Сэнсу держатся на тонком бамбуке, объединяя два изящных ремесла Восточной Азии.',
       },
     },

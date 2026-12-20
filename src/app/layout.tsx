@@ -24,13 +24,13 @@ const jetbrainsMono = JetBrains_Mono({
 
 export const viewport: Viewport = {
   themeColor: "#1E1008",
-  // Khoá giao diện sáng cho Safari iOS (chống Safari tự áp dark per-site).
+  // Lock light UI on Safari iOS (prevents Safari auto-dark per-site).
   colorScheme: "light",
 };
 
-const pageTitle = "Tò He Craft — Nghệ Thuật Nặn Tò He × 7 Ngôn Ngữ";
+const pageTitle = "Tò He Craft — Vietnamese Folk Clay & 7-Language Studio";
 const pageDescription =
-  "Trò chơi nặn Tò He dân gian Việt Nam: pha màu thảo mộc tự nhiên, nặn 10 linh vật bột nếp, 217 giọng đọc bản ngữ qua 7 ngôn ngữ và AR Photo Booth.";
+  "Interactive Vietnamese folk Tò He rice-dough sculpting game: blend natural plant dyes, shape 10 handcrafted figurines, hear 217 native voices across 7 languages, and snap AR Photo Booth keepsakes.";
 
 export const metadata: Metadata = {
   metadataBase: new URL(SITE_CONFIG.url),
@@ -41,7 +41,7 @@ export const metadata: Metadata = {
   })),
   openGraph: {
     type: "website",
-    locale: "vi_VN",
+    locale: "en_US",
     url: SITE_CONFIG.url,
     siteName: SITE_CONFIG.name,
     title: pageTitle,
@@ -52,7 +52,7 @@ export const metadata: Metadata = {
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
     <html
-      lang="vi"
+      lang="en"
       className={`${jakarta.variable} ${fraunces.variable} ${jetbrainsMono.variable} h-full antialiased`}
     >
       <body className="min-h-full flex flex-col">

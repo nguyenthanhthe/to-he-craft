@@ -10,15 +10,40 @@ import {
   getDailyOrder,
   getMixedWord,
 } from '@/game/data/lexicon';
+import {
+  FESTIVAL_ORDERS,
+  KNEAD_READY_THRESHOLD,
+  RUSH_FEVER_THRESHOLD,
+  SCULPT_MIN_ACCURACY,
+  SCULPT_TAP_ASSIST_ACCURACY,
+  STARTER_MASCOTS,
+  createInitialKneadMetrics,
+  createSculptChallenge,
+  evaluateCraftDelivery,
+  evaluateKneadQuality,
+  evaluateRushOrder,
+  getArtisanRank,
+  getTimeOfDayForOrder,
+  recordSculptStroke,
+} from '@/game/engine/craftLoopEngine';
+import {
+  ACCESSORY_SPRITE_BOUNDS,
+  ANCHORED_ACCESSORY_IDS,
+  MASCOT_ACCESSORY_ANCHORS,
+  MASCOT_SILHOUETTES,
+  accessoryLocalToBox,
+  computeAccessorySocketCanvasPos,
+  getAccessoryAnchor,
+  type AnchoredAccessoryId,
+} from '@/game/engine/accessoryAnchors';
 import { foldGain, mapVideoLandmarkToViewfinder } from '@/game/engine/foldMath';
 import { scoreSpokenMatch } from '@/game/audio/voiceCoach';
 import { getCulturalBridge } from '@/game/data/culturalBridges';
 import { getUiStrings, UI_STRINGS } from '@/game/data/uiStrings';
 import { getUiStringsV6, UI_STRINGS_V6 } from '@/game/data/uiStringsV6';
-import { resolveUiLang } from '@/game/store/game-ui-store';
 
 import {
-  XUAN_LA_PIGMENTS,
+  FOLK_PIGMENTS,
   isDarkClayHex,
   mixPigments,
   type PigmentId,
@@ -115,7 +140,7 @@ const { validateWallPostBody, onRequestGet: wallGet, onRequestPost: wallPost } =
 const HEX_RE = /^#[0-9A-Fa-f]{6}$/;
 
 test('test_pigment_mixing_recipes', () => {
-  assert.equal(XUAN_LA_PIGMENTS.length, 5);
+  assert.equal(FOLK_PIGMENTS.length, 5);
 
   const gacHoe = mixPigments('gac', 'hoe');
   const hoeGac = mixPigments('hoe', 'gac');
@@ -128,7 +153,7 @@ test('test_pigment_mixing_recipes', () => {
   assert.equal(mixPigments('gac', 'gac').hex.toUpperCase(), '#E11D48');
 
   const ids: PigmentId[] = ['rice', 'gac', 'hoe', 'cham', 'nhonoi'];
-  for (const pig of XUAN_LA_PIGMENTS) {
+  for (const pig of FOLK_PIGMENTS) {
     assert.ok(pig.shortVi.length >= 3 && pig.shortVi !== 'Nồi', `bad shortVi: ${pig.shortVi}`);
     assert.ok(
       pig.shortEn.length >= 3 && !['Hoe', 'Fruit', 'Leaf'].includes(pig.shortEn),
@@ -259,7 +284,7 @@ test('test_clay_physics_dt_clamp_and_autoknead', () => {
 test('test_speech_vietnamese_locale', async () => {
   assert.equal(inferSpeechLang('vi'), 'vi');
   assert.equal(getSpeechLocale('vi'), 'vi-VN');
-  assert.equal(inferSpeechLang('Cá chép làng Folk Clay'), 'vi');
+  assert.equal(inferSpeechLang('Cá chép Tò He thủ công'), 'vi');
   assert.equal(inferSpeechLang('fr'), 'fr');
   assert.equal(inferSpeechLang('Bonjour, café très bien'), 'en');
   assert.equal(inferSpeechLang('こんにちは'), 'jp');
@@ -859,8 +884,8 @@ test('test_spotlight_hydration_gating_stepping_and_viewport_bounds', () => {
   assert.equal(resolveVisibleTourSteps([]).length, 4);
 
   // Dynamic step badge numbering must match visible step counter (e.g. 1/3 in Free Atelier -> "Bước 1 · ...")
-  assert.equal(formatSpotlightBadge(freeSteps[0], 0, 'vi'), 'Bước 1 · Bàn nặn Folk Clay');
-  assert.equal(formatSpotlightBadge(freeSteps[0], 0, 'en'), 'Step 1 · Folk Clay Bench');
+  assert.equal(formatSpotlightBadge(freeSteps[0], 0, 'vi'), 'Bước 1 · Bàn nặn Tò He');
+  assert.equal(formatSpotlightBadge(freeSteps[0], 0, 'en'), 'Step 1 · Craft Bench');
   assert.equal(formatSpotlightBadge(freeSteps[2], 2, 'vi'), 'Bước 3 · Công cụ nhanh');
 
   // 2b. Safe storage fallback works cleanly even when window.localStorage is unavailable/blocked
@@ -1187,7 +1212,7 @@ test('test_v3_game_7lang_lexicon_and_real_audio_art_assets', () => {
 
   // 2. All 8 studio SFX & Đàn Tranh BGM MP3s exist and are valid
   const requiredSfx = [
-    'bgm-xuanla-village',
+    'bgm-folk-stall',
     'sfx-clay-squish',
     'sfx-clay-pop',
     'sfx-comb-carve',
@@ -1239,7 +1264,7 @@ test('test_v3_game_7lang_lexicon_and_real_audio_art_assets', () => {
 });
 
 test('test_v4_codex_foldgain_voice_coach_and_cultural_bridges', () => {
-  // 1. Sample-rate independent kneading math (from codex/tohe-xuanla)
+  // 1. Sample-rate independent kneading math (ported from the codex fold-gain branch)
   const sweepPath = (samples: number) => {
     let total = 0;
     for (let i = 0; i < samples; i += 1) {
@@ -1285,19 +1310,17 @@ test('test_v4_codex_foldgain_voice_coach_and_cultural_bridges', () => {
 });
 
 test('test_v5_seven_language_ui_zero_vietnamese_leak', () => {
-  // Verify resolveUiLang matches active learning language in default 'match' mode
+  // Store v4: one authoritative `lang` drives 100% of UI (no uiLangMode / resolveUiLang lock anymore)
   for (const lang of GAME_LANG_ORDER) {
-    assert.equal(resolveUiLang(lang, 'match'), lang);
-    assert.equal(resolveUiLang(lang, 'vi'), 'vi');
-    assert.equal(resolveUiLang(lang, 'en'), 'en');
+    assert.equal(getUiStringsV6(lang), UI_STRINGS_V6[lang]);
   }
 
-  // Vietnamese-only diacritic pattern (excluding French accents and proper craft nouns Tò He / Folk Clay / tò te / Nón Lá / gấc)
+  // Vietnamese-only diacritic pattern (excluding French accents and proper craft nouns Tò He / tò te / Nón Lá / gấc)
   const vnExclusiveRe = /[ăđơưĂĐƠƯảãạấầẩẫậắằẳẵặẻẽẹếềểễệỉĩịỏõọốồổỗộớờởỡợủũụứừửữựỳỷỹỵ]/;
   const stripCraftProperNouns = (s: string) =>
     s
       .replace(/Tò\s*He/gi, 'To He')
-      .replace(/Xuân\s*La/gi, 'Folk Clay')
+
       .replace(/tò\s*te/gi, 'to te')
       .replace(/Nón\s*Lá/gi, 'Non La')
       .replace(/Chú\s*Tễu/gi, 'Chu Teu')
@@ -1480,4 +1503,239 @@ test('test_v6_daily_order_ui6_zero_vn_leak_and_feedback_api', async () => {
   assert.equal(body.mode, 'd1-saved');
   assert.equal(savedRows, 1);
   assert.ok(body.prefillIssueUrl.includes('nguyenthanhthe/to-he-craft/issues/new'));
+});
+
+test('test_guard_zero_legacy_village_name_repo_wide', () => {
+  // Guard: the legacy village name must never return to shipped code, assets, or build scripts
+  // (all 7 scripts: Latin with/without diacritics, JP katakana, KR hangul, CN simplified/traditional, RU cyrillic).
+  const bannedRe =
+    /xu[aâầấẩẫậ]n[\s_-]*la|xuanla|スアンラ|쑤언라|春罗|春羅|Суан\s*Ла|Суанла|ph[uúùủũụ][\s_-]*xuy[eêềếểễệ]n|phu\s*xuyen/iu;
+  const textExt = new Set([
+    '.ts', '.tsx', '.js', '.mjs', '.cjs', '.jsx', '.py', '.json', '.css', '.md', '.html', '.svg', '.txt',
+  ]);
+  const skipDirs = new Set(['node_modules', '__pycache__', '.next', 'out']);
+  const offenders: string[] = [];
+
+  const scanFile = (full: string) => {
+    const rel = path.relative(process.cwd(), full).replace(/\\/g, '/');
+    if (bannedRe.test(path.basename(full))) offenders.push(`${rel} (filename)`);
+    if (!textExt.has(path.extname(full).toLowerCase())) return;
+    const lines = fs.readFileSync(full, 'utf8').split(/\r?\n/);
+    lines.forEach((line, idx) => {
+      if (bannedRe.test(line)) offenders.push(`${rel}:${idx + 1}`);
+    });
+  };
+
+  const walk = (dir: string) => {
+    if (!fs.existsSync(dir)) return;
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        if (bannedRe.test(entry.name)) {
+          offenders.push(`${path.relative(process.cwd(), full).replace(/\\/g, '/')}/ (dirname)`);
+        }
+        if (!skipDirs.has(entry.name)) walk(full);
+      } else if (entry.isFile()) {
+        scanFile(full);
+      }
+    }
+  };
+
+  walk(path.join(process.cwd(), 'src'));
+  walk(path.join(process.cwd(), 'scripts'));
+  const manifestPath = path.join(process.cwd(), 'public', 'audio', 'manifest.json');
+  assert.ok(fs.existsSync(manifestPath), 'public/audio/manifest.json must exist');
+  scanFile(manifestPath);
+  // Audio assets on disk must use the neutral BGM name too
+  for (const entry of fs.readdirSync(path.join(process.cwd(), 'public', 'audio'), { recursive: true }) as string[]) {
+    if (bannedRe.test(path.basename(String(entry)))) offenders.push(`public/audio/${String(entry).replace(/\\/g, '/')} (filename)`);
+  }
+
+  assert.deepEqual(offenders, [], `Legacy village name found in:\n  ${offenders.join('\n  ')}`);
+});
+
+test('test_craft_loop_engine_progression_and_scoring', () => {
+  // 1. Kneading smoothness quality & ready threshold
+  const initMetrics = createInitialKneadMetrics();
+  assert.equal(evaluateKneadQuality(initMetrics, KNEAD_READY_THRESHOLD - 1).readyToSculpt, false);
+  const autoRes = evaluateKneadQuality({ ...initMetrics, usedAutoAssist: true }, 100);
+  assert.equal(autoRes.readyToSculpt, true);
+  assert.equal(autoRes.quality, 'good');
+  assert.equal(autoRes.bonusCoins, 0);
+  const silkyRes = evaluateKneadQuality(
+    { totalArc: 0.6, smoothArc: 0.45, reversals: 1, usedAutoAssist: false },
+    KNEAD_READY_THRESHOLD,
+  );
+  assert.equal(silkyRes.readyToSculpt, true);
+  assert.equal(silkyRes.quality, 'silky');
+  assert.equal(silkyRes.bonusCoins, 10);
+  const masterRes = evaluateKneadQuality(
+    { totalArc: 1.0, smoothArc: 0.94, reversals: 1, usedAutoAssist: false },
+    100,
+  );
+  assert.equal(masterRes.quality, 'master');
+  assert.equal(masterRes.bonusCoins, 20);
+
+  // 2. 2-step sculpt challenge + minimum accuracy guard + tap-assist
+  const ch0 = createSculptChallenge('carp');
+  const rejected = recordSculptStroke(ch0, SCULPT_MIN_ACCURACY - 0.1);
+  assert.equal(rejected.stepJustCompleted, false);
+  assert.equal(rejected.next.stepIndex, 0);
+  const s1 = recordSculptStroke(ch0, SCULPT_TAP_ASSIST_ACCURACY);
+  assert.equal(s1.stepJustCompleted, true);
+  assert.equal(s1.finishedNow, false);
+  assert.equal(s1.next.stepIndex, 1);
+  const s2 = recordSculptStroke(s1.next, SCULPT_TAP_ASSIST_ACCURACY);
+  assert.equal(s2.finishedNow, true);
+  assert.equal(s2.next.completed, true);
+  assert.equal(s2.next.quality, 'great');
+  assert.equal(s2.bonusCoins, 10);
+  // Masterpiece threshold (>= 0.85 avg)
+  const m1 = recordSculptStroke(createSculptChallenge('dragon'), 0.92);
+  const m2 = recordSculptStroke(m1.next, 0.9);
+  assert.equal(m2.next.quality, 'masterpiece');
+  assert.equal(m2.bonusCoins, 20);
+
+  // 3. evaluateCraftDelivery: register mismatch vs 3-star delivery with coins & unlocks
+  const order0 = FESTIVAL_ORDERS[0];
+  const perfectDna = createDefaultDna({
+    baseId: order0.targetBase,
+    p1: order0.targetP1,
+    p2: order0.targetP2,
+    accId: order0.targetAcc,
+    mix: 100,
+    grooves: [[80, 90, 140, 120]],
+  });
+  const wrongReg = evaluateCraftDelivery({
+    order: order0,
+    dna: perfectDna,
+    pickedTier: 'blunt',
+    kneadQuality: 'master',
+    sculptQuality: 'masterpiece',
+    voiceBadge: true,
+    currentStreak: 2,
+    completedOrderCount: 0,
+    currentCoins: 0,
+    elapsedSec: 18,
+    existingUnlockedMascots: STARTER_MASCOTS,
+  });
+  assert.equal(wrongReg.registerMatched, false);
+  assert.equal(wrongReg.totalCoinsEarned, 0);
+  assert.equal(wrongReg.nextStreak, 0);
+
+  const win = evaluateCraftDelivery({
+    order: order0,
+    dna: perfectDna,
+    pickedTier: order0.targetTier,
+    kneadQuality: 'master',
+    sculptQuality: 'masterpiece',
+    voiceBadge: true,
+    currentStreak: 1,
+    completedOrderCount: 0,
+    currentCoins: 0,
+    elapsedSec: 20,
+    existingUnlockedMascots: STARTER_MASCOTS,
+  });
+  assert.equal(win.registerMatched, true);
+  assert.equal(win.stars, 3);
+  assert.equal(win.carveBonus, 10);
+  assert.equal(win.kneadBonusCoins, 20);
+  assert.equal(win.sculptBonusCoins, 20);
+  assert.equal(win.voiceBonusCoins, 15);
+  assert.equal(win.speedTipCoins, 15);
+  assert.equal(win.nextStreak, 2);
+  assert.ok(win.totalCoinsEarned >= 120, `expected >=120 coins, got ${win.totalCoinsEarned}`);
+  assert.equal(win.rankedUp, true);
+  assert.equal(win.newRank, 'crafter');
+  assert.ok(win.newlyUnlockedMascots.includes('phoenix'), '1st order unlocks phoenix');
+
+  // 4. evaluateRushOrder: combo, Fever threshold & time bonus
+  const rushMiss = evaluateRushOrder({
+    order: order0,
+    dna: createDefaultDna({ baseId: 'lotus', p1: 'cham', p2: 'rice', accId: 'beret' }),
+    combo: 2,
+  });
+  assert.equal(rushMiss.nextCombo, 0);
+  assert.equal(rushMiss.feverActive, false);
+  assert.equal(rushMiss.timeBonusSec, 0);
+
+  const rushNormal = evaluateRushOrder({ order: order0, dna: perfectDna, combo: 0 });
+  assert.equal(rushNormal.perfect, true);
+  assert.equal(rushNormal.nextCombo, 1);
+  assert.equal(rushNormal.feverActive, false);
+  assert.equal(rushNormal.timeBonusSec, 4);
+
+  const rushFever = evaluateRushOrder({
+    order: order0,
+    dna: perfectDna,
+    combo: RUSH_FEVER_THRESHOLD - 1,
+  });
+  assert.equal(rushFever.nextCombo, RUSH_FEVER_THRESHOLD);
+  assert.equal(rushFever.feverActive, true);
+  assert.equal(rushFever.timeBonusSec, 5);
+  assert.ok(rushFever.points > rushNormal.points);
+
+  // 5. Time of day schedule & artisan rank ladder
+  assert.equal(FESTIVAL_ORDERS.length, 12);
+  assert.equal(getTimeOfDayForOrder(0), 'morning');
+  assert.equal(getTimeOfDayForOrder(4), 'golden');
+  assert.equal(getTimeOfDayForOrder(8), 'lantern');
+  assert.equal(getTimeOfDayForOrder(0, 'lantern'), 'lantern');
+  assert.equal(getArtisanRank(0), 'apprentice');
+  assert.equal(getArtisanRank(120), 'crafter');
+  assert.equal(getArtisanRank(300), 'artisan');
+  assert.equal(getArtisanRank(600), 'grandmaster');
+});
+
+test('test_mascot_accessory_anchors_60_grid_and_hat_invariants', () => {
+  assert.equal(FOLK_BASE_IDS.length, 10);
+  assert.equal(ANCHORED_ACCESSORY_IDS.length, 6);
+  const hatIds: readonly AnchoredAccessoryId[] = ['nonla', 'beret', 'hanbok', 'ushanka'];
+  let totalChecked = 0;
+
+  for (const baseId of FOLK_BASE_IDS) {
+    const sil = MASCOT_SILHOUETTES[baseId];
+    assert.ok(sil, `missing silhouette for ${baseId}`);
+    assert.equal(getAccessoryAnchor(baseId, 'none'), null);
+
+    for (const accId of ANCHORED_ACCESSORY_IDS) {
+      const spec = MASCOT_ACCESSORY_ANCHORS[baseId]?.[accId];
+      assert.ok(spec, `missing anchor for ${baseId}/${accId}`);
+      assert.strictEqual(getAccessoryAnchor(baseId, accId), spec);
+      for (const n of [spec.x, spec.y, spec.scale, spec.rotation, spec.pivotX, spec.pivotY, spec.shadow, spec.glow]) {
+        assert.ok(Number.isFinite(n), `non-finite value in ${baseId}/${accId}`);
+      }
+      assert.ok(spec.scale > 0 && spec.scale < 1, `unexpected scale ${spec.scale} for ${baseId}/${accId}`);
+      assert.equal(spec.layer, accId === 'sensu' ? 'behind' : 'front');
+
+      const socket = computeAccessorySocketCanvasPos(
+        { x: 0, y: 0, w: 400, h: 400 },
+        baseId,
+        accId,
+        { accId, squash: 0 },
+      );
+      assert.ok(socket && Number.isFinite(socket.x) && Number.isFinite(socket.y) && socket.snapRadius >= 30);
+
+      if (hatIds.includes(accId)) {
+        // Dual hat invariants:
+        // (1) Worn snugly ON skull (rim sits below skullTop with positive overlap, no floating air gap)
+        const skullOverlap = spec.y - sil.skullTop;
+        assert.ok(
+          skullOverlap >= 0.015,
+          `${baseId}/${accId} hat floats above skull (overlap=${skullOverlap.toFixed(4)})`,
+        );
+        // (2) Crown extends above the skull and front rim stays cleanly above eyes
+        const sb = ACCESSORY_SPRITE_BOUNDS[accId];
+        const hatTop = accessoryLocalToBox(spec, 0.5, sb.minY).y;
+        assert.ok(hatTop < sil.skullTop, `${baseId}/${accId} hat top must rise above skullTop`);
+        const eyeClearance = sil.eyeY - spec.y;
+        assert.ok(
+          eyeClearance >= 0.03,
+          `${baseId}/${accId} hat rim crowds eyes (eyeClearance=${eyeClearance.toFixed(4)})`,
+        );
+      }
+      totalChecked += 1;
+    }
+  }
+  assert.equal(totalChecked, 60);
 });

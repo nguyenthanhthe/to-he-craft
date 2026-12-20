@@ -218,7 +218,7 @@ export function drawStaticBackdrop(
 ): void {
   ctx.save();
 
-  // 1. Warm handcrafted Folk Clay jackfruit/teak wooden workbench planks
+  // 1. Warm handcrafted jackfruit/teak wooden workbench planks
   const woodBase = ctx.createLinearGradient(0, 0, width, height);
   woodBase.addColorStop(0, '#E3C99F');
   woodBase.addColorStop(0.45, '#D2AE7D');
@@ -279,13 +279,13 @@ export function drawStaticBackdrop(
     }
   }
 
-  // 2. Inlaid circular woven Folk Clay bamboo mat ("Mẹt Tre") + subtle corner Bát Tràng pigment dishes
+  // 2. Inlaid circular woven bamboo mat ("Mẹt Tre") + subtle corner Bát Tràng pigment dishes
   if (variant === 'workbench') {
     const cx = width * 0.5;
     const cy = height * 0.505;
     const matR = Math.min(width, height) * 0.455;
 
-    // 2a. Delicate handcrafted ceramic Folk Clay pigment dishes peeking artfully in the wood corners
+    // 2a. Delicate handcrafted ceramic botanical pigment dishes peeking artfully in the wood corners
     // strictly outside the circular bamboo mat (baked once into static cache = 0 per-frame cost).
     if (width >= 260 && height >= 220) {
       const drawCeramicPigmentDish = (
@@ -335,7 +335,7 @@ export function drawStaticBackdrop(
         ctx.lineWidth = Math.max(1, outerR * 0.035);
         ctx.stroke();
 
-        // Soft mound of natural botanical Folk Clay pigment inside the dish
+        // Soft mound of natural botanical rice-dough pigment inside the dish
         const pigGrad = ctx.createRadialGradient(
           dx - outerR * 0.18,
           dy - outerR * 0.2,
@@ -579,7 +579,7 @@ export function drawStaticBackdrop(
 }
 
 /**
- * Draw warm handcrafted Folk Clay wooden table framing an inlaid woven circular bamboo mat ("Mẹt Tre"),
+ * Draw warm handcrafted wooden table framing an inlaid woven circular bamboo mat ("Mẹt Tre"),
  * cached cleanly on an offscreen canvas keyed by `(width, height, variant)` for rock-solid 60fps.
  */
 export function renderBambooTrayBackdrop(
@@ -641,7 +641,7 @@ export function renderBambooTrayBackdrop(
 
 /**
  * Render Step 1 Raw Rice-Dough Anticipation Bench:
- * Freshly steamed white Folk Clay glutinous rice-dough mound + empty whittled bamboo stick
+ * Freshly steamed white glutinous rice-dough mound + empty whittled bamboo stick
  * with crimson "tò te" whistle + wooden bamboo comb resting ready on the circular mat.
  */
 export function renderRawDoughBench(
@@ -731,7 +731,7 @@ export function renderRawDoughBench(
   ctx.fillStyle = 'rgba(62, 38, 16, 0.18)';
   ctx.fill();
 
-  // 3. Plump freshly steamed white Folk Clay rice-dough mound ("Bột nếp cái hoa vàng")
+  // 3. Plump freshly steamed white rice-dough mound ("Bột nếp cái hoa vàng")
   const breathe = Math.sin(timeSec * 2.2) * 0.018 + Math.sin(timeSec * 12) * bounce * 0.09;
   const sx = 1 + breathe;
   const sy = 1 / Math.sqrt(Math.max(0.75, sx));
@@ -1049,7 +1049,7 @@ function drawGhostKneadHand(
 /**
  * Render Step 2 Interactive Soft-Body Pigment Kneading Bench.
  * Displays real-time swirling marbling between `p1` and `p2` that seamlessly blends
- * into the curated Folk Clay pigment recipe as `sim.kneadProgress` reaches 1.0.
+ * into the curated botanical pigment recipe as `sim.kneadProgress` reaches 1.0.
  */
 export function renderKneadBench(
   ctx: CanvasRenderingContext2D,
@@ -1465,7 +1465,7 @@ function drawBambooStickAndWhistle(
   ctx.lineCap = 'round';
   ctx.stroke();
 
-  // Classic Folk Clay red-gac "tò te" clay whistle cleanly visible below every figurine's tail/calyx
+  // Classic folk red-gac "tò te" clay whistle cleanly visible below every figurine's tail/calyx
   const puff = 1 + Math.max(0, whistlePulse) * 0.22;
   const wRx = unit * 0.13 * puff;
   const wRy = unit * 0.082 * puff;
@@ -2948,7 +2948,7 @@ function traceBodyClipPath(
 }
 
 /**
- * Draw carved Folk Clay bamboo-comb ("lược tre") recessed grooves as smooth, curved,
+ * Draw carved bamboo-comb ("lược tre") recessed grooves as smooth, curved,
  * subtly beveled clay indentations wrapping gently over the 2.5D rounded clay belly.
  */
 function drawCarvedGrooves(

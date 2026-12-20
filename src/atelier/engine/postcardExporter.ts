@@ -11,6 +11,11 @@ import {
   renderIllustratedFigurine,
   renderIllustratedWorkbench,
 } from '@/game/engine/claySpriteRenderer';
+import { renderToHe3DSnapshot } from '@/game/engine/tohe3d/ToHe3DScene';
+import { GAME_LANG_PROFILES, getMixedWord, type GameLangId } from '@/game/data/lexicon';
+import { getUiStrings } from '@/game/data/uiStrings';
+import { getUiStringsV6 } from '@/game/data/uiStringsV6';
+import type { GlossLang } from '@/game/store/game-ui-store';
 
 export interface PostcardPayload {
   dna: FigurineDNA;
@@ -21,7 +26,87 @@ export interface PostcardPayload {
   glossVi: string;
   glossEn: string;
   culturalNote?: string;
+  /** Legacy bilingual switch (kept for backward compatibility when `lang` is absent). */
   locale: 'vi' | 'en';
+  /** Single game language: when set, every postcard label renders in this language. */
+  lang?: GameLangId;
+  /** Gloss line under the greeting: 'off' (default) shows only native text + romanization. */
+  glossLang?: GlossLang;
+}
+
+/** Localized share-sheet copy ("My handcrafted Tò He Craft figurine!"). */
+const SHARE_TEXT: Record<GameLangId, string> = {
+  en: 'My handcrafted Tò He Craft figurine!',
+  kr: 'ULIS에서 직접 빚은 나만의 또헤!',
+  jp: 'ULISで手作りしたトーヘ！',
+  fr: 'Mon Tò He fait main avec Tò He Craft !',
+  cn: '我在 Tò He Craft 亲手捏的面人！',
+  ru: 'Мой Tò He ручной работы в Tò He Craft!',
+  vi: 'Tò He mình tự tay nặn tại Tò He Craft!',
+};
+
+interface PostcardLabels {
+  eyebrow: string;
+  title: string;
+  subtitle: string;
+  swatches: [string, string, string];
+  gloss: string;
+  footer: string;
+}
+
+function resolvePostcardLabels(payload: PostcardPayload): PostcardLabels {
+  const { dna } = payload;
+  const p1 = getPigmentMeta(dna.p1);
+  const p2 = getPigmentMeta(dna.p2);
+  const blend = mixPigments(dna.p1, dna.p2, 1);
+
+  if (!payload.lang) {
+    const vi = payload.locale === 'vi';
+    return {
+      eyebrow: vi ? 'TÒ HE CRAFT · NGHỆ THUẬT DÂN GIAN' : 'TÒ HE CRAFT · VIETNAMESE FOLK ART',
+      title: vi ? payload.titleVi : payload.titleEn,
+      subtitle: vi ? payload.titleEn : payload.titleVi,
+      swatches: vi
+        ? [p1.nameVi, p2.nameVi, blend.nameVi]
+        : [p1.nameEn, p2.nameEn, blend.nameEn],
+      gloss: vi ? `${payload.glossVi} · ${payload.glossEn}` : payload.glossEn,
+      footer: payload.culturalNote
+        ? `${payload.culturalNote} · tohe-ulis.pages.dev`
+        : vi
+          ? 'tohe-ulis.pages.dev · Tò He Craft — Nghệ Thuật Nặn Tò He Dân Gian'
+          : 'tohe-ulis.pages.dev · Tò He Craft — Vietnamese Folk Clay Art',
+    };
+  }
+
+  const lang = payload.lang;
+  const glossLang: GlossLang = payload.glossLang ?? 'off';
+  const ui = getUiStrings(lang);
+  const ui6 = getUiStringsV6(lang);
+  const prof = GAME_LANG_PROFILES[lang];
+  const base = prof.bases[dna.baseId];
+  const acc = dna.accId !== 'none' ? prof.accessories[dna.accId] : null;
+  const mixed = getMixedWord(lang, dna.p1, dna.p2);
+
+  const subtitle =
+    glossLang === 'vi' && lang !== 'vi'
+      ? payload.titleVi
+      : glossLang === 'en' && lang !== 'en'
+        ? payload.titleEn
+        : payload.culturalNote ?? '';
+
+  return {
+    eyebrow: ui.villageEyebrow.toLocaleUpperCase(),
+    title: acc ? `${base.native} · ${acc.native}` : base.native,
+    subtitle,
+    swatches: [prof.dyes[dna.p1].native, prof.dyes[dna.p2].native, mixed.native],
+    gloss:
+      glossLang === 'vi' && lang !== 'vi'
+        ? payload.glossVi
+        : glossLang === 'en' && lang !== 'en'
+          ? payload.glossEn
+          : '',
+    footer: `tohe-ulis.pages.dev · ${ui6.heritageFootnote}`,
+  };
 }
 
 const CARD_W = 1080;
@@ -116,21 +201,21 @@ function drawFolkSeal(ctx: CanvasRenderingContext2D, x: number, y: number, size:
   ctx.translate(x, y);
   ctx.rotate(-0.08);
 
-  ctx.strokeStyle = '#E11D48';
-  ctx.fillStyle = 'rgba(225, 29, 72, 0.08)';
+  ctx.strokeStyle = '#C93B2B';
+  ctx.fillStyle = 'rgba(201, 59, 43, 0.08)';
   ctx.lineWidth = 4;
   ctx.beginPath();
   ctx.roundRect(-size * 0.5, -size * 0.5, size, size, 12);
   ctx.fill();
   ctx.stroke();
 
-  ctx.strokeStyle = 'rgba(225, 29, 72, 0.55)';
+  ctx.strokeStyle = 'rgba(201, 59, 43, 0.55)';
   ctx.lineWidth = 1.5;
   ctx.beginPath();
   ctx.roundRect(-size * 0.42, -size * 0.42, size * 0.84, size * 0.84, 8);
   ctx.stroke();
 
-  ctx.fillStyle = '#E11D48';
+  ctx.fillStyle = '#C93B2B';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.font = '700 22px "Fraunces", Georgia, serif';
@@ -185,12 +270,14 @@ export async function renderPostcardImage(
   const ctx = canvas.getContext('2d');
   if (!ctx) return { blob: null, dataUrl: '' };
 
+  const labels = resolvePostcardLabels(payload);
+
   // 1. Warm handmade Dó paper outer card
-  ctx.fillStyle = '#FBF2DE';
+  ctx.fillStyle = '#FAF6EE';
   ctx.fillRect(0, 0, CARD_W, CARD_H);
 
-  // Lacquer & Gold heritage frame
-  ctx.strokeStyle = '#C89F65';
+  // Honey bamboo frame
+  ctx.strokeStyle = '#D7A764';
   ctx.lineWidth = 4;
   ctx.beginPath();
   ctx.roundRect(38, 38, CARD_W - 76, CARD_H - 76, 32);
@@ -200,15 +287,11 @@ export async function renderPostcardImage(
   ctx.fillStyle = '#B22F21';
   ctx.font = '700 22px "JetBrains Mono", ui-monospace, monospace';
   ctx.textAlign = 'left';
-  ctx.fillText(
-    payload.locale === 'vi' ? 'TÒ HE CRAFT · NGHỆ THUẬT DÂN GIAN' : 'TÒ HE CRAFT · VIETNAMESE FOLK ART',
-    78,
-    98,
-  );
+  ctx.fillText(labels.eyebrow, 78, 98, CARD_W - 360);
 
-  ctx.fillStyle = '#6E4B23';
+  ctx.fillStyle = '#5B4A3A';
   ctx.textAlign = 'right';
-  ctx.fillText(`LANG · ${payload.dna.lang.toUpperCase()}`, CARD_W - 78, 98);
+  ctx.fillText(`LANG · ${(payload.lang ?? payload.dna.lang).toUpperCase()}`, CARD_W - 78, 98);
 
   // 2. Woven bamboo showcase window
   const stageX = 76;
@@ -222,13 +305,21 @@ export async function renderPostcardImage(
   ctx.clip();
   ctx.translate(stageX, stageY);
   try {
-    renderIllustratedWorkbench(ctx, stageW, stageH, 0);
-    renderIllustratedFigurine(
-      ctx,
-      payload.dna,
-      { x: 30, y: 12, w: stageW - 60, h: stageH - 24 },
-      { timeSec: 0.4, whistlePulse: 0 },
-    );
+    const snap3d = renderToHe3DSnapshot(payload.dna, { size: 720, timeOfDay: 'morning', yaw: 0.14 });
+    if (snap3d) {
+      const coverScale = Math.max(stageW / snap3d.width, stageH / snap3d.height);
+      const dw = snap3d.width * coverScale;
+      const dh = snap3d.height * coverScale;
+      ctx.drawImage(snap3d, (stageW - dw) * 0.5, (stageH - dh) * 0.5, dw, dh);
+    } else {
+      renderIllustratedWorkbench(ctx, stageW, stageH, 0);
+      renderIllustratedFigurine(
+        ctx,
+        payload.dna,
+        { x: 30, y: 12, w: stageW - 60, h: stageH - 24 },
+        { timeSec: 0.4, whistlePulse: 0 },
+      );
+    }
   } catch {
     renderBambooTrayBackdrop(ctx, stageW, stageH, 0.5);
     renderFigurine(
@@ -240,7 +331,7 @@ export async function renderPostcardImage(
   }
   ctx.restore();
 
-  ctx.strokeStyle = '#D8CEB8';
+  ctx.strokeStyle = '#DFD2B8';
   ctx.lineWidth = 2.5;
   ctx.beginPath();
   ctx.roundRect(stageX, stageY, stageW, stageH, 28);
@@ -249,35 +340,27 @@ export async function renderPostcardImage(
   // Red artist chop seal anchored on lower-right corner of bamboo frame
   drawFolkSeal(ctx, stageX + stageW - 92, stageY + stageH - 86, 126);
 
-  // 3. Natural Folk Clay pigment swatches & title
+  // 3. Natural botanical pigment swatches & title
   const p1 = getPigmentMeta(payload.dna.p1);
   const p2 = getPigmentMeta(payload.dna.p2);
   const blend = mixPigments(payload.dna.p1, payload.dna.p2, 1);
 
   const infoY = 895;
   ctx.textAlign = 'left';
-  ctx.fillStyle = '#0F172A';
+  ctx.fillStyle = '#1C140D';
   ctx.font = '700 46px "Fraunces", Georgia, serif';
-  ctx.fillText(
-    payload.locale === 'vi' ? payload.titleVi : payload.titleEn,
-    78,
-    infoY,
-  );
+  ctx.fillText(labels.title, 78, infoY, CARD_W - 156);
 
-  ctx.fillStyle = '#475569';
+  ctx.fillStyle = '#5B4A3A';
   ctx.font = '600 24px "Plus Jakarta Sans", system-ui, sans-serif';
-  ctx.fillText(
-    payload.locale === 'vi' ? payload.titleEn : payload.titleVi,
-    78,
-    infoY + 38,
-  );
+  ctx.fillText(labels.subtitle, 78, infoY + 38, CARD_W - 156);
 
   // Swatch pills (p1 + p2 -> blend), auto-sizing font if 3 labels are wide
   const swatchY = infoY + 88;
   const dots: Array<{ hex: string; label: string }> = [
-    { hex: p1.hex, label: payload.locale === 'vi' ? p1.nameVi : p1.nameEn },
-    { hex: p2.hex, label: payload.locale === 'vi' ? p2.nameVi : p2.nameEn },
-    { hex: blend.hex, label: payload.locale === 'vi' ? blend.nameVi : blend.nameEn },
+    { hex: p1.hex, label: labels.swatches[0] },
+    { hex: p2.hex, label: labels.swatches[1] },
+    { hex: blend.hex, label: labels.swatches[2] },
   ];
   let swatchFontPx = 20;
   ctx.font = `600 ${swatchFontPx}px "Plus Jakarta Sans", system-ui, sans-serif`;
@@ -296,17 +379,17 @@ export async function renderPostcardImage(
     ctx.arc(cursorX + 15, swatchY, 14, 0, Math.PI * 2);
     ctx.fillStyle = d.hex;
     ctx.fill();
-    ctx.strokeStyle = 'rgba(15, 23, 42, 0.22)';
+    ctx.strokeStyle = 'rgba(28, 20, 13, 0.22)';
     ctx.lineWidth = 2;
     ctx.stroke();
 
-    ctx.fillStyle = '#334155';
+    ctx.fillStyle = '#3F3024';
     ctx.font = `600 ${swatchFontPx}px "Plus Jakarta Sans", system-ui, sans-serif`;
     ctx.fillText(d.label, cursorX + 38, swatchY + 6);
     const labelW = ctx.measureText(d.label).width;
     cursorX += 52 + labelW;
     if (i < dots.length - 1) {
-      ctx.fillStyle = '#94A3B8';
+      ctx.fillStyle = '#A8916F';
       ctx.fillText(i === 0 ? '+' : '→', cursorX - 5, swatchY + 6);
       cursorX += 24;
     }
@@ -318,16 +401,16 @@ export async function renderPostcardImage(
   const textX = 118;
   const textMaxW = CARD_W - 226;
 
-  ctx.fillStyle = '#FFFFFF';
+  ctx.fillStyle = '#FFFDF8';
   ctx.beginPath();
   ctx.roundRect(76, quoteY, CARD_W - 152, quoteH, 24);
   ctx.fill();
-  ctx.strokeStyle = '#E2DFD5';
+  ctx.strokeStyle = '#DFD2B8';
   ctx.lineWidth = 2;
   ctx.stroke();
 
-  // Subtle crimson artisan book-spine bar along left inner margin of speech card
-  ctx.fillStyle = '#E11D48';
+  // Vermilion artisan book-spine bar along left inner margin of speech card
+  ctx.fillStyle = '#C93B2B';
   ctx.beginPath();
   ctx.roundRect(96, quoteY + 26, 6, quoteH - 52, 3);
   ctx.fill();
@@ -363,16 +446,14 @@ export async function renderPostcardImage(
 
   let glossFontPx = 25;
   let glossLineH = 33;
-  const gloss = payload.locale === 'vi'
-    ? `${payload.glossVi} · ${payload.glossEn}`
-    : payload.glossEn;
+  const gloss = labels.gloss;
   const isDense = nativeLines.length >= 2 || romLines.length >= 2;
   if (isDense) {
     glossFontPx = 22;
     glossLineH = 29;
   }
   ctx.font = `500 ${glossFontPx}px "Plus Jakarta Sans", system-ui, sans-serif`;
-  const glossLines = wrapCanvasText(ctx, gloss, textMaxW, 2);
+  const glossLines = gloss ? wrapCanvasText(ctx, gloss, textMaxW, 2) : [];
 
   const gapAfterNative = romLines.length > 0 ? (isDense ? 10 : 14) : 16;
   const gapAfterRom = romLines.length > 0 ? (isDense ? 9 : 12) : 0;
@@ -387,7 +468,7 @@ export async function renderPostcardImage(
   ctx.textBaseline = 'top';
   ctx.textAlign = 'left';
 
-  ctx.fillStyle = '#0F172A';
+  ctx.fillStyle = '#1C140D';
   ctx.font = `700 ${nativeFontPx}px "Plus Jakarta Sans", system-ui, sans-serif`;
   nativeLines.forEach((line, idx) => {
     ctx.fillText(line, textX, cursorY + idx * nativeLineH);
@@ -396,7 +477,7 @@ export async function renderPostcardImage(
 
   if (romLines.length > 0) {
     cursorY += gapAfterNative;
-    ctx.fillStyle = '#1D4ED8';
+    ctx.fillStyle = '#916033';
     ctx.font = `600 ${romFontPx}px "JetBrains Mono", ui-monospace, monospace`;
     romLines.forEach((line, idx) => {
       ctx.fillText(line, textX, cursorY + idx * romLineH);
@@ -406,7 +487,7 @@ export async function renderPostcardImage(
     cursorY += gapAfterNative;
   }
 
-  ctx.fillStyle = '#475569';
+  ctx.fillStyle = '#5B4A3A';
   ctx.font = `500 ${glossFontPx}px "Plus Jakarta Sans", system-ui, sans-serif`;
   glossLines.forEach((line, idx) => {
     ctx.fillText(line, textX, cursorY + idx * glossLineH);
@@ -419,12 +500,7 @@ export async function renderPostcardImage(
   ctx.fillStyle = '#7A5428';
   ctx.font = '600 18px "JetBrains Mono", ui-monospace, monospace';
   ctx.textAlign = 'center';
-  const footerLine = payload.culturalNote
-    ? `${payload.culturalNote} · tohe-ulis.pages.dev`
-    : payload.locale === 'vi'
-      ? 'tohe-ulis.pages.dev · Tò He Craft — Nghệ Thuật Nặn Tò He Dân Gian'
-      : 'tohe-ulis.pages.dev · Tò He Craft — Vietnamese Folk Clay Art';
-  ctx.fillText(footerLine, CARD_W / 2, CARD_H - 64, CARD_W - 140);
+  ctx.fillText(labels.footer, CARD_W / 2, CARD_H - 64, CARD_W - 140);
 
   const dataUrl = canvas.toDataURL('image/png');
   // Race toBlob against a 1.2s timeout and fall back to direct base64->Blob decoding so constrained
@@ -460,6 +536,7 @@ export async function shareOrDownloadPostcard(
   blob: Blob | null,
   dataUrl: string,
   filename: string,
+  lang: GameLangId = 'en',
 ): Promise<'shared' | 'downloaded' | 'fallback'> {
   if (typeof navigator !== 'undefined' && blob && typeof File !== 'undefined') {
     const file = new File([blob], filename, { type: 'image/png' });
@@ -470,8 +547,8 @@ export async function shareOrDownloadPostcard(
       try {
         await nav.share({
           files: [file],
-          title: 'Global Tò He Atelier',
-          text: 'My handcrafted Folk Clay Tò He figurine from Festival!',
+          title: 'Tò He Craft',
+          text: SHARE_TEXT[lang] ?? SHARE_TEXT.en,
         });
         return 'shared';
       } catch (err) {

@@ -399,10 +399,10 @@ export function StageWallView() {
     const drawStaticTrayLayer = (targetCtx: CanvasRenderingContext2D, w: number, h: number) => {
       const { trayCx, trayCy, trayR } = trayGeom;
 
-      // 1. Handcrafted Folk Clay wooden artisan tabletop backdrop (with pre-baked overhead craft-lamp glow)
+      // 1. Handcrafted wooden artisan tabletop backdrop (with pre-baked overhead craft-lamp glow)
       drawStaticBackdrop(targetCtx, w, h, 'table');
 
-      // 2. Round woven Folk Clay Bamboo Winnowing Tray ("Mẹt Tre")
+      // 2. Round woven Bamboo Winnowing Tray ("Mẹt Tre")
       targetCtx.save();
       const shadowGrad = targetCtx.createRadialGradient(
         trayCx + 6,
@@ -504,7 +504,7 @@ export function StageWallView() {
       targetCtx.stroke();
       targetCtx.setLineDash([]);
 
-      // Center artisan medallion ("FOLK CLAY · Festival") scaled & bounded to never overflow its circle
+      // Center artisan medallion ("TÒ HE · CRAFT") scaled & bounded to never overflow its circle
       const medallionR = Math.max(28, trayR * 0.145);
       targetCtx.beginPath();
       targetCtx.arc(trayCx, trayCy, medallionR, 0, Math.PI * 2);

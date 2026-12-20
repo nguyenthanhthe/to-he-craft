@@ -1,6 +1,6 @@
 /**
  * Unified 7-Language Interactive Game Lexicon (EN, KR, JP, FR, CN, RU, VI).
- * Every touch on a Folk Clay dye, blended color, folk figurine, cultural accessory,
+ * Every touch on a botanical rice-dough dye, blended color, folk figurine, cultural accessory,
  * or greeting immediately displays a concise word bubble and plays a pre-baked
  * studio Neural MP3 clip from `/audio/voice/{lang}/{audioKey}.mp3`.
  */
@@ -437,7 +437,7 @@ export const GAME_LANG_PROFILES: Record<GameLangId, GameLangProfile> = {
     handoverCards: [
       { tier: 'blunt', audioKey: 'greet_blunt', native: 'Cầm lấy đi!', phonetic: 'Kahm lay dee!', meaningVi: 'Nói trống không', meaningEn: 'Too abrupt in Vietnamese', hintVi: 'Nói trống không chưa vui đâu — thêm "nhé" hoặc "ạ" nhé!', hintEn: 'Try adding warm Vietnamese particles like "nhé" or "ạ"!' },
       { tier: 'friendly', audioKey: 'greet_friendly', native: 'Của bạn đây! Chúc bạn thật nhiều may mắn nhé!', phonetic: 'Koo-ah ban day! Chook ban may man nyeh!', meaningVi: 'Ấm áp, thân thiện', meaningEn: 'Warm friendly Vietnamese', hintVi: 'Ngọt ngào, thân thiện với bạn bè cùng tuổi!', hintEn: 'Warm and friendly for same-age friends!' },
-      { tier: 'respectful', audioKey: 'greet_respectful', native: 'Cháu kính biếu que Tò He làng Folk Clay ạ!', phonetic: 'Chow king byoo kweh Toh Heh ah!', meaningVi: 'Lễ phép kính biếu ("ạ")', meaningEn: 'Respectful Vietnamese ("ạ")', hintVi: 'Lễ phép, có chữ "ạ" cực chuẩn văn hóa Việt khi tặng người lớn!', hintEn: 'Polite "cháu ... ạ" shows genuine Vietnamese respect!' },
+      { tier: 'respectful', audioKey: 'greet_respectful', native: 'Cháu kính biếu que Tò He thủ công ạ!', phonetic: 'Chow king byoo kweh Toh Heh too kohng ah!', meaningVi: 'Lễ phép kính biếu ("ạ")', meaningEn: 'Respectful Vietnamese ("ạ")', hintVi: 'Lễ phép, có chữ "ạ" cực chuẩn văn hóa Việt khi tặng người lớn!', hintEn: 'Polite "cháu ... ạ" shows genuine Vietnamese respect!' },
     ],
     dyes: {
       rice: { native: 'Bột Gạo', phonetic: 'Boht Gow', meaningVi: 'Trắng Bột Gạo', meaningEn: 'White Rice Dough', audioKey: 'dye_rice' },

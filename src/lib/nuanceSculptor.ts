@@ -2,7 +2,7 @@
  * Tò He — Live Nuance Sculptor Engine & Curated Real-Life Festival Dilemmas (6 Khoa).
  *
  * Cho phép sinh viên hoặc BGK nhập/nói BẤT KỲ câu khó xử nào ngoài đời thật,
- * rồi kéo thanh trượt 5 sắc màu bột Tò He Craft (A2 → C2) để xem câu biến hình,
+ * rồi kéo thanh trượt 5 sắc màu bột Tò He thảo mộc (A2 → C2) để xem câu biến hình,
  * soi X-Quang rủi ro văn hóa, nghe phát âm bản ngữ và 1 chạm chuyển sang Phòng QR 60s.
  *
  * Kiến trúc Hybrid:

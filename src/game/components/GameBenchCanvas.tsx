@@ -1,15 +1,20 @@
 'use client';
 
 /**
- * Interactive Illustrated Clay Workbench Canvas (`GameBenchCanvas`).
+ * Interactive 3D Clay Studio Workbench (`GameBenchCanvas`).
  *
- * Layers real Nano Banana artwork (`stall-workbench.webp`, `clay-raw-dough.webp`,
- * dynamically pigment-tinted `clay-*.webp`) with 16-node soft-body swirling dough kneading,
- * bamboo-comb carving strokes, rice-flour finger dust trails, elastic `snapPop` squash,
- * upward flick-to-plant physics, and a floating Lacquer & Gold bilingual word popup!
+ * Combines:
+ *  - Real-time Three.js PBR WebGL 3D Clay Workshop (`ToHe3DStudio`): deformable soft-body
+ *    3D marbled rice dough in `dye`, morphing 3D mascot in `sculpt`, and full interactive
+ *    360° turntable multi-tone 3D Tò He + continuous bamboo skewer + red clay whistle +
+ *    physically attached 3D hats/fans/bamboo-hook lanterns + 3D carved comb grooves in
+ *    `style` & `serve`.
+ *  - Crisp transparent 2D HUD overlay canvas for glowing sculpt-gesture guide arrows,
+ *    live 3-tooth comb preview strokes, and pointer-flour trails (plus automatic 2D Canvas
+ *    fallback if WebGL is unavailable).
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ArrowUp, Hand, Sparkles, Volume2, Wand2 } from 'lucide-react';
+import { ArrowUp, Hand, RotateCw, Sparkles, Volume2, Wand2 } from 'lucide-react';
 import {
   applyAutoKneadBurst,
   applyPointerImpulse,
@@ -26,6 +31,7 @@ import {
 } from '@/atelier/engine/clayPhysics';
 import {
   normalizeGrooveStroke,
+  type AccessoryId,
   type FigurineDNA,
   type GrooveStroke,
 } from '@/atelier/engine/figurineDna';
@@ -34,23 +40,32 @@ import { foldGain } from '@/game/engine/foldMath';
 import {
   preloadGameSprites,
   renderIllustratedFigurine,
-  renderIllustratedRawDough,
   renderIllustratedWorkbench,
-  renderKneadBench,
   renderParticles,
   renderPointerTrail,
+  renderSculptGuideOverlay,
+  renderTactileRawDoughBench,
   type CanvasRect,
 } from '@/game/engine/claySpriteRenderer';
 import {
-  playGameSfx,
-  playNativeVoice,
-  unlockAndStartBgm,
-} from '@/game/audio/soundEngine';
+  evaluateSculptGesture,
+  getSculptStrokeCanvasPoints,
+} from '@/game/engine/accessoryAnchors';
+import { ToHe3DStudio, type DragPreview3D } from '@/game/engine/tohe3d/ToHe3DScene';
+import type {
+  CraftPhase,
+  FestivalTimeOfDay,
+  KneadMetrics,
+  SculptChallengeState,
+} from '@/game/engine/craftLoopEngine';
+import { playGameSfx, playNativeVoice, unlockAndStartBgm } from '@/game/audio/soundEngine';
 import type { GameLangId, WordEntry } from '@/game/data/lexicon';
 import { getUiStrings } from '@/game/data/uiStrings';
+import { getUiStringsV6 } from '@/game/data/uiStringsV6';
+import type { GlossLang } from '@/game/store/game-ui-store';
 import { cn } from '@/lib/utils';
 
-export type GameBenchMode = 'raw' | 'knead' | 'sculpt';
+type PropId = Exclude<AccessoryId, 'none'>;
 
 export interface FloatingWordCue {
   id: number;
@@ -59,52 +74,132 @@ export interface FloatingWordCue {
   accentHex?: string;
 }
 
+/** Accessory drag driven from the tray (client/viewport coordinates). */
+export interface AccDragState {
+  accId: PropId;
+  clientX: number;
+  clientY: number;
+  released: boolean;
+}
+
 interface GameBenchCanvasProps {
-  mode: GameBenchMode;
+  phase: CraftPhase;
+  dyeReady: boolean;
   dna: FigurineDNA;
-  uiLang: GameLangId;
-  learningLang: GameLangId;
+  lang: GameLangId;
+  glossLang: GlossLang;
+  timeOfDay: FestivalTimeOfDay;
   combActive: boolean;
   glaze?: boolean;
   allowFlickToPlant?: boolean;
   celebrationTick: number;
+  popTick?: number;
   resetSimTick: number;
   floatingWord: FloatingWordCue | null;
+  mascotPicked?: boolean;
+  sculptChallenge?: SculptChallengeState | null;
+  onSculptStroke?: (accuracy01: number) => void;
+  dragAcc?: AccDragState | null;
+  onAccDrop?: (accId: PropId, snapped: boolean) => void;
+  showSocketForAcc?: PropId | null;
   onMixChange: (mix: number) => void;
+  onKneadMetrics?: (metrics: KneadMetrics) => void;
   onAddGroove: (stroke: GrooveStroke) => void;
   onFlickPlant?: () => void;
   className?: string;
 }
 
+const KNEAD_GAIN = 0.4;
+const KNEAD_SAMPLE_PX = 6;
+const KNEAD_REPORT_MS = 120;
+
 export function GameBenchCanvas({
-  mode,
+  phase,
+  dyeReady,
   dna,
-  uiLang,
+  lang,
+  glossLang,
+  timeOfDay,
   combActive,
   glaze = false,
   allowFlickToPlant = false,
   celebrationTick,
+  popTick = 0,
   resetSimTick,
   floatingWord,
+  mascotPicked = true,
+  sculptChallenge = null,
+  onSculptStroke,
+  dragAcc = null,
+  onAccDrop,
+  showSocketForAcc = null,
   onMixChange,
+  onKneadMetrics,
   onAddGroove,
   onFlickPlant,
   className,
 }: GameBenchCanvasProps) {
-  const ui = getUiStrings(uiLang);
-  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const ui = getUiStrings(lang);
+  const ui6 = getUiStringsV6(lang);
+  const glCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const overlayCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const studioRef = useRef<ToHe3DStudio | null>(null);
+  const webglFailedRef = useRef(false);
+  const [is3DActive, setIs3DActive] = useState(true);
+
   const simRef = useRef<ClaySimState>(createClaySim());
   const dnaRef = useRef<FigurineDNA>(dna);
-  const modeRef = useRef<GameBenchMode>(mode);
+  const phaseRef = useRef<CraftPhase>(phase);
+  const dyeReadyRef = useRef<boolean>(dyeReady);
+  const timeOfDayRef = useRef<FestivalTimeOfDay>(timeOfDay);
   const combRef = useRef<boolean>(combActive);
   const glazeRef = useRef<boolean>(glaze);
+  const mascotPickedRef = useRef<boolean>(mascotPicked);
+  const sculptRef = useRef<SculptChallengeState | null>(sculptChallenge);
+  const showSocketRef = useRef<PropId | null>(showSocketForAcc);
+  const dragPreviewRef = useRef<DragPreview3D | null>(null);
+  const dragReleasedRef = useRef<AccDragState | null>(null);
+  const onAccDropRef = useRef(onAccDrop);
+  const onKneadMetricsRef = useRef(onKneadMetrics);
+
   const lastReportedMixRef = useRef<number>(dna.mix);
   const whistlePulseRef = useRef<number>(0);
-  const wobbleRef = useRef<number>(0);
   const launchRef = useRef<FlickLaunchState>({ offset: 0, vel: 0 });
   const prevSnapKeyRef = useRef<string>(`${dna.baseId}:${dna.faceId}:${dna.accId}`);
+  const rectRef = useRef<CanvasRect>({ x: 0, y: 0, w: 320, h: 320 });
   const wakeRef = useRef<(() => void) | null>(null);
+
+  // 3D turntable & dough dent state
+  const viewRef = useRef({
+    yaw: 0.14,
+    yawVel: 0,
+    pitch: 0,
+    dentX: 0,
+    dentY: 0,
+    dentStrength: 0,
+  });
+
+  const metricsRef = useRef<KneadMetrics>({
+    totalArc: 0,
+    smoothArc: 0,
+    reversals: 0,
+    usedAutoAssist: false,
+  });
+  const kneadSampleRef = useRef({
+    lastX: 0,
+    lastY: 0,
+    prevDx: 0,
+    prevDy: 0,
+    hasDir: false,
+    lastReportAt: 0,
+  });
+  const sculptDragRef = useRef<{
+    active: boolean;
+    samples: Array<{ x: number; y: number }>;
+    progress: number;
+    pointer: { x: number; y: number } | null;
+  }>({ active: false, samples: [], progress: 0, pointer: null });
 
   const ptrRef = useRef({
     active: false,
@@ -117,13 +212,14 @@ export function GameBenchCanvas({
     lastTrailY: 0,
     lastSquishX: 0,
     lastSquishY: 0,
-    lastTime: 0,
     startTime: 0,
     carveStartX: 0,
     carveStartY: 0,
     carveCurX: 0,
     carveCurY: 0,
     isCarving: false,
+    isKneading: false,
+    isOrbiting: false,
   });
 
   const [mixTracker, setMixTracker] = useState<{ tick: number; pct: number }>({
@@ -134,7 +230,32 @@ export function GameBenchCanvas({
   const blend = mixPigments(dna.p1, dna.p2, 1);
 
   useEffect(() => {
-    preloadGameSprites(() => wakeRef.current?.());
+    onAccDropRef.current = onAccDrop;
+    onKneadMetricsRef.current = onKneadMetrics;
+  });
+
+  // Mount Three.js 3D Clay Studio once
+  useEffect(() => {
+    const glCanvas = glCanvasRef.current;
+    if (!glCanvas) return;
+    try {
+      const studio = new ToHe3DStudio(glCanvas);
+      studioRef.current = studio;
+      webglFailedRef.current = false;
+      const box = containerRef.current?.getBoundingClientRect();
+      if (box && box.width > 0 && box.height > 0) {
+        studio.resize(box.width, box.height, Math.min(window.devicePixelRatio || 1, 2));
+      }
+    } catch {
+      studioRef.current = null;
+      webglFailedRef.current = true;
+      queueMicrotask(() => setIs3DActive(false));
+      preloadGameSprites(() => wakeRef.current?.());
+    }
+    return () => {
+      studioRef.current?.dispose();
+      studioRef.current = null;
+    };
   }, []);
 
   useEffect(() => {
@@ -142,51 +263,108 @@ export function GameBenchCanvas({
     const snapKey = `${dna.baseId}:${dna.faceId}:${dna.accId}`;
     if (prevSnapKeyRef.current !== snapKey) {
       prevSnapKeyRef.current = snapKey;
-      if (mode === 'sculpt') {
+      if (phase === 'style' || phase === 'serve') {
         triggerClaySnapPop(simRef.current, 1);
       }
     }
-    if (mode === 'knead' && (dna.mix === 0 || Math.abs(simRef.current.kneadProgress * 100 - dna.mix) > 15)) {
+    if (phase === 'dye' && (dna.mix === 0 || Math.abs(simRef.current.kneadProgress * 100 - dna.mix) > 15)) {
       simRef.current.kneadProgress = dna.mix / 100;
       lastReportedMixRef.current = dna.mix;
     }
     wakeRef.current?.();
-  }, [dna, mode]);
+  }, [dna, phase]);
 
   useEffect(() => {
-    modeRef.current = mode;
+    phaseRef.current = phase;
     launchRef.current = { offset: 0, vel: 0 };
+    sculptDragRef.current = { active: false, samples: [], progress: 0, pointer: null };
+    if (phase === 'style') {
+      // Gently reset view toward front 3/4 showcase when entering Style
+      viewRef.current.yawVel = 0;
+    }
     wakeRef.current?.();
-  }, [mode]);
+  }, [phase]);
 
   useEffect(() => {
+    dyeReadyRef.current = dyeReady;
+    timeOfDayRef.current = timeOfDay;
     combRef.current = combActive;
-    wakeRef.current?.();
-  }, [combActive]);
-
-  useEffect(() => {
     glazeRef.current = glaze;
+    mascotPickedRef.current = mascotPicked;
+    sculptRef.current = sculptChallenge;
+    showSocketRef.current = showSocketForAcc;
     wakeRef.current?.();
-  }, [glaze]);
+  }, [combActive, dyeReady, glaze, mascotPicked, sculptChallenge, showSocketForAcc, timeOfDay]);
 
   useEffect(() => {
     if (resetSimTick === 0) return;
     resetClaySim(simRef.current);
+    metricsRef.current = { totalArc: 0, smoothArc: 0, reversals: 0, usedAutoAssist: false };
+    kneadSampleRef.current = { lastX: 0, lastY: 0, prevDx: 0, prevDy: 0, hasDir: false, lastReportAt: 0 };
+    sculptDragRef.current = { active: false, samples: [], progress: 0, pointer: null };
     lastReportedMixRef.current = 0;
     launchRef.current = { offset: 0, vel: 0 };
     whistlePulseRef.current = 0;
+    viewRef.current = { yaw: 0.14, yawVel: 0, pitch: 0, dentX: 0, dentY: 0, dentStrength: 0 };
     wakeRef.current?.();
   }, [resetSimTick]);
 
   useEffect(() => {
+    if (popTick === 0) return;
+    triggerClaySnapPop(simRef.current, 1.15);
+    const b = mixPigments(dnaRef.current.p1, dnaRef.current.p2, 1);
+    spawnCelebrationBurst(simRef.current, b.hex, '#F59E0B');
+    wakeRef.current?.();
+  }, [popTick]);
+
+  useEffect(() => {
     if (celebrationTick === 0) return;
     const b = mixPigments(dnaRef.current.p1, dnaRef.current.p2, 1);
-    spawnCelebrationBurst(simRef.current, b.hex, '#FDBA49');
+    spawnCelebrationBurst(simRef.current, b.hex, '#F59E0B');
     whistlePulseRef.current = 1;
-    wobbleRef.current = 1;
+    viewRef.current.yawVel = 2.4; // celebratory gentle 3D spin!
     triggerClaySnapPop(simRef.current, 1.15);
     wakeRef.current?.();
   }, [celebrationTick]);
+
+  // Resolve accessory drag preview & magnetic drop against the 3D socket
+  useEffect(() => {
+    const canvas = overlayCanvasRef.current;
+    if (!dragAcc || !canvas) {
+      dragPreviewRef.current = null;
+      wakeRef.current?.();
+      return;
+    }
+    const bounds = canvas.getBoundingClientRect();
+    const cx = dragAcc.clientX - bounds.left;
+    const cy = dragAcc.clientY - bounds.top;
+    const nx = bounds.width > 0 ? cx / bounds.width : 0.5;
+    const ny = bounds.height > 0 ? cy / bounds.height : 0.5;
+    const inside = nx >= -0.05 && nx <= 1.05 && ny >= -0.05 && ny <= 1.05;
+
+    const sock = studioRef.current?.getAccessorySocketNormalized(dragAcc.accId) ?? { nx: 0.5, ny: 0.28 };
+    const snapped = inside && Math.hypot(nx - sock.nx, ny - sock.ny) <= 0.26;
+
+    if (dragAcc.released) {
+      dragPreviewRef.current = null;
+      if (dragReleasedRef.current !== dragAcc) {
+        dragReleasedRef.current = dragAcc;
+        onAccDropRef.current?.(dragAcc.accId, snapped);
+      }
+    } else if (inside) {
+      dragPreviewRef.current = { accId: dragAcc.accId, nx, ny, snapped };
+    } else {
+      dragPreviewRef.current = null;
+    }
+    wakeRef.current?.();
+  }, [dragAcc]);
+
+  const reportMetrics = useCallback((force = false) => {
+    const now = performance.now();
+    if (!force && now - kneadSampleRef.current.lastReportAt < KNEAD_REPORT_MS) return;
+    kneadSampleRef.current.lastReportAt = now;
+    onKneadMetricsRef.current?.({ ...metricsRef.current });
+  }, []);
 
   const syncMixProgress = useCallback(() => {
     const pct = Math.min(100, Math.round(simRef.current.kneadProgress * 100));
@@ -197,165 +375,293 @@ export function GameBenchCanvas({
     }
   }, [onMixChange, resetSimTick]);
 
-  // Main 60fps canvas loop (auto-sleeps on hidden tab, crisp dpr <= 2)
+  // Main 60fps 3D + 2D HUD overlay render loop (sleeps cleanly when tab hidden)
   useEffect(() => {
-    const canvas = canvasRef.current;
+    const overlay = overlayCanvasRef.current;
     const container = containerRef.current;
-    if (!canvas || !container) return;
-    const ctx = canvas.getContext('2d');
+    if (!overlay || !container) return;
+    const ctx = overlay.getContext('2d');
     if (!ctx) return;
-
-    let width = container.clientWidth || 400;
-    let height = container.clientHeight || 400;
-    let dpr = Math.min(window.devicePixelRatio || 1, 2);
 
     const reducedMotion =
       typeof window !== 'undefined' &&
-      window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
     let rafId = 0;
-    let lastTs = performance.now();
+    let lastTs = 0;
+    let width = 320;
+    let height = 320;
+    let dpr = 1;
+    let running = false;
 
-    const drawScene = (nowTs: number, dt: number) => {
-      const sim = simRef.current;
-      const curDna = dnaRef.current;
-      const curMode = modeRef.current;
-      const timeSec = reducedMotion ? 0 : nowTs / 1000;
+    const resize = () => {
+      const box = container.getBoundingClientRect();
+      width = Math.max(220, Math.round(box.width));
+      height = Math.max(220, Math.round(box.height));
+      dpr = Math.min(window.devicePixelRatio || 1, 2);
+      overlay.width = Math.round(width * dpr);
+      overlay.height = Math.round(height * dpr);
+      overlay.style.width = `${width}px`;
+      overlay.style.height = `${height}px`;
+      rectRef.current = { x: width * 0.08, y: height * 0.05, w: width * 0.84, h: height * 0.88 };
+      studioRef.current?.resize(width, height, dpr);
+    };
 
-      stepClaySim(sim, dt);
-
-      if (whistlePulseRef.current > 0) {
-        whistlePulseRef.current = Math.max(0, whistlePulseRef.current - dt * 1.15);
-      }
-      if (wobbleRef.current > 0) {
-        wobbleRef.current = Math.max(0, wobbleRef.current - dt * 2.1);
-      }
-      if (launchRef.current.vel !== 0 || launchRef.current.offset !== 0) {
-        const stillFlying = stepFlickLaunch(launchRef.current, dt, height);
-        if (!stillFlying) {
-          triggerClaySnapPop(sim, 0.7);
-        }
-      }
+    const drawSculptGuidesOverlay = (timeSec: number) => {
+      const sc = sculptRef.current;
+      if (!mascotPickedRef.current || !sc || sc.completed) return;
+      const strokeIdx = Math.min(1, sc.stepIndex) as 0 | 1;
+      const pts = getSculptStrokeCanvasPoints(rectRef.current, dnaRef.current.baseId, strokeIdx, dnaRef.current);
+      if (pts.length < 2) return;
 
       ctx.save();
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      // Soft glowing dashed guide trajectory
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      ctx.strokeStyle = 'rgba(255, 253, 246, 0.92)';
+      ctx.lineWidth = 7;
+      ctx.setLineDash([12, 10]);
+      ctx.lineDashOffset = -timeSec * 36;
+      ctx.beginPath();
+      pts.forEach((p, i) => (i === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y)));
+      ctx.stroke();
 
-      // 1. Real Nano Banana Illustrated Wooden Workbench + Braided Bamboo Tray
-      renderIllustratedWorkbench(ctx, width, height, timeSec);
+      ctx.strokeStyle = '#C93B2B';
+      ctx.lineWidth = 3.5;
+      ctx.stroke();
+      ctx.setLineDash([]);
 
-      const pad = Math.min(width, height) * 0.04;
-      const rect: CanvasRect = {
-        x: pad,
-        y: pad + launchRef.current.offset,
-        w: width - pad * 2,
-        h: height - pad * 2,
-      };
+      // Start pulsing beacon & end arrowhead target
+      const start = pts[0];
+      const end = pts[pts.length - 1];
+      const prev = pts[pts.length - 2];
+      const pulse = 1 + Math.sin(timeSec * 5.2) * 0.16;
 
-      // 2. Active Craft Mode
-      if (curMode === 'raw') {
-        renderIllustratedRawDough(ctx, rect, timeSec, whistlePulseRef.current);
-      } else if (curMode === 'knead') {
-        renderKneadBench(ctx, sim, curDna, rect, timeSec, sim.kneadProgress < 0.2);
-      } else {
-        const snapBounce = Math.abs(sim.snapScale) * 0.85;
-        renderIllustratedFigurine(ctx, curDna, rect, {
-          timeSec,
-          bounce: Math.min(1, snapBounce + whistlePulseRef.current * 0.6),
-          wobble: wobbleRef.current,
-          whistlePulse: whistlePulseRef.current,
-          glaze: glazeRef.current,
-        });
+      ctx.fillStyle = 'rgba(201, 59, 43, 0.22)';
+      ctx.beginPath();
+      ctx.arc(start.x, start.y, 18 * pulse, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#C93B2B';
+      ctx.strokeStyle = '#FFFDF8';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.arc(start.x, start.y, 10, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
 
-        // Live golden preview stroke while carving with bamboo comb
-        const p = ptrRef.current;
-        if (p.isCarving && combRef.current) {
-          ctx.save();
-          ctx.strokeStyle = 'rgba(253, 186, 73, 0.9)';
-          ctx.lineWidth = 3;
-          ctx.setLineDash([5, 4]);
-          ctx.lineCap = 'round';
-          ctx.beginPath();
-          ctx.moveTo(p.carveStartX, p.carveStartY);
-          ctx.lineTo(p.carveCurX, p.carveCurY);
-          ctx.stroke();
-          ctx.restore();
-        }
+      // Target arrow head
+      const ang = Math.atan2(end.y - prev.y, end.x - prev.x);
+      ctx.save();
+      ctx.translate(end.x, end.y);
+      ctx.rotate(ang);
+      ctx.fillStyle = '#F59E0B';
+      ctx.strokeStyle = '#1C140D';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(12, 0);
+      ctx.lineTo(-8, -9);
+      ctx.lineTo(-4, 0);
+      ctx.lineTo(-8, 9);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
+
+      // Player's live stroke trace
+      const samples = sculptDragRef.current.samples;
+      if (samples.length >= 2) {
+        ctx.strokeStyle = '#F59E0B';
+        ctx.lineWidth = 5;
+        ctx.beginPath();
+        samples.forEach((p, i) => (i === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y)));
+        ctx.stroke();
       }
-
-      // 3. Rice-flour dust trails, lotus petals, and whistle notes
-      if (curMode !== 'knead') {
-        renderParticles(ctx, sim, width * 0.5, height * 0.5, Math.min(width, height) * 0.28);
-      }
-      renderPointerTrail(ctx, sim, width, height);
-
       ctx.restore();
     };
 
-    const resize = () => {
-      const r = container.getBoundingClientRect();
-      width = Math.max(200, Math.floor(r.width));
-      height = Math.max(180, Math.floor(r.height));
-      dpr = Math.min(window.devicePixelRatio || 1, 2);
-      canvas.width = Math.floor(width * dpr);
-      canvas.height = Math.floor(height * dpr);
-      canvas.style.width = `${width}px`;
-      canvas.style.height = `${height}px`;
-      drawScene(performance.now(), 0.016);
-    };
-
-    const tick = (ts: number) => {
-      rafId = 0;
-      if (document.visibilityState === 'hidden') return;
-      const dt = Math.min(0.033, Math.max(0.001, (ts - lastTs) / 1000));
+    const drawFrame = (ts: number) => {
+      if (typeof document !== 'undefined' && document.hidden) {
+        running = false;
+        return;
+      }
+      const dt = lastTs === 0 ? 0.016 : Math.min(0.033, Math.max(0.004, (ts - lastTs) / 1000));
       lastTs = ts;
-      drawScene(ts, dt);
+      const timeSec = reducedMotion ? 0 : ts / 1000;
+
+      stepClaySim(simRef.current, dt);
+      if (whistlePulseRef.current > 0) whistlePulseRef.current = Math.max(0, whistlePulseRef.current - dt * 1.4);
+
+      const v = viewRef.current;
+      v.dentStrength = Math.max(0, v.dentStrength - dt * 3.8);
+      if (!ptrRef.current.isOrbiting) {
+        v.yaw += v.yawVel * dt;
+        v.yawVel *= Math.exp(-3.4 * dt);
+        // Gentle elastic settle toward flattering 3/4 showcase when idle & near front
+        if (Math.abs(v.yawVel) < 0.08 && Math.abs(v.yaw) < 0.35) {
+          v.yaw += (0.14 - v.yaw) * Math.min(1, dt * 1.6);
+        }
+        v.pitch += (0 - v.pitch) * Math.min(1, dt * 3.0);
+      }
+
+      if (launchRef.current.offset !== 0 || launchRef.current.vel !== 0) {
+        stepFlickLaunch(launchRef.current, dt, height);
+      }
+
+      const curPhase = phaseRef.current;
+      const curDna = dnaRef.current;
+      const atmo = timeOfDayRef.current;
+      const sc = sculptRef.current;
+
+      // 1. Render real-time 3D WebGL scene
+      if (studioRef.current && !webglFailedRef.current) {
+        studioRef.current.render(
+          {
+            phase: curPhase,
+            dna: curDna,
+            timeOfDay: atmo,
+            glaze: glazeRef.current,
+            swirlAngle: simRef.current.swirlAngle,
+            dentX: v.dentX,
+            dentY: v.dentY,
+            dentStrength: v.dentStrength,
+            sculptStep: mascotPickedRef.current ? (sc?.stepIndex ?? 2) : 0,
+            sculptStrokeProgress: sculptDragRef.current.progress,
+            yaw: v.yaw,
+            pitch: v.pitch,
+            bounce: simRef.current.snapScale,
+            whistlePulse: whistlePulseRef.current,
+            flickOffset: launchRef.current.offset / Math.max(1, height),
+            showSocketForAcc: curPhase === 'style' ? showSocketRef.current : null,
+            dragPreviewAcc: curPhase === 'style' ? dragPreviewRef.current : null,
+          },
+          timeSec,
+        );
+      }
+
+      // 2. Render transparent 2D HUD overlay (or full 2D fallback if WebGL unavailable)
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.clearRect(0, 0, width, height);
+
+      const figRect: CanvasRect = {
+        ...rectRef.current,
+        y: rectRef.current.y - launchRef.current.offset,
+      };
+
+      if (webglFailedRef.current) {
+        renderIllustratedWorkbench(ctx, width, height, timeSec, atmo);
+        if (curPhase === 'dye') {
+          renderTactileRawDoughBench(ctx, rectRef.current, timeSec, simRef.current, curDna, whistlePulseRef.current, atmo);
+        } else if (curPhase === 'sculpt' && (!mascotPickedRef.current || (sc && !sc.completed))) {
+          renderSculptGuideOverlay(
+            ctx,
+            rectRef.current,
+            curDna.baseId,
+            curDna,
+            mascotPickedRef.current ? (sc?.stepIndex ?? 0) : 0,
+            sculptDragRef.current.progress,
+            sculptDragRef.current.pointer,
+            timeSec,
+          );
+        } else {
+          renderIllustratedFigurine(ctx, curDna, figRect, {
+            timeSec,
+            bounce: simRef.current.snapScale,
+            whistlePulse: whistlePulseRef.current,
+            glaze: glazeRef.current,
+            timeOfDay: atmo,
+          });
+        }
+      } else if (curPhase === 'sculpt') {
+        drawSculptGuidesOverlay(timeSec);
+      }
+
+      // Live 3-tooth bamboo comb preview stroke in Style + Comb tab
+      const p = ptrRef.current;
+      if (curPhase === 'style' && combRef.current && p.isCarving) {
+        ctx.save();
+        ctx.strokeStyle = 'rgba(28, 20, 13, 0.55)';
+        ctx.lineCap = 'round';
+        ctx.lineWidth = 2.4;
+        for (const offset of [-4, 0, 4]) {
+          ctx.beginPath();
+          ctx.moveTo(p.carveStartX, p.carveStartY + offset);
+          ctx.lineTo(p.carveCurX, p.carveCurY + offset);
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
+
+      renderPointerTrail(ctx, simRef.current, width, height);
+      renderParticles(
+        ctx,
+        simRef.current,
+        rectRef.current.x + rectRef.current.w * 0.5,
+        rectRef.current.y + rectRef.current.h * 0.5,
+        Math.min(rectRef.current.w, rectRef.current.h) * 0.42,
+      );
+
       if (!reducedMotion) {
-        rafId = window.requestAnimationFrame(tick);
+        rafId = window.requestAnimationFrame(drawFrame);
+      } else {
+        running = false;
       }
     };
 
     const wake = () => {
-      if (document.visibilityState === 'hidden') return;
-      if (reducedMotion) {
-        drawScene(performance.now(), 0.016);
-      } else if (!rafId) {
-        lastTs = performance.now();
-        rafId = window.requestAnimationFrame(tick);
-      }
+      if (running) return;
+      running = true;
+      lastTs = 0;
+      rafId = window.requestAnimationFrame(drawFrame);
     };
-
     wakeRef.current = wake;
+
     resize();
-    const ro = new ResizeObserver(resize);
-    ro.observe(container);
-    const onVis = () => {
-      if (document.visibilityState === 'visible') wake();
-    };
-    document.addEventListener('visibilitychange', onVis);
     wake();
 
+    const ro = new ResizeObserver(() => {
+      resize();
+      wake();
+    });
+    ro.observe(container);
+
+    const onVis = () => {
+      if (!document.hidden) wake();
+    };
+    document.addEventListener('visibilitychange', onVis);
+
     return () => {
-      wakeRef.current = null;
-      if (rafId) window.cancelAnimationFrame(rafId);
       ro.disconnect();
       document.removeEventListener('visibilitychange', onVis);
+      window.cancelAnimationFrame(rafId);
+      wakeRef.current = null;
     };
   }, []);
 
   const toLocal = (e: React.PointerEvent<HTMLCanvasElement>) => {
-    const rect = canvasRef.current?.getBoundingClientRect();
-    if (!rect) return { x: 0, y: 0, w: 1, h: 1 };
-    return {
-      x: e.clientX - rect.left,
-      y: e.clientY - rect.top,
-      w: Math.max(1, rect.width),
-      h: Math.max(1, rect.height),
-    };
+    const c = overlayCanvasRef.current;
+    if (!c) return { x: 0, y: 0, w: 320, h: 320 };
+    const r = c.getBoundingClientRect();
+    return { x: e.clientX - r.left, y: e.clientY - r.top, w: r.width, h: r.height };
   };
 
   const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
     unlockAndStartBgm();
     const { x, y, w, h } = toLocal(e);
+    const curPhase = phaseRef.current;
+
+    // 1. Tap the 3D crimson "tò te" whistle for a joyful two-note flute call!
+    if (!combRef.current) {
+      const wPos = studioRef.current?.getWhistleNormalized(curPhase) ?? { nx: 0.72, ny: 0.78 };
+      if (Math.hypot(x - wPos.nx * w, y - wPos.ny * h) <= Math.max(36, Math.min(w, h) * 0.11)) {
+        whistlePulseRef.current = 1;
+        playGameSfx('sfx-whistle-tote', 0.8);
+        wakeRef.current?.();
+        return;
+      }
+    }
+
     e.currentTarget.setPointerCapture?.(e.pointerId);
     const now = performance.now();
     ptrRef.current = {
@@ -369,125 +675,184 @@ export function GameBenchCanvas({
       lastTrailY: y,
       lastSquishX: x,
       lastSquishY: y,
-      lastTime: now,
       startTime: now,
       carveStartX: x,
       carveStartY: y,
       carveCurX: x,
       carveCurY: y,
-      isCarving: mode === 'sculpt' && combActive,
+      isCarving: curPhase === 'style' && combRef.current,
+      isKneading: curPhase === 'dye' && dyeReadyRef.current,
+      isOrbiting: (curPhase === 'style' && !combRef.current) || curPhase === 'serve',
     };
 
-    if (mode === 'raw') {
-      whistlePulseRef.current = 1;
-      playGameSfx('sfx-whistle-tote', 0.72, 220);
-      wakeRef.current?.();
-      return;
-    }
-
-    if (mode === 'knead') {
-      const nx = (x / w - 0.5) * 2;
-      const ny = (y / h - 0.5) * 2;
-      applyPointerImpulse(simRef.current, nx, ny, 0.25, 0.25);
-      pushPointerTrail(simRef.current, x / w, y / h, '#FFF4E0');
-      playGameSfx('sfx-clay-squish', 0.65, 95);
+    if (curPhase === 'dye' && dyeReadyRef.current) {
+      const nx = ((x / Math.max(1, w)) - 0.5) * 2.2;
+      const ny = ((y / Math.max(1, h)) - 0.5) * 2.2;
+      viewRef.current.dentX = nx;
+      viewRef.current.dentY = ny;
+      viewRef.current.dentStrength = 0.85;
+      kneadSampleRef.current.lastX = x;
+      kneadSampleRef.current.lastY = y;
+      kneadSampleRef.current.hasDir = false;
+      const accentHex = mixPigments(dnaRef.current.p1, dnaRef.current.p2, 1).highlightHex;
+      applyPointerImpulse(simRef.current, nx, ny, 0.08, -0.05, accentHex);
+      pushPointerTrail(simRef.current, x / w, y / h, accentHex);
+      playGameSfx('sfx-clay-squish', 0.55, 80);
       syncMixProgress();
-      wakeRef.current?.();
-      return;
+    } else if (curPhase === 'sculpt' && mascotPickedRef.current && sculptRef.current && !sculptRef.current.completed) {
+      sculptDragRef.current = { active: true, samples: [{ x, y }], progress: 0, pointer: { x, y } };
+      playGameSfx('sfx-clay-squish', 0.45, 70);
     }
-
-    // Sculpt mode: tap whistle near bottom of bamboo stick to blow "tò te"!
-    if (!combActive && y > h * 0.66 && Math.abs(x - w * 0.5) < w * 0.26) {
-      whistlePulseRef.current = 1;
-      wobbleRef.current = 0.85;
-      playGameSfx('sfx-whistle-tote', 0.74, 220);
-      wakeRef.current?.();
-    } else if (!combActive) {
-      triggerClaySnapPop(simRef.current, 0.65);
-      playGameSfx('sfx-clay-pop', 0.55, 110);
-      wakeRef.current?.();
-    }
+    wakeRef.current?.();
   };
 
   const handlePointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
     const p = ptrRef.current;
     if (!p.active || p.id !== e.pointerId) return;
     const { x, y, w, h } = toLocal(e);
-    const now = performance.now();
-    const dt = Math.max(0.008, (now - p.lastTime) / 1000);
+    const curPhase = phaseRef.current;
+    const dx = x - p.lastX;
+    const dy = y - p.lastY;
 
-    if (mode === 'knead') {
-      const vx = ((x - p.lastX) / w) / dt;
-      const vy = ((y - p.lastY) / h) / dt;
-      const ax = (p.lastX / w - 0.5) * 2.4;
-      const ay = (p.lastY / h - 0.5) * 2.4;
-      const bx = (x / w - 0.5) * 2.4;
-      const by = (y / h - 0.5) * 2.4;
-      const nx = (x / w - 0.5) * 2;
-      const ny = (y / h - 0.5) * 2;
-      // Preserve kneadProgress across applyPointerImpulse so ONLY disk-clipped foldGain drives progress!
-      const prevProgress = simRef.current.kneadProgress;
-      applyPointerImpulse(simRef.current, nx, ny, vx * 0.16, vy * 0.16);
-      const gain = foldGain(ax, ay, bx, by);
-      simRef.current.kneadProgress = Math.min(1, prevProgress + gain * 1.15);
+    if (curPhase === 'dye' && p.isKneading) {
+      const nx = ((x / Math.max(1, w)) - 0.5) * 2.2;
+      const ny = ((y / Math.max(1, h)) - 0.5) * 2.2;
+      const rad = Math.min(w, h) * 0.34;
+      viewRef.current.dentX = nx;
+      viewRef.current.dentY = ny;
+      viewRef.current.dentStrength = 1.0;
 
-      if (Math.hypot(x - p.lastTrailX, y - p.lastTrailY) >= 5) {
-        pushPointerTrail(simRef.current, x / w, y / h, blend.highlightHex);
+      const gain = foldGain(dx, dy, rad, KNEAD_GAIN);
+      if (gain > 0) {
+        const accentHex = mixPigments(dnaRef.current.p1, dnaRef.current.p2, 1).highlightHex;
+        const prevProg = simRef.current.kneadProgress;
+        applyPointerImpulse(simRef.current, nx, ny, (dx / Math.max(1, w)) * 6, (dy / Math.max(1, h)) * 6, accentHex);
+        simRef.current.kneadProgress = Math.min(1, prevProg + gain);
+        syncMixProgress();
+      }
+
+      const ks = kneadSampleRef.current;
+      const segDx = x - ks.lastX;
+      const segDy = y - ks.lastY;
+      const segLen = Math.hypot(segDx, segDy);
+      if (segLen >= KNEAD_SAMPLE_PX) {
+        const normSeg = segLen / Math.max(1, rad);
+        metricsRef.current.totalArc += normSeg;
+        if (ks.hasDir) {
+          const prevLen = Math.hypot(ks.prevDx, ks.prevDy) || 1;
+          const cos = (ks.prevDx * segDx + ks.prevDy * segDy) / (prevLen * segLen);
+          if (cos >= 0.25) metricsRef.current.smoothArc += normSeg;
+          else if (cos <= -0.35) metricsRef.current.reversals += 1;
+        } else {
+          metricsRef.current.smoothArc += normSeg;
+        }
+        ks.prevDx = segDx;
+        ks.prevDy = segDy;
+        ks.lastX = x;
+        ks.lastY = y;
+        ks.hasDir = true;
+        reportMetrics(false);
+      }
+
+      if (Math.hypot(x - p.lastTrailX, y - p.lastTrailY) >= 8) {
+        pushPointerTrail(simRef.current, x / w, y / h, mixPigments(dnaRef.current.p1, dnaRef.current.p2, 1).highlightHex);
         p.lastTrailX = x;
         p.lastTrailY = y;
       }
-      if (Math.hypot(x - p.lastSquishX, y - p.lastSquishY) >= 24) {
-        playGameSfx('sfx-clay-squish', 0.55, 115);
+      if (Math.hypot(x - p.lastSquishX, y - p.lastSquishY) >= 48) {
+        playGameSfx('sfx-clay-squish', 0.42, 110);
         p.lastSquishX = x;
         p.lastSquishY = y;
       }
-      syncMixProgress();
-      wakeRef.current?.();
-    } else if (mode === 'sculpt' && p.isCarving && combActive) {
-      p.carveCurX = x;
-      p.carveCurY = y;
-      if (Math.hypot(x - p.lastTrailX, y - p.lastTrailY) >= 5) {
-        pushPointerTrail(simRef.current, x / w, y / h, '#FDBA49');
+    } else if (curPhase === 'sculpt' && sculptDragRef.current.active && sculptRef.current && !sculptRef.current.completed) {
+      const sd = sculptDragRef.current;
+      const last = sd.samples[sd.samples.length - 1];
+      if (!last || Math.hypot(x - last.x, y - last.y) >= 4) {
+        sd.samples.push({ x, y });
+        const strokeIdx = Math.min(1, sculptRef.current.stepIndex) as 0 | 1;
+        const score = evaluateSculptGesture(rectRef.current, dnaRef.current.baseId, strokeIdx, sd.samples, dnaRef.current);
+        sd.progress = score.progress;
+      }
+      sd.pointer = { x, y };
+      if (Math.hypot(x - p.lastTrailX, y - p.lastTrailY) >= 8) {
+        pushPointerTrail(simRef.current, x / w, y / h, '#F59E0B');
         p.lastTrailX = x;
         p.lastTrailY = y;
       }
-      wakeRef.current?.();
+    } else if (curPhase === 'style' && p.isCarving && combRef.current) {
+      p.carveCurX = x;
+      p.carveCurY = y;
+    } else if (p.isOrbiting) {
+      // Smooth 360° interactive 3D turntable rotation!
+      viewRef.current.yaw += (dx / Math.max(1, w)) * 5.2;
+      viewRef.current.yawVel = (dx / Math.max(1, w)) * 18;
+      viewRef.current.pitch = Math.max(-0.28, Math.min(0.28, viewRef.current.pitch + (dy / Math.max(1, h)) * 1.4));
     }
 
     p.lastX = x;
     p.lastY = y;
-    p.lastTime = now;
+    wakeRef.current?.();
   };
 
   const handlePointerUp = (e: React.PointerEvent<HTMLCanvasElement>) => {
     const p = ptrRef.current;
     if (!p.active || p.id !== e.pointerId) return;
-    const { x, y, w, h } = toLocal(e);
     p.active = false;
+    p.isOrbiting = false;
     e.currentTarget.releasePointerCapture?.(e.pointerId);
+    const { x, y, w, h } = toLocal(e);
+    const curPhase = phaseRef.current;
 
-    if (mode === 'sculpt' && p.isCarving && combActive) {
-      p.isCarving = false;
-      const dist = Math.hypot(x - p.carveStartX, y - p.carveStartY);
-      if (dist >= 12) {
-        const gSize = Math.min(w, h) * 0.45;
-        const gx0 = w * 0.5 - gSize * 0.5;
-        const gy0 = h * 0.5 - gSize * 0.52;
-        const stroke = normalizeGrooveStroke(
-          (p.carveStartX - gx0) / gSize,
-          (p.carveStartY - gy0) / gSize,
-          (x - gx0) / gSize,
-          (y - gy0) / gSize,
-        );
-        onAddGroove(stroke);
-        wobbleRef.current = 0.7;
-        playGameSfx('sfx-comb-carve', 0.7);
-        wakeRef.current?.();
-      }
+    if (p.isKneading) {
+      p.isKneading = false;
+      kneadSampleRef.current.hasDir = false;
+      reportMetrics(true);
+      wakeRef.current?.();
       return;
     }
 
-    if (allowFlickToPlant && onFlickPlant && mode === 'sculpt' && !combActive) {
+    if (curPhase === 'sculpt' && sculptDragRef.current.active) {
+      const sd = sculptDragRef.current;
+      sd.active = false;
+      const samples = sd.samples;
+      sd.samples = [];
+      sd.progress = 0;
+      sd.pointer = null;
+      if (sculptRef.current && !sculptRef.current.completed && samples.length >= 2) {
+        const strokeIdx = Math.min(1, sculptRef.current.stepIndex) as 0 | 1;
+        const score = evaluateSculptGesture(rectRef.current, dnaRef.current.baseId, strokeIdx, samples, dnaRef.current);
+        let pathLen = 0;
+        for (let i = 1; i < samples.length; i += 1) {
+          pathLen += Math.hypot(samples[i].x - samples[i - 1].x, samples[i].y - samples[i - 1].y);
+        }
+        if (score.complete) onSculptStroke?.(score.accuracy);
+        else if (pathLen > 24) onSculptStroke?.(0);
+      }
+      wakeRef.current?.();
+      return;
+    }
+
+    if (curPhase === 'style' && p.isCarving && combRef.current) {
+      p.isCarving = false;
+      if (Math.hypot(x - p.carveStartX, y - p.carveStartY) >= 12) {
+        const gx = w * 0.25;
+        const gy = h * 0.22;
+        const gw = w * 0.50;
+        const gh = h * 0.52;
+        const stroke = normalizeGrooveStroke(
+          (p.carveStartX - gx) / gw,
+          (p.carveStartY - gy) / gh,
+          (x - gx) / gw,
+          (y - gy) / gh,
+        );
+        onAddGroove(stroke);
+        playGameSfx('sfx-comb-carve', 0.7);
+      }
+      wakeRef.current?.();
+      return;
+    }
+
+    if (allowFlickToPlant && onFlickPlant && curPhase === 'style' && !combRef.current) {
       const dy = y - p.startY;
       const elapsedSec = Math.max(0.05, (performance.now() - p.startTime) / 1000);
       if (dy < -55 && dy / elapsedSec < -220) {
@@ -498,115 +863,177 @@ export function GameBenchCanvas({
     }
   };
 
+  /** Dedicated cancel path: never commits grooves, sculpt strokes or flicks. */
+  const handlePointerCancel = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    const p = ptrRef.current;
+    if (p.id !== e.pointerId) return;
+    p.active = false;
+    p.isCarving = false;
+    p.isOrbiting = false;
+    if (p.isKneading) {
+      p.isKneading = false;
+      kneadSampleRef.current.hasDir = false;
+      reportMetrics(true);
+    }
+    sculptDragRef.current = { active: false, samples: [], progress: 0, pointer: null };
+    e.currentTarget.releasePointerCapture?.(e.pointerId);
+    wakeRef.current?.();
+  };
+
   const handleAutoKnead = () => {
     unlockAndStartBgm();
     applyAutoKneadBurst(simRef.current);
+    viewRef.current.dentStrength = 0.7;
+    metricsRef.current.usedAutoAssist = true;
     playGameSfx('sfx-clay-squish', 0.72, 60);
     syncMixProgress();
+    reportMetrics(true);
+    wakeRef.current?.();
+  };
+
+  const handleSpin360 = () => {
+    playGameSfx('sfx-bamboo-tap', 0.45);
+    viewRef.current.yawVel = 4.6;
     wakeRef.current?.();
   };
 
   const displayMix = mixTracker.tick === resetSimTick ? mixTracker.pct : dna.mix;
+  const sculptActive = phase === 'sculpt' && mascotPicked && sculptChallenge && !sculptChallenge.completed;
+
+  const pill =
+    'pointer-events-none inline-flex min-w-0 items-center gap-1.5 rounded-full border border-[#DFD2B8] bg-[#FFFDF8]/95 px-3 py-1.5 text-[11px] font-bold text-[#1C140D] shadow-[0_2px_0_#CBB896]';
 
   return (
     <div
       ref={containerRef}
       className={cn(
-        'relative flex h-full w-full items-center justify-center overflow-hidden rounded-2xl border-2 border-[#C89F65]/45 bg-[#28180F] shadow-[inset_0_2px_16px_rgba(20,11,6,0.55)]',
+        'relative flex h-full w-full items-center justify-center overflow-hidden rounded-2xl border border-[#DFD2B8] bg-[#E9D9BC] shadow-[0_3px_0_#CBB896]',
         className,
       )}
     >
+      {/* Layer 1: Real-Time Three.js PBR 3D Clay Workshop */}
       <canvas
-        ref={canvasRef}
+        ref={glCanvasRef}
+        aria-hidden="true"
+        className={cn('pointer-events-none absolute inset-0 block h-full w-full', !is3DActive && 'hidden')}
+      />
+
+      {/* Layer 2: Interactive Pointer + 2D Guide Overlay (and graceful 2D fallback) */}
+      <canvas
+        ref={overlayCanvasRef}
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
-        onPointerCancel={handlePointerUp}
-        className="clay-canvas-surface block h-full w-full cursor-grab active:cursor-grabbing"
+        onPointerCancel={handlePointerCancel}
+        onLostPointerCapture={(e) => {
+          if (ptrRef.current.active && ptrRef.current.id === e.pointerId) handlePointerCancel(e);
+        }}
+        data-testid="bench-canvas"
+        className="clay-canvas-surface relative z-10 block h-full w-full touch-none cursor-grab active:cursor-grabbing"
       />
 
-      {/* Floating Joyful Word Popup right above the clay (zero stray VN gloss when non-VI!) */}
-      {floatingWord && (() => {
-        const helperGloss =
-          uiLang === floatingWord.lang
-            ? ''
-            : uiLang === 'vi'
+      {/* Interactive 360° Spin pill in Style & Serve phases */}
+      {is3DActive && (phase === 'style' || phase === 'serve') && (
+        <button
+          type="button"
+          onClick={handleSpin360}
+          aria-label="360°"
+          className="teak-btn absolute right-2.5 top-2.5 z-20 inline-flex min-h-8 items-center gap-1 rounded-full px-2.5 font-mono text-[10px] font-extrabold"
+        >
+          <RotateCw className="size-3.5 text-[#916033]" aria-hidden="true" />
+          <span>360°</span>
+        </button>
+      )}
+
+      {/* Floating word bubble: target word + phonetic; meaning only per gloss setting */}
+      {floatingWord &&
+        (() => {
+          const gloss =
+            glossLang === 'vi' && floatingWord.lang !== 'vi'
               ? floatingWord.word.meaningVi
-              : floatingWord.word.meaningEn;
-        return (
-          <button
-            key={floatingWord.id}
-            type="button"
-            onClick={() => {
-              unlockAndStartBgm();
-              playNativeVoice(
-                floatingWord.lang,
-                floatingWord.word.audioKey,
-                floatingWord.word.native,
-                { forceUnmute: true },
-              );
-            }}
-            className="word-popup-glow absolute left-1/2 top-2.5 z-20 inline-flex max-w-[92%] -translate-x-1/2 cursor-pointer items-center gap-2 rounded-full border border-[#FDBA49]/55 bg-[#2C1C13]/94 px-3.5 py-1.5 text-left transition-transform active:scale-95"
-          >
-            <span
-              className="size-2.5 shrink-0 rounded-full shadow-[0_0_8px_#FDBA49]"
-              style={{ backgroundColor: floatingWord.accentHex ?? blend.hex }}
-            />
-            <div className="min-w-0 leading-tight">
-              <div className="truncate font-serif text-sm font-bold text-[#FFDDAF] sm:text-base">
-                {floatingWord.word.native}
-                {helperGloss && (
-                  <span className="ml-1.5 font-sans text-xs font-medium text-[#E2BEB9]">
-                    — {helperGloss}
-                  </span>
-                )}
-              </div>
-              <div className="truncate font-mono text-[10px] font-semibold text-[#FDBA49]">
-                {floatingWord.word.phonetic}
-              </div>
-            </div>
-            <Volume2 className="size-4 shrink-0 text-[#FDBA49]" aria-hidden="true" />
-          </button>
-        );
-      })()}
+              : glossLang === 'en' && floatingWord.lang !== 'en'
+                ? floatingWord.word.meaningEn
+                : '';
+          return (
+            <button
+              key={floatingWord.id}
+              type="button"
+              onClick={() => {
+                unlockAndStartBgm();
+                playNativeVoice(floatingWord.lang, floatingWord.word.audioKey, floatingWord.word.native, {
+                  forceUnmute: true,
+                });
+              }}
+              className="word-popup-glow absolute left-2 top-2 z-20 inline-flex max-w-[70%] cursor-pointer items-center gap-1.5 rounded-full border border-[#DFD2B8] bg-[#FFFDF8]/96 px-2.5 py-1 text-left shadow-[0_3px_0_#CBB896] transition-transform active:translate-y-px sm:left-3 sm:top-3 sm:max-w-[54%] sm:gap-2 sm:px-3.5 sm:py-1.5"
+            >
+              <span
+                className="size-2.5 shrink-0 rounded-full ring-2 ring-white sm:size-3"
+                style={{ backgroundColor: floatingWord.accentHex ?? blend.hex }}
+              />
+              <span className="min-w-0 leading-tight">
+                <span className="block truncate font-serif text-xs font-bold text-[#1C140D] sm:text-sm">
+                  {floatingWord.word.native}
+                  {gloss && <span className="ml-1.5 font-sans text-[11px] font-medium text-[#5C4A38] sm:text-xs">— {gloss}</span>}
+                </span>
+                <span className="block truncate font-mono text-[9px] font-semibold text-[#916033] sm:text-[10px]">
+                  {floatingWord.word.phonetic}
+                </span>
+              </span>
+              <Volume2 className="size-3.5 shrink-0 text-[#C93B2B] sm:size-4" aria-hidden="true" />
+            </button>
+          );
+        })()}
 
-      {/* Knead Progress Badge + 1-Tap Assist (Elementary-kid friendly fallback, zero overlap with top word bubble) */}
-      {mode === 'knead' && (
-        <div className="absolute inset-x-2.5 bottom-2.5 z-20 flex items-center justify-between gap-2">
-          <span className="pointer-events-none inline-flex min-w-0 items-center gap-1.5 rounded-full border border-[#C89F65]/40 bg-[#2C1C13]/92 px-2.5 py-1.5 text-[11px] font-semibold text-[#F6EBD8]">
-            <span
-              className="size-3 shrink-0 rounded-full border border-white/35"
-              style={{ backgroundColor: blend.hex }}
-            />
-            <span className="font-mono font-extrabold text-[#FDBA49]">{displayMix}%</span>
-            <Hand className="size-3.5 shrink-0 text-[#FDBA49]" aria-hidden="true" />
-            <span className="truncate">
-              {displayMix >= 100 ? ui.doughReadyHint : ui.swirlToKneadHint}
+      {/* Dye: kneading bar + Quick Knead assist */}
+      {phase === 'dye' &&
+        (dyeReady ? (
+          <div className="absolute inset-x-2.5 bottom-2.5 z-20 flex items-center justify-between gap-2">
+            <span className={pill}>
+              <span className="size-3 shrink-0 rounded-full border border-black/15" style={{ backgroundColor: blend.hex }} />
+              <span className="font-mono font-extrabold tabular-nums text-[#C93B2B]">{displayMix}%</span>
+              <Hand className="size-3.5 shrink-0 text-[#916033]" aria-hidden="true" />
+              <span className="truncate">{displayMix >= 80 ? ui.doughReadyHint : ui6.kneadSwirlCta}</span>
             </span>
+            <button
+              type="button"
+              data-testid="quick-knead-btn"
+              onClick={handleAutoKnead}
+              className="teak-btn inline-flex min-h-10 shrink-0 items-center gap-1.5 rounded-xl px-3 text-xs font-bold"
+            >
+              <Wand2 className="size-4" aria-hidden="true" />
+              <span>{ui.quickKneadBtn}</span>
+            </button>
+          </div>
+        ) : (
+          <div className={cn(pill, 'absolute bottom-2.5 left-1/2 z-20 max-w-[92%] -translate-x-1/2')}>
+            <Sparkles className="size-3.5 shrink-0 text-[#D7A764]" aria-hidden="true" />
+            <span className="truncate">{ui.dyePrompt}</span>
+          </div>
+        ))}
+
+      {/* Sculpt: pick-first hint or live gesture hint */}
+      {phase === 'sculpt' && (!mascotPicked || sculptActive) && (
+        <div className={cn(pill, 'absolute bottom-2.5 left-1/2 z-20 max-w-[92%] -translate-x-1/2')}>
+          <Hand className="size-3.5 shrink-0 text-[#916033]" aria-hidden="true" />
+          <span className="truncate">
+            {!mascotPicked
+              ? ui6.sculptPickMascotFirst
+              : `${ui6.sculptStepProgress(sculptChallenge?.stepIndex ?? 0, 2)} · ${ui6.sculptGestureHints[dna.baseId]}`}
           </span>
-
-          <button
-            type="button"
-            onClick={handleAutoKnead}
-            className="lacquer-btn inline-flex min-h-10 shrink-0 items-center gap-1.5 rounded-xl px-3 text-xs font-bold text-[#FFF4ED]"
-          >
-            <Wand2 className="size-4" aria-hidden="true" />
-            <span>{ui.quickKneadBtn}</span>
-          </button>
         </div>
       )}
 
-      {/* Step 1 Raw Dough Whistle Hint */}
-      {mode === 'raw' && (
-        <div className="pointer-events-none absolute bottom-2.5 left-1/2 z-20 inline-flex -translate-x-1/2 items-center gap-1.5 whitespace-nowrap rounded-full border border-[#FDBA49]/40 bg-[#2C1C13]/90 px-3.5 py-1.5 text-[11px] font-bold text-[#FFDDAF]">
-          <Sparkles className="size-3.5 text-[#FDBA49]" aria-hidden="true" />
-          <span>{ui.whistleHint}</span>
+      {/* Style: drop target hint while dragging */}
+      {phase === 'style' && dragAcc && !dragAcc.released && (
+        <div className={cn(pill, 'absolute bottom-2.5 left-1/2 z-20 max-w-[92%] -translate-x-1/2')}>
+          <Sparkles className="size-3.5 shrink-0 text-[#D7A764]" aria-hidden="true" />
+          <span className="truncate">{ui6.dropAccHere}</span>
         </div>
       )}
 
-      {/* Stage Express Upward-Flick Hint */}
-      {allowFlickToPlant && mode === 'sculpt' && !combActive && (
-        <div className="pointer-events-none absolute bottom-2.5 left-1/2 z-20 inline-flex -translate-x-1/2 items-center gap-1.5 whitespace-nowrap rounded-full bg-[#C93B2B]/95 px-3.5 py-1.5 text-xs font-bold text-[#FFF4ED] shadow-lg">
+      {/* Stage Express upward-flick hint */}
+      {allowFlickToPlant && phase === 'style' && !combActive && !dragAcc && (
+        <div className="pointer-events-none absolute bottom-2.5 left-1/2 z-20 inline-flex -translate-x-1/2 items-center gap-1.5 whitespace-nowrap rounded-full bg-[#C93B2B] px-3.5 py-1.5 text-xs font-bold text-white shadow-lg">
           <ArrowUp className="size-3.5 shrink-0 animate-bounce" aria-hidden="true" />
           <span>{ui.flickUpHint}</span>
         </div>

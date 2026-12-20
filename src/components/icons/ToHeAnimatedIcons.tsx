@@ -11,7 +11,7 @@ export interface ToHeIconProps {
 
 /**
  * 1. QUE TÒ HE SẮC THÁI (ToHeStickIcon)
- * Que tre truyền thống làng nghề Folk Clay, đầu que cắm viên tò he phân tầng ngũ sắc.
+ * Que tre truyền thống nghề nặn Tò He, đầu que cắm viên tò he phân tầng ngũ sắc.
  * Chuyển động: Lắc lư tự nhiên theo gốc que, hạt bột nảy nhẹ theo nhịp.
  */
 export function ToHeStickIcon({ size = 32, className, animate = true }: ToHeIconProps) {

@@ -424,7 +424,7 @@ export function playVictoryCelebration(): void {
 let lastWhistleAt = 0;
 
 /**
- * Tò Te Whistle — âm sắc còi tre nguyên bản làng nghề Folk Clay (<180ms).
+ * Tò Te Whistle — âm sắc còi tre nguyên bản nghề nặn Tò He dân gian (<180ms).
  * Dùng khi mở khóa tượng Tò He mới trên Mẹt hoặc hoàn thành Daily Challenge.
  */
 export function playToTeWhistle(): void {

@@ -4,11 +4,12 @@
 /**
  * 7-Language Artisan Phrasebook & Audio Mastery Passport (`PhrasebookModal.tsx`).
  *
- * Lets players browse & tap-to-hear ALL 31 pre-baked Neural MP3 vocabulary items
- * across EN, KR, JP, FR, CN, RU, VI (10 natural & mixed dyes, 10 Nano Banana clay mascots,
- * 6 sculpted cultural props, 5 greetings), with live discovered-word mastery progress!
+ * Browse & tap-to-hear every pre-baked native vocabulary item across EN, KR, JP, FR,
+ * CN, RU, VI (dyes, clay mascots, props, greetings) with live mastery progress.
+ * Gloss: `glossLang === 'off'` shows only target-language text + phonetic;
+ * 'vi' / 'en' add the Vietnamese / English meaning line.
  */
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { BookMarked, Check, Volume2, X } from 'lucide-react';
 import {
   GAME_LANG_ORDER,
@@ -17,6 +18,7 @@ import {
   type WordEntry,
 } from '@/game/data/lexicon';
 import { getUiStringsV6 } from '@/game/data/uiStringsV6';
+import type { GlossLang } from '@/game/store/game-ui-store';
 import {
   playGameSfx,
   playNativeVoice,
@@ -27,6 +29,7 @@ import type { PigmentId } from '@/atelier/engine/pigmentRecipes';
 import { cn } from '@/lib/utils';
 
 type BookTab = 'mascots' | 'dyes' | 'props' | 'greetings';
+type MixKey = 'orange' | 'pink' | 'bamboo' | 'purple' | 'jade';
 
 const MASCOT_THUMBS: Record<FolkBaseId, string> = {
   carp: '/game-art/clay-carp.webp',
@@ -50,7 +53,7 @@ const PROP_THUMBS: Record<Exclude<AccessoryId, 'none'>, string> = {
   ushanka: '/game-art/acc-ushanka.webp',
 };
 
-const DYE_HEX: Record<PigmentId | 'orange' | 'pink' | 'bamboo' | 'purple' | 'jade', string> = {
+const DYE_HEX: Record<PigmentId | MixKey, string> = {
   rice: '#F5ECD8',
   gac: '#D92B3A',
   hoe: '#EAB308',
@@ -65,7 +68,8 @@ const DYE_HEX: Record<PigmentId | 'orange' | 'pink' | 'bamboo' | 'purple' | 'jad
 
 export interface PhrasebookModalProps {
   open: boolean;
-  uiLang: GameLangId;
+  lang: GameLangId;
+  glossLang?: GlossLang;
   initialLang: GameLangId;
   discoveredWordKeys: readonly string[];
   onDiscoverWord: (lang: GameLangId, audioKey: string) => void;
@@ -78,20 +82,23 @@ export function PhrasebookModal(props: PhrasebookModalProps) {
 }
 
 function PhrasebookModalDialog({
-  uiLang,
+  lang,
+  glossLang = 'off',
   initialLang,
   discoveredWordKeys,
   onDiscoverWord,
   onClose,
 }: PhrasebookModalProps) {
-  const ui = getUiStringsV6(uiLang);
+  const ui = getUiStringsV6(lang);
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   const [bookLang, setBookLang] = useState<GameLangId>(initialLang);
   const [tab, setTab] = useState<BookTab>('mascots');
 
+  // Native <dialog>.showModal(): built-in focus trap, Escape (onCancel) & focus restore.
   useEffect(() => {
     const dlg = dialogRef.current;
     if (!dlg) return;
+    const opener = document.activeElement as HTMLElement | null;
     if (!dlg.open) {
       try {
         dlg.showModal();
@@ -99,14 +106,15 @@ function PhrasebookModalDialog({
     }
     return () => {
       if (dlg.open) dlg.close();
+      opener?.focus?.();
     };
   }, []);
 
   const prof = GAME_LANG_PROFILES[bookLang];
   const discoveredSet = useMemo(() => new Set(discoveredWordKeys), [discoveredWordKeys]);
 
-  const allKeysForLang = useMemo(() => {
-    const keys: string[] = [
+  const allKeysForLang = useMemo(
+    () => [
       ...Object.values(prof.dyes).map((w) => w.audioKey),
       ...Object.values(prof.mixes).map((w) => w.audioKey),
       ...Object.values(prof.bases).map((w) => w.audioKey),
@@ -114,9 +122,9 @@ function PhrasebookModalDialog({
       prof.orderGreeting.audioKey,
       prof.cheerLine.audioKey,
       ...prof.handoverCards.map((c) => c.audioKey),
-    ];
-    return keys;
-  }, [prof]);
+    ],
+    [prof],
+  );
 
   const foundCount = useMemo(
     () => allKeysForLang.filter((k) => discoveredSet.has(`${bookLang}:${k}`)).length,
@@ -129,15 +137,26 @@ function PhrasebookModalDialog({
     playNativeVoice(bookLang, w.audioKey, w.native, { forceUnmute: true });
   };
 
-  const subText = (w: WordEntry) =>
-    uiLang === bookLang ? w.phonetic : uiLang === 'vi' ? w.meaningVi : w.meaningEn;
+  /** Gloss meaning line (null when gloss is off or would just repeat the target language). */
+  const glossText = (w: WordEntry): string | null => {
+    if (glossLang === 'off' || glossLang === bookLang) return null;
+    return glossLang === 'vi' ? w.meaningVi : w.meaningEn;
+  };
 
+  const isSeen = (w: WordEntry) => discoveredSet.has(`${bookLang}:${w.audioKey}`);
   const pct = Math.round((foundCount / Math.max(1, allKeysForLang.length)) * 100);
+
+  const tabs: ReadonlyArray<{ id: BookTab; label: string }> = [
+    { id: 'mascots', label: ui.phrasebookTabMascots },
+    { id: 'dyes', label: ui.phrasebookTabDyes },
+    { id: 'props', label: ui.phrasebookTabProps },
+    { id: 'greetings', label: ui.phrasebookTabGreetings },
+  ];
 
   return (
     <dialog
       ref={dialogRef}
-      aria-label={ui.phrasebookTitle}
+      aria-labelledby="phrasebook-title"
       onCancel={(e) => {
         e.preventDefault();
         onClose();
@@ -145,13 +164,15 @@ function PhrasebookModalDialog({
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
-      className="m-auto max-h-[90dvh] w-[calc(100%-1.5rem)] max-w-lg overflow-visible bg-transparent p-0 text-[#F6EBD8] backdrop:bg-[#140B06]/80 backdrop:backdrop-blur-xs"
+      className="m-auto max-h-[90dvh] w-[calc(100%-1.5rem)] max-w-lg overflow-visible bg-transparent p-0 text-[#1C140D]"
     >
-      <div className="teak-panel lantern-crest flex max-h-[90dvh] w-full flex-col overflow-hidden rounded-2xl border-2 border-[#C89F65]/55 text-[#F6EBD8]">
-        <header className="flex items-center justify-between gap-2 border-b border-[#C89F65]/25 bg-[#1E1008]/90 px-4 py-3">
-          <div className="flex min-w-0 items-center gap-2">
-            <BookMarked className="size-5 shrink-0 text-[#FDBA49]" aria-hidden="true" />
-            <h2 className="truncate font-serif text-base font-bold text-[#FFDDAF]">
+      <div className="paper-dialog flex max-h-[90dvh] w-full flex-col overflow-hidden rounded-[22px]">
+        <header className="paper-dialog-header flex items-center justify-between gap-2 px-4 py-3">
+          <div className="flex min-w-0 items-center gap-2.5">
+            <span className="inline-flex size-8 shrink-0 items-center justify-center rounded-full bg-[#F7E2B8] text-[#916033] ring-1 ring-[#D7A764]">
+              <BookMarked className="size-4" aria-hidden="true" />
+            </span>
+            <h2 id="phrasebook-title" className="truncate font-serif text-lg font-bold text-[#1C140D]">
               {ui.phrasebookTitle}
             </h2>
           </div>
@@ -159,113 +180,92 @@ function PhrasebookModalDialog({
             type="button"
             onClick={onClose}
             aria-label={ui.phrasebookCloseAria}
-            className="inline-flex size-9 cursor-pointer items-center justify-center rounded-xl border border-[#C89F65]/30 bg-[#37261D] text-[#F6EBD8] hover:text-[#FDBA49]"
+            className="paper-icon-btn size-10"
           >
-            <X className="size-4" aria-hidden="true" />
+            <X className="size-4.5" aria-hidden="true" />
           </button>
         </header>
 
-        <div className="flex min-h-0 flex-1 flex-col gap-2.5 p-3.5">
-          {/* 7-Language Selector + Mastery Progress Bar */}
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-0.5 rounded-full border border-[#C89F65]/25 bg-[#180B04]/90 p-0.5">
-              {GAME_LANG_ORDER.map((lang) => (
+        <div className="flex min-h-0 flex-1 flex-col gap-3 p-4">
+          {/* 7-language selector */}
+          <div className="paper-inset grid grid-cols-7 gap-1 rounded-2xl p-1" role="radiogroup" aria-label={ui.phrasebookTitle}>
+            {GAME_LANG_ORDER.map((code) => {
+              const p = GAME_LANG_PROFILES[code];
+              const active = bookLang === code;
+              return (
                 <button
-                  key={lang}
+                  key={code}
                   type="button"
+                  role="radio"
+                  aria-checked={active}
+                  aria-label={p.nameNative}
+                  title={p.nameNative}
                   onClick={() => {
                     playGameSfx('sfx-bamboo-tap', 0.45);
-                    setBookLang(lang);
+                    setBookLang(code);
                   }}
                   className={cn(
-                    'min-h-7 cursor-pointer rounded-full px-2 font-mono text-[10px] font-extrabold transition-all',
-                    bookLang === lang
-                      ? 'bg-[#C93B2B] text-[#FFF5EE]'
-                      : 'text-[#D7B8A8] hover:text-[#FFDDAF]',
+                    'min-h-9 cursor-pointer rounded-xl font-mono text-[11px] font-extrabold transition-colors',
+                    active
+                      ? 'bg-[#1C140D] text-[#FFFDF8] shadow-[0_0_0_2px_#D7A764]'
+                      : 'text-[#5B4A3A] hover:bg-[#FFFDF8] hover:text-[#1C140D]',
                   )}
                 >
-                  {GAME_LANG_PROFILES[lang].code}
+                  {p.code}
                 </button>
-              ))}
+              );
+            })}
+          </div>
+
+          {/* Mastery progress */}
+          <div className="flex items-center gap-3">
+            <div className="h-2 flex-1 overflow-hidden rounded-full bg-[#EADFCB] shadow-[inset_0_1px_2px_rgba(92,62,28,0.18)]">
+              <div
+                className="h-full rounded-full bg-gradient-to-r from-[#D7A764] to-[#C93B2B] transition-[width] duration-300"
+                style={{ width: `${Math.max(4, pct)}%` }}
+              />
             </div>
-            <span className="font-mono text-[10px] font-bold text-[#FDBA49]">
+            <span className="shrink-0 font-mono text-[11px] font-bold text-[#5B4A3A]">
               {ui.phrasebookMastery(foundCount, allKeysForLang.length)}
             </span>
           </div>
 
-          <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#180B04]">
-            <div
-              className="h-full rounded-full bg-gradient-to-r from-[#C93B2B] to-[#FDBA49] transition-all duration-300"
-              style={{ width: `${Math.max(4, pct)}%` }}
-            />
-          </div>
-
-          {/* 4 Category Tabs */}
-          <div className="grid grid-cols-4 gap-1 rounded-xl bg-[#180B04]/85 p-1">
-            {(
-              [
-                { id: 'mascots', label: ui.phrasebookTabMascots },
-                { id: 'dyes', label: ui.phrasebookTabDyes },
-                { id: 'props', label: ui.phrasebookTabProps },
-                { id: 'greetings', label: ui.phrasebookTabGreetings },
-              ] as const
-            ).map(({ id, label }) => (
+          {/* Category tabs */}
+          <div className="grid grid-cols-4 gap-1.5" role="tablist" aria-label={ui.phrasebookTitle}>
+            {tabs.map(({ id, label }) => (
               <button
                 key={id}
                 type="button"
+                role="tab"
+                aria-selected={tab === id}
                 onClick={() => {
                   playGameSfx('sfx-bamboo-tap', 0.45);
                   setTab(id);
                 }}
-                className={cn(
-                  'min-h-8 cursor-pointer truncate rounded-lg px-1.5 text-[11px] font-bold transition-all',
-                  tab === id
-                    ? 'bg-[#433127] text-[#FDBA49] ring-1 ring-[#FDBA49]/45'
-                    : 'text-[#C8A89A] hover:text-[#F6EBD8]',
-                )}
+                className={cn('bamboo-chip min-h-9 truncate px-2 text-[11.5px]', tab === id && 'is-active')}
               >
                 {label}
               </button>
             ))}
           </div>
 
-          <p className="text-center text-[10px] font-medium text-[#C8A89A]">
-            {ui.phrasebookTapHint}
-          </p>
+          <p className="text-center text-[11px] font-medium text-[#5B4A3A]">{ui.phrasebookTapHint}</p>
 
-          {/* Scrollable Audio Flashcard Grid */}
+          {/* Scrollable audio flashcards */}
           <div className="min-h-0 flex-1 overflow-y-auto pr-0.5">
             {tab === 'mascots' && (
               <div className="grid grid-cols-2 gap-2">
                 {(Object.keys(prof.bases) as FolkBaseId[]).map((baseId) => {
                   const w = prof.bases[baseId];
-                  const seen = discoveredSet.has(`${bookLang}:${w.audioKey}`);
                   return (
-                    <button
+                    <WordCard
                       key={baseId}
-                      type="button"
-                      onClick={() => speakEntry(w)}
-                      className="flex cursor-pointer items-center gap-2 rounded-xl border border-[#C89F65]/30 bg-[#1E1008]/90 p-2 text-left transition-colors hover:border-[#FDBA49]"
-                    >
-                      <img
-                        src={MASCOT_THUMBS[baseId]}
-                        alt=""
-                        className="size-10 shrink-0 object-contain"
-                      />
-                      <div className="min-w-0 flex-1">
-                        <div className="truncate text-xs font-bold text-[#FFDDAF]">
-                          {w.native}
-                        </div>
-                        <div className="truncate font-mono text-[10px] text-[#C8A89A]">
-                          {subText(w)}
-                        </div>
-                      </div>
-                      {seen ? (
-                        <Check className="size-3.5 shrink-0 text-[#86EFAC]" aria-hidden="true" />
-                      ) : (
-                        <Volume2 className="size-3.5 shrink-0 text-[#FDBA49]" aria-hidden="true" />
-                      )}
-                    </button>
+                      word={w}
+                      gloss={glossText(w)}
+                      seen={isSeen(w)}
+                      onSpeak={() => speakEntry(w)}
+                      media={<img src={MASCOT_THUMBS[baseId]} alt="" className="size-10 shrink-0 object-contain" />}
+                    />
                   );
                 })}
               </div>
@@ -275,34 +275,22 @@ function PhrasebookModalDialog({
               <div className="grid grid-cols-2 gap-2">
                 {[
                   ...(Object.entries(prof.dyes) as Array<[PigmentId, WordEntry]>),
-                  ...(Object.entries(prof.mixes) as Array<['orange' | 'pink' | 'bamboo' | 'purple' | 'jade', WordEntry]>),
-                ].map(([k, w]) => {
-                  const seen = discoveredSet.has(`${bookLang}:${w.audioKey}`);
-                  return (
-                    <button
-                      key={k}
-                      type="button"
-                      onClick={() => speakEntry(w)}
-                      className="flex cursor-pointer items-center gap-2 rounded-xl border border-[#C89F65]/30 bg-[#1E1008]/90 p-2.5 text-left transition-colors hover:border-[#FDBA49]"
-                    >
+                  ...(Object.entries(prof.mixes) as Array<[MixKey, WordEntry]>),
+                ].map(([k, w]) => (
+                  <WordCard
+                    key={k}
+                    word={w}
+                    gloss={glossText(w)}
+                    seen={isSeen(w)}
+                    onSpeak={() => speakEntry(w)}
+                    media={
                       <span
-                        className="size-7 shrink-0 rounded-full ring-1 ring-white/30"
+                        className="size-8 shrink-0 rounded-full shadow-[inset_0_-3px_4px_rgba(0,0,0,0.18),0_1px_0_#CBB896] ring-1 ring-black/10"
                         style={{ backgroundColor: DYE_HEX[k] }}
                       />
-                      <div className="min-w-0 flex-1">
-                        <div className="truncate text-xs font-bold text-[#FFDDAF]">{w.native}</div>
-                        <div className="truncate font-mono text-[10px] text-[#C8A89A]">
-                          {subText(w)}
-                        </div>
-                      </div>
-                      {seen ? (
-                        <Check className="size-3.5 shrink-0 text-[#86EFAC]" aria-hidden="true" />
-                      ) : (
-                        <Volume2 className="size-3.5 shrink-0 text-[#FDBA49]" aria-hidden="true" />
-                      )}
-                    </button>
-                  );
-                })}
+                    }
+                  />
+                ))}
               </div>
             )}
 
@@ -310,31 +298,15 @@ function PhrasebookModalDialog({
               <div className="grid grid-cols-2 gap-2">
                 {(Object.keys(prof.accessories) as Array<Exclude<AccessoryId, 'none'>>).map((accId) => {
                   const w = prof.accessories[accId];
-                  const seen = discoveredSet.has(`${bookLang}:${w.audioKey}`);
                   return (
-                    <button
+                    <WordCard
                       key={accId}
-                      type="button"
-                      onClick={() => speakEntry(w)}
-                      className="flex cursor-pointer items-center gap-2 rounded-xl border border-[#C89F65]/30 bg-[#1E1008]/90 p-2 text-left transition-colors hover:border-[#FDBA49]"
-                    >
-                      <img
-                        src={PROP_THUMBS[accId]}
-                        alt=""
-                        className="size-9 shrink-0 object-contain"
-                      />
-                      <div className="min-w-0 flex-1">
-                        <div className="truncate text-xs font-bold text-[#FFDDAF]">{w.native}</div>
-                        <div className="truncate font-mono text-[10px] text-[#C8A89A]">
-                          {subText(w)}
-                        </div>
-                      </div>
-                      {seen ? (
-                        <Check className="size-3.5 shrink-0 text-[#86EFAC]" aria-hidden="true" />
-                      ) : (
-                        <Volume2 className="size-3.5 shrink-0 text-[#FDBA49]" aria-hidden="true" />
-                      )}
-                    </button>
+                      word={w}
+                      gloss={glossText(w)}
+                      seen={isSeen(w)}
+                      onSpeak={() => speakEntry(w)}
+                      media={<img src={PROP_THUMBS[accId]} alt="" className="size-9 shrink-0 object-contain" />}
+                    />
                   );
                 })}
               </div>
@@ -342,36 +314,62 @@ function PhrasebookModalDialog({
 
             {tab === 'greetings' && (
               <div className="space-y-2">
-                {[prof.orderGreeting, ...prof.handoverCards, prof.cheerLine].map((w) => {
-                  const seen = discoveredSet.has(`${bookLang}:${w.audioKey}`);
-                  return (
-                    <button
-                      key={w.audioKey}
-                      type="button"
-                      onClick={() => speakEntry(w)}
-                      className="flex w-full cursor-pointer items-center gap-2.5 rounded-xl border border-[#C89F65]/30 bg-[#1E1008]/90 p-2.5 text-left transition-colors hover:border-[#FDBA49]"
-                    >
-                      <span className="inline-flex size-8 shrink-0 items-center justify-center rounded-full bg-[#C93B2B] text-[#FFF5EE]">
+                {[prof.orderGreeting, ...prof.handoverCards, prof.cheerLine].map((w) => (
+                  <WordCard
+                    key={w.audioKey}
+                    word={w}
+                    gloss={glossText(w)}
+                    seen={isSeen(w)}
+                    wide
+                    onSpeak={() => speakEntry(w)}
+                    media={
+                      <span className="inline-flex size-9 shrink-0 items-center justify-center rounded-full bg-[#C93B2B] text-white shadow-[0_2px_0_#8F2217]">
                         <Volume2 className="size-4" aria-hidden="true" />
                       </span>
-                      <div className="min-w-0 flex-1">
-                        <div className="text-xs font-bold text-[#FFDDAF]">{w.native}</div>
-                        <div className="font-mono text-[10px] text-[#FDBA49]">{w.phonetic}</div>
-                        {uiLang !== bookLang && (
-                          <div className="text-[10px] text-[#C8A89A]">
-                            {uiLang === 'vi' ? w.meaningVi : w.meaningEn}
-                          </div>
-                        )}
-                      </div>
-                      {seen && <Check className="size-4 shrink-0 text-[#86EFAC]" aria-hidden="true" />}
-                    </button>
-                  );
-                })}
+                    }
+                  />
+                ))}
               </div>
             )}
           </div>
         </div>
       </div>
     </dialog>
+  );
+}
+
+function WordCard({
+  word,
+  gloss,
+  seen,
+  media,
+  wide = false,
+  onSpeak,
+}: {
+  word: Pick<WordEntry, 'native' | 'phonetic'>;
+  gloss: string | null;
+  seen: boolean;
+  media: ReactNode;
+  wide?: boolean;
+  onSpeak: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onSpeak}
+      className="teak-btn flex w-full cursor-pointer items-center gap-2.5 rounded-2xl p-2.5 text-left"
+    >
+      {media}
+      <div className="min-w-0 flex-1">
+        <div className={cn('text-[13px] font-bold leading-snug text-[#1C140D]', !wide && 'truncate')}>{word.native}</div>
+        <div className={cn('font-mono text-[10.5px] text-[#916033]', !wide && 'truncate')}>{word.phonetic}</div>
+        {gloss && <div className={cn('text-[11px] text-[#5B4A3A]', !wide && 'truncate')}>{gloss}</div>}
+      </div>
+      {seen ? (
+        <Check className="size-4 shrink-0 text-[#15803D]" aria-hidden="true" />
+      ) : (
+        <Volume2 className="size-4 shrink-0 text-[#916033]" aria-hidden="true" />
+      )}
+    </button>
   );
 }

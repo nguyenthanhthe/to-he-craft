@@ -1,4 +1,6 @@
 @import "tailwindcss";
+@source not "../../out";
+@source not "../../scripts";
 
 @theme inline {
   --color-background: var(--bg-canvas);
@@ -21,6 +23,18 @@
   --accent-emerald: #059669;
   --accent-amber: #D97706;
   --shadow-tile: 0 2px 0 #CBD5E1;
+  /* Tò He Craft paper / bamboo / lacquer tokens */
+  --paper: #FAF6EE;
+  --paper-hi: #FFFDF8;
+  --paper-border: #DFD2B8;
+  --paper-edge: #CBB896;
+  --ink: #1C140D;
+  --ink-muted: #5B4A3A;
+  --bamboo: #D7A764;
+  --bamboo-deep: #916033;
+  --lacquer: #C93B2B;
+  --lacquer-deep: #8F2217;
+  --focus-ring: #1D4ED8;
   color-scheme: light;
 }
 
@@ -437,84 +451,315 @@ p {
     cursor: pointer;
   }
 
-  /* Stitch "Lacquer & Lantern" Pure Web Game Surface Tokens */
-  .teak-panel {
-    background: linear-gradient(180deg, rgba(55, 38, 29, 0.94) 0%, rgba(36, 22, 14, 0.96) 100%);
-    border: 1px solid rgba(200, 159, 101, 0.34);
+  /* ------------------------------------------------------------------
+   * Tò He Craft — "Daylight → Golden Hour → Lantern Night" folk studio.
+   * Warm Dó paper cards, honey bamboo chips, vermilion lacquer CTAs.
+   * Legacy class names (.teak-*, .lacquer-btn, .parchment-card, ...) are
+   * kept so every existing component inherits the light craft look.
+   * ------------------------------------------------------------------ */
+
+  /* Raised Dó paper card with a soft craft-edge underside. */
+  .paper-card,
+  .parchment-card {
+    background: linear-gradient(180deg, var(--paper-hi) 0%, var(--paper) 100%);
+    border: 1px solid var(--paper-border);
     box-shadow:
-      0 6px 20px rgba(15, 7, 3, 0.42),
-      inset 0 1px 0 rgba(255, 224, 178, 0.14);
-    backdrop-filter: blur(8px);
+      0 3px 0 var(--paper-edge),
+      0 14px 28px -18px rgba(74, 48, 20, 0.38);
+    color: var(--ink);
   }
 
+  /* Recessed tray well (dye pots, sliders, chip rails). */
+  .paper-inset {
+    background: linear-gradient(180deg, #F1E7D4 0%, #F6EEDF 100%);
+    border: 1px solid #E2D5BD;
+    box-shadow:
+      inset 0 2px 3px rgba(92, 62, 28, 0.14),
+      inset 0 -1px 0 rgba(255, 253, 248, 0.9);
+    color: var(--ink);
+  }
+
+  /* Legacy "teak" surface → light paper panel. */
+  .teak-panel {
+    background: linear-gradient(180deg, var(--paper-hi) 0%, var(--paper) 100%);
+    border: 1px solid var(--paper-border);
+    box-shadow:
+      0 3px 0 var(--paper-edge),
+      0 16px 32px -20px rgba(74, 48, 20, 0.42);
+    color: var(--ink);
+  }
+
+  /* Honey bamboo secondary button (paper face, bamboo press edge). */
   .teak-btn {
     cursor: pointer;
-    background: linear-gradient(180deg, #4B3325 0%, #372318 100%);
-    border: 1px solid rgba(200, 159, 101, 0.42);
-    border-bottom: 3px solid #1E1008;
+    background: linear-gradient(180deg, #FFFDF8 0%, #F6ECDA 100%);
+    border: 1px solid var(--paper-border);
     box-shadow:
-      0 3px 10px rgba(15, 7, 3, 0.32),
-      inset 0 1px 0 rgba(255, 224, 178, 0.18);
-    transition: transform 110ms ease, filter 110ms ease, box-shadow 110ms ease;
+      0 3px 0 var(--paper-edge),
+      0 6px 14px -10px rgba(74, 48, 20, 0.45);
+    color: var(--ink);
+    transition:
+      transform 110ms ease,
+      box-shadow 110ms ease,
+      border-color 140ms ease,
+      background-color 140ms ease;
   }
 
   .teak-btn:hover:not(:disabled) {
-    filter: brightness(1.09);
+    border-color: var(--bamboo);
+    background: linear-gradient(180deg, #FFFFFF 0%, #FAF1E0 100%);
   }
 
   .teak-btn:active:not(:disabled) {
     transform: translateY(2px);
-    border-bottom-width: 1px;
+    box-shadow: 0 1px 0 var(--paper-edge);
   }
 
+  /* Vermilion lacquer primary CTA with real press depth. */
   .lacquer-btn {
     cursor: pointer;
-    background: linear-gradient(180deg, #D94836 0%, #C93B2B 60%, #B22F21 100%);
-    border: 1px solid rgba(255, 212, 168, 0.45);
-    border-bottom: 4px solid #7E1D13;
+    background: linear-gradient(180deg, #D74634 0%, var(--lacquer) 55%, #BC3426 100%);
+    border: 1px solid #A92E20;
     box-shadow:
-      0 8px 22px rgba(143, 36, 24, 0.48),
-      inset 0 1px 0 rgba(255, 232, 210, 0.35);
-    transition: transform 110ms ease, filter 110ms ease, box-shadow 110ms ease;
+      0 4px 0 var(--lacquer-deep),
+      0 12px 22px -12px rgba(143, 34, 23, 0.7),
+      inset 0 1px 0 rgba(255, 220, 200, 0.35);
+    color: #FFFFFF;
+    text-shadow: 0 1px 0 rgba(110, 22, 12, 0.35);
+    transition:
+      transform 110ms ease,
+      box-shadow 110ms ease,
+      filter 140ms ease;
   }
 
   .lacquer-btn:hover:not(:disabled) {
-    filter: brightness(1.07);
-    box-shadow:
-      0 10px 26px rgba(201, 59, 43, 0.54),
-      inset 0 1px 0 rgba(255, 232, 210, 0.42);
+    filter: brightness(1.05) saturate(1.04);
   }
 
   .lacquer-btn:active:not(:disabled) {
     transform: translateY(2px);
-    border-bottom-width: 2px;
+    box-shadow:
+      0 2px 0 var(--lacquer-deep),
+      0 6px 12px -8px rgba(143, 34, 23, 0.6),
+      inset 0 1px 0 rgba(255, 220, 200, 0.3);
   }
 
   .lacquer-btn:disabled,
-  .teak-btn:disabled {
-    opacity: 0.52;
+  .teak-btn:disabled,
+  .bamboo-chip:disabled {
+    opacity: 0.5;
     cursor: not-allowed;
   }
 
-  .parchment-card {
-    background: linear-gradient(180deg, #FFF7E8 0%, #F6EBD8 100%);
-    border: 1.5px solid #D9BC8E;
-    box-shadow:
-      0 4px 12px rgba(28, 14, 5, 0.24),
-      inset 0 1px 0 rgba(255, 255, 255, 0.72);
+  .teak-btn:focus-visible,
+  .lacquer-btn:focus-visible,
+  .bamboo-chip:focus-visible,
+  .paper-icon-btn:focus-visible {
+    outline: 2px solid var(--focus-ring);
+    outline-offset: 2px;
   }
 
+  /* Elevated crest / dialog shadow (no glow, just crafted depth). */
   .lantern-crest {
     box-shadow:
-      0 12px 32px rgba(15, 7, 3, 0.56),
-      0 0 28px rgba(253, 186, 73, 0.16),
-      inset 0 1px 0 rgba(253, 186, 73, 0.24);
+      0 4px 0 var(--paper-edge),
+      0 28px 56px -24px rgba(60, 36, 14, 0.5);
   }
 
+  /* Floating word card above the bench. */
   .word-popup-glow {
     box-shadow:
-      0 8px 24px rgba(15, 7, 3, 0.52),
-      0 0 18px rgba(253, 186, 73, 0.26);
+      0 3px 0 var(--paper-edge),
+      0 12px 26px -12px rgba(60, 36, 14, 0.5),
+      0 0 0 3px rgba(215, 167, 100, 0.28);
+  }
+
+  /* Bamboo chip: compact toggles, language keys, filters. */
+  .bamboo-chip {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.375rem;
+    cursor: pointer;
+    border-radius: 9999px;
+    background: linear-gradient(180deg, #FFFDF8 0%, #F7EEDD 100%);
+    border: 1px solid var(--paper-border);
+    box-shadow: 0 2px 0 var(--paper-edge);
+    color: var(--ink);
+    font-weight: 700;
+    transition:
+      transform 110ms ease,
+      box-shadow 110ms ease,
+      border-color 140ms ease,
+      background-color 140ms ease,
+      color 140ms ease;
+  }
+
+  .bamboo-chip:hover:not(:disabled) {
+    border-color: var(--bamboo);
+  }
+
+  .bamboo-chip:active:not(:disabled) {
+    transform: translateY(1px);
+    box-shadow: 0 1px 0 var(--paper-edge);
+  }
+
+  .bamboo-chip[aria-pressed="true"],
+  .bamboo-chip[aria-checked="true"],
+  .bamboo-chip.is-active {
+    background: linear-gradient(180deg, #FFF4DC 0%, #F7E2B8 100%);
+    border-color: var(--bamboo-deep);
+    box-shadow:
+      0 0 0 2px var(--bamboo),
+      0 2px 0 var(--bamboo-deep);
+    color: #3B2410;
+  }
+
+  /* Square icon button used in dialog headers. */
+  .paper-icon-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    border-radius: 0.75rem;
+    background: #FFFDF8;
+    border: 1px solid var(--paper-border);
+    box-shadow: 0 2px 0 var(--paper-edge);
+    color: var(--ink-muted);
+    transition:
+      transform 110ms ease,
+      box-shadow 110ms ease,
+      color 140ms ease,
+      border-color 140ms ease;
+  }
+
+  .paper-icon-btn:hover {
+    color: var(--ink);
+    border-color: var(--bamboo);
+  }
+
+  .paper-icon-btn:active {
+    transform: translateY(1px);
+    box-shadow: 0 1px 0 var(--paper-edge);
+  }
+
+  /* Dó paper dialog shell + bamboo-edged header. */
+  .paper-dialog {
+    background: linear-gradient(180deg, var(--paper-hi) 0%, var(--paper) 100%);
+    border: 1px solid var(--paper-border);
+    box-shadow:
+      0 4px 0 var(--paper-edge),
+      0 32px 64px -28px rgba(46, 28, 10, 0.55);
+    color: var(--ink);
+  }
+
+  .paper-dialog-header {
+    background:
+      linear-gradient(180deg, rgba(255, 253, 248, 0.96) 0%, rgba(247, 238, 221, 0.96) 100%);
+    border-bottom: 1px solid var(--paper-border);
+    box-shadow: inset 0 -2px 0 rgba(215, 167, 100, 0.35);
+  }
+
+  /* Slim warm-wood top HUD bar (light honey wood, never dark). */
+  .stall-hud {
+    background-color: #EDD3A2;
+    background-image:
+      repeating-linear-gradient(
+        90deg,
+        rgba(145, 96, 51, 0.06) 0px,
+        rgba(145, 96, 51, 0.06) 2px,
+        transparent 2px,
+        transparent 11px
+      ),
+      linear-gradient(180deg, #F6E3BD 0%, #EBCB92 100%);
+    border-bottom: 1px solid #C79B5C;
+    box-shadow:
+      0 2px 0 #B98A4C,
+      0 8px 18px -10px rgba(80, 50, 20, 0.45),
+      inset 0 1px 0 rgba(255, 250, 236, 0.85);
+    color: var(--ink);
+  }
+
+  /* Festival atmosphere wrappers: set palette tokens + layered light. */
+  .stall-atmo-morning,
+  .stall-atmo-golden,
+  .stall-atmo-lantern {
+    --stall-bg-image:
+      radial-gradient(120% 85% at 14% -12%, var(--atmo-glow-a) 0%, transparent 58%),
+      radial-gradient(70% 60% at 88% 6%, var(--atmo-glow-b) 0%, transparent 62%),
+      radial-gradient(55% 45% at 22% 38%, var(--atmo-glow-d) 0%, transparent 70%),
+      radial-gradient(150% 95% at 50% 122%, var(--atmo-glow-c) 0%, transparent 72%);
+    background-color: var(--stall-bg);
+    background-image: var(--stall-bg-image);
+    color: var(--stall-ink);
+    transition:
+      background-color 600ms ease,
+      color 600ms ease,
+      --atmo-glow-a 600ms ease,
+      --atmo-glow-b 600ms ease,
+      --atmo-glow-c 600ms ease,
+      --atmo-glow-d 600ms ease;
+  }
+
+  .stall-atmo-morning {
+    --stall-bg: #F6EEDD;
+    --atmo-glow-a: rgba(255, 247, 218, 0.98);
+    --atmo-glow-b: rgba(255, 228, 176, 0.5);
+    --atmo-glow-c: rgba(226, 206, 168, 0.55);
+    --atmo-glow-d: rgba(255, 252, 240, 0.45);
+    --stall-ink: #1C140D;
+    --stall-muted: #5B4A3A;
+    --stall-accent: #916033;
+    --stall-card: #FFFDF8;
+    --stall-card-ink: #1C140D;
+    --stall-border: #DFD2B8;
+  }
+
+  .stall-atmo-golden {
+    --stall-bg: #F2D7A8;
+    --atmo-glow-a: rgba(255, 216, 150, 0.95);
+    --atmo-glow-b: rgba(243, 146, 76, 0.5);
+    --atmo-glow-c: rgba(196, 104, 54, 0.38);
+    --atmo-glow-d: rgba(255, 236, 196, 0.5);
+    --stall-ink: #1C140D;
+    --stall-muted: #573B22;
+    --stall-accent: #A84B1A;
+    --stall-card: #FFFBF2;
+    --stall-card-ink: #1C140D;
+    --stall-border: #E2C79A;
+  }
+
+  .stall-atmo-lantern {
+    --stall-bg: #2B2142;
+    --atmo-glow-a: rgba(255, 176, 84, 0.5);
+    --atmo-glow-b: rgba(236, 96, 62, 0.42);
+    --atmo-glow-c: rgba(16, 11, 34, 0.78);
+    --atmo-glow-d: rgba(255, 204, 120, 0.3);
+    --stall-ink: #FFF6E6;
+    --stall-muted: #DCCBB2;
+    --stall-accent: #F4B860;
+    --stall-card: #FFFBF2;
+    --stall-card-ink: #1C140D;
+    --stall-border: #E9D3A8;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .teak-btn,
+    .lacquer-btn,
+    .bamboo-chip,
+    .paper-icon-btn,
+    .stall-atmo-morning,
+    .stall-atmo-golden,
+    .stall-atmo-lantern {
+      transition: none !important;
+    }
+
+    .teak-btn:active:not(:disabled),
+    .lacquer-btn:active:not(:disabled),
+    .bamboo-chip:active:not(:disabled),
+    .paper-icon-btn:active {
+      transform: none;
+    }
   }
 
   .no-scrollbar {
@@ -527,6 +772,94 @@ p {
   }
 }
 
+/* Registered atmosphere colors so the layered gradients cross-fade smoothly. */
+@property --atmo-glow-a {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: rgba(255, 247, 218, 0.98);
+}
+
+@property --atmo-glow-b {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: rgba(255, 228, 176, 0.5);
+}
+
+@property --atmo-glow-c {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: rgba(226, 206, 168, 0.55);
+}
+
+@property --atmo-glow-d {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: rgba(255, 252, 240, 0.45);
+}
+
+/* ------------------------------------------------------------------
+ * Legacy dark-teak migration shim (unlayered so it beats utilities).
+ * Older markup still pairs the (now light) paper surfaces with
+ * light-on-dark Tailwind colors; remap them to ink so nothing turns
+ * unreadable while components migrate to the paper system.
+ * ------------------------------------------------------------------ */
+:is(.teak-panel, .teak-btn, .parchment-card, .paper-card, .paper-dialog):is(
+    [class*="text-[#FFDDAF]"],
+    [class*="text-[#F6EBD8]"],
+    [class*="text-[#FFF4E4]"],
+    [class*="text-[#FBDCCE]"]
+  ),
+:is(.teak-panel, .teak-btn, .paper-card, .paper-dialog)
+  :is(
+    [class*="text-[#FFDDAF]"],
+    [class*="text-[#F6EBD8]"],
+    [class*="text-[#FFF4E4]"],
+    [class*="text-[#FBDCCE]"]
+  ):not(.lacquer-btn, .lacquer-btn *, [class*="bg-[#C93B2B]"], [class*="bg-[#C93B2B]"] *) {
+  color: var(--ink);
+}
+
+:is(.teak-panel, .teak-btn, .paper-card, .paper-dialog):is(
+    [class*="text-[#E2BEB9]"],
+    [class*="text-[#D7B8A8]"],
+    [class*="text-[#C8A89A]"],
+    [class*="text-[#EBBF82]"],
+    [class*="text-[#B8988A]"],
+    [class*="text-[#C89F65]"]
+  ),
+:is(.teak-panel, .teak-btn, .paper-card, .paper-dialog)
+  :is(
+    [class*="text-[#E2BEB9]"],
+    [class*="text-[#D7B8A8]"],
+    [class*="text-[#C8A89A]"],
+    [class*="text-[#EBBF82]"],
+    [class*="text-[#B8988A]"],
+    [class*="text-[#C89F65]"]
+  ):not(.lacquer-btn, .lacquer-btn *) {
+  color: var(--ink-muted);
+}
+
+:is(.teak-panel, .teak-btn, .paper-card, .paper-dialog):is([class*="text-[#FDBA49]"]),
+:is(.teak-panel, .teak-btn, .paper-card, .paper-dialog)
+  [class*="text-[#FDBA49]"]:not(.lacquer-btn, .lacquer-btn *, [class*="bg-[#C93B2B]"] *) {
+  color: var(--bamboo-deep);
+}
+
+:is(.teak-panel, .paper-card, .paper-dialog)
+  :is(
+    [class*="bg-[#1E1008]"],
+    [class*="bg-[#180B04]"],
+    [class*="bg-[#2C1C13]"],
+    [class*="bg-[#37261D]"],
+    [class*="bg-[#3A2418]"],
+    [class*="bg-[#433127]"],
+    [class*="bg-[#4A2F20]"]
+  ) {
+  background-color: #F3EADA;
+  border-color: var(--paper-border);
+  color: var(--ink);
+}
+
 dialog:modal {
   overscroll-behavior: contain;
 }
@@ -534,8 +867,8 @@ dialog:modal {
 dialog::backdrop {
   overflow: hidden;
   overscroll-behavior: contain;
-  background: rgba(15, 23, 42, 0.48);
-  backdrop-filter: blur(2px);
+  background: rgba(42, 28, 14, 0.42);
+  backdrop-filter: blur(3px);
 }
 
 progress.editorial-progress {
