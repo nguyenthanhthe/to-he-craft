@@ -1,6 +1,5 @@
 # Cloud checkpoint
 
-- Visual tracks: Stitch returned five illustrated design screens for the 2D opening: Xuân La, dough and color trays, shaping, Mid-Autumn, mode selection. These are design frames, not a playable or deployed build.
-- Scope: the superseded 3D opening is not an implementation target. Current mode contracts are timed Challenge and untimed Free.
-- Orca is using separate worktrees for visuals, game rules and QA. Review only verified changes on their exact SHA. No candidate merge or new production deploy is approved by this checkpoint.
-- Reassignment: prefer a verified, available worker for only the blocked slice. Keep the previous worktree and document readiness; never start an overlapping writer while its state is unknown.
+- The first five storyboard frames were returned, but their village-themed opening is superseded. The revised draft is requested: 2D arts-and-craft closeups only; no named village or place-of-origin narrative, embedded video or Three.js opening. Revised screens and playable version are not yet verified.
+- Narration: short natural Vietnamese, compare two styles; optional, captions as the fallback, don't substitute robotic device speech. No voice impersonation or service bypass.
+- Modes remain timed Challenge and untimed Free. Three Orca lanes have separate worktrees; preserve checkpoints at a real quota stop; do not reassign an unverified in-flight writer. No merge or production deploy.
