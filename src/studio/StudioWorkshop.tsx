@@ -88,8 +88,11 @@ export default function StudioWorkshop({ mode, onBack, lang, onLangChange }: Pro
     nameOfAccessory(target.accId),
   ].join(' · ');
 
-  function edit(change: Partial<FigurineDNA>) {
-    setSession((s) => ({ ...s, dna: { ...s.dna, ...change } }));
+  function edit(change: Partial<Omit<FigurineDNA, 'v'>>) {
+    setSession((s) => ({
+      ...s,
+      dna: s.dna.v === 2 ? { ...s.dna, ...change } : { ...s.dna, ...change },
+    }));
   }
 
   function stroke(accuracy: number) {
