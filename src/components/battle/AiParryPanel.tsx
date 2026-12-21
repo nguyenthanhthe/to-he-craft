@@ -15,7 +15,7 @@ import {
 } from '@/lib/speech';
 import { cn } from '@/lib/utils';
 import { useGameStore } from '@/store/game-store';
-import { Button, Textarea } from '@/components/ui';
+import { Button, LangText, Textarea } from '@/components/ui';
 
 interface AiParryPanelProps {
   campaignId: string;
@@ -506,7 +506,7 @@ export function AiParryPanel({
                       aria-hidden="true"
                     />
                   )}
-                  <span>{kw}</span>
+                  <LangText lang={speechLang}>{kw}</LangText>
                 </button>
               );
             })}
@@ -533,7 +533,9 @@ export function AiParryPanel({
                 <span className="mt-0.5 shrink-0 font-mono font-bold text-[#1D4ED8]">
                   0{idx + 1}
                 </span>
-                <span className="min-w-0 flex-1 break-words">“{chip}”</span>
+                <span className="min-w-0 flex-1 break-words">
+                  “<LangText lang={speechLang}>{chip}</LangText>”
+                </span>
               </button>
             ))}
           </div>

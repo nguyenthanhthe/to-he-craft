@@ -61,6 +61,7 @@ import { playNativeVoice } from '@/game/audio/soundEngine';
 import { GAME_LANG_PROFILES } from '@/game/data/lexicon';
 import { fireHeritageConfetti } from '@/game/engine/confettiBurst';
 import { mixPigments, PIGMENT_IDS } from '@/atelier/engine/pigmentRecipes';
+import { useDocumentLang } from '@/lib/useDocumentLang';
 import {
   clearLocalWall,
   computeStageCanvasDpr,
@@ -162,6 +163,8 @@ export function StageWallView() {
   const locale = useAtelierStore((s) => s.locale);
   const toggleLocale = useAtelierStore((s) => s.toggleLocale);
   const copy = getAtelierCopy(locale);
+
+  useDocumentLang(locale);
 
   const [customCode, setCustomCode] = useState<string | null>(null);
   const wallCode = customCode ?? initialCode;

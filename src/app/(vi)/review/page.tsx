@@ -21,7 +21,7 @@ import {
   type FacultyTrackId,
 } from '@/data/ulisMultilangData';
 import { ToHeSealStamp } from '@/components/ToHeArtifact';
-import { Badge, Button, Input } from '@/components/ui';
+import { Badge, Button, Input, LangText } from '@/components/ui';
 import { cn } from '@/lib/utils';
 
 type ReviewStatus = 'approved' | 'needs_edit';
@@ -775,7 +775,7 @@ export default function ReviewPage() {
                           <span>{w.cefr ?? `L${w.level}`}</span>
                           <span className="truncate text-[#475569]">{w.pos}</span>
                         </div>
-                        <p className="mt-1 font-bold text-[#0F172A]">{w.word}</p>
+                        <LangText as="p" lang={track.id} className="mt-1 font-bold text-[#0F172A]">{w.word}</LangText>
                         {w.ipa && (
                           <p className="font-mono text-[10px] text-[#475569]">{w.ipa}</p>
                         )}
@@ -822,9 +822,9 @@ export default function ReviewPage() {
                             {group.difficultyTier}
                           </span>
                         </div>
-                        <p className="mt-1.5 font-semibold text-[#1D4ED8]">
+                        <LangText as="p" lang={track.id} className="mt-1.5 font-semibold text-[#1D4ED8]">
                           {group.words.join(' · ')}
-                        </p>
+                        </LangText>
                         <p className="mt-1 text-[11px] text-[#475569]">
                           {group.explanationVi}
                         </p>
@@ -846,14 +846,15 @@ export default function ReviewPage() {
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div>
                       <span className="font-mono text-[11px] font-bold text-[#1D4ED8]">
-                        {tri.id} · Đáp án: {tri.answer}
+                        {tri.id} · Đáp án: <LangText lang={track.id}>{tri.answer}</LangText>
                       </span>
                       <h3 className="mt-0.5 text-sm font-bold text-[#0F172A] sm:text-base">
-                        {tri.answer} <span className="font-mono text-xs text-[#475569]">{tri.ipa}</span>
+                        <LangText lang={track.id}>{tri.answer}</LangText>{' '}
+                        <span className="font-mono text-xs text-[#475569]">{tri.ipa}</span>
                       </h3>
                     </div>
                     <span className="font-mono text-[11px] text-[#475569]">
-                      Ứng viên: {tri.candidates.join(' · ')}
+                      Ứng viên: <LangText lang={track.id}>{tri.candidates.join(' · ')}</LangText>
                     </span>
                   </div>
 
@@ -866,9 +867,9 @@ export default function ReviewPage() {
                         <span className="font-mono text-[10px] font-bold uppercase text-[#1D4ED8]">
                           {s.domain}
                         </span>
-                        <p className="mt-1 font-semibold text-[#0F172A]">
+                        <LangText as="p" lang={track.id} className="mt-1 font-semibold text-[#0F172A]">
                           {s.sentenceWithBlank}
-                        </p>
+                        </LangText>
                         <p className="mt-1 text-[11px] text-[#475569]">
                           Nghĩa: {s.meaningInContextVi}
                         </p>

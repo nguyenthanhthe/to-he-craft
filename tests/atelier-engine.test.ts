@@ -39,6 +39,7 @@ import {
   type AnchoredAccessoryId,
 } from '@/game/engine/accessoryAnchors';
 import { foldGain, mapVideoLandmarkToViewfinder } from '@/game/engine/foldMath';
+import { BCP47_BY_APP_LANG, toBcp47 } from '@/lib/bcp47';
 import { scoreSpokenMatch } from '@/game/audio/voiceCoach';
 import { getCulturalBridge } from '@/game/data/culturalBridges';
 import { getUiStrings, UI_STRINGS } from '@/game/data/uiStrings';
@@ -2276,4 +2277,24 @@ test('test_telemetry_server_ids_and_append_only_inserts', async () => {
     ),
   );
   assert.ok(executedSql.length > 0);
+});
+
+test('test_bcp47_normalization_covers_all_app_language_ids', () => {
+  assert.equal(toBcp47('en'), 'en');
+  assert.equal(toBcp47('kr'), 'ko');
+  assert.equal(toBcp47('jp'), 'ja');
+  assert.equal(toBcp47('fr'), 'fr');
+  assert.equal(toBcp47('cn'), 'zh-CN');
+  assert.equal(toBcp47('ru'), 'ru');
+  assert.equal(toBcp47('vi'), 'vi');
+
+  // Every GameLangId in GAME_LANG_ORDER maps to a valid BCP-47 tag
+  for (const langId of GAME_LANG_ORDER) {
+    assert.equal(toBcp47(langId), BCP47_BY_APP_LANG[langId]);
+    assert.match(toBcp47(langId), /^[a-z]{2}(-[A-Z]{2})?$/);
+  }
+
+  // Fallback behavior for null/undefined
+  assert.equal(toBcp47(null), 'en');
+  assert.equal(toBcp47(undefined, 'vi'), 'vi');
 });

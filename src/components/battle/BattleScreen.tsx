@@ -29,7 +29,7 @@ import {
 import { inferSpeechLang, speakInLanguage, type SpeechLangKey } from '@/lib/speech';
 import { resolveQuestById, useGameStore } from '@/store/game-store';
 import { anonCode, useProfileStore } from '@/store/profile-store';
-import { Button, Tabs, type TabItem } from '@/components/ui';
+import { Button, LangText, Tabs, type TabItem } from '@/components/ui';
 import {
   playSoftWarning,
   playStreakChime,
@@ -248,12 +248,14 @@ function CulturalCoachCard({
   resolution,
   turn,
   turnNumber,
+  dialogueLang,
   nextLabel,
   onContinue,
 }: {
   resolution: Resolution;
   turn: QuestTurn;
   turnNumber: number;
+  dialogueLang: SpeechLangKey;
   nextLabel: string;
   onContinue: () => void;
 }) {
@@ -355,7 +357,7 @@ function CulturalCoachCard({
           Bạn đã nói
         </span>
         <p className="mt-1 break-words text-sm font-semibold text-[#0F172A]">
-          “{resolution.spokenText}”
+          “<LangText lang={dialogueLang}>{resolution.spokenText}</LangText>”
         </p>
 
         <div className="mt-3 border-t border-[#E2DFD5] pt-2.5">
@@ -367,9 +369,13 @@ function CulturalCoachCard({
               {EMOTION_LABEL[resolution.npcEmotion]}
             </span>
           </div>
-          <p className="mt-1 break-words text-xs leading-relaxed text-[#475569] sm:text-sm">
+          <LangText
+            as="p"
+            lang={dialogueLang}
+            className="mt-1 break-words text-xs leading-relaxed text-[#475569] sm:text-sm"
+          >
             {resolution.npcReply}
-          </p>
+          </LangText>
         </div>
       </div>
 
@@ -472,7 +478,7 @@ function CulturalCoachCard({
                       aria-hidden="true"
                     />
                   )}
-                  <span>{kw}</span>
+                  <LangText lang={dialogueLang}>{kw}</LangText>
                 </span>
               );
             })}
@@ -791,7 +797,7 @@ export function BattleScreen({ onExit }: { onExit?: () => void } = {}) {
               </div>
 
               <p className="mt-2 break-words text-base font-bold leading-relaxed text-[#0F172A] sm:text-lg">
-                “{turn.npcLine}”
+                “<LangText lang={dialogueLang}>{turn.npcLine}</LangText>”
               </p>
 
               {showTranslation && (
@@ -916,9 +922,13 @@ export function BattleScreen({ onExit }: { onExit?: () => void } = {}) {
                           </div>
                         )}
 
-                        <p className="break-words text-sm font-semibold leading-relaxed text-[#0F172A] sm:text-base">
+                        <LangText
+                          as="p"
+                          lang={dialogueLang}
+                          className="break-words text-sm font-semibold leading-relaxed text-[#0F172A] sm:text-base"
+                        >
                           {card.responseText}
-                        </p>
+                        </LangText>
                         <p className="mt-1 break-words text-xs leading-relaxed text-[#475569]">
                           {card.vietnameseSubtext}
                         </p>
@@ -928,7 +938,7 @@ export function BattleScreen({ onExit }: { onExit?: () => void } = {}) {
                 })}
               </div>
             ) : activeTab === 'phrase' ? (
-              <PhrasePanel turn={turn} disabled={!canAnswer} />
+              <PhrasePanel turn={turn} lang={dialogueLang} disabled={!canAnswer} />
             ) : (
               <AiParryPanel
                 campaignId={landmark.id}
@@ -945,6 +955,7 @@ export function BattleScreen({ onExit }: { onExit?: () => void } = {}) {
               resolution={resolution}
               turn={turn}
               turnNumber={turn.turnNumber}
+              dialogueLang={dialogueLang}
               nextLabel={nextLabel}
               onContinue={handleContinue}
             />

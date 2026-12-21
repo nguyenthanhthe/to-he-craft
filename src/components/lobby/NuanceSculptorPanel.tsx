@@ -26,6 +26,7 @@ import {
   Wand2,
 } from 'lucide-react';
 import { useRef, useState } from 'react';
+import { LangText } from '@/components/ui';
 import type { FacultyTrackId } from '@/data/ulisMultilangData';
 import { TOHE_FIGURINES, TOHE_PIGMENT_STEPS } from '@/lib/artCatalog';
 import {
@@ -449,14 +450,22 @@ export function NuanceSculptorPanel({
             </div>
           </div>
 
-          <p className="mt-3 text-lg font-bold leading-relaxed text-[#0F172A] sm:text-xl">
+          <LangText
+            as="p"
+            lang={trackId}
+            className="mt-3 text-lg font-bold leading-relaxed text-[#0F172A] sm:text-xl"
+          >
             {activeTier.text}
-          </p>
+          </LangText>
 
           {activeTier.reading && (
-            <p className="mt-1.5 text-xs font-medium text-[#475569]">
+            <LangText
+              as="p"
+              lang={trackId}
+              className="mt-1.5 text-xs font-medium text-[#475569]"
+            >
               {activeTier.reading}
-            </p>
+            </LangText>
           )}
 
           <p className="mt-2.5 border-t border-[#E2DFD5] pt-2.5 text-xs leading-relaxed text-[#334155]">

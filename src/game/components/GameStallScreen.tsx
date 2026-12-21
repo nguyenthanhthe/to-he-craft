@@ -91,6 +91,7 @@ import {
 } from '@/game/data/lexicon';
 import { getUiStrings } from '@/game/data/uiStrings';
 import { getUiStringsV6 } from '@/game/data/uiStringsV6';
+import { toBcp47 } from '@/lib/bcp47';
 import { playGameSfx, playNativeVoice, unlockAndStartBgm } from '@/game/audio/soundEngine';
 import {
   isVoiceRecognitionSupported,
@@ -1209,7 +1210,7 @@ export function GameStallScreen({
                 key={l}
                 type="button"
                 data-lang-id={l}
-                lang={p.id === 'kr' ? 'ko' : p.id === 'jp' ? 'ja' : p.id === 'cn' ? 'zh' : p.id}
+                lang={toBcp47(p.id)}
                 title={p.nameNative}
                 aria-label={p.nameNative}
                 onClick={() => handleSwitchLang(l)}

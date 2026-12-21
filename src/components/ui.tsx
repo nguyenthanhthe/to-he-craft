@@ -4,11 +4,13 @@ import { X } from 'lucide-react';
 import { useEffect, useId, useRef } from 'react';
 import type {
   ButtonHTMLAttributes,
+  HTMLAttributes,
   InputHTMLAttributes,
   ReactNode,
   SelectHTMLAttributes,
   TextareaHTMLAttributes,
 } from 'react';
+import { toBcp47, type AppLangId } from '@/lib/bcp47';
 import { cn } from '@/lib/utils';
 
 /* ------------------------------- Button ------------------------------- */
@@ -349,5 +351,60 @@ export function Select({
     >
       {children}
     </select>
+  );
+}
+
+/* ----------------------------- Language Tags ----------------------------- */
+
+type LangTextTag = 'span' | 'p' | 'div' | 'q' | 'blockquote' | 'strong';
+type LangRegionTag = 'div' | 'section' | 'article' | 'p';
+
+export interface LangTextProps
+  extends Omit<HTMLAttributes<HTMLElement>, 'lang'> {
+  lang: AppLangId;
+  as?: LangTextTag;
+  children: ReactNode;
+}
+
+/**
+ * Inline or block passage wrapper emitting a normalized BCP-47 `lang` attribute
+ * to satisfy WCAG 2.2 SC 3.1.2 (Language of Parts) and Technique H58.
+ */
+export function LangText({
+  lang,
+  as: Tag = 'span',
+  className,
+  children,
+  ...props
+}: LangTextProps) {
+  return (
+    <Tag lang={toBcp47(lang)} className={className} {...props}>
+      {children}
+    </Tag>
+  );
+}
+
+export interface LangRegionProps
+  extends Omit<HTMLAttributes<HTMLElement>, 'lang'> {
+  lang: AppLangId;
+  as?: LangRegionTag;
+  children: ReactNode;
+}
+
+/**
+ * Container wrapper emitting a normalized BCP-47 `lang` attribute for multi-element
+ * foreign-language regions (WCAG 2.2 SC 3.1.2 / Technique H58).
+ */
+export function LangRegion({
+  lang,
+  as: Tag = 'div',
+  className,
+  children,
+  ...props
+}: LangRegionProps) {
+  return (
+    <Tag lang={toBcp47(lang)} className={className} {...props}>
+      {children}
+    </Tag>
   );
 }

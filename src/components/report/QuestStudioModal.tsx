@@ -21,7 +21,7 @@ import {
   registerCustomCampaign,
 } from '@/data/scenarios';
 import { cn } from '@/lib/utils';
-import { Button, Input, Modal, Select } from '@/components/ui';
+import { Button, Input, LangText, Modal, Select } from '@/components/ui';
 
 export type StudioLanguageKey = 'fr' | 'kr' | 'jp' | 'en' | 'cn' | 'ru';
 
@@ -1942,7 +1942,9 @@ export function QuestStudioModal({
           <div className="space-y-3 rounded-xl bg-[#F7F5EE] p-3.5">
             <div className="rounded-lg border border-[#E2DFD5] bg-white p-3">
               <p className="text-xs font-bold text-[#1D4ED8]">{currentTurn.speakerName}:</p>
-              <p className="mt-1 text-sm font-semibold text-[#0F172A]">&ldquo;{currentTurn.npcLine}&rdquo;</p>
+              <p className="mt-1 text-sm font-semibold text-[#0F172A]">
+                &ldquo;<LangText lang={draft.languageKey}>{currentTurn.npcLine}</LangText>&rdquo;
+              </p>
               <p className="mt-0.5 text-xs text-[#475569]">{currentTurn.npcTranslation}</p>
               <p className="mt-2 border-t border-[#E2DFD5] pt-2 text-xs text-[#9F1239]">
                 <strong>Bẫy:</strong> {currentTurn.trapName} — {currentTurn.culturalTrapRubric}
@@ -1967,7 +1969,7 @@ export function QuestStudioModal({
                         [{card.choiceCode}] {card.label}
                       </span>
                       <p className="mt-1 text-xs font-semibold leading-snug text-[#0F172A]">
-                        &ldquo;{card.responseText}&rdquo;
+                        &ldquo;<LangText lang={draft.languageKey}>{card.responseText}</LangText>&rdquo;
                       </p>
                     </div>
                     <div className="mt-2 flex items-center justify-between border-t border-[#E2DFD5] pt-1.5 font-mono text-[11px] font-semibold tabular-nums">

@@ -26,6 +26,8 @@ import {
 } from '@/game/audio/soundEngine';
 import type { AccessoryId, FolkBaseId } from '@/atelier/engine/figurineDna';
 import type { PigmentId } from '@/atelier/engine/pigmentRecipes';
+import { LangText } from '@/components/ui';
+import { toBcp47 } from '@/lib/bcp47';
 import { cn } from '@/lib/utils';
 
 type BookTab = 'mascots' | 'dyes' | 'props' | 'greetings';
@@ -198,6 +200,7 @@ function PhrasebookModalDialog({
                   type="button"
                   role="radio"
                   aria-checked={active}
+                  lang={toBcp47(code)}
                   aria-label={p.nameNative}
                   title={p.nameNative}
                   onClick={() => {
@@ -261,7 +264,9 @@ function PhrasebookModalDialog({
                     <WordCard
                       key={baseId}
                       word={w}
+                      wordLang={bookLang}
                       gloss={glossText(w)}
+                      glossLang={glossLang}
                       seen={isSeen(w)}
                       onSpeak={() => speakEntry(w)}
                       media={<img src={MASCOT_THUMBS[baseId]} alt="" className="size-10 shrink-0 object-contain" />}
@@ -280,7 +285,9 @@ function PhrasebookModalDialog({
                   <WordCard
                     key={k}
                     word={w}
+                    wordLang={bookLang}
                     gloss={glossText(w)}
+                    glossLang={glossLang}
                     seen={isSeen(w)}
                     onSpeak={() => speakEntry(w)}
                     media={
@@ -302,7 +309,9 @@ function PhrasebookModalDialog({
                     <WordCard
                       key={accId}
                       word={w}
+                      wordLang={bookLang}
                       gloss={glossText(w)}
+                      glossLang={glossLang}
                       seen={isSeen(w)}
                       onSpeak={() => speakEntry(w)}
                       media={<img src={PROP_THUMBS[accId]} alt="" className="size-9 shrink-0 object-contain" />}
@@ -318,7 +327,9 @@ function PhrasebookModalDialog({
                   <WordCard
                     key={w.audioKey}
                     word={w}
+                    wordLang={bookLang}
                     gloss={glossText(w)}
+                    glossLang={glossLang}
                     seen={isSeen(w)}
                     wide
                     onSpeak={() => speakEntry(w)}
@@ -340,14 +351,18 @@ function PhrasebookModalDialog({
 
 function WordCard({
   word,
+  wordLang,
   gloss,
+  glossLang,
   seen,
   media,
   wide = false,
   onSpeak,
 }: {
   word: Pick<WordEntry, 'native' | 'phonetic'>;
+  wordLang: GameLangId;
   gloss: string | null;
+  glossLang: GlossLang;
   seen: boolean;
   media: ReactNode;
   wide?: boolean;
@@ -361,9 +376,27 @@ function WordCard({
     >
       {media}
       <div className="min-w-0 flex-1">
-        <div className={cn('text-[13px] font-bold leading-snug text-[#1C140D]', !wide && 'truncate')}>{word.native}</div>
+        <LangText
+          as="div"
+          lang={wordLang}
+          className={cn('text-[13px] font-bold leading-snug text-[#1C140D]', !wide && 'truncate')}
+        >
+          {word.native}
+        </LangText>
         <div className={cn('font-mono text-[10.5px] text-[#916033]', !wide && 'truncate')}>{word.phonetic}</div>
-        {gloss && <div className={cn('text-[11px] text-[#5B4A3A]', !wide && 'truncate')}>{gloss}</div>}
+        {gloss && (
+          glossLang === 'vi' || glossLang === 'en' ? (
+            <LangText
+              as="div"
+              lang={glossLang}
+              className={cn('text-[11px] text-[#5B4A3A]', !wide && 'truncate')}
+            >
+              {gloss}
+            </LangText>
+          ) : (
+            <div className={cn('text-[11px] text-[#5B4A3A]', !wide && 'truncate')}>{gloss}</div>
+          )
+        )}
       </div>
       {seen ? (
         <Check className="size-4 shrink-0 text-[#15803D]" aria-hidden="true" />

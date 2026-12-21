@@ -6,6 +6,8 @@ import type { PhraseBlock, QuestTurn } from '@/types';
 import { evaluatePhraseCombo } from '@/lib/phraseEval';
 import { playBambooSlide, playTileTap } from '@/lib/audioFeedback';
 import { useGameStore } from '@/store/game-store';
+import { LangText } from '@/components/ui';
+import type { AppLangId } from '@/lib/bcp47';
 import { cn } from '@/lib/utils';
 
 /* Ghép câu 3 khối (Mở lời · Nội dung · Kết) — chấm offline tức thì, hệ số 1.5×.
@@ -25,9 +27,11 @@ const COLUMNS: Array<{
 
 export function PhrasePanel({
   turn,
+  lang = 'en',
   disabled = false,
 }: {
   turn: QuestTurn;
+  lang?: AppLangId;
   disabled?: boolean;
 }) {
   const selection = useGameStore((s) => s.selection);
@@ -109,7 +113,9 @@ export function PhrasePanel({
                           '!border-[#1D4ED8] !border-b-[#1E40AF] !bg-[#1D4ED8] !text-white shadow-sm',
                       )}
                     >
-                      <span className="min-w-0 break-words">{block.text}</span>
+                      <LangText lang={lang} className="min-w-0 break-words">
+                        {block.text}
+                      </LangText>
                     </button>
                   );
                 })}
@@ -126,7 +132,7 @@ export function PhrasePanel({
             Câu ghép của bạn
           </p>
           <p className="mt-1 break-words text-sm font-semibold text-[#0F172A]">
-            &ldquo;{composedSentence}&rdquo;
+            &ldquo;<LangText lang={lang}>{composedSentence}</LangText>&rdquo;
           </p>
           {preview && (
             <p

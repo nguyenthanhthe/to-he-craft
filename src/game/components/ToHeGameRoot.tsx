@@ -20,7 +20,7 @@ import {
   setGameMuted,
   subscribeGameAudio,
 } from '@/game/audio/soundEngine';
-import { GAME_LANG_PROFILES, type GameLangId } from '@/game/data/lexicon';
+import { GAME_LANG_PROFILES } from '@/game/data/lexicon';
 import { getCulturalBridge } from '@/game/data/culturalBridges';
 import { getUiStrings } from '@/game/data/uiStrings';
 import { getUiStringsV6 } from '@/game/data/uiStringsV6';
@@ -30,6 +30,7 @@ import { mixPigments } from '@/atelier/engine/pigmentRecipes';
 import type { PostcardPayload } from '@/atelier/engine/postcardExporter';
 import { PostcardModal } from '@/atelier/components/PostcardModal';
 import { buildStudyPinUrl, normalizeWallCode } from '@/lib/routes';
+import { useDocumentLang } from '@/lib/useDocumentLang';
 import { LandingScreen } from './LandingScreen';
 import { GameStallScreen, type PlayMode } from './GameStallScreen';
 import { PhotoBoothModal } from './PhotoBoothModal';
@@ -41,16 +42,6 @@ function readUrlSearch(): string {
   if (typeof window === 'undefined') return '';
   return window.location.search;
 }
-
-const HTML_LANG: Record<GameLangId, string> = {
-  en: 'en',
-  kr: 'ko',
-  jp: 'ja',
-  fr: 'fr',
-  cn: 'zh-CN',
-  ru: 'ru',
-  vi: 'vi',
-};
 
 const CLAY_THUMB: Record<string, string> = {
   carp: '/game-art/clay-carp.webp',
@@ -158,27 +149,10 @@ export function ToHeGameRoot() {
 
   // Sync <html lang> + browser tab title with the ONE active language on mount, hydration,
   // every language change, and if Next.js streaming metadata touches <title> post-mount.
-  useEffect(() => {
-    if (typeof document === 'undefined') return;
-    const expectedLang = HTML_LANG[lang] ?? 'en';
-    const expectedTitle = getUiStringsV6(lang).docTitle;
-    const apply = () => {
-      if (document.documentElement.lang !== expectedLang) {
-        document.documentElement.lang = expectedLang;
-      }
-      if (document.title !== expectedTitle) {
-        document.title = expectedTitle;
-      }
-    };
-    apply();
-    const rafId = window.requestAnimationFrame(apply);
-    const observer = new MutationObserver(apply);
-    observer.observe(document.head, { childList: true, subtree: true, characterData: true });
-    return () => {
-      window.cancelAnimationFrame(rafId);
-      observer.disconnect();
-    };
-  }, [lang, hasHydrated, activeView]);
+  useDocumentLang(lang, {
+    title: getUiStringsV6(lang).docTitle,
+    syncKey: `${hasHydrated}:${activeView}`,
+  });
 
   const toggleMute = () => setGameMuted(!audioState.muted);
   const startMode = (mode: PlayMode) => {

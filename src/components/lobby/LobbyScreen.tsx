@@ -70,7 +70,7 @@ import { resolveQuestById, useGameStore } from '@/store/game-store';
 import { anonCode, useProfileStore } from '@/store/profile-store';
 import { QuestStudioModal } from '@/components/report/QuestStudioModal';
 import { NuanceSculptorPanel } from '@/components/lobby/NuanceSculptorPanel';
-import { Button, Input, Modal } from '@/components/ui';
+import { Button, Input, LangText, Modal } from '@/components/ui';
 import {
   playBambooSlide,
   playButtonPress,
@@ -2605,7 +2605,7 @@ export function LobbyScreen({ onOpenRoom }: { onOpenRoom?: () => void } = {}) {
                             className="tactile-tile flex min-h-11 min-w-0 flex-1 flex-col justify-center rounded-xl px-3 py-1.5 text-left"
                           >
                             <span className="flex flex-wrap items-baseline gap-x-2">
-                              <span className="font-mono text-sm font-bold text-[#0F172A] break-words">{placedWord.word}</span>
+                              <LangText lang={activeTrackId} className="font-mono text-sm font-bold text-[#0F172A] break-words">{placedWord.word}</LangText>
                               <span className="font-mono text-xs text-[#64748B]">{[placedWord.pos, placedWord.ipa].filter(Boolean).join(' ')}</span>
                             </span>
                             {ladderRevealed ? (
@@ -2630,7 +2630,9 @@ export function LobbyScreen({ onOpenRoom }: { onOpenRoom?: () => void } = {}) {
                     {isExpanded && placedWord && (
                       <div className="mt-2 rounded-lg bg-white p-3 text-xs text-[#334155]">
                         <p className="font-medium text-[#0F172A]">{placedWord.nuanceNote}</p>
-                        <p className="mt-1 italic text-[#475569]">&ldquo;{placedWord.example}&rdquo;</p>
+                        <p className="mt-1 italic text-[#475569]">
+                          &ldquo;<LangText lang={activeTrackId}>{placedWord.example}</LangText>&rdquo;
+                        </p>
                       </div>
                     )}
                   </div>
@@ -2723,7 +2725,7 @@ export function LobbyScreen({ onOpenRoom }: { onOpenRoom?: () => void } = {}) {
                           className="flex min-w-0 flex-1 cursor-pointer flex-col items-start px-3.5 py-2 text-left focus-visible:outline-2 focus-visible:outline-[#1D4ED8]"
                         >
                           <span className="flex flex-wrap items-baseline gap-x-2">
-                            <span className="font-mono text-sm font-bold text-[#0F172A]">{word.word}</span>
+                            <LangText lang={activeTrackId} className="font-mono text-sm font-bold text-[#0F172A]">{word.word}</LangText>
                             <span className="font-mono text-xs text-[#64748B]">{[word.pos, word.ipa].filter(Boolean).join(' ')}</span>
                           </span>
                           {showQuickHints && (
@@ -2883,7 +2885,7 @@ export function LobbyScreen({ onOpenRoom }: { onOpenRoom?: () => void } = {}) {
                       </p>
                       <div className="mt-2 flex flex-wrap gap-1.5">
                         {group.words.map((w) => (
-                          <span key={w} className={cn('rounded-lg border px-2 py-0.5 font-mono text-xs font-bold', chipClass)}>{w}</span>
+                          <LangText key={w} lang={activeTrackId} className={cn('rounded-lg border px-2 py-0.5 font-mono text-xs font-bold', chipClass)}>{w}</LangText>
                         ))}
                       </div>
                       <p className="mt-2 text-xs leading-snug text-[#334155]">{group.explanationVi}</p>
@@ -3038,7 +3040,7 @@ export function LobbyScreen({ onOpenRoom }: { onOpenRoom?: () => void } = {}) {
                         selected && '!border-[#1D4ED8] !border-b-[#1E40AF] !bg-[#1D4ED8] !text-white shadow-sm scale-[1.02]',
                       )}
                     >
-                      {word}
+                      <LangText lang={activeTrackId}>{word}</LangText>
                     </button>
                   );
                 })}
@@ -3072,7 +3074,7 @@ export function LobbyScreen({ onOpenRoom }: { onOpenRoom?: () => void } = {}) {
                 return (
                   <div key={`${item.domain}-${sIdx}`} className="rounded-xl bg-[#FCFBF7] p-3.5">
                     <p className="text-[11px] font-bold text-[#1D4ED8]">Câu {sIdx + 1} · {item.domain}</p>
-                    <p className="mt-1 text-sm font-medium leading-relaxed text-[#0F172A]">
+                    <LangText as="p" lang={activeTrackId} className="mt-1 text-sm font-medium leading-relaxed text-[#0F172A]">
                       {parts[0]}
                       <span
                         className={cn(
@@ -3089,7 +3091,7 @@ export function LobbyScreen({ onOpenRoom }: { onOpenRoom?: () => void } = {}) {
                         {previewTriWord ?? '___'}
                       </span>
                       {parts.length > 1 ? parts.slice(1).join('___') : ''}
-                    </p>
+                    </LangText>
                     {triStatus !== 'idle' && (
                       <p className="mt-1.5 text-xs text-[#475569]">
                         <strong className="text-[#0F172A]">Nghĩa trong câu: </strong>
@@ -3133,7 +3135,7 @@ export function LobbyScreen({ onOpenRoom }: { onOpenRoom?: () => void } = {}) {
                             : isPicked && '!border-[#1D4ED8] !border-b-[#1E40AF] !bg-[#1D4ED8] !text-white',
                         )}
                       >
-                        {cand}
+                        <LangText lang={activeTrackId}>{cand}</LangText>
                       </button>
                     );
                   })}
@@ -3165,7 +3167,7 @@ export function LobbyScreen({ onOpenRoom }: { onOpenRoom?: () => void } = {}) {
               <div className="rounded-xl bg-[#EFF6FF] p-3 text-xs text-[#0F172A]">
                 <div className="flex items-center justify-between gap-2">
                   <p className="flex flex-wrap items-baseline gap-2">
-                    <span className="font-mono text-sm font-bold text-[#1D4ED8]">{activeTri.answer}</span>
+                    <LangText lang={activeTrackId} className="font-mono text-sm font-bold text-[#1D4ED8]">{activeTri.answer}</LangText>
                     {activeTri.ipa && <span className="font-mono text-[#475569]">{activeTri.ipa}</span>}
                   </p>
                   <button
