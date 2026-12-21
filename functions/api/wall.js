@@ -16,6 +16,10 @@ const RATE_LIMIT_MAX = 30;
 const WALL_TTL_MS = 12 * 60 * 60 * 1000;
 const WALL_CAP = 60;
 const MAX_DNA_BYTES = 400;
+const MAX_DNA_WITH_PARTS_BYTES = 1024;
+const MAX_CLAY_PARTS = 16;
+const CLAY_SHAPE_COUNT = 5;
+const PIGMENT_COUNT = 5;
 
 const VALID_BASES = new Set([
   'carp',
@@ -42,7 +46,7 @@ const VALID_ACCESSORIES = new Set([
 ]);
 const VALID_LANGS = new Set(['en', 'kr', 'jp', 'fr', 'cn', 'ru']);
 const VALID_TIERS = new Set(['blunt', 'friendly', 'respectful']);
-const ALLOWED_DNA_KEYS = new Set([
+const REQUIRED_DNA_KEYS = [
   'v',
   'baseId',
   'p1',
@@ -55,7 +59,8 @@ const ALLOWED_DNA_KEYS = new Set([
   'lang',
   'tier',
   'seed',
-]);
+];
+const ALLOWED_DNA_KEYS = new Set([...REQUIRED_DNA_KEYS, 'blankCore', 'parts']);
 
 const ipBuckets = new Map();
 const initializedDbs = new WeakSet();
@@ -134,7 +139,7 @@ export function validateWallPostBody(body) {
 
   let dnaObj = body.dna;
   if (typeof dnaObj === 'string') {
-    if (utf8Bytes(dnaObj) > MAX_DNA_BYTES) {
+    if (utf8Bytes(dnaObj) > MAX_DNA_WITH_PARTS_BYTES) {
       return { ok: false, status: 400, error: 'dna_too_large' };
     }
     try {
@@ -149,12 +154,14 @@ export function validateWallPostBody(body) {
   }
 
   const keys = Object.keys(dnaObj);
-  if (keys.length !== ALLOWED_DNA_KEYS.size) {
-    return { ok: false, status: 400, error: 'dna_unexpected_keys' };
-  }
   for (const k of keys) {
     if (!ALLOWED_DNA_KEYS.has(k)) {
       return { ok: false, status: 400, error: 'dna_unknown_key' };
+    }
+  }
+  for (const req of REQUIRED_DNA_KEYS) {
+    if (!(req in dnaObj)) {
+      return { ok: false, status: 400, error: 'dna_unexpected_keys' };
     }
   }
 
@@ -194,6 +201,43 @@ export function validateWallPostBody(body) {
     cleanGrooves.push([stroke[0], stroke[1], stroke[2], stroke[3]]);
   }
 
+  if (dnaObj.blankCore !== undefined && typeof dnaObj.blankCore !== 'boolean') {
+    return { ok: false, status: 400, error: 'dna_bad_blank_core' };
+  }
+
+  let cleanParts;
+  if (dnaObj.parts !== undefined) {
+    if (!Array.isArray(dnaObj.parts) || dnaObj.parts.length > MAX_CLAY_PARTS) {
+      return { ok: false, status: 400, error: 'dna_bad_parts' };
+    }
+    cleanParts = [];
+    for (const p of dnaObj.parts) {
+      if (!Array.isArray(p) || p.length !== 12) {
+        return { ok: false, status: 400, error: 'dna_bad_part_tuple' };
+      }
+      if (!p.every((v) => Number.isInteger(v))) {
+        return { ok: false, status: 400, error: 'dna_bad_part_value' };
+      }
+      if (
+        p[0] < 0 || p[0] >= CLAY_SHAPE_COUNT ||
+        p[1] < 0 || p[1] >= PIGMENT_COUNT ||
+        p[2] < -150 || p[2] > 150 ||
+        p[3] < -150 || p[3] > 150 ||
+        p[4] < -150 || p[4] > 150 ||
+        p[5] < -180 || p[5] > 180 ||
+        p[6] < -180 || p[6] > 180 ||
+        p[7] < -180 || p[7] > 180 ||
+        p[8] < 10 || p[8] > 100 ||
+        p[9] < 10 || p[9] > 100 ||
+        p[10] < 0 || p[10] > 100 ||
+        p[11] < 0 || p[11] > MAX_CLAY_PARTS
+      ) {
+        return { ok: false, status: 400, error: 'dna_bad_part_range' };
+      }
+      cleanParts.push([...p]);
+    }
+  }
+
   const cleanDna = {
     v: 1,
     baseId: dnaObj.baseId,
@@ -208,9 +252,12 @@ export function validateWallPostBody(body) {
     tier: dnaObj.tier,
     seed: dnaObj.seed,
   };
+  if (dnaObj.blankCore === true) cleanDna.blankCore = true;
+  if (cleanParts && cleanParts.length > 0) cleanDna.parts = cleanParts;
 
+  const maxBytes = cleanDna.parts ? MAX_DNA_WITH_PARTS_BYTES : MAX_DNA_BYTES;
   const dnaJson = JSON.stringify(cleanDna);
-  if (utf8Bytes(dnaJson) > MAX_DNA_BYTES) {
+  if (utf8Bytes(dnaJson) > maxBytes) {
     return { ok: false, status: 400, error: 'dna_too_large' };
   }
 

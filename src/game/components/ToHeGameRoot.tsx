@@ -27,6 +27,7 @@ import { getUiStringsV6 } from '@/game/data/uiStringsV6';
 import { useToHeGameStore, type CollectedToHe } from '@/game/store/game-ui-store';
 import { CULTURAL_ACCESSORIES, FOLK_BASES } from '@/atelier/data/atelierCatalog';
 import { mixPigments } from '@/atelier/engine/pigmentRecipes';
+import { renderToHe3DSnapshot } from '@/game/engine/tohe3d/ToHe3DScene';
 import type { PostcardPayload } from '@/atelier/engine/postcardExporter';
 import { PostcardModal } from '@/atelier/components/PostcardModal';
 import { buildStudyPinUrl, normalizeWallCode } from '@/lib/routes';
@@ -113,7 +114,35 @@ export function ToHeGameRoot() {
   const [feedbackInitialStar, setFeedbackInitialStar] = useState(0);
   const [albumPostcard, setAlbumPostcard] = useState<PostcardPayload | null>(null);
   const [albumPhotoItem, setAlbumPhotoItem] = useState<CollectedToHe | null>(null);
+  const [shelfThumbs, setShelfThumbs] = useState<Record<string, string>>({});
   const albumDialogRef = useRef<HTMLDivElement | null>(null);
+
+  // Render crisp 3D thumbnails for saved Free Sculpt figurines (blank core or attached clay parts)
+  useEffect(() => {
+    if (!albumOpen) return;
+    const pending = collection.filter(
+      (item) =>
+        (item.dna.blankCore || (item.dna.parts && item.dna.parts.length > 0)) &&
+        !shelfThumbs[item.id],
+    );
+    if (pending.length === 0) return;
+    let cancelled = false;
+    const rafId = window.requestAnimationFrame(() => {
+      if (cancelled) return;
+      const next: Record<string, string> = {};
+      for (const item of pending) {
+        const snap = renderToHe3DSnapshot(item.dna, { size: 128, yaw: 0.22 });
+        if (snap) next[item.id] = snap.toDataURL('image/png');
+      }
+      if (!cancelled && Object.keys(next).length > 0) {
+        setShelfThumbs((prev) => ({ ...prev, ...next }));
+      }
+    });
+    return () => {
+      cancelled = true;
+      window.cancelAnimationFrame(rafId);
+    };
+  }, [albumOpen, collection, shelfThumbs]);
   const albumOpenerRef = useRef<HTMLElement | null>(null);
   const albumNestedOpenerRef = useRef<HTMLElement | null>(null);
   const prevAlbumOpenRef = useRef(false);
@@ -358,9 +387,9 @@ export function ToHeGameRoot() {
                       key={item.id}
                       className="paper-inset flex flex-col items-center gap-1.5 rounded-xl p-2.5 text-center"
                     >
-                      <div className="relative flex size-16 items-center justify-center rounded-xl bg-[#F3E7D0] p-1">
+                      <div className="relative flex size-16 items-center justify-center overflow-hidden rounded-xl bg-[#F3E7D0] p-1">
                         <img
-                          src={CLAY_THUMB[item.dna.baseId] ?? CLAY_THUMB.carp}
+                          src={shelfThumbs[item.id] ?? CLAY_THUMB[item.dna.baseId] ?? CLAY_THUMB.carp}
                           alt=""
                           className="h-full w-full object-contain"
                         />
@@ -378,10 +407,14 @@ export function ToHeGameRoot() {
                         )}
                       </div>
                       <span className="max-w-full truncate text-xs font-bold text-[#1C140D]">
-                        {viewProfile.bases[item.dna.baseId].native}
+                        {item.dna.blankCore
+                          ? 'Freeform Tò He'
+                          : viewProfile.bases[item.dna.baseId].native}
                       </span>
                       <span className="line-clamp-1 text-[10px] font-semibold text-[#6B5440]">
-                        {itemBridge.title}
+                        {item.dna.parts && item.dna.parts.length > 0
+                          ? `${item.dna.parts.length} clay ${item.dna.parts.length === 1 ? 'part' : 'parts'}`
+                          : itemBridge.title}
                       </span>
                       <div className="flex items-center gap-1">
                         <span className="rounded bg-[#C93B2B] px-1.5 py-0.5 font-mono text-[9px] font-bold text-white">

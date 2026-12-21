@@ -32,10 +32,12 @@ import {
 import {
   normalizeGrooveStroke,
   type AccessoryId,
+  type ClayLumpPart,
+  type ClayLumpShape,
   type FigurineDNA,
   type GrooveStroke,
 } from '@/atelier/engine/figurineDna';
-import { mixPigments } from '@/atelier/engine/pigmentRecipes';
+import { mixPigments, type PigmentId } from '@/atelier/engine/pigmentRecipes';
 import { foldGain } from '@/game/engine/foldMath';
 import {
   preloadGameSprites,
@@ -82,6 +84,18 @@ export interface AccDragState {
   released: boolean;
 }
 
+/** Clay lump drag driven from the Free Sculpt Clay Lump Tray. */
+export interface LumpDragState {
+  shape: ClayLumpShape;
+  pigment: PigmentId;
+  size: number;
+  stretch: number;
+  taper: number;
+  clientX: number;
+  clientY: number;
+  released: boolean;
+}
+
 interface GameBenchCanvasProps {
   phase: CraftPhase;
   dyeReady: boolean;
@@ -106,6 +120,14 @@ interface GameBenchCanvasProps {
   onKneadMetrics?: (metrics: KneadMetrics) => void;
   onAddGroove: (stroke: GrooveStroke) => void;
   onFlickPlant?: () => void;
+  /** Free Sculpt modular clay-lump mode props */
+  freePartMode?: boolean;
+  selectedPartIndex?: number | null;
+  dragLump?: LumpDragState | null;
+  onAttachPart?: (hit: { pos: [number, number, number]; rot: [number, number, number] }) => void;
+  onSelectPart?: (index: number | null) => void;
+  onLumpDrop?: (hit: { pos: [number, number, number]; rot: [number, number, number] } | null) => void;
+  selectedPartBadge?: { label: string; pigmentHex: string } | null;
   className?: string;
 }
 
@@ -137,6 +159,13 @@ export function GameBenchCanvas({
   onKneadMetrics,
   onAddGroove,
   onFlickPlant,
+  freePartMode = false,
+  selectedPartIndex = null,
+  dragLump = null,
+  onAttachPart,
+  onSelectPart,
+  onLumpDrop,
+  selectedPartBadge = null,
   className,
 }: GameBenchCanvasProps) {
   const ui = getUiStrings(lang);
@@ -158,9 +187,16 @@ export function GameBenchCanvas({
   const mascotPickedRef = useRef<boolean>(mascotPicked);
   const sculptRef = useRef<SculptChallengeState | null>(sculptChallenge);
   const showSocketRef = useRef<PropId | null>(showSocketForAcc);
+  const freePartModeRef = useRef<boolean>(freePartMode);
+  const selectedPartIndexRef = useRef<number | null>(selectedPartIndex);
+  const partDragPreviewRef = useRef<ClayLumpPart | null>(null);
+  const lumpDragReleasedRef = useRef<LumpDragState | null>(null);
   const dragPreviewRef = useRef<DragPreview3D | null>(null);
   const dragReleasedRef = useRef<AccDragState | null>(null);
   const onAccDropRef = useRef(onAccDrop);
+  const onLumpDropRef = useRef(onLumpDrop);
+  const onAttachPartRef = useRef(onAttachPart);
+  const onSelectPartRef = useRef(onSelectPart);
   const onKneadMetricsRef = useRef(onKneadMetrics);
 
   const lastReportedMixRef = useRef<number>(dna.mix);
@@ -220,6 +256,8 @@ export function GameBenchCanvas({
     isCarving: false,
     isKneading: false,
     isOrbiting: false,
+    isPartPending: false,
+    moved: false,
   });
 
   const [mixTracker, setMixTracker] = useState<{ tick: number; pct: number }>({
@@ -231,6 +269,9 @@ export function GameBenchCanvas({
 
   useEffect(() => {
     onAccDropRef.current = onAccDrop;
+    onLumpDropRef.current = onLumpDrop;
+    onAttachPartRef.current = onAttachPart;
+    onSelectPartRef.current = onSelectPart;
     onKneadMetricsRef.current = onKneadMetrics;
   });
 
@@ -293,8 +334,10 @@ export function GameBenchCanvas({
     mascotPickedRef.current = mascotPicked;
     sculptRef.current = sculptChallenge;
     showSocketRef.current = showSocketForAcc;
+    freePartModeRef.current = freePartMode;
+    selectedPartIndexRef.current = selectedPartIndex;
     wakeRef.current?.();
-  }, [combActive, dyeReady, glaze, mascotPicked, sculptChallenge, showSocketForAcc, timeOfDay]);
+  }, [combActive, dyeReady, freePartMode, glaze, mascotPicked, sculptChallenge, selectedPartIndex, showSocketForAcc, timeOfDay]);
 
   useEffect(() => {
     if (resetSimTick === 0) return;
@@ -358,6 +401,46 @@ export function GameBenchCanvas({
     }
     wakeRef.current?.();
   }, [dragAcc]);
+
+  // Resolve clay lump drag preview & raycasted surface drop in Free Sculpt mode
+  useEffect(() => {
+    const canvas = overlayCanvasRef.current;
+    if (!dragLump || !canvas) {
+      partDragPreviewRef.current = null;
+      wakeRef.current?.();
+      return;
+    }
+    const bounds = canvas.getBoundingClientRect();
+    const cx = dragLump.clientX - bounds.left;
+    const cy = dragLump.clientY - bounds.top;
+    const nx = bounds.width > 0 ? cx / bounds.width : 0.5;
+    const ny = bounds.height > 0 ? cy / bounds.height : 0.5;
+    const inside = nx >= 0 && nx <= 1 && ny >= 0 && ny <= 1;
+
+    const hit = inside ? studioRef.current?.raycastFigurineSurface(nx, ny) ?? null : null;
+
+    if (dragLump.released) {
+      partDragPreviewRef.current = null;
+      if (lumpDragReleasedRef.current !== dragLump) {
+        lumpDragReleasedRef.current = dragLump;
+        onLumpDropRef.current?.(hit ? { pos: hit.pos, rot: hit.rot } : null);
+      }
+    } else if (hit) {
+      partDragPreviewRef.current = {
+        shape: dragLump.shape,
+        pigment: dragLump.pigment,
+        pos: hit.pos,
+        rot: hit.rot,
+        size: dragLump.size,
+        stretch: dragLump.stretch,
+        taper: dragLump.taper,
+        pairId: 0,
+      };
+    } else {
+      partDragPreviewRef.current = null;
+    }
+    wakeRef.current?.();
+  }, [dragLump]);
 
   const reportMetrics = useCallback((force = false) => {
     const now = performance.now();
@@ -534,6 +617,8 @@ export function GameBenchCanvas({
             flickOffset: launchRef.current.offset / Math.max(1, height),
             showSocketForAcc: curPhase === 'style' ? showSocketRef.current : null,
             dragPreviewAcc: curPhase === 'style' ? dragPreviewRef.current : null,
+            selectedPartIndex: freePartModeRef.current ? selectedPartIndexRef.current : null,
+            partDragPreview: freePartModeRef.current ? partDragPreviewRef.current : null,
           },
           timeSec,
         );
@@ -664,6 +749,7 @@ export function GameBenchCanvas({
 
     e.currentTarget.setPointerCapture?.(e.pointerId);
     const now = performance.now();
+    const isFreePartSculpt = curPhase === 'sculpt' && freePartModeRef.current;
     ptrRef.current = {
       active: true,
       id: e.pointerId,
@@ -683,6 +769,8 @@ export function GameBenchCanvas({
       isCarving: curPhase === 'style' && combRef.current,
       isKneading: curPhase === 'dye' && dyeReadyRef.current,
       isOrbiting: (curPhase === 'style' && !combRef.current) || curPhase === 'serve',
+      isPartPending: isFreePartSculpt,
+      moved: false,
     };
 
     if (curPhase === 'dye' && dyeReadyRef.current) {
@@ -699,7 +787,7 @@ export function GameBenchCanvas({
       pushPointerTrail(simRef.current, x / w, y / h, accentHex);
       playGameSfx('sfx-clay-squish', 0.55, 80);
       syncMixProgress();
-    } else if (curPhase === 'sculpt' && mascotPickedRef.current && sculptRef.current && !sculptRef.current.completed) {
+    } else if (!isFreePartSculpt && curPhase === 'sculpt' && mascotPickedRef.current && sculptRef.current && !sculptRef.current.completed) {
       sculptDragRef.current = { active: true, samples: [{ x, y }], progress: 0, pointer: { x, y } };
       playGameSfx('sfx-clay-squish', 0.45, 70);
     }
@@ -782,6 +870,16 @@ export function GameBenchCanvas({
     } else if (curPhase === 'style' && p.isCarving && combRef.current) {
       p.carveCurX = x;
       p.carveCurY = y;
+    } else if (p.isPartPending) {
+      if (!p.moved && Math.hypot(x - p.startX, y - p.startY) >= 8) {
+        p.moved = true;
+        p.isOrbiting = true;
+      }
+      if (p.isOrbiting) {
+        viewRef.current.yaw += (dx / Math.max(1, w)) * 5.2;
+        viewRef.current.yawVel = (dx / Math.max(1, w)) * 18;
+        viewRef.current.pitch = Math.max(-0.28, Math.min(0.28, viewRef.current.pitch + (dy / Math.max(1, h)) * 1.4));
+      }
     } else if (p.isOrbiting) {
       // Smooth 360° interactive 3D turntable rotation!
       viewRef.current.yaw += (dx / Math.max(1, w)) * 5.2;
@@ -802,6 +900,29 @@ export function GameBenchCanvas({
     e.currentTarget.releasePointerCapture?.(e.pointerId);
     const { x, y, w, h } = toLocal(e);
     const curPhase = phaseRef.current;
+
+    const wasPartPending = p.isPartPending;
+    const wasMoved = p.moved;
+    p.isPartPending = false;
+    p.moved = false;
+
+    if (wasPartPending && !wasMoved) {
+      const nx = x / Math.max(1, w);
+      const ny = y / Math.max(1, h);
+      const hit = studioRef.current?.raycastFigurineSurface(nx, ny) ?? null;
+      if (hit && hit.hitPartIndex !== null) {
+        onSelectPartRef.current?.(hit.hitPartIndex);
+        playGameSfx('sfx-clay-pop', 0.55);
+      } else if (hit) {
+        onAttachPartRef.current?.({ pos: hit.pos, rot: hit.rot });
+        triggerClaySnapPop(simRef.current, 0.85);
+        playGameSfx('sfx-clay-squish', 0.65);
+      } else {
+        onSelectPartRef.current?.(null);
+      }
+      wakeRef.current?.();
+      return;
+    }
 
     if (p.isKneading) {
       p.isKneading = false;
@@ -870,6 +991,8 @@ export function GameBenchCanvas({
     p.active = false;
     p.isCarving = false;
     p.isOrbiting = false;
+    p.isPartPending = false;
+    p.moved = false;
     if (p.isKneading) {
       p.isKneading = false;
       kneadSampleRef.current.hasDir = false;
@@ -932,8 +1055,8 @@ export function GameBenchCanvas({
         className="clay-canvas-surface relative z-10 block h-full w-full touch-none cursor-grab active:cursor-grabbing"
       />
 
-      {/* Interactive 360° Spin pill in Style & Serve phases */}
-      {is3DActive && (phase === 'style' || phase === 'serve') && (
+      {/* Interactive 360° Spin pill in Free Sculpt, Style & Serve phases */}
+      {is3DActive && (phase === 'style' || phase === 'serve' || (phase === 'sculpt' && freePartMode)) && (
         <button
           type="button"
           onClick={handleSpin360}
@@ -943,6 +1066,20 @@ export function GameBenchCanvas({
           <RotateCw className="size-3.5 text-[#916033]" aria-hidden="true" />
           <span>360°</span>
         </button>
+      )}
+
+      {/* Selected clay lump callout pill in Free Sculpt mode */}
+      {freePartMode && phase === 'sculpt' && selectedPartBadge && (
+        <div
+          data-testid="selected-part-callout"
+          className="pointer-events-none absolute bottom-3 right-3 z-20 inline-flex items-center gap-1.5 rounded-full border border-[#EFC05A] bg-[#FFFDF8]/95 px-3 py-1 text-[11px] font-bold text-[#28180D] shadow-sm backdrop-blur-sm"
+        >
+          <span
+            className="size-2.5 shrink-0 rounded-full border border-black/15"
+            style={{ backgroundColor: selectedPartBadge.pigmentHex }}
+          />
+          <span>{selectedPartBadge.label}</span>
+        </div>
       )}
 
       {/* Floating word bubble: target word + phonetic; meaning only per gloss setting */}

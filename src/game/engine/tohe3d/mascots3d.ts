@@ -986,12 +986,60 @@ function buildMonkey(faceId: FaceId, mats: ClayMaterialSet): BuiltMascot3D {
   };
 }
 
+/**
+ * Smooth, plump hand-rolled rice-dough core resting on the bamboo skewer for Free Sculpt.
+ * Provides an organic blank canvas ready for modular colored clay-lump attachment.
+ */
+export function buildBlankCore3D(mats: ClayMaterialSet): BuiltMascot3D {
+  const g = new THREE.Group();
+  g.name = 'blank-rice-dough-core';
+
+  // Plump hand-rolled rice-dough ovoid (slightly fuller at the belly, rounded crown)
+  const profile = [
+    new THREE.Vector2(0.01, -0.58),
+    new THREE.Vector2(0.22, -0.54),
+    new THREE.Vector2(0.42, -0.36),
+    new THREE.Vector2(0.52, -0.06),
+    new THREE.Vector2(0.50, 0.28),
+    new THREE.Vector2(0.42, 0.56),
+    new THREE.Vector2(0.26, 0.76),
+    new THREE.Vector2(0.01, 0.84),
+  ];
+  const core = new THREE.Mesh(new THREE.LatheGeometry(profile, 36), mats.primary);
+  core.scale.set(1.0, 1.0, 0.94);
+  g.add(core);
+
+  // Subtle pinched dough collar where the core meets the bamboo skewer
+  const collar = new THREE.Mesh(new THREE.TorusGeometry(0.11, 0.045, 10, 20), mats.primary);
+  collar.rotation.x = Math.PI * 0.5;
+  collar.position.set(0, -0.56, 0);
+  g.add(collar);
+
+  enableShadows(g);
+  return {
+    group: g,
+    sockets: {
+      headPos: [0, 0.82, 0.0],
+      headRadius: 0.40,
+      headTiltX: -0.12,
+      fanPos: [0.54, 0.14, 0.08],
+      fanRot: [0.06, -0.14, -0.32],
+      lanternStickY: -0.96,
+      lanternSideX: 0.78,
+      bodyCenter: [0, 0.12, 0.0],
+      bodyRadius: [0.50, 0.62, 0.47],
+    },
+  };
+}
+
 export function buildMascot3D(
-  baseId: FolkBaseId,
+  baseId: FolkBaseId | 'blank',
   faceId: FaceId,
   mats: ClayMaterialSet,
 ): BuiltMascot3D {
   switch (baseId) {
+    case 'blank':
+      return buildBlankCore3D(mats);
     case 'carp':
       return buildCarp(faceId, mats);
     case 'lotus':

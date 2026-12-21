@@ -10,7 +10,12 @@
  *    physically attached 3D accessories + 3D carved comb grooves + interactive 360° turntable!
  */
 import * as THREE from 'three';
-import type { AccessoryId, FigurineDNA } from '@/atelier/engine/figurineDna';
+import {
+  normalToEulerXYZ,
+  type AccessoryId,
+  type ClayLumpPart,
+  type FigurineDNA,
+} from '@/atelier/engine/figurineDna';
 import { getPigmentMeta, mixPigments } from '@/atelier/engine/pigmentRecipes';
 import type { CraftPhase, FestivalTimeOfDay } from '@/game/engine/craftLoopEngine';
 import {
@@ -29,6 +34,7 @@ import {
   type MascotSockets,
   type SkewerAssembly,
 } from './accessories3d';
+import { buildAttachedClayParts3D, buildClayLumpMesh } from './clayParts3d';
 import { buildMascot3D } from './mascots3d';
 
 export interface DragPreview3D {
@@ -37,6 +43,15 @@ export interface DragPreview3D {
   nx: number;
   ny: number;
   snapped: boolean;
+}
+
+export interface ClaySurfaceHit3D {
+  /** Local position in figurinePivot space */
+  pos: [number, number, number];
+  /** Local normal-aligned Euler XYZ rotation in radians */
+  rot: [number, number, number];
+  /** Index into dna.parts if an existing attached clay lump was hit, else null */
+  hitPartIndex: number | null;
 }
 
 export interface Scene3DState {
@@ -63,6 +78,10 @@ export interface Scene3DState {
   /** Glowing magnetic socket halo */
   showSocketForAcc: Exclude<AccessoryId, 'none'> | null;
   dragPreviewAcc: DragPreview3D | null;
+  /** Currently selected clay lump index for Free Sculpt highlight */
+  selectedPartIndex?: number | null;
+  /** Optional translucent preview lump while dragging from Clay Lump Tray */
+  partDragPreview?: ClayLumpPart | null;
 }
 
 function disposeObjectTree(root: THREE.Object3D): void {
@@ -106,11 +125,17 @@ export class ToHe3DStudio {
   private activeClayMats: ClayMaterialSet | null = null;
   private activeSkewer: SkewerAssembly | null = null;
   private activeSockets: MascotSockets | null = null;
+  private activeMascotGroup: THREE.Group | null = null;
+  private activeClayPartsGroup: THREE.Group | null = null;
+  private activePartPreviewGroup: THREE.Group | null = null;
+  private activePartPreviewKey = '';
   private activePreviewGroup: THREE.Group | null = null;
   private activePreviewKey = '';
   private lastModelKey = '';
+  private lastPartsKey = '';
   private lastDoughPaintKey = '';
   private lastAtmo: FestivalTimeOfDay | null = null;
+  private raycaster = new THREE.Raycaster();
   private bgTextures: Partial<Record<FestivalTimeOfDay, THREE.CanvasTexture>> = {};
   private disposed = false;
 
@@ -568,12 +593,19 @@ export class ToHe3DStudio {
 
   private syncFigurineModel(dna: FigurineDNA, glaze: boolean): void {
     const groovesKey = dna.grooves.map((g) => g.join(',')).join(';');
-    const key = `${dna.baseId}|${dna.p1}|${dna.p2}|${Math.round(dna.mix / 5)}|${dna.faceId}|${dna.accId}|${glaze ? 1 : 0}|${groovesKey}`;
+    const baseKey = dna.blankCore ? 'blank' : dna.baseId;
+    const key = `${baseKey}|${dna.p1}|${dna.p2}|${Math.round(dna.mix / 5)}|${dna.faceId}|${dna.accId}|${glaze ? 1 : 0}|${groovesKey}`;
     if (key === this.lastModelKey) return;
     this.lastModelKey = key;
 
-    // Clear previous figurine meshes cleanly (keep socketRing)
-    const toRemove = this.figurinePivot.children.filter((c) => c !== this.socketRing && c !== this.activePreviewGroup);
+    // Clear previous base figurine meshes cleanly (keep socketRing, previews, and clay parts)
+    const toRemove = this.figurinePivot.children.filter(
+      (c) =>
+        c !== this.socketRing &&
+        c !== this.activePreviewGroup &&
+        c !== this.activeClayPartsGroup &&
+        c !== this.activePartPreviewGroup,
+    );
     for (const c of toRemove) {
       this.figurinePivot.remove(c);
       disposeObjectTree(c);
@@ -587,8 +619,9 @@ export class ToHe3DStudio {
     this.activeSkewer = skewer;
     this.figurinePivot.add(skewer.group);
 
-    const mascot = buildMascot3D(dna.baseId, dna.faceId, mats);
+    const mascot = buildMascot3D(baseKey, dna.faceId, mats);
     this.activeSockets = mascot.sockets;
+    this.activeMascotGroup = mascot.group;
     this.figurinePivot.add(mascot.group);
 
     const acc = buildAccessory3D(dna.accId, mascot.sockets, mats);
@@ -596,6 +629,105 @@ export class ToHe3DStudio {
 
     const carved = buildCarvedGrooves3D(dna.grooves, mascot.sockets, mats);
     this.figurinePivot.add(carved);
+  }
+
+  private syncClayParts(
+    dna: FigurineDNA,
+    glaze: boolean,
+    selectedPartIndex: number | null,
+  ): void {
+    const partsKey = `${(dna.parts ?? []).map((p) => p.join(',')).join(';')}|${glaze ? 1 : 0}|${selectedPartIndex ?? -1}`;
+    if (partsKey === this.lastPartsKey) return;
+    this.lastPartsKey = partsKey;
+
+    if (this.activeClayPartsGroup) {
+      this.figurinePivot.remove(this.activeClayPartsGroup);
+      disposeObjectTree(this.activeClayPartsGroup);
+      this.activeClayPartsGroup = null;
+    }
+
+    if (dna.parts && dna.parts.length > 0) {
+      const grp = buildAttachedClayParts3D(dna.parts, glaze, selectedPartIndex);
+      this.activeClayPartsGroup = grp;
+      this.figurinePivot.add(grp);
+    }
+  }
+
+  private syncPartDragPreview(preview: ClayLumpPart | null, glaze: boolean): void {
+    if (!preview) {
+      if (this.activePartPreviewGroup) {
+        this.figurinePivot.remove(this.activePartPreviewGroup);
+        disposeObjectTree(this.activePartPreviewGroup);
+        this.activePartPreviewGroup = null;
+        this.activePartPreviewKey = '';
+      }
+      return;
+    }
+    const key = `${preview.shape}|${preview.pigment}|${preview.size}|${preview.stretch}|${preview.taper}|${glaze ? 1 : 0}`;
+    if (key !== this.activePartPreviewKey || !this.activePartPreviewGroup) {
+      if (this.activePartPreviewGroup) {
+        this.figurinePivot.remove(this.activePartPreviewGroup);
+        disposeObjectTree(this.activePartPreviewGroup);
+      }
+      this.activePartPreviewGroup = buildClayLumpMesh(preview, glaze, { preview: true });
+      this.activePartPreviewKey = key;
+      this.figurinePivot.add(this.activePartPreviewGroup);
+    }
+    this.activePartPreviewGroup.position.set(preview.pos[0], preview.pos[1], preview.pos[2]);
+    this.activePartPreviewGroup.rotation.set(preview.rot[0], preview.rot[1], preview.rot[2], 'XYZ');
+  }
+
+  /**
+   * Raycast normalized [0..1] canvas coordinates against the 3D figurine surface and
+   * attached clay lumps. Returns figurinePivot-local position, normal-aligned Euler XYZ,
+   * and hitPartIndex if an existing attached lump was hit.
+   */
+  raycastFigurineSurface(nx: number, ny: number): ClaySurfaceHit3D | null {
+    if (this.disposed || !this.figurinePivot.visible) return null;
+    this.camera.updateMatrixWorld(true);
+    this.figurinePivot.updateMatrixWorld(true);
+
+    const ndc = new THREE.Vector2(nx * 2 - 1, 1 - ny * 2);
+    this.raycaster.setFromCamera(ndc, this.camera);
+
+    const targets: THREE.Object3D[] = [];
+    if (this.activeClayPartsGroup) targets.push(this.activeClayPartsGroup);
+    if (this.activeMascotGroup) targets.push(this.activeMascotGroup);
+    if (targets.length === 0) return null;
+
+    const hits = this.raycaster.intersectObjects(targets, true);
+    if (hits.length === 0) return null;
+
+    const hit = hits[0];
+    const hitPartIndex =
+      typeof hit.object.userData?.clayPartIndex === 'number'
+        ? (hit.object.userData.clayPartIndex as number)
+        : null;
+
+    // Convert world hit point to figurinePivot-local space
+    const localPoint = this.figurinePivot.worldToLocal(hit.point.clone());
+
+    // Convert hit face normal into world space, then into figurinePivot-local space
+    let localNormal = new THREE.Vector3(0, 1, 0);
+    if (hit.face) {
+      const worldNormal = hit.face.normal
+        .clone()
+        .transformDirection(hit.object.matrixWorld)
+        .normalize();
+      const invPivotQuat = this.figurinePivot
+        .getWorldQuaternion(new THREE.Quaternion())
+        .invert();
+      localNormal = worldNormal.applyQuaternion(invPivotQuat).normalize();
+    } else if (localPoint.lengthSq() > 1e-5) {
+      localNormal = localPoint.clone().normalize();
+    }
+
+    const rot = normalToEulerXYZ(localNormal.x, localNormal.y, localNormal.z);
+    return {
+      pos: [localPoint.x, localPoint.y, localPoint.z],
+      rot,
+      hitPartIndex,
+    };
   }
 
   private syncDragPreview(preview: DragPreview3D | null): void {
@@ -762,6 +894,8 @@ export class ToHe3DStudio {
       this.doughGroup.visible = false;
       this.figurinePivot.visible = true;
       this.syncFigurineModel(state.dna, state.glaze);
+      this.syncClayParts(state.dna, state.glaze, state.selectedPartIndex ?? null);
+      this.syncPartDragPreview(state.partDragPreview ?? null, state.glaze);
       this.syncDragPreview(state.dragPreviewAcc);
 
       // Smooth sculpt morph scale during Phase 2 before final step finishes

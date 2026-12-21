@@ -60,11 +60,17 @@ import { CLAY_FACES, CULTURAL_ACCESSORIES, FOLK_BASES } from '@/atelier/data/ate
 import {
   ACCESSORY_IDS,
   createDefaultDna,
+  createMirroredClayPart,
+  dequantizeClayPart,
   FACE_IDS,
   FOLK_BASE_IDS,
+  MAX_CLAY_PARTS,
   MAX_GROOVES,
+  quantizeClayPart,
   type AccessoryId,
   type AtelierLangId,
+  type ClayLumpShape,
+  type ClayLumpTuple,
   type FaceId,
   type FigurineDNA,
   type FolkBaseId,
@@ -72,6 +78,7 @@ import {
   type PolitenessTier,
 } from '@/atelier/engine/figurineDna';
 import {
+  getPigmentMeta,
   getRecipeKey,
   mixPigments,
   PIGMENT_IDS,
@@ -129,7 +136,13 @@ import type {
   CraftRewardPayload,
   GlossLang,
 } from '@/game/store/game-ui-store';
-import { GameBenchCanvas, type AccDragState, type FloatingWordCue } from './GameBenchCanvas';
+import {
+  GameBenchCanvas,
+  type AccDragState,
+  type FloatingWordCue,
+  type LumpDragState,
+} from './GameBenchCanvas';
+import { CLAY_LUMP_META, ClayLumpTray, PartInspectorPanel } from './FreeSculptControls';
 import { PhotoBoothModal } from './PhotoBoothModal';
 import { InlineStarRatingBar } from './FeedbackModal';
 import { cn } from '@/lib/utils';
@@ -362,12 +375,17 @@ export function GameStallScreen({
   };
 
   /* ───────────── Core craft state ───────────── */
+  const isFreeStudio = playMode === 'free';
   const [phase, setPhase] = useState<CraftPhase>(() =>
-    playMode === 'stage-express' ? 'style' : 'dye',
+    playMode === 'stage-express' ? 'style' : playMode === 'free' ? 'sculpt' : 'dye',
   );
   const [styleTab, setStyleTab] = useState<StyleTab>('acc');
-  const [dyeA, setDyeA] = useState<PigmentId | null>(() => (isFree ? 'gac' : null));
-  const [dyeB, setDyeB] = useState<PigmentId | null>(() => (isFree ? 'hoe' : null));
+  const [dyeA, setDyeA] = useState<PigmentId | null>(() =>
+    playMode === 'free' ? 'rice' : isFree ? 'gac' : null,
+  );
+  const [dyeB, setDyeB] = useState<PigmentId | null>(() =>
+    playMode === 'free' ? 'rice' : isFree ? 'hoe' : null,
+  );
   const [activeSlot, setActiveSlot] = useState<'A' | 'B'>('A');
   const [kneadMetrics, setKneadMetrics] = useState<KneadMetrics>(createInitialKneadMetrics);
   const [kneadResult, setKneadResult] = useState<KneadEvaluation | null>(null);
@@ -377,16 +395,28 @@ export function GameStallScreen({
     isFree
       ? createDefaultDna({
           baseId: 'carp',
-          p1: 'gac',
-          p2: 'hoe',
-          mix: playMode === 'stage-express' ? 100 : 0,
+          p1: playMode === 'free' ? 'rice' : 'gac',
+          p2: playMode === 'free' ? 'rice' : 'hoe',
+          mix: 100,
           accId: playMode === 'stage-express' ? 'nonla' : 'none',
+          blankCore: playMode === 'free',
           lang: toStageLang(lang),
           seed: 20260831,
         })
       : createOrderDna(lang, 20260831),
   );
   const [clueRevealed, setClueRevealed] = useState(false);
+
+  /* ───────────── Free Sculpt Modular Clay-Lump State ───────────── */
+  const [activeLumpShape, setActiveLumpShape] = useState<ClayLumpShape>('teardrop');
+  const [draftPartPigment, setDraftPartPigment] = useState<PigmentId>('gac');
+  const [draftPartSize, setDraftPartSize] = useState<number>(CLAY_LUMP_META.teardrop.defaultSize);
+  const [draftPartStretch, setDraftPartStretch] = useState<number>(CLAY_LUMP_META.teardrop.defaultStretch);
+  const [draftPartTaper, setDraftPartTaper] = useState<number>(CLAY_LUMP_META.teardrop.defaultTaper);
+  const [mirrorPair, setMirrorPair] = useState<boolean>(true);
+  const [selectedPartIndex, setSelectedPartIndex] = useState<number | null>(null);
+  const [dragLump, setDragLump] = useState<LumpDragState | null>(null);
+  const partSliderUndoRecordedRef = useRef<boolean>(false);
 
   const wordSeqRef = useRef(1);
   const [floatingWord, setFloatingWord] = useState<FloatingWordCue | null>(() => ({
@@ -638,6 +668,11 @@ export function GameStallScreen({
     setDyeB(prev.dyeB);
     setMascotPicked(prev.mascotPicked);
     setSculpt(prev.sculpt);
+    setSelectedPartIndex((cur) => {
+      const nextLen = prev.dna.parts?.length ?? 0;
+      if (cur === null || nextLen === 0) return null;
+      return cur < nextLen ? cur : nextLen - 1;
+    });
     if (recipeChanged) {
       setKneadMetrics(createInitialKneadMetrics());
       setResetSimTick((t) => t + 1);
@@ -747,16 +782,181 @@ export function GameStallScreen({
   };
 
   /* ───────────── Stage 2: Sculpt ───────────── */
+  const handleSelectBlankCore = () => {
+    unlockAndStartBgm();
+    playGameSfx('sfx-clay-pop', 0.65);
+    pushUndo();
+    setDna((prev) => ({ ...prev, blankCore: true, mix: Math.max(prev.mix, 100) }));
+    setMascotPicked(true);
+    setPopTick((t) => t + 1);
+  };
+
   const handleSelectBase = (baseId: FolkBaseId) => {
     if (!effectiveUnlocked.includes(baseId)) return;
     unlockAndStartBgm();
     playGameSfx('sfx-clay-pop', 0.72);
     pushUndo();
-    setDna((prev) => ({ ...prev, baseId, mix: Math.max(prev.mix, 100) }));
+    setDna((prev) => {
+      const next: FigurineDNA = { ...prev, baseId, mix: Math.max(prev.mix, 100) };
+      delete next.blankCore;
+      return next;
+    });
     setMascotPicked(true);
     if (!sculpt || sculpt.baseId !== baseId) setSculpt(createSculptChallenge(baseId));
     setPopTick((t) => t + 1);
     announceWord(langProfile.bases[baseId], lang, mixPigments(dna.p1, dna.p2, 1).hex, true);
+  };
+
+  /* ───────────── Free Sculpt Clay Lump Handlers ───────────── */
+  const clayParts = dna.parts ?? [];
+  const validSelectedIdx =
+    selectedPartIndex !== null && selectedPartIndex >= 0 && selectedPartIndex < clayParts.length
+      ? selectedPartIndex
+      : null;
+  const selectedClayPart = validSelectedIdx !== null ? dequantizeClayPart(clayParts[validSelectedIdx]) : null;
+
+  const handleSelectLumpShape = (shape: ClayLumpShape) => {
+    unlockAndStartBgm();
+    playGameSfx('sfx-bamboo-tap', 0.5);
+    setActiveLumpShape(shape);
+    setSelectedPartIndex(null);
+    const defaults = CLAY_LUMP_META[shape];
+    setDraftPartSize(defaults.defaultSize);
+    setDraftPartStretch(defaults.defaultStretch);
+    setDraftPartTaper(defaults.defaultTaper);
+  };
+
+  const handleAttachClayPart = (
+    hit: { pos: [number, number, number]; rot: [number, number, number] },
+    shapeOverride?: ClayLumpShape,
+  ) => {
+    const existing = dna.parts ?? [];
+    if (existing.length >= MAX_CLAY_PARTS) {
+      playGameSfx('sfx-oops-wood', 0.5);
+      pushToast(`Max ${MAX_CLAY_PARTS} clay parts reached`, 'red');
+      return;
+    }
+    const shape = shapeOverride ?? activeLumpShape;
+    const canMirror =
+      mirrorPair &&
+      Math.abs(hit.pos[0]) > 0.04 &&
+      existing.length + 2 <= MAX_CLAY_PARTS;
+
+    let nextPairId = 0;
+    if (canMirror) {
+      const used = new Set(existing.map((p) => p[11]).filter((id) => id > 0));
+      for (let cand = 1; cand <= MAX_CLAY_PARTS; cand += 1) {
+        if (!used.has(cand)) {
+          nextPairId = cand;
+          break;
+        }
+      }
+    }
+
+    const primaryTuple = quantizeClayPart({
+      shape,
+      pigment: draftPartPigment,
+      pos: hit.pos,
+      rot: hit.rot,
+      size: draftPartSize,
+      stretch: draftPartStretch,
+      taper: draftPartTaper,
+      pairId: nextPairId,
+    });
+
+    const additions: ClayLumpTuple[] =
+      canMirror && nextPairId > 0
+        ? [primaryTuple, createMirroredClayPart(primaryTuple, nextPairId)]
+        : [primaryTuple];
+
+    pushUndo();
+    const newPrimaryIdx = existing.length;
+    setDna((prev) => ({
+      ...prev,
+      parts: [...(prev.parts ?? []), ...additions].slice(0, MAX_CLAY_PARTS),
+    }));
+    setSelectedPartIndex(newPrimaryIdx);
+  };
+
+  const updateSelectedPartField = (
+    patch: Partial<{ size: number; stretch: number; taper: number; pigment: PigmentId }>,
+    recordUndoImmediate = false,
+  ) => {
+    if (validSelectedIdx === null) {
+      if (patch.size !== undefined) setDraftPartSize(patch.size);
+      if (patch.stretch !== undefined) setDraftPartStretch(patch.stretch);
+      if (patch.taper !== undefined) setDraftPartTaper(patch.taper);
+      if (patch.pigment !== undefined) setDraftPartPigment(patch.pigment);
+      return;
+    }
+
+    if (recordUndoImmediate) {
+      pushUndo();
+    } else if (!partSliderUndoRecordedRef.current) {
+      partSliderUndoRecordedRef.current = true;
+      pushUndo();
+    }
+
+    if (patch.size !== undefined) setDraftPartSize(patch.size);
+    if (patch.stretch !== undefined) setDraftPartStretch(patch.stretch);
+    if (patch.taper !== undefined) setDraftPartTaper(patch.taper);
+    if (patch.pigment !== undefined) setDraftPartPigment(patch.pigment);
+
+    setDna((prev) => {
+      const list = prev.parts ?? [];
+      if (validSelectedIdx < 0 || validSelectedIdx >= list.length) return prev;
+      const targetPairId = list[validSelectedIdx][11];
+      const nextParts = list.map((tuple, idx) => {
+        const isTarget = idx === validSelectedIdx;
+        const isMirrorTwin = targetPairId > 0 && tuple[11] === targetPairId;
+        if (!isTarget && !isMirrorTwin) return tuple;
+        const cur = dequantizeClayPart(tuple);
+        return quantizeClayPart({
+          ...cur,
+          size: patch.size ?? cur.size,
+          stretch: patch.stretch ?? cur.stretch,
+          taper: patch.taper ?? cur.taper,
+          pigment: patch.pigment ?? cur.pigment,
+        });
+      });
+      return { ...prev, parts: nextParts };
+    });
+  };
+
+  const handleDeleteSelectedPart = () => {
+    if (validSelectedIdx === null) return;
+    playGameSfx('sfx-bamboo-tap', 0.55);
+    pushUndo();
+    setDna((prev) => {
+      const list = prev.parts ?? [];
+      if (validSelectedIdx < 0 || validSelectedIdx >= list.length) return prev;
+      const targetPairId = list[validSelectedIdx][11];
+      const remaining = list.filter((tuple, idx) => {
+        if (idx === validSelectedIdx) return false;
+        if (mirrorPair && targetPairId > 0 && tuple[11] === targetPairId) return false;
+        return true;
+      });
+      const next: FigurineDNA = { ...prev };
+      if (remaining.length > 0) next.parts = remaining;
+      else delete next.parts;
+      return next;
+    });
+    setSelectedPartIndex(null);
+  };
+
+  const handleSaveFreeToShelf = () => {
+    unlockAndStartBgm();
+    playGameSfx('sfx-celebrate', 0.65);
+    onSaveResult({
+      dna,
+      lang,
+      orderId: 'free-sculpt',
+      stars: 3,
+      culturalTitleVi: dna.blankCore ? 'Tò He Tự Do' : undefined,
+      culturalTitleEn: dna.blankCore ? 'Freeform Tò He' : undefined,
+    });
+    setCelebrationTick((t) => t + 1);
+    pushToast('Saved to Shelf!', 'green');
   };
 
   const handleSculptStroke = (accuracy01: number) => {
@@ -1359,8 +1559,9 @@ export function GameStallScreen({
 
       {/* 2. MAIN WORKSPACE */}
       <main className="mx-auto flex min-h-0 w-full max-w-7xl flex-1 flex-col gap-2 p-2 sm:p-3 lg:grid lg:grid-cols-12 lg:gap-3 lg:p-4">
-        {/* Canvas hero */}
-        <section ref={benchWrapRef} className="relative order-2 flex min-h-[28dvh] flex-1 flex-col lg:order-1 lg:col-span-7 lg:min-h-0">
+        {/* Canvas hero (+ docked Clay Lump Tray in Free Sculpt mode) */}
+        <section ref={benchWrapRef} className="relative order-2 flex min-h-[28dvh] flex-1 flex-col gap-2 lg:order-1 lg:col-span-7 lg:min-h-0 lg:gap-3">
+          <div className="relative flex min-h-[24dvh] flex-1 flex-col lg:min-h-0">
           {/* Toasts float at bottom-right of the bench so they never overlap hats, faces or the word bubble */}
           <div
             aria-live="polite"
@@ -1395,7 +1596,7 @@ export function GameStallScreen({
             celebrationTick={celebrationTick}
             popTick={popTick}
             resetSimTick={resetSimTick}
-            floatingWord={floatingWord}
+            floatingWord={isFreeStudio && phase === 'sculpt' ? null : floatingWord}
             mascotPicked={mascotPicked}
             sculptChallenge={sculpt}
             onSculptStroke={handleSculptStroke}
@@ -1406,7 +1607,89 @@ export function GameStallScreen({
             onKneadMetrics={setKneadMetrics}
             onAddGroove={addGroove}
             onFlickPlant={handlePlantToStage}
+            freePartMode={isFreeStudio && phase === 'sculpt'}
+            selectedPartIndex={validSelectedIdx}
+            dragLump={dragLump}
+            onAttachPart={(hit) => handleAttachClayPart(hit)}
+            onSelectPart={(idx) => {
+              setSelectedPartIndex(idx);
+              if (idx !== null && clayParts[idx]) {
+                const p = dequantizeClayPart(clayParts[idx]);
+                setDraftPartPigment(p.pigment);
+                setDraftPartSize(p.size);
+                setDraftPartStretch(p.stretch);
+                setDraftPartTaper(p.taper);
+              }
+            }}
+            onLumpDrop={(hit) => {
+              const shape = dragLump?.shape ?? activeLumpShape;
+              setDragLump(null);
+              if (hit) {
+                handleAttachClayPart(hit, shape);
+                playGameSfx('sfx-clay-squish', 0.65);
+              }
+            }}
+            selectedPartBadge={
+              selectedClayPart
+                ? {
+                    label: `Selected: ${CLAY_LUMP_META[selectedClayPart.shape].label}`,
+                    pigmentHex: getPigmentMeta(selectedClayPart.pigment).hex,
+                  }
+                : null
+            }
           />
+          </div>
+
+          {isFreeStudio && phase === 'sculpt' && (
+            <ClayLumpTray
+              activeShape={activeLumpShape}
+              activePigment={draftPartPigment}
+              mirrorPair={mirrorPair}
+              onSelectShape={handleSelectLumpShape}
+              onToggleMirror={() => {
+                playGameSfx('sfx-bamboo-tap', 0.5);
+                setMirrorPair((v) => !v);
+              }}
+              onDragStart={(shape, clientX, clientY) => {
+                setActiveLumpShape(shape);
+                setDragLump({
+                  shape,
+                  pigment: draftPartPigment,
+                  size: draftPartSize,
+                  stretch: draftPartStretch,
+                  taper: draftPartTaper,
+                  clientX,
+                  clientY,
+                  released: false,
+                });
+              }}
+              onDragMove={(shape, clientX, clientY) => {
+                setDragLump({
+                  shape,
+                  pigment: draftPartPigment,
+                  size: draftPartSize,
+                  stretch: draftPartStretch,
+                  taper: draftPartTaper,
+                  clientX,
+                  clientY,
+                  released: false,
+                });
+              }}
+              onDragEnd={(shape, clientX, clientY) => {
+                setDragLump({
+                  shape,
+                  pigment: draftPartPigment,
+                  size: draftPartSize,
+                  stretch: draftPartStretch,
+                  taper: draftPartTaper,
+                  clientX,
+                  clientY,
+                  released: true,
+                });
+              }}
+              onDragCancel={() => setDragLump(null)}
+            />
+          )}
         </section>
 
         <div className="contents lg:order-2 lg:col-span-5 lg:flex lg:min-h-0 lg:flex-col lg:gap-3">
@@ -1894,6 +2177,39 @@ export function GameStallScreen({
                   <ArrowRight className="size-4" aria-hidden="true" />
                 </button>
               </div>
+            ) : phase === 'sculpt' && isFreeStudio ? (
+              /* FREE SCULPT STAGE 2: PART INSPECTOR + BASE CORE SELECTOR */
+              <PartInspectorPanel
+                lang={lang}
+                blankCore={Boolean(dna.blankCore)}
+                baseId={dna.baseId}
+                partCount={clayParts.length}
+                selectedPart={selectedClayPart}
+                activeShape={activeLumpShape}
+                draftPigment={draftPartPigment}
+                draftSize={draftPartSize}
+                draftStretch={draftPartStretch}
+                draftTaper={draftPartTaper}
+                canUndo={undoStack.length > 0}
+                onSelectBlankCore={handleSelectBlankCore}
+                onSelectBase={handleSelectBase}
+                onSliderGestureStart={() => {
+                  partSliderUndoRecordedRef.current = false;
+                }}
+                onSliderGestureEnd={() => {
+                  partSliderUndoRecordedRef.current = false;
+                }}
+                onChangeSize={(size) => updateSelectedPartField({ size })}
+                onChangeStretch={(stretch) => updateSelectedPartField({ stretch })}
+                onChangeTaper={(taper) => updateSelectedPartField({ taper })}
+                onChangePigment={(pigment) => {
+                  playGameSfx('sfx-clay-pop', 0.55);
+                  updateSelectedPartField({ pigment }, true);
+                }}
+                onUndo={handleGlobalUndo}
+                onDeleteSelected={handleDeleteSelectedPart}
+                onFinishToStyle={goToStyle}
+              />
             ) : phase === 'sculpt' ? (
               /* STAGE 2: MASCOT + TACTILE SCULPT */
               <div className="flex min-h-0 flex-1 flex-col gap-2 lg:gap-3">
@@ -2201,6 +2517,17 @@ export function GameStallScreen({
               <div className="flex min-h-0 flex-1 flex-col gap-2 lg:gap-3">
                 {!isScored ? (
                   <div className="flex flex-col gap-2 py-1">
+                    {isFreeStudio && (
+                      <button
+                        type="button"
+                        data-testid="save-to-shelf-btn"
+                        onClick={handleSaveFreeToShelf}
+                        className="lacquer-btn inline-flex min-h-11 w-full cursor-pointer items-center justify-center gap-2 rounded-xl px-4 text-xs font-extrabold"
+                      >
+                        <BookOpen className="size-4" aria-hidden="true" />
+                        <span>Save to Shelf</span>
+                      </button>
+                    )}
                     <div className="grid grid-cols-2 gap-2">
                       <button
                         type="button"
@@ -2217,7 +2544,10 @@ export function GameStallScreen({
                       <button
                         type="button"
                         onClick={handleOpenPostcard}
-                        className="lacquer-btn inline-flex min-h-11 items-center justify-center gap-1.5 rounded-xl px-3 text-xs font-extrabold"
+                        className={cn(
+                          isFreeStudio ? 'teak-btn' : 'lacquer-btn',
+                          'inline-flex min-h-11 items-center justify-center gap-1.5 rounded-xl px-3 text-xs font-extrabold',
+                        )}
                       >
                         <Download className="size-4" aria-hidden="true" />
                         <span>{ui.savePostcardFullBtn}</span>

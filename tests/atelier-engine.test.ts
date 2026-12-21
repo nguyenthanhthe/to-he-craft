@@ -76,15 +76,23 @@ import { createSafeWebStorage } from '@/atelier/store/atelier-store';
 import { wrapTextByWidth } from '@/atelier/engine/postcardExporter';
 import {
   ACCESSORY_IDS,
+  CLAY_LUMP_SHAPES,
   FOLK_BASE_IDS,
+  MAX_CLAY_PARTS,
   MAX_DNA_BYTES,
+  MAX_DNA_WITH_PARTS_BYTES,
   createDefaultDna,
+  createMirroredClayPart,
+  dequantizeClayPart,
   mulberry32,
+  normalToEulerXYZ,
   normalizeGrooveStroke,
   parseFigurineDna,
+  quantizeClayPart,
   serializeFigurineDna,
   validateStrictDnaPayload,
   type AccessoryId,
+  type ClayLumpTuple,
   type GrooveStroke,
 } from '@/atelier/engine/figurineDna';
 import {
@@ -1739,3 +1747,88 @@ test('test_mascot_accessory_anchors_60_grid_and_hat_invariants', () => {
   }
   assert.equal(totalChecked, 60);
 });
+
+test('test_freeform_clay_lumps_dna_mirror_wall_and_store', () => {
+  assert.deepEqual([...CLAY_LUMP_SHAPES], ['ball', 'teardrop', 'coil', 'ribbon', 'pinch_ear']);
+  assert.equal(MAX_CLAY_PARTS, 16);
+
+  // 1. Quantization & dequantization roundtrip
+  const rot = normalToEulerXYZ(0.6, 0.7, 0.38);
+  const partTuple = quantizeClayPart({
+    shape: 'teardrop',
+    pigment: 'gac',
+    pos: [0.42, 0.55, 0.18],
+    rot,
+    size: 58,
+    stretch: 72,
+    taper: 40,
+    pairId: 1,
+  });
+  assert.equal(partTuple.length, 12);
+  const decoded = dequantizeClayPart(partTuple);
+  assert.equal(decoded.shape, 'teardrop');
+  assert.equal(decoded.pigment, 'gac');
+  assert.ok(Math.abs(decoded.pos[0] - 0.42) < 0.011);
+  assert.equal(decoded.size, 58);
+  assert.equal(decoded.stretch, 72);
+  assert.equal(decoded.taper, 40);
+  assert.equal(decoded.pairId, 1);
+
+  // 2. Symmetric mirroring reflects X position & surface normal cleanly
+  const mirrorTuple = createMirroredClayPart(partTuple, 1);
+  const mirrorDecoded = dequantizeClayPart(mirrorTuple);
+  assert.ok(Math.abs(mirrorDecoded.pos[0] + decoded.pos[0]) < 0.011);
+  assert.ok(Math.abs(mirrorDecoded.pos[1] - decoded.pos[1]) < 0.011);
+  assert.ok(Math.abs(mirrorDecoded.pos[2] - decoded.pos[2]) < 0.011);
+  assert.equal(mirrorDecoded.pairId, 1);
+
+  // 3. Max 16 parts + blankCore serialize compactly <= MAX_DNA_WITH_PARTS_BYTES
+  const sixteenParts: ClayLumpTuple[] = Array.from({ length: MAX_CLAY_PARTS }, (_, i) =>
+    quantizeClayPart({
+      shape: CLAY_LUMP_SHAPES[i % CLAY_LUMP_SHAPES.length],
+      pigment: i % 2 === 0 ? 'gac' : 'hoe',
+      pos: [(i - 8) * 0.08, 0.25, 0.3],
+      rot: [0.2, 0, -0.3],
+      size: 60,
+      stretch: 70,
+      taper: 45,
+      pairId: 0,
+    }),
+  );
+  const freeDna = createDefaultDna({
+    blankCore: true,
+    p1: 'rice',
+    p2: 'rice',
+    mix: 100,
+    parts: sixteenParts,
+  });
+  const serialized = serializeFigurineDna(freeDna);
+  const bytes = Buffer.byteLength(serialized, 'utf8');
+  assert.ok(
+    bytes <= MAX_DNA_WITH_PARTS_BYTES,
+    `16-part DNA must fit within ${MAX_DNA_WITH_PARTS_BYTES}B, got ${bytes}B`,
+  );
+  const reparsed = parseFigurineDna(serialized);
+  assert.deepEqual(reparsed, freeDna);
+
+  // 4. Strict validation enforces <= 16 parts cap and rejects out-of-range / free text
+  assert.equal(validateStrictDnaPayload(freeDna).ok, true);
+  assert.equal(
+    validateStrictDnaPayload({ ...freeDna, parts: [...sixteenParts, partTuple] }).ok,
+    false,
+  );
+  assert.equal(
+    validateStrictDnaPayload({ ...freeDna, parts: [[99, 0, 0, 0, 0, 0, 0, 0, 50, 50, 50, 0]] }).ok,
+    false,
+  );
+
+  // 5. /api/wall validator accepts valid 16-part DNA & rejects >16 parts
+  const wallOk = validateWallPostBody({ code: 'ABC123', dna: freeDna });
+  assert.equal(wallOk.ok, true);
+  const wallTooMany = validateWallPostBody({
+    code: 'ABC123',
+    dna: { ...freeDna, parts: [...sixteenParts, partTuple] },
+  });
+  assert.equal(wallTooMany.ok, false);
+});
+
