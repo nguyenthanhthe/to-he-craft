@@ -7,7 +7,7 @@
                         "role":  "engine-rd",
                         "state":  "succeeded",
                         "outcome":  "unknown",
-                        "liveness":  "live",
+                        "liveness":  "unknown",
                         "sha":  "e6e7d87f9c1a13de74e77957c5f77a138eaee69d"
                     },
                     {
