@@ -48,15 +48,16 @@ import {
   type CanvasRect,
 } from '@/game/engine/claySpriteRenderer';
 import {
-  evaluateSculptGesture,
+  evaluateSculptGestureAgainstPoints,
   getSculptStrokeCanvasPoints,
 } from '@/game/engine/accessoryAnchors';
 import { ToHe3DStudio, type DragPreview3D } from '@/game/engine/tohe3d/ToHe3DScene';
-import type {
-  CraftPhase,
-  FestivalTimeOfDay,
-  KneadMetrics,
-  SculptChallengeState,
+import {
+  getSculptTotalSteps,
+  type CraftPhase,
+  type FestivalTimeOfDay,
+  type KneadMetrics,
+  type SculptChallengeState,
 } from '@/game/engine/craftLoopEngine';
 import { playGameSfx, playNativeVoice, unlockAndStartBgm } from '@/game/audio/soundEngine';
 import type { GameLangId, WordEntry } from '@/game/data/lexicon';
@@ -408,11 +409,26 @@ export function GameBenchCanvas({
       studioRef.current?.resize(width, height, dpr);
     };
 
+    const getGuideCanvasPoints = (
+      canvasW: number,
+      canvasH: number,
+      stepIdx: number,
+    ): Array<{ x: number; y: number }> => {
+      if (studioRef.current && !webglFailedRef.current) {
+        const norm = studioRef.current.getSculptGuideNormalized(dnaRef.current.baseId, stepIdx);
+        if (norm.length >= 2) {
+          return norm.map((pt) => ({ x: pt.nx * canvasW, y: pt.ny * canvasH }));
+        }
+      }
+      return getSculptStrokeCanvasPoints(rectRef.current, dnaRef.current.baseId, stepIdx, dnaRef.current);
+    };
+
     const drawSculptGuidesOverlay = (timeSec: number) => {
       const sc = sculptRef.current;
       if (!mascotPickedRef.current || !sc || sc.completed) return;
-      const strokeIdx = Math.min(1, sc.stepIndex) as 0 | 1;
-      const pts = getSculptStrokeCanvasPoints(rectRef.current, dnaRef.current.baseId, strokeIdx, dnaRef.current);
+      const maxIdx = Math.max(0, (sc.totalSteps ?? getSculptTotalSteps(dnaRef.current.baseId)) - 1);
+      const strokeIdx = Math.max(0, Math.min(maxIdx, sc.stepIndex));
+      const pts = getGuideCanvasPoints(width, height, strokeIdx);
       if (pts.length < 2) return;
 
       ctx.save();
@@ -515,6 +531,7 @@ export function GameBenchCanvas({
 
       // 1. Render real-time 3D WebGL scene
       if (studioRef.current && !webglFailedRef.current) {
+        const totalSteps = sc?.totalSteps ?? getSculptTotalSteps(curDna.baseId);
         studioRef.current.render(
           {
             phase: curPhase,
@@ -525,7 +542,10 @@ export function GameBenchCanvas({
             dentX: v.dentX,
             dentY: v.dentY,
             dentStrength: v.dentStrength,
-            sculptStep: mascotPickedRef.current ? (sc?.stepIndex ?? 2) : 0,
+            mascotPicked: mascotPickedRef.current,
+            sculptStep: mascotPickedRef.current ? (sc?.stepIndex ?? totalSteps) : 0,
+            sculptTotalSteps: totalSteps,
+            sculptCompleted: Boolean(mascotPickedRef.current && (sc ? sc.completed : true)),
             sculptStrokeProgress: sculptDragRef.current.progress,
             yaw: v.yaw,
             pitch: v.pitch,
@@ -769,8 +789,16 @@ export function GameBenchCanvas({
       const last = sd.samples[sd.samples.length - 1];
       if (!last || Math.hypot(x - last.x, y - last.y) >= 4) {
         sd.samples.push({ x, y });
-        const strokeIdx = Math.min(1, sculptRef.current.stepIndex) as 0 | 1;
-        const score = evaluateSculptGesture(rectRef.current, dnaRef.current.baseId, strokeIdx, sd.samples, dnaRef.current);
+        const totalSteps = sculptRef.current.totalSteps ?? getSculptTotalSteps(dnaRef.current.baseId);
+        const strokeIdx = Math.max(0, Math.min(totalSteps - 1, sculptRef.current.stepIndex));
+        const guidePts =
+          studioRef.current && !webglFailedRef.current
+            ? studioRef.current
+                .getSculptGuideNormalized(dnaRef.current.baseId, strokeIdx)
+                .map((pt) => ({ x: pt.nx * w, y: pt.ny * h }))
+            : getSculptStrokeCanvasPoints(rectRef.current, dnaRef.current.baseId, strokeIdx, dnaRef.current);
+        const tol = Math.max(22, Math.min(w, h) * 0.09);
+        const score = evaluateSculptGestureAgainstPoints(guidePts, sd.samples, tol);
         sd.progress = score.progress;
       }
       sd.pointer = { x, y };
@@ -819,8 +847,16 @@ export function GameBenchCanvas({
       sd.progress = 0;
       sd.pointer = null;
       if (sculptRef.current && !sculptRef.current.completed && samples.length >= 2) {
-        const strokeIdx = Math.min(1, sculptRef.current.stepIndex) as 0 | 1;
-        const score = evaluateSculptGesture(rectRef.current, dnaRef.current.baseId, strokeIdx, samples, dnaRef.current);
+        const totalSteps = sculptRef.current.totalSteps ?? getSculptTotalSteps(dnaRef.current.baseId);
+        const strokeIdx = Math.max(0, Math.min(totalSteps - 1, sculptRef.current.stepIndex));
+        const guidePts =
+          studioRef.current && !webglFailedRef.current
+            ? studioRef.current
+                .getSculptGuideNormalized(dnaRef.current.baseId, strokeIdx)
+                .map((pt) => ({ x: pt.nx * w, y: pt.ny * h }))
+            : getSculptStrokeCanvasPoints(rectRef.current, dnaRef.current.baseId, strokeIdx, dnaRef.current);
+        const tol = Math.max(22, Math.min(w, h) * 0.09);
+        const score = evaluateSculptGestureAgainstPoints(guidePts, samples, tol);
         let pathLen = 0;
         for (let i = 1; i < samples.length; i += 1) {
           pathLen += Math.hypot(samples[i].x - samples[i - 1].x, samples[i].y - samples[i - 1].y);
@@ -1018,7 +1054,7 @@ export function GameBenchCanvas({
           <span className="truncate">
             {!mascotPicked
               ? ui6.sculptPickMascotFirst
-              : `${ui6.sculptStepProgress(sculptChallenge?.stepIndex ?? 0, 2)} · ${ui6.sculptGestureHints[dna.baseId]}`}
+              : `${ui6.sculptStepProgress(sculptChallenge?.stepIndex ?? 0, sculptChallenge?.totalSteps ?? getSculptTotalSteps(dna.baseId))} · ${ui6.sculptGestureHints[dna.baseId]}`}
           </span>
         </div>
       )}

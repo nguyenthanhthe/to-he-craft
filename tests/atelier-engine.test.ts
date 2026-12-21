@@ -13,6 +13,7 @@ import {
 import {
   FESTIVAL_ORDERS,
   KNEAD_READY_THRESHOLD,
+  MASCOT_SCULPT_RECIPES,
   RUSH_FEVER_THRESHOLD,
   SCULPT_MIN_ACCURACY,
   SCULPT_TAP_ASSIST_ACCURACY,
@@ -23,6 +24,8 @@ import {
   evaluateKneadQuality,
   evaluateRushOrder,
   getArtisanRank,
+  getSculptRecipe,
+  getSculptTotalSteps,
   getTimeOfDayForOrder,
   recordSculptStroke,
 } from '@/game/engine/craftLoopEngine';
@@ -30,12 +33,17 @@ import {
   ACCESSORY_SPRITE_BOUNDS,
   ANCHORED_ACCESSORY_IDS,
   MASCOT_ACCESSORY_ANCHORS,
+  MASCOT_SCULPT_GUIDES,
   MASCOT_SILHOUETTES,
   accessoryLocalToBox,
   computeAccessorySocketCanvasPos,
+  evaluateSculptGestureAgainstPoints,
   getAccessoryAnchor,
   type AnchoredAccessoryId,
 } from '@/game/engine/accessoryAnchors';
+import { buildMascot3D } from '@/game/engine/tohe3d/mascots3d';
+import type { ClayMaterialSet } from '@/game/engine/tohe3d/clayMaterials';
+import * as THREE from 'three';
 import { foldGain, mapVideoLandmarkToViewfinder } from '@/game/engine/foldMath';
 import { scoreSpokenMatch } from '@/game/audio/voiceCoach';
 import { getCulturalBridge } from '@/game/data/culturalBridges';
@@ -1576,25 +1584,35 @@ test('test_craft_loop_engine_progression_and_scoring', () => {
   assert.equal(masterRes.quality, 'master');
   assert.equal(masterRes.bonusCoins, 20);
 
-  // 2. 2-step sculpt challenge + minimum accuracy guard + tap-assist
+  // 2. Multi-stage (3–4 step) sculpt challenge + minimum accuracy guard + tap-assist
   const ch0 = createSculptChallenge('carp');
+  assert.ok(ch0.totalSteps >= 3 && ch0.totalSteps <= 4, `expected 3–4 stages for carp, got ${ch0.totalSteps}`);
   const rejected = recordSculptStroke(ch0, SCULPT_MIN_ACCURACY - 0.1);
   assert.equal(rejected.stepJustCompleted, false);
   assert.equal(rejected.next.stepIndex, 0);
-  const s1 = recordSculptStroke(ch0, SCULPT_TAP_ASSIST_ACCURACY);
-  assert.equal(s1.stepJustCompleted, true);
-  assert.equal(s1.finishedNow, false);
-  assert.equal(s1.next.stepIndex, 1);
-  const s2 = recordSculptStroke(s1.next, SCULPT_TAP_ASSIST_ACCURACY);
-  assert.equal(s2.finishedNow, true);
-  assert.equal(s2.next.completed, true);
-  assert.equal(s2.next.quality, 'great');
-  assert.equal(s2.bonusCoins, 10);
+  let cur = ch0;
+  let lastRes = rejected;
+  for (let step = 0; step < ch0.totalSteps; step += 1) {
+    lastRes = recordSculptStroke(cur, SCULPT_TAP_ASSIST_ACCURACY);
+    assert.equal(lastRes.stepJustCompleted, true);
+    assert.equal(lastRes.next.stepIndex, step + 1);
+    assert.equal(lastRes.finishedNow, step === ch0.totalSteps - 1);
+    cur = lastRes.next;
+  }
+  assert.equal(cur.completed, true);
+  assert.equal(cur.quality, 'great');
+  assert.equal(lastRes.bonusCoins, 10);
   // Masterpiece threshold (>= 0.85 avg)
-  const m1 = recordSculptStroke(createSculptChallenge('dragon'), 0.92);
-  const m2 = recordSculptStroke(m1.next, 0.9);
-  assert.equal(m2.next.quality, 'masterpiece');
-  assert.equal(m2.bonusCoins, 20);
+  let mCur = createSculptChallenge('dragon');
+  let mRes = recordSculptStroke(mCur, 0.92);
+  mCur = mRes.next;
+  for (let step = 1; step < mCur.totalSteps; step += 1) {
+    mRes = recordSculptStroke(mCur, 0.9);
+    mCur = mRes.next;
+  }
+  assert.equal(mCur.completed, true);
+  assert.equal(mCur.quality, 'masterpiece');
+  assert.equal(mRes.bonusCoins, 20);
 
   // 3. evaluateCraftDelivery: register mismatch vs 3-star delivery with coins & unlocks
   const order0 = FESTIVAL_ORDERS[0];
@@ -1738,4 +1756,93 @@ test('test_mascot_accessory_anchors_60_grid_and_hat_invariants', () => {
     }
   }
   assert.equal(totalChecked, 60);
+});
+
+test('test_progressive_multi_stage_sculpt_recipes_and_3d_part_groups', () => {
+  const mat = new THREE.MeshBasicMaterial();
+  const dummyMats: ClayMaterialSet = {
+    primary: mat as unknown as THREE.MeshPhysicalMaterial,
+    accent: mat as unknown as THREE.MeshPhysicalMaterial,
+    cream: mat as unknown as THREE.MeshPhysicalMaterial,
+    crimson: mat as unknown as THREE.MeshPhysicalMaterial,
+    gold: mat as unknown as THREE.MeshPhysicalMaterial,
+    jade: mat as unknown as THREE.MeshPhysicalMaterial,
+    blush: mat as unknown as THREE.MeshPhysicalMaterial,
+    charcoal: mat as unknown as THREE.MeshPhysicalMaterial,
+    eye: mat as unknown as THREE.MeshPhysicalMaterial,
+    navy: mat as unknown as THREE.MeshPhysicalMaterial,
+    straw: mat as unknown as THREE.MeshStandardMaterial,
+    fur: mat as unknown as THREE.MeshStandardMaterial,
+    paper: mat as unknown as THREE.MeshStandardMaterial,
+    bamboo: mat as unknown as THREE.MeshStandardMaterial,
+    wood: mat as unknown as THREE.MeshStandardMaterial,
+    dispose: () => mat.dispose(),
+  };
+
+  for (const baseId of FOLK_BASE_IDS) {
+    const recipe = getSculptRecipe(baseId);
+    const total = getSculptTotalSteps(baseId);
+    assert.equal(recipe, MASCOT_SCULPT_RECIPES[baseId]);
+    assert.ok(total >= 3 && total <= 4, `${baseId} must have 3–4 sculpt stages, got ${total}`);
+    assert.equal(
+      MASCOT_SCULPT_GUIDES[baseId].strokes.length,
+      total,
+      `${baseId} 2D fallback guide stroke count must match 3D recipe count`,
+    );
+
+    const built = buildMascot3D(baseId, 'smile', dummyMats);
+    assert.equal(built.stages.length, total, `${baseId} 3D stage groups must match recipe`);
+    assert.ok(built.sockets.headPos.every(Number.isFinite));
+    assert.ok(built.sockets.fanPos.every(Number.isFinite));
+
+    for (let i = 0; i < total; i += 1) {
+      const spec = recipe[i];
+      const stage = built.stages[i];
+      assert.equal(stage.id, spec.id, `${baseId} stage[${i}] id mismatch`);
+      assert.ok(stage.group.children.length > 0, `${baseId} stage '${stage.id}' must contain 3D meshes`);
+      assert.ok(spec.guide3D.length >= 2, `${baseId} stage '${spec.id}' needs >=2 3D guide points`);
+      for (const pt of spec.guide3D) {
+        assert.ok(pt.every(Number.isFinite), `${baseId} stage '${spec.id}' has non-finite guide3D`);
+      }
+      assert.ok(spec.origin3D.every(Number.isFinite));
+    }
+
+    // Verify FigurineDNA remains well within 400-byte budget
+    const dna = createDefaultDna({ baseId, accId: 'nonla', mix: 100 });
+    assert.ok(Buffer.byteLength(JSON.stringify(dna), 'utf8') <= MAX_DNA_BYTES);
+  }
+  dummyMats.dispose();
+
+  // Verify 3D-projected polyline gesture evaluation
+  const projected = [
+    { x: 100, y: 200 },
+    { x: 150, y: 160 },
+    { x: 200, y: 120 },
+  ];
+  const goodDrag = [
+    { x: 102, y: 198 },
+    { x: 125, y: 180 },
+    { x: 152, y: 158 },
+    { x: 176, y: 140 },
+    { x: 199, y: 121 },
+  ];
+  const goodScore = evaluateSculptGestureAgainstPoints(projected, goodDrag, 26);
+  assert.equal(goodScore.complete, true);
+  assert.ok(goodScore.progress >= 0.9);
+  assert.ok(goodScore.accuracy >= 0.8);
+
+  const shortDrag = [
+    { x: 100, y: 200 },
+    { x: 112, y: 190 },
+  ];
+  const shortScore = evaluateSculptGestureAgainstPoints(projected, shortDrag, 26);
+  assert.equal(shortScore.complete, false);
+
+  // Verify uniform whole-model morphSX/morphSY scaling is removed from ToHe3DScene.ts
+  const sceneSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/game/engine/tohe3d/ToHe3DScene.ts'),
+    'utf8',
+  );
+  assert.equal(sceneSrc.includes('morphSX'), false, 'morphSX must be removed from ToHe3DScene.ts');
+  assert.equal(sceneSrc.includes('morphSY'), false, 'morphSY must be removed from ToHe3DScene.ts');
 });

@@ -78,9 +78,314 @@ export const GLAZE_UNLOCK_COINS = 150;
 export const GLAZE_UNLOCK_ORDERS = 3;
 
 export const KNEAD_READY_THRESHOLD = 80;
-export const SCULPT_TOTAL_STEPS = 2 as const;
+export const SCULPT_TOTAL_STEPS = 3 as const;
 export const SCULPT_MIN_ACCURACY = 0.4;
 export const SCULPT_TAP_ASSIST_ACCURACY = 0.78;
+
+export type SculptStageKind = 'pull' | 'trace' | 'spread' | 'round';
+export type SculptEmergeAxis = 'x' | 'y' | 'z' | 'radial';
+
+export interface SculptStageSpec {
+  /** Unique stage identifier matching an anatomical 3D part group in `mascots3d.ts`. */
+  id: string;
+  /** Gesture kind for 2D fallback & visual styling. */
+  kind: SculptStageKind;
+  /** Ordered 3D guide path in `figurinePivot` local space, projected to canvas by `ToHe3DStudio`. */
+  guide3D: ReadonlyArray<readonly [number, number, number]>;
+  /** Local anatomical origin in `figurinePivot` space from which this part emerges. */
+  origin3D: readonly [number, number, number];
+  /** Primary emergence axis for directional stretch and elastic settle animation. */
+  emergeAxis: SculptEmergeAxis;
+}
+
+/**
+ * Per-mascot 3-to-4 stage anatomical sculpt recipes.
+ * Stage 0 always shapes the core body from the dyed clay blank; middle stage(s) pull out
+ * primary appendages (tail, fins, petals, ears, wings, horns, arms); final stage adds
+ * fine facial details & signature accents.
+ */
+export const MASCOT_SCULPT_RECIPES: Record<FolkBaseId, readonly SculptStageSpec[]> = {
+  carp: [
+    {
+      id: 'body',
+      kind: 'round',
+      origin3D: [0, 0.12, 0],
+      emergeAxis: 'y',
+      guide3D: [[0, -0.35, 0.35], [0, 0.14, 0.46], [0, 0.72, 0.32]],
+    },
+    {
+      id: 'tail',
+      kind: 'pull',
+      origin3D: [0, -0.44, 0.01],
+      emergeAxis: 'y',
+      guide3D: [[0, -0.38, 0.16], [0.10, -0.58, 0.14], [0.24, -0.82, 0.12]],
+    },
+    {
+      id: 'fins',
+      kind: 'spread',
+      origin3D: [0, 0.10, 0.0],
+      emergeAxis: 'x',
+      guide3D: [[-0.56, 0.22, 0.18], [0, 0.16, 0.46], [0.56, 0.22, 0.18]],
+    },
+    {
+      id: 'face',
+      kind: 'trace',
+      origin3D: [0, 0.56, 0.30],
+      emergeAxis: 'z',
+      guide3D: [[-0.26, 0.58, 0.42], [0, 0.48, 0.46], [0.26, 0.58, 0.42]],
+    },
+  ],
+  lotus: [
+    {
+      id: 'pod',
+      kind: 'round',
+      origin3D: [0, 0.10, 0.08],
+      emergeAxis: 'radial',
+      guide3D: [[0, -0.28, 0.34], [0, 0.16, 0.48], [0, 0.48, 0.42]],
+    },
+    {
+      id: 'petals',
+      kind: 'spread',
+      origin3D: [0, 0.14, 0.08],
+      emergeAxis: 'radial',
+      guide3D: [[-0.58, 0.24, 0.24], [0, 0.32, 0.54], [0.58, 0.24, 0.24]],
+    },
+    {
+      id: 'face',
+      kind: 'trace',
+      origin3D: [0, 0.28, 0.42],
+      emergeAxis: 'z',
+      guide3D: [[-0.22, 0.30, 0.52], [0, 0.18, 0.54], [0.22, 0.30, 0.52]],
+    },
+  ],
+  dragon: [
+    {
+      id: 'body',
+      kind: 'trace',
+      origin3D: [0, 0.18, 0.02],
+      emergeAxis: 'y',
+      guide3D: [[0, -0.32, 0.36], [0.06, 0.14, 0.40], [0, 0.60, 0.42]],
+    },
+    {
+      id: 'tail',
+      kind: 'pull',
+      origin3D: [0.16, -0.22, -0.10],
+      emergeAxis: 'x',
+      guide3D: [[0.04, -0.32, 0.18], [0.34, -0.34, 0.12], [0.56, 0.02, 0.10]],
+    },
+    {
+      id: 'crest',
+      kind: 'pull',
+      origin3D: [0, 0.80, -0.02],
+      emergeAxis: 'y',
+      guide3D: [[-0.22, 0.86, 0.14], [0, 1.06, 0.08], [0.22, 0.86, 0.14]],
+    },
+    {
+      id: 'face',
+      kind: 'trace',
+      origin3D: [0, 0.56, 0.38],
+      emergeAxis: 'z',
+      guide3D: [[-0.36, 0.56, 0.48], [0, 0.46, 0.56], [0.36, 0.56, 0.48]],
+    },
+  ],
+  cat: [
+    {
+      id: 'body',
+      kind: 'round',
+      origin3D: [0, 0.18, 0.02],
+      emergeAxis: 'y',
+      guide3D: [[0, -0.36, 0.38], [0, 0.16, 0.44], [0, 0.62, 0.42]],
+    },
+    {
+      id: 'ears',
+      kind: 'pull',
+      origin3D: [0, 0.84, 0.02],
+      emergeAxis: 'y',
+      guide3D: [[-0.28, 0.82, 0.16], [-0.28, 1.12, 0.14], [0.28, 1.12, 0.14]],
+    },
+    {
+      id: 'paws-tail',
+      kind: 'spread',
+      origin3D: [0, 0.06, 0.12],
+      emergeAxis: 'x',
+      guide3D: [[-0.46, 0.26, 0.26], [0, 0.22, 0.44], [0.48, -0.04, 0.26]],
+    },
+    {
+      id: 'face',
+      kind: 'trace',
+      origin3D: [0, 0.56, 0.36],
+      emergeAxis: 'z',
+      guide3D: [[-0.34, 0.56, 0.42], [0, 0.48, 0.46], [0.34, 0.56, 0.42]],
+    },
+  ],
+  dragonfly: [
+    {
+      id: 'body',
+      kind: 'trace',
+      origin3D: [0, 0.12, 0.0],
+      emergeAxis: 'y',
+      guide3D: [[0, -0.72, 0.22], [0, 0.14, 0.34], [0, 0.64, 0.36]],
+    },
+    {
+      id: 'wings',
+      kind: 'spread',
+      origin3D: [0, 0.18, -0.06],
+      emergeAxis: 'x',
+      guide3D: [[-0.86, 0.24, 0.10], [0, 0.20, 0.26], [0.86, 0.24, 0.10]],
+    },
+    {
+      id: 'face',
+      kind: 'trace',
+      origin3D: [0, 0.60, 0.30],
+      emergeAxis: 'z',
+      guide3D: [[-0.24, 0.64, 0.40], [0, 0.52, 0.42], [0.24, 0.64, 0.40]],
+    },
+  ],
+  rabbit: [
+    {
+      id: 'body',
+      kind: 'round',
+      origin3D: [0, 0.16, 0.02],
+      emergeAxis: 'y',
+      guide3D: [[0, -0.34, 0.36], [0, 0.06, 0.46], [0, 0.56, 0.40]],
+    },
+    {
+      id: 'ears',
+      kind: 'pull',
+      origin3D: [0, 0.84, -0.02],
+      emergeAxis: 'y',
+      guide3D: [[-0.24, 0.82, 0.14], [-0.26, 1.32, 0.10], [0.26, 1.32, 0.10]],
+    },
+    {
+      id: 'face',
+      kind: 'trace',
+      origin3D: [0, 0.54, 0.34],
+      emergeAxis: 'z',
+      guide3D: [[-0.24, 0.58, 0.42], [0, 0.46, 0.44], [0.24, 0.58, 0.42]],
+    },
+  ],
+  phoenix: [
+    {
+      id: 'body',
+      kind: 'round',
+      origin3D: [0, 0.20, 0.02],
+      emergeAxis: 'y',
+      guide3D: [[0, -0.28, 0.34], [0, 0.14, 0.40], [0, 0.64, 0.38]],
+    },
+    {
+      id: 'wings',
+      kind: 'spread',
+      origin3D: [0, 0.18, -0.04],
+      emergeAxis: 'x',
+      guide3D: [[-0.82, 0.36, 0.12], [0, 0.18, 0.30], [0.82, 0.36, 0.12]],
+    },
+    {
+      id: 'plumes',
+      kind: 'pull',
+      origin3D: [0, -0.32, -0.10],
+      emergeAxis: 'y',
+      guide3D: [[0, -0.26, 0.18], [0.16, -0.58, 0.14], [0, -0.84, 0.12]],
+    },
+    {
+      id: 'face',
+      kind: 'trace',
+      origin3D: [0, 0.60, 0.32],
+      emergeAxis: 'z',
+      guide3D: [[-0.22, 0.64, 0.40], [0, 0.52, 0.48], [0.22, 0.64, 0.40]],
+    },
+  ],
+  buffalo: [
+    {
+      id: 'body',
+      kind: 'round',
+      origin3D: [0, 0.16, 0.02],
+      emergeAxis: 'y',
+      guide3D: [[0, -0.38, 0.38], [0, 0.14, 0.46], [0, 0.56, 0.44]],
+    },
+    {
+      id: 'horns',
+      kind: 'spread',
+      origin3D: [0, 0.78, 0.04],
+      emergeAxis: 'x',
+      guide3D: [[-0.58, 1.02, 0.18], [0, 0.80, 0.24], [0.58, 1.02, 0.18]],
+    },
+    {
+      id: 'face',
+      kind: 'trace',
+      origin3D: [0, 0.50, 0.38],
+      emergeAxis: 'z',
+      guide3D: [[-0.28, 0.58, 0.46], [0, 0.32, 0.58], [0.28, 0.58, 0.46]],
+    },
+  ],
+  teu: [
+    {
+      id: 'body',
+      kind: 'round',
+      origin3D: [0, 0.14, 0.02],
+      emergeAxis: 'y',
+      guide3D: [[0, -0.38, 0.44], [0, 0.08, 0.48], [0, 0.62, 0.42]],
+    },
+    {
+      id: 'arms',
+      kind: 'spread',
+      origin3D: [0, 0.14, 0.08],
+      emergeAxis: 'x',
+      guide3D: [[-0.64, 0.16, 0.22], [0, 0.12, 0.42], [0.64, 0.16, 0.22]],
+    },
+    {
+      id: 'buns',
+      kind: 'pull',
+      origin3D: [0, 0.78, 0.0],
+      emergeAxis: 'x',
+      guide3D: [[-0.40, 0.86, 0.12], [0, 0.84, 0.24], [0.40, 0.86, 0.12]],
+    },
+    {
+      id: 'face',
+      kind: 'trace',
+      origin3D: [0, 0.58, 0.36],
+      emergeAxis: 'z',
+      guide3D: [[-0.26, 0.62, 0.44], [0, 0.48, 0.46], [0.26, 0.62, 0.44]],
+    },
+  ],
+  monkey: [
+    {
+      id: 'body',
+      kind: 'round',
+      origin3D: [0, 0.16, 0.02],
+      emergeAxis: 'y',
+      guide3D: [[0, -0.34, 0.38], [0, 0.10, 0.42], [0, 0.60, 0.40]],
+    },
+    {
+      id: 'arms-staff',
+      kind: 'pull',
+      origin3D: [-0.32, 0.14, 0.04],
+      emergeAxis: 'y',
+      guide3D: [[-0.36, -0.34, 0.18], [-0.46, 0.22, 0.22], [-0.56, 0.82, 0.18]],
+    },
+    {
+      id: 'ears-circlet',
+      kind: 'trace',
+      origin3D: [0, 0.72, 0.02],
+      emergeAxis: 'x',
+      guide3D: [[-0.42, 0.68, 0.18], [0, 0.80, 0.38], [0.42, 0.68, 0.18]],
+    },
+    {
+      id: 'face',
+      kind: 'trace',
+      origin3D: [0, 0.56, 0.32],
+      emergeAxis: 'z',
+      guide3D: [[-0.24, 0.60, 0.42], [0, 0.46, 0.44], [0.24, 0.60, 0.42]],
+    },
+  ],
+};
+
+export function getSculptRecipe(baseId: FolkBaseId): readonly SculptStageSpec[] {
+  return MASCOT_SCULPT_RECIPES[baseId] ?? MASCOT_SCULPT_RECIPES.carp;
+}
+
+export function getSculptTotalSteps(baseId: FolkBaseId): number {
+  return getSculptRecipe(baseId).length;
+}
 
 export const RUSH_INITIAL_SECONDS = 60;
 export const RUSH_FEVER_THRESHOLD = 3;
@@ -362,7 +667,8 @@ export function evaluateKneadQuality(
 
 export interface SculptChallengeState {
   baseId: FolkBaseId;
-  stepIndex: 0 | 1 | 2;
+  stepIndex: number;
+  totalSteps: number;
   completed: boolean;
   accuracies: number[];
   quality: SculptQuality;
@@ -394,6 +700,7 @@ export function createSculptChallenge(baseId: FolkBaseId): SculptChallengeState 
   return {
     baseId,
     stepIndex: 0,
+    totalSteps: getSculptTotalSteps(baseId),
     completed: false,
     accuracies: [],
     quality: 'good',
@@ -401,14 +708,19 @@ export function createSculptChallenge(baseId: FolkBaseId): SculptChallengeState 
 }
 
 /**
- * Advance the 2-stroke tactile sculpting mini-game state machine.
+ * Advance the multi-stage tactile sculpting mini-game state machine (3–4 stages per mascot).
  * Supports both real pointer gesture accuracy (`0.4..1.0`) and accessible tap-assist (`0.78`).
  */
 export function recordSculptStroke(
   state: SculptChallengeState,
   accuracy01: number,
 ): SculptStrokeResult {
-  if (state.completed || state.stepIndex >= SCULPT_TOTAL_STEPS) {
+  const totalSteps =
+    Number.isFinite(state.totalSteps) && state.totalSteps > 0
+      ? Math.floor(state.totalSteps)
+      : getSculptTotalSteps(state.baseId);
+
+  if (state.completed || state.stepIndex >= totalSteps) {
     return {
       next: state,
       stepJustCompleted: false,
@@ -431,13 +743,14 @@ export function recordSculptStroke(
   }
 
   const nextAccuracies = [...state.accuracies, clampedAcc];
-  const nextStepIndex = Math.min(SCULPT_TOTAL_STEPS, state.stepIndex + 1) as 0 | 1 | 2;
-  const finishedNow = nextStepIndex >= SCULPT_TOTAL_STEPS;
+  const nextStepIndex = Math.min(totalSteps, state.stepIndex + 1);
+  const finishedNow = nextStepIndex >= totalSteps;
   const quality = classifySculptQuality(nextAccuracies);
 
   const next: SculptChallengeState = {
     baseId: state.baseId,
     stepIndex: nextStepIndex,
+    totalSteps,
     completed: finishedNow,
     accuracies: nextAccuracies,
     quality,

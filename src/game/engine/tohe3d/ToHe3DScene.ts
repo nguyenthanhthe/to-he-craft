@@ -10,9 +10,14 @@
  *    physically attached 3D accessories + 3D carved comb grooves + interactive 360° turntable!
  */
 import * as THREE from 'three';
-import type { AccessoryId, FigurineDNA } from '@/atelier/engine/figurineDna';
+import type { AccessoryId, FigurineDNA, FolkBaseId } from '@/atelier/engine/figurineDna';
 import { getPigmentMeta, mixPigments } from '@/atelier/engine/pigmentRecipes';
-import type { CraftPhase, FestivalTimeOfDay } from '@/game/engine/craftLoopEngine';
+import {
+  getSculptRecipe,
+  getSculptTotalSteps,
+  type CraftPhase,
+  type FestivalTimeOfDay,
+} from '@/game/engine/craftLoopEngine';
 import {
   createClayMaterials,
   getBambooTexture,
@@ -29,7 +34,7 @@ import {
   type MascotSockets,
   type SkewerAssembly,
 } from './accessories3d';
-import { buildMascot3D } from './mascots3d';
+import { buildMascot3D, type MascotPartStage3D } from './mascots3d';
 
 export interface DragPreview3D {
   accId: Exclude<AccessoryId, 'none'>;
@@ -50,8 +55,15 @@ export interface Scene3DState {
   dentX: number;
   dentY: number;
   dentStrength: number;
-  /** 0..2 sculpt step progress */
+  /** Whether a mascot has been selected in Phase 2 */
+  mascotPicked: boolean;
+  /** Completed anatomical sculpt stage count (0..sculptTotalSteps) */
   sculptStep: number;
+  /** Total anatomical sculpt stages for the active mascot (3 or 4) */
+  sculptTotalSteps: number;
+  /** Whether all sculpt stages are finished */
+  sculptCompleted: boolean;
+  /** Active stroke progress 0..1 */
   sculptStrokeProgress: number;
   /** Interactive 360° turntable yaw (radians) */
   yaw: number;
@@ -63,6 +75,11 @@ export interface Scene3DState {
   /** Glowing magnetic socket halo */
   showSocketForAcc: Exclude<AccessoryId, 'none'> | null;
   dragPreviewAcc: DragPreview3D | null;
+}
+
+function easeOutCubic(t: number): number {
+  const u = 1 - Math.max(0, Math.min(1, t));
+  return 1 - u * u * u;
 }
 
 function disposeObjectTree(root: THREE.Object3D): void {
@@ -106,6 +123,10 @@ export class ToHe3DStudio {
   private activeClayMats: ClayMaterialSet | null = null;
   private activeSkewer: SkewerAssembly | null = null;
   private activeSockets: MascotSockets | null = null;
+  private activeMascotStages: MascotPartStage3D[] = [];
+  private activeClayBlank: THREE.Mesh | null = null;
+  private activeAccessoryGroup: THREE.Group | null = null;
+  private activeGroovesGroup: THREE.Group | null = null;
   private activePreviewGroup: THREE.Group | null = null;
   private activePreviewKey = '';
   private lastModelKey = '';
@@ -113,6 +134,14 @@ export class ToHe3DStudio {
   private lastAtmo: FestivalTimeOfDay | null = null;
   private bgTextures: Partial<Record<FestivalTimeOfDay, THREE.CanvasTexture>> = {};
   private disposed = false;
+
+  // Per-stage morph & squash-and-stretch settle state (zero per-frame allocations)
+  private stageProgress: number[] = [];
+  private stageSettle: number[] = [];
+  private lastMorphBaseId: FolkBaseId | null = null;
+  private lastMorphStep = 0;
+  private lastRenderTimeSec = -1;
+  private readonly scratchProjVec = new THREE.Vector3();
 
   constructor(canvas: HTMLCanvasElement) {
     this.renderer = new THREE.WebGLRenderer({
@@ -587,15 +616,36 @@ export class ToHe3DStudio {
     this.activeSkewer = skewer;
     this.figurinePivot.add(skewer.group);
 
+    // Unshaped dyed clay blank mounted on the bamboo skewer for Phase 2 start
+    const blankMesh = new THREE.Mesh(new THREE.SphereGeometry(0.46, 28, 22), mats.primary);
+    blankMesh.name = 'phase2-clay-blank';
+    blankMesh.position.set(0, 0.16, 0);
+    blankMesh.scale.set(1.0, 1.38, 0.90);
+    blankMesh.castShadow = true;
+    blankMesh.receiveShadow = true;
+    blankMesh.visible = false;
+    this.activeClayBlank = blankMesh;
+    this.figurinePivot.add(blankMesh);
+
     const mascot = buildMascot3D(dna.baseId, dna.faceId, mats);
     this.activeSockets = mascot.sockets;
+    this.activeMascotStages = mascot.stages;
     this.figurinePivot.add(mascot.group);
 
     const acc = buildAccessory3D(dna.accId, mascot.sockets, mats);
+    this.activeAccessoryGroup = acc;
     if (acc) this.figurinePivot.add(acc);
 
     const carved = buildCarvedGrooves3D(dna.grooves, mascot.sockets, mats);
+    this.activeGroovesGroup = carved;
     this.figurinePivot.add(carved);
+
+    // Ensure stage animation arrays match stage count
+    if (this.lastMorphBaseId !== dna.baseId || this.stageProgress.length !== mascot.stages.length) {
+      this.stageProgress = mascot.stages.map(() => 0);
+      this.stageSettle = mascot.stages.map(() => 0);
+      this.lastMorphBaseId = dna.baseId;
+    }
   }
 
   private syncDragPreview(preview: DragPreview3D | null): void {
@@ -668,6 +718,193 @@ export class ToHe3DStudio {
     };
   }
 
+  /**
+   * Project the active anatomical sculpt stage's 3D guide path (in `figurinePivot` local space)
+   * into normalized `[0..1]` canvas coordinates so 2D overlay guides align with the live 3D clay.
+   */
+  getSculptGuideNormalized(
+    baseId: FolkBaseId,
+    stageIndex: number,
+  ): Array<{ nx: number; ny: number }> {
+    const recipe = getSculptRecipe(baseId);
+    if (recipe.length === 0) return [];
+    const safeIdx = Math.max(0, Math.min(recipe.length - 1, Math.floor(stageIndex)));
+    const stage = recipe[safeIdx];
+    this.figurinePivot.updateMatrixWorld(true);
+    const out: Array<{ nx: number; ny: number }> = [];
+    for (let i = 0; i < stage.guide3D.length; i += 1) {
+      const [x, y, z] = stage.guide3D[i];
+      this.scratchProjVec.set(x, y, z);
+      this.scratchProjVec.applyMatrix4(this.figurinePivot.matrixWorld);
+      this.scratchProjVec.project(this.camera);
+      out.push({
+        nx: (this.scratchProjVec.x + 1) * 0.5,
+        ny: (1 - this.scratchProjVec.y) * 0.5,
+      });
+    }
+    return out;
+  }
+
+  /**
+   * Apply per-stage anatomical morphing & elastic squash-and-stretch settle animations
+   * directly to each stage `THREE.Group` around its local `origin` (zero geometry allocations).
+   */
+  private updateSculptPartMorphing(state: Scene3DState, dt: number, timeSec: number): void {
+    const stages = this.activeMascotStages;
+    if (stages.length === 0) return;
+
+    const isSculptPhase = state.phase === 'sculpt';
+    const isReducedMotion = timeSec === 0;
+    const total = stages.length;
+
+    if (!isSculptPhase) {
+      // Phase 3/4 (style/serve): complete mascot, zero visual jump, intact sockets
+      if (this.activeClayBlank) this.activeClayBlank.visible = false;
+      if (this.activeAccessoryGroup) this.activeAccessoryGroup.visible = true;
+      if (this.activeGroovesGroup) this.activeGroovesGroup.visible = true;
+      for (let i = 0; i < total; i += 1) {
+        this.stageProgress[i] = 1;
+        this.stageSettle[i] = 0;
+        const grp = stages[i].group;
+        grp.visible = true;
+        grp.scale.set(1, 1, 1);
+        grp.position.set(0, 0, 0);
+      }
+      this.lastMorphStep = total;
+      return;
+    }
+
+    // In Phase 2: hide accessories & comb grooves until sculpting finishes
+    const showExtras = state.mascotPicked && state.sculptCompleted;
+    if (this.activeAccessoryGroup) this.activeAccessoryGroup.visible = showExtras;
+    if (this.activeGroovesGroup) this.activeGroovesGroup.visible = showExtras;
+
+    // Before a mascot is picked: show ONLY the dyed clay blank on the bamboo skewer
+    if (!state.mascotPicked) {
+      if (this.activeClayBlank) {
+        const breathe = 1 + Math.sin(timeSec * 2.2) * 0.016;
+        this.activeClayBlank.visible = true;
+        this.activeClayBlank.scale.set(1.0 * breathe, 1.38 / breathe, 0.90 * breathe);
+      }
+      for (let i = 0; i < total; i += 1) {
+        this.stageProgress[i] = 0;
+        this.stageSettle[i] = 0;
+        stages[i].group.visible = false;
+      }
+      this.lastMorphStep = 0;
+      return;
+    }
+
+    const clampedStep = state.sculptCompleted
+      ? total
+      : Math.max(0, Math.min(total, Math.floor(state.sculptStep)));
+
+    // Cleanly reset stage animation state on Undo or backwards step jump
+    if (clampedStep < this.lastMorphStep) {
+      for (let i = 0; i < total; i += 1) {
+        this.stageProgress[i] = i < clampedStep ? 1 : 0;
+        this.stageSettle[i] = 0;
+      }
+    }
+    this.lastMorphStep = clampedStep;
+
+    const activeStrokeProg = Math.max(0, Math.min(1, state.sculptStrokeProgress));
+
+    for (let i = 0; i < total; i += 1) {
+      const prev = this.stageProgress[i] ?? 0;
+      let next = prev;
+      if (i < clampedStep) {
+        // Completed stage: smoothly animate to 1.0 (handles tap-assist & drag finish)
+        next = isReducedMotion ? 1 : Math.min(1, prev + dt * 3.6);
+        if (prev < 0.999 && next >= 0.999) {
+          this.stageSettle[i] = 1;
+        }
+      } else if (i === clampedStep && !state.sculptCompleted) {
+        // Active stage: track live pointer drag progress smoothly
+        next = isReducedMotion
+          ? activeStrokeProg
+          : prev + (activeStrokeProg - prev) * Math.min(1, dt * 16);
+        if (next < 0.002 && activeStrokeProg === 0) next = 0;
+      } else {
+        // Locked future stage: completely hidden
+        next = 0;
+        this.stageSettle[i] = 0;
+      }
+      this.stageProgress[i] = next;
+
+      // Decay elastic squash-and-stretch settle spring
+      if (this.stageSettle[i] > 0) {
+        this.stageSettle[i] = isReducedMotion ? 0 : Math.max(0, this.stageSettle[i] - dt * 2.8);
+      }
+
+      const stage = stages[i];
+      const grp = stage.group;
+      if (next <= 0.002) {
+        grp.visible = false;
+        continue;
+      }
+
+      grp.visible = true;
+      const eased = easeOutCubic(next);
+      const settle = this.stageSettle[i];
+      const osc = settle > 0 ? Math.sin(settle * Math.PI * 2.5) * settle * 0.16 : 0;
+
+      // Axis-aware directional morphing from anatomical origin
+      let sx = 1;
+      let sy = 1;
+      let sz = 1;
+      if (stage.emergeAxis === 'y') {
+        const stretch = 0.08 + eased * 0.92;
+        const plump = 0.22 + Math.pow(eased, 0.72) * 0.78;
+        sx = plump * (1 - osc * 0.45);
+        sy = stretch * (1 + osc);
+        sz = plump * (1 - osc * 0.45);
+      } else if (stage.emergeAxis === 'x') {
+        const stretch = 0.08 + eased * 0.92;
+        const plump = 0.24 + Math.pow(eased, 0.72) * 0.76;
+        sx = stretch * (1 + osc);
+        sy = plump * (1 - osc * 0.45);
+        sz = plump * (1 - osc * 0.45);
+      } else if (stage.emergeAxis === 'z') {
+        const stretch = 0.08 + eased * 0.92;
+        const plump = 0.20 + Math.pow(eased, 0.75) * 0.80;
+        sx = plump * (1 - osc * 0.35);
+        sy = plump * (1 - osc * 0.35);
+        sz = stretch * (1 + osc);
+      } else {
+        // radial emergence (e.g., lotus pod & petals)
+        const s = 0.08 + eased * 0.92;
+        sx = s * (1 + osc * 0.7);
+        sy = s * (1 - osc * 0.4);
+        sz = s * (1 + osc * 0.7);
+      }
+
+      // Snap cleanly to exact identity once settled so sockets & geometry have zero drift
+      if (next >= 0.999 && settle <= 0.001) {
+        grp.scale.set(1, 1, 1);
+        grp.position.set(0, 0, 0);
+      } else {
+        const [ox, oy, oz] = stage.origin;
+        grp.scale.set(sx, sy, sz);
+        grp.position.set(ox * (1 - sx), oy * (1 - sy), oz * (1 - sz));
+      }
+    }
+
+    // Dyed clay blank remains visible at start of Phase 2 and blends away as Stage 0 forms
+    if (this.activeClayBlank) {
+      const bodyProg = this.stageProgress[0] ?? 0;
+      if (bodyProg >= 0.95) {
+        this.activeClayBlank.visible = false;
+      } else {
+        const remain = 1 - easeOutCubic(bodyProg);
+        const breathe = 1 + Math.sin(timeSec * 2.2) * 0.015 * remain;
+        const s = 0.25 + remain * 0.75;
+        this.activeClayBlank.visible = true;
+        this.activeClayBlank.scale.set(1.0 * s * breathe, 1.38 * s / breathe, 0.90 * s * breathe);
+      }
+    }
+  }
+
   /** Project whistle position to normalized [0..1] canvas coords for hit-testing whistle clicks. */
   getWhistleNormalized(phase: CraftPhase): { nx: number; ny: number } {
     const wp = phase === 'dye'
@@ -689,10 +926,14 @@ export class ToHe3DStudio {
 
   render(state: Scene3DState, timeSec: number): void {
     if (this.disposed) return;
+    const rawDt =
+      this.lastRenderTimeSec < 0 || timeSec === 0
+        ? 0.016
+        : Math.max(0.004, Math.min(0.033, timeSec - this.lastRenderTimeSec));
+    this.lastRenderTimeSec = timeSec;
     this.applyAtmosphere(state.timeOfDay);
 
     const isDoughView = state.phase === 'dye';
-    const isMorphingSculpt = state.phase === 'sculpt' && state.sculptStep < 2;
 
     // Smooth camera framing per phase
     const targetCamY = isDoughView ? 3.25 : 1.15;
@@ -763,21 +1004,16 @@ export class ToHe3DStudio {
       this.figurinePivot.visible = true;
       this.syncFigurineModel(state.dna, state.glaze);
       this.syncDragPreview(state.dragPreviewAcc);
+      this.updateSculptPartMorphing(state, rawDt, timeSec);
 
-      // Smooth sculpt morph scale during Phase 2 before final step finishes
-      const morphT = isMorphingSculpt
-        ? Math.min(1, (state.sculptStep + state.sculptStrokeProgress * 0.85) / 2)
-        : 1;
       const squashFactor = 1 + (state.dna.squash / 100) * 0.36;
       const bounceX = 1 + state.bounce * 0.14;
       const bounceY = 1 - state.bounce * 0.10;
-      const morphSX = isMorphingSculpt ? 1.18 - morphT * 0.18 : 1;
-      const morphSY = isMorphingSculpt ? 0.66 + morphT * 0.34 : 1;
 
       this.figurinePivot.scale.set(
-        squashFactor * bounceX * morphSX,
-        (1 / Math.sqrt(squashFactor)) * bounceY * morphSY,
-        squashFactor * bounceX * morphSX,
+        squashFactor * bounceX,
+        (1 / Math.sqrt(squashFactor)) * bounceY,
+        squashFactor * bounceX,
       );
       this.figurinePivot.position.y =
         0.34 + Math.abs(Math.sin(state.bounce * Math.PI)) * 0.20 + state.flickOffset * 2.2;
@@ -902,7 +1138,10 @@ export function renderToHe3DSnapshot(
         dentX: 0,
         dentY: 0,
         dentStrength: 0,
-        sculptStep: 2,
+        mascotPicked: true,
+        sculptStep: getSculptTotalSteps(dna.baseId),
+        sculptTotalSteps: getSculptTotalSteps(dna.baseId),
+        sculptCompleted: true,
         sculptStrokeProgress: 1,
         yaw: options.yaw ?? 0.14,
         pitch: 0,

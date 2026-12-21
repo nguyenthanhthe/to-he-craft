@@ -1810,8 +1810,9 @@ export function renderSculptGuideOverlay(
   timeSec: number,
 ): void {
   const guide = MASCOT_SCULPT_GUIDES[baseId] ?? MASCOT_SCULPT_GUIDES.carp;
-  const step = Math.max(0, Math.min(2, Math.floor(Number.isFinite(sculptStepIndex) ? sculptStepIndex : 0)));
-  const prog = step >= 2 ? 1 : clamp01(strokeProgress);
+  const totalSteps = Math.max(1, guide.strokes.length);
+  const step = Math.max(0, Math.min(totalSteps, Math.floor(Number.isFinite(sculptStepIndex) ? sculptStepIndex : 0)));
+  const prog = step >= totalSteps ? 1 : clamp01(strokeProgress);
   const sculptDna: FigurineDNA = { ...dna, baseId, accId: 'none' };
   const { blend, isRawWhite } = getFigureBlend(sculptDna);
   const tinted = getTintedClaySprite(baseId, blend.hex, blend.highlightHex, isRawWhite);
@@ -1820,8 +1821,9 @@ export function renderSculptGuideOverlay(
   const { cx, cy, size } = placement;
   const sil = MASCOT_SILHOUETTES[baseId] ?? MASCOT_SILHOUETTES.carp;
   const clayHex = getClaySurfaceHex(tinted, getTintKey(baseId, blend.hex, isRawWhite), blend, isRawWhite);
-  const done = [step > 0 ? 1 : step === 0 ? prog : 0, step > 1 ? 1 : step === 1 ? prog : 0];
-  const formed = easeOutCubic((done[0] + done[1]) * 0.5);
+  const done = guide.strokes.map((_, idx) => (step > idx ? 1 : step === idx ? prog : 0));
+  const doneAvg = done.reduce((acc, v) => acc + v, 0) / totalSteps;
+  const formed = easeOutCubic(doneAvg);
 
   ctx.save();
   // Mat shadow
@@ -1862,7 +1864,7 @@ export function renderSculptGuideOverlay(
     sctx.drawImage(tinted, 0, 0, S, S);
     const toS = (x: number, y: number) => ({ x: (x + 0.5) * S, y: (y + 0.5) * S });
 
-    for (let k = 0; k < 2; k += 1) {
+    for (let k = 0; k < totalSteps; k += 1) {
       const stroke = guide.strokes[k];
       const remaining = 1 - done[k];
       if (remaining <= 0.001) continue;
@@ -1927,7 +1929,7 @@ export function renderSculptGuideOverlay(
   }
 
   // Elastic dough bridge from the active stroke start toward the pointer
-  if (step < 2) {
+  if (step < totalSteps) {
     const stroke = guide.strokes[step];
     const pts = strokePointsCanvas(stroke, placement, sx, sy);
     const start = pts[0];

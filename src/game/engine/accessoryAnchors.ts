@@ -409,81 +409,97 @@ export interface MascotSculptStroke {
 }
 
 export interface MascotSculptGuide {
-  strokes: readonly [MascotSculptStroke, MascotSculptStroke];
+  strokes: readonly MascotSculptStroke[];
   /** Key into `GameUiStringsV6.sculptGestureHints` (the mascot id). */
   accentHintKey: string;
 }
 
-/** Two tactile sculpting strokes per mascot, traced over the measured sprite features. */
+/** Multi-stage tactile sculpting strokes per mascot (3–4 stages matching `MASCOT_SCULPT_RECIPES`) for 2D fallback mode. */
 export const MASCOT_SCULPT_GUIDES: Record<FolkBaseId, MascotSculptGuide> = {
   carp: {
     accentHintKey: 'carp',
     strokes: [
+      { id: 'carp-body', kind: 'round', radius: 0.08, points: [[0, 0.14], [0, -0.06], [0, -0.28]] },
       { id: 'carp-tail', kind: 'pull', radius: 0.09, points: [[0, 0.13], [0.015, 0.21], [0, 0.29]] },
-      { id: 'carp-dorsal', kind: 'trace', radius: 0.07, points: [[-0.01, -0.26], [0.035, -0.16], [0.03, -0.05], [0, 0.05]] },
+      { id: 'carp-fins', kind: 'spread', radius: 0.07, points: [[-0.18, -0.05], [0, -0.08], [0.18, -0.05]] },
+      { id: 'carp-face', kind: 'trace', radius: 0.06, points: [[-0.10, -0.34], [0, -0.30], [0.10, -0.34]] },
     ],
   },
   lotus: {
     accentHintKey: 'lotus',
     strokes: [
-      { id: 'lotus-left-petals', kind: 'spread', radius: 0.09, points: [[-0.1, -0.16], [-0.2, -0.2], [-0.3, -0.15]] },
-      { id: 'lotus-right-petals', kind: 'spread', radius: 0.09, points: [[0.1, -0.16], [0.2, -0.2], [0.3, -0.15]] },
+      { id: 'lotus-pod', kind: 'round', radius: 0.08, points: [[0, 0.05], [0, -0.10], [0, -0.24]] },
+      { id: 'lotus-petals', kind: 'spread', radius: 0.09, points: [[-0.28, -0.16], [0, -0.20], [0.28, -0.16]] },
+      { id: 'lotus-face', kind: 'trace', radius: 0.06, points: [[-0.10, -0.20], [0, -0.14], [0.10, -0.20]] },
     ],
   },
   dragon: {
     accentHintKey: 'dragon',
     strokes: [
-      { id: 'dragon-s-neck', kind: 'trace', radius: 0.07, points: [[-0.09, -0.32], [-0.02, -0.22], [-0.1, -0.11], [-0.03, 0]] },
+      { id: 'dragon-body', kind: 'trace', radius: 0.07, points: [[-0.06, 0.04], [-0.02, -0.12], [-0.09, -0.28]] },
+      { id: 'dragon-tail', kind: 'pull', radius: 0.08, points: [[0.02, 0.12], [0.14, 0.10], [0.20, -0.02]] },
       { id: 'dragon-crest', kind: 'pull', radius: 0.07, points: [[-0.09, -0.36], [-0.09, -0.45]] },
+      { id: 'dragon-face', kind: 'trace', radius: 0.06, points: [[-0.18, -0.24], [-0.08, -0.18], [0.02, -0.24]] },
     ],
   },
   cat: {
     accentHintKey: 'cat',
     strokes: [
-      { id: 'cat-left-ear', kind: 'pull', radius: 0.06, points: [[-0.09, -0.34], [-0.15, -0.44]] },
-      { id: 'cat-right-ear', kind: 'pull', radius: 0.06, points: [[0.08, -0.34], [0.14, -0.44]] },
+      { id: 'cat-body', kind: 'round', radius: 0.08, points: [[0, 0.12], [0, -0.08], [0, -0.28]] },
+      { id: 'cat-ears', kind: 'pull', radius: 0.06, points: [[-0.12, -0.36], [-0.14, -0.45], [0.14, -0.45]] },
+      { id: 'cat-paws-tail', kind: 'spread', radius: 0.07, points: [[-0.20, -0.08], [0, -0.06], [0.20, 0.02]] },
+      { id: 'cat-face', kind: 'trace', radius: 0.06, points: [[-0.12, -0.28], [0, -0.22], [0.12, -0.28]] },
     ],
   },
   dragonfly: {
     accentHintKey: 'dragonfly',
     strokes: [
-      { id: 'dragonfly-left-wing', kind: 'spread', radius: 0.08, points: [[-0.07, -0.29], [-0.24, -0.33], [-0.42, -0.3]] },
-      { id: 'dragonfly-right-wing', kind: 'spread', radius: 0.08, points: [[0.07, -0.29], [0.26, -0.33], [0.44, -0.28]] },
+      { id: 'dragonfly-body', kind: 'trace', radius: 0.07, points: [[0, 0.22], [0, -0.06], [0, -0.34]] },
+      { id: 'dragonfly-wings', kind: 'spread', radius: 0.08, points: [[-0.40, -0.28], [0, -0.26], [0.40, -0.28]] },
+      { id: 'dragonfly-face', kind: 'trace', radius: 0.06, points: [[-0.10, -0.34], [0, -0.28], [0.10, -0.34]] },
     ],
   },
   rabbit: {
     accentHintKey: 'rabbit',
     strokes: [
-      { id: 'rabbit-left-ear', kind: 'pull', radius: 0.06, points: [[-0.05, -0.28], [-0.07, -0.37], [-0.08, -0.45]] },
-      { id: 'rabbit-right-ear', kind: 'pull', radius: 0.06, points: [[0.05, -0.28], [0.07, -0.37], [0.08, -0.45]] },
+      { id: 'rabbit-body', kind: 'round', radius: 0.08, points: [[0, 0.14], [0, -0.04], [0, -0.22]] },
+      { id: 'rabbit-ears', kind: 'pull', radius: 0.06, points: [[-0.07, -0.28], [-0.08, -0.45], [0.08, -0.45]] },
+      { id: 'rabbit-face', kind: 'trace', radius: 0.06, points: [[-0.10, -0.18], [0, -0.12], [0.10, -0.18]] },
     ],
   },
   phoenix: {
     accentHintKey: 'phoenix',
     strokes: [
-      { id: 'phoenix-tail-plumes', kind: 'trace', radius: 0.08, points: [[0, -0.02], [0.08, 0.08], [0.04, 0.18], [-0.04, 0.24]] },
-      { id: 'phoenix-crest', kind: 'pull', radius: 0.05, points: [[0, -0.38], [0, -0.46]] },
+      { id: 'phoenix-body', kind: 'round', radius: 0.07, points: [[0, 0.04], [0, -0.14], [0, -0.32]] },
+      { id: 'phoenix-wings', kind: 'spread', radius: 0.08, points: [[-0.24, -0.16], [0, -0.12], [0.24, -0.16]] },
+      { id: 'phoenix-plumes', kind: 'pull', radius: 0.08, points: [[0, -0.02], [0.08, 0.08], [0.04, 0.18], [-0.04, 0.24]] },
+      { id: 'phoenix-face', kind: 'trace', radius: 0.05, points: [[-0.07, -0.34], [0, -0.28], [0.07, -0.34]] },
     ],
   },
   buffalo: {
     accentHintKey: 'buffalo',
     strokes: [
-      { id: 'buffalo-left-horn', kind: 'pull', radius: 0.06, points: [[-0.07, -0.36], [-0.14, -0.4], [-0.17, -0.46]] },
-      { id: 'buffalo-right-horn', kind: 'pull', radius: 0.06, points: [[0.07, -0.36], [0.14, -0.4], [0.17, -0.46]] },
+      { id: 'buffalo-body', kind: 'round', radius: 0.08, points: [[0, 0.12], [0, -0.08], [0, -0.28]] },
+      { id: 'buffalo-horns', kind: 'spread', radius: 0.06, points: [[-0.17, -0.44], [0, -0.36], [0.17, -0.44]] },
+      { id: 'buffalo-face', kind: 'trace', radius: 0.06, points: [[-0.12, -0.28], [0, -0.20], [0.12, -0.28]] },
     ],
   },
   teu: {
     accentHintKey: 'teu',
     strokes: [
-      { id: 'teu-cheeks', kind: 'round', radius: 0.07, points: [[-0.1, -0.31], [-0.1, -0.26], [-0.05, -0.23], [0.05, -0.23], [0.1, -0.26], [0.1, -0.31]] },
-      { id: 'teu-topknot', kind: 'pull', radius: 0.05, points: [[0, -0.4], [0, -0.47]] },
+      { id: 'teu-body', kind: 'round', radius: 0.08, points: [[0, 0.14], [0, -0.08], [0, -0.32]] },
+      { id: 'teu-arms', kind: 'spread', radius: 0.07, points: [[-0.22, -0.08], [0, -0.08], [0.22, -0.08]] },
+      { id: 'teu-buns', kind: 'pull', radius: 0.05, points: [[-0.14, -0.42], [0, -0.44], [0.14, -0.42]] },
+      { id: 'teu-face', kind: 'trace', radius: 0.06, points: [[-0.10, -0.32], [0, -0.25], [0.10, -0.32]] },
     ],
   },
   monkey: {
     accentHintKey: 'monkey',
     strokes: [
-      { id: 'monkey-headband', kind: 'trace', radius: 0.05, points: [[-0.08, -0.37], [0, -0.395], [0.08, -0.37]] },
-      { id: 'monkey-cloud-staff', kind: 'round', radius: 0.06, points: [[0.16, -0.12], [0.21, -0.19], [0.15, -0.25], [0.11, -0.18], [0.16, -0.13]] },
+      { id: 'monkey-body', kind: 'round', radius: 0.07, points: [[0, 0.10], [0, -0.10], [0, -0.32]] },
+      { id: 'monkey-arms-staff', kind: 'pull', radius: 0.06, points: [[0.14, 0.02], [0.18, -0.14], [0.16, -0.28]] },
+      { id: 'monkey-ears-circlet', kind: 'trace', radius: 0.05, points: [[-0.10, -0.37], [0, -0.395], [0.10, -0.37]] },
+      { id: 'monkey-face', kind: 'trace', radius: 0.05, points: [[-0.08, -0.32], [0, -0.25], [0.08, -0.32]] },
     ],
   },
 };
@@ -496,7 +512,8 @@ export function getSculptStrokeCanvasPoints(
   dna?: Pick<FigurineDNA, 'accId' | 'squash'>,
 ): Array<{ x: number; y: number }> {
   const guide = MASCOT_SCULPT_GUIDES[baseId] ?? MASCOT_SCULPT_GUIDES.carp;
-  const stroke = guide.strokes[Math.max(0, Math.min(1, Math.round(strokeIndex)))];
+  const maxIdx = Math.max(0, guide.strokes.length - 1);
+  const stroke = guide.strokes[Math.max(0, Math.min(maxIdx, Math.round(strokeIndex)))];
   const placement = computeFigurinePlacement(rect, baseId, [dna?.accId], dna?.squash ?? 0);
   return stroke.points.map(([x, y]) => boxToCanvas(placement, x, y, dna?.squash ?? 0));
 }
@@ -544,19 +561,15 @@ export interface SculptGestureScore {
 }
 
 /**
- * Score a pointer gesture (canvas px samples) against a mascot sculpt guide stroke.
- * Tolerant for small hands: 9% of the figurine box counts as "on the guide".
+ * Score a pointer gesture (canvas px samples) against an arbitrary canvas-space guide polyline
+ * (such as 3D-projected anatomical guide paths from `ToHe3DStudio`).
  */
-export function evaluateSculptGesture(
-  rect: CanvasRectLike,
-  baseId: FolkBaseId,
-  strokeIndex: number,
+export function evaluateSculptGestureAgainstPoints(
+  guidePts: ReadonlyArray<{ x: number; y: number }>,
   samples: ReadonlyArray<{ x: number; y: number }>,
-  dna?: Pick<FigurineDNA, 'accId' | 'squash'>,
+  tolerancePx: number,
 ): SculptGestureScore {
-  const guidePts = getSculptStrokeCanvasPoints(rect, baseId, strokeIndex, dna);
-  const placement = computeFigurinePlacement(rect, baseId, [dna?.accId], dna?.squash ?? 0);
-  const tol = Math.max(18, placement.size * 0.09);
+  const tol = Math.max(18, Number.isFinite(tolerancePx) ? tolerancePx : 28);
   const clean = samples.filter((p) => Number.isFinite(p.x) && Number.isFinite(p.y));
   if (clean.length < 2 || guidePts.length < 2) {
     return { accuracy: 0.4, coverage: 0, progress: 0, complete: false };
@@ -591,4 +604,21 @@ export function evaluateSculptGesture(
     progress: progressIdx < 0 ? 0 : progress,
     complete: coverage >= 0.68 && dirOk,
   };
+}
+
+/**
+ * Score a pointer gesture (canvas px samples) against a mascot sculpt guide stroke.
+ * Tolerant for small hands: 9% of the figurine box counts as "on the guide".
+ */
+export function evaluateSculptGesture(
+  rect: CanvasRectLike,
+  baseId: FolkBaseId,
+  strokeIndex: number,
+  samples: ReadonlyArray<{ x: number; y: number }>,
+  dna?: Pick<FigurineDNA, 'accId' | 'squash'>,
+): SculptGestureScore {
+  const guidePts = getSculptStrokeCanvasPoints(rect, baseId, strokeIndex, dna);
+  const placement = computeFigurinePlacement(rect, baseId, [dna?.accId], dna?.squash ?? 0);
+  const tol = Math.max(18, placement.size * 0.09);
+  return evaluateSculptGestureAgainstPoints(guidePts, samples, tol);
 }

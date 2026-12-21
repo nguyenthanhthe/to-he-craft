@@ -104,7 +104,6 @@ import {
   FESTIVAL_ORDERS,
   RUSH_INITIAL_SECONDS,
   SCULPT_TAP_ASSIST_ACCURACY,
-  SCULPT_TOTAL_STEPS,
   UNLOCKABLE_MASCOTS,
   createInitialKneadMetrics,
   createSculptChallenge,
@@ -767,6 +766,7 @@ export function GameStallScreen({
       pushToast(ui6.sculptGestureHints[sculpt.baseId], 'red');
       return;
     }
+    pushUndo();
     setSculpt(res.next);
     setPopTick((t) => t + 1);
     playGameSfx('sfx-sculpt-pop', 0.75);
@@ -1901,13 +1901,13 @@ export function GameStallScreen({
                   <h3 className="font-serif text-sm font-extrabold lg:text-base">{ui6.sculptHeaderTitle}</h3>
                   {mascotPicked && sculpt && (
                     <span className="inline-flex items-center gap-1.5 font-mono text-[11px] font-bold text-[#5C4A38]" data-testid="sculpt-progress">
-                      {Array.from({ length: SCULPT_TOTAL_STEPS }).map((_, i) => (
+                      {Array.from({ length: sculpt.totalSteps }).map((_, i) => (
                         <span
                           key={i}
                           className={cn('size-2.5 rounded-full', i < sculpt.stepIndex ? 'bg-[#2E7D4F]' : 'bg-[#DFD2B8]')}
                         />
                       ))}
-                      <span>{ui6.sculptStepProgress(sculpt.stepIndex, SCULPT_TOTAL_STEPS)}</span>
+                      <span>{ui6.sculptStepProgress(sculpt.stepIndex, sculpt.totalSteps)}</span>
                     </span>
                   )}
                 </div>
