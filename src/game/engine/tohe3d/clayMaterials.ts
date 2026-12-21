@@ -26,11 +26,54 @@ export interface ClayMaterialSet {
   dispose: () => void;
 }
 
-let cachedClayBump: THREE.CanvasTexture | null = null;
+let cachedClayNormal: THREE.DataTexture | null = null;
+let cachedClayRoughness: THREE.DataTexture | null = null;
 let cachedBambooTex: THREE.CanvasTexture | null = null;
 let cachedWovenTrayTex: THREE.CanvasTexture | null = null;
 let cachedStrawTex: THREE.CanvasTexture | null = null;
 let cachedWoodTex: THREE.CanvasTexture | null = null;
+
+export interface ClayShaderUniforms {
+  uSssShadowColor: { value: THREE.Color };
+  uSssRimColor: { value: THREE.Color };
+  uSssStrength: { value: number };
+  uMarbleColorA: { value: THREE.Color };
+  uMarbleColorB: { value: THREE.Color };
+  uMarbleBlendColor: { value: THREE.Color };
+  uMarbleMix: { value: number };
+  uMarbleSeed: { value: THREE.Vector3 };
+  uMarbleStrength: { value: number };
+}
+
+export interface ClayShaderOptions {
+  shadowHex: string;
+  rimHex: string;
+  sssStrength?: number;
+  marbleColorA?: string;
+  marbleColorB?: string;
+  marbleBlendColor?: THREE.ColorRepresentation;
+  marbleMix?: number;
+  marbleSeed?: number;
+  marbleStrength?: number;
+}
+
+const CLAY_SHADER_CACHE_KEY = 'tohe-clay-sss-marble-v1';
+const clayUniformsRegistry = new WeakMap<THREE.Material, ClayShaderUniforms>();
+
+export function getClayShaderUniforms(material: THREE.Material): ClayShaderUniforms | undefined {
+  return clayUniformsRegistry.get(material);
+}
+
+export function updateClayShaderSssColors(
+  material: THREE.Material,
+  shadowHex: string,
+  rimHex: string,
+): void {
+  const uniforms = clayUniformsRegistry.get(material);
+  if (!uniforms) return;
+  uniforms.uSssShadowColor.value.set(shadowHex);
+  uniforms.uSssRimColor.value.set(rimHex);
+}
 
 function mulberry(seed: number): () => number {
   let a = seed >>> 0;
@@ -42,47 +85,315 @@ function mulberry(seed: number): () => number {
   };
 }
 
-/** Subtle organic satin rice-dough bump map (micro-grain + hand-rolled warmth). */
-export function getClayBumpTexture(): THREE.CanvasTexture {
-  if (cachedClayBump) return cachedClayBump;
-  const size = 256;
-  const canvas = document.createElement('canvas');
-  canvas.width = size;
-  canvas.height = size;
-  const ctx = canvas.getContext('2d');
-  if (ctx) {
-    ctx.fillStyle = '#808080';
-    ctx.fillRect(0, 0, size, size);
-    const rnd = mulberry(42071);
-    // Soft hand-kneaded thumb ripples
-    for (let i = 0; i < 42; i += 1) {
-      const x = rnd() * size;
-      const y = rnd() * size;
-      const r = 14 + rnd() * 28;
-      const v = Math.round(114 + rnd() * 28);
-      const grad = ctx.createRadialGradient(x, y, 2, x, y, r);
-      grad.addColorStop(0, `rgba(${v},${v},${v},0.22)`);
-      grad.addColorStop(1, 'rgba(128,128,128,0)');
-      ctx.fillStyle = grad;
-      ctx.beginPath();
-      ctx.arc(x, y, r, 0, Math.PI * 2);
-      ctx.fill();
-    }
-    // Fine rice-flour speckles
-    for (let i = 0; i < 900; i += 1) {
-      const x = rnd() * size;
-      const y = rnd() * size;
-      const v = rnd() > 0.5 ? 148 : 108;
-      ctx.fillStyle = `rgba(${v},${v},${v},0.16)`;
-      ctx.fillRect(x, y, 1.5, 1.5);
+function makePeriodicGrid(gridSize: number, rnd: () => number): Float32Array {
+  const grid = new Float32Array(gridSize * gridSize);
+  for (let i = 0; i < grid.length; i += 1) {
+    grid[i] = rnd();
+  }
+  return grid;
+}
+
+function samplePeriodicGrid(grid: Float32Array, gridSize: number, u: number, v: number): number {
+  const gx = u * gridSize;
+  const gy = v * gridSize;
+  const x0 = Math.floor(gx) % gridSize;
+  const y0 = Math.floor(gy) % gridSize;
+  const x1 = (x0 + 1) % gridSize;
+  const y1 = (y0 + 1) % gridSize;
+  const fx = gx - Math.floor(gx);
+  const fy = gy - Math.floor(gy);
+  const sx = fx * fx * (3 - 2 * fx);
+  const sy = fy * fy * (3 - 2 * fy);
+  const n00 = grid[y0 * gridSize + x0];
+  const n10 = grid[y0 * gridSize + x1];
+  const n01 = grid[y1 * gridSize + x0];
+  const n11 = grid[y1 * gridSize + x1];
+  const nx0 = n00 + (n10 - n00) * sx;
+  const nx1 = n01 + (n11 - n01) * sx;
+  return nx0 + (nx1 - nx0) * sy;
+}
+
+/**
+ * Lazily generate and cache deterministic 512×512 seamlessly tileable procedural
+ * rice-dough normal & roughness maps (soft thumb-smoothed undulations + fine rice-flour micro-grain).
+ */
+function ensureClaySurfaceMaps(): { normal: THREE.DataTexture; roughness: THREE.DataTexture } {
+  if (cachedClayNormal && cachedClayRoughness) {
+    return { normal: cachedClayNormal, roughness: cachedClayRoughness };
+  }
+
+  const size = 512;
+  const rnd = mulberry(42071);
+
+  // Seamless periodic noise layers: broad thumb-smoothing, kneaded folds, fine flour grain
+  const gridThumb = makePeriodicGrid(8, rnd);
+  const gridFold = makePeriodicGrid(16, rnd);
+  const gridMicro = makePeriodicGrid(48, rnd);
+  const gridFlour = makePeriodicGrid(128, rnd);
+
+  const height = new Float32Array(size * size);
+  const roughData = new Uint8Array(size * size * 4);
+
+  for (let y = 0; y < size; y += 1) {
+    const v = y / size;
+    for (let x = 0; x < size; x += 1) {
+      const u = x / size;
+      const thumb = samplePeriodicGrid(gridThumb, 8, u, v);
+      const fold = samplePeriodicGrid(gridFold, 16, u, v);
+      const micro = samplePeriodicGrid(gridMicro, 48, u, v);
+      const flour = samplePeriodicGrid(gridFlour, 128, u, v);
+      const speck = rnd() > 0.965 ? (rnd() - 0.5) * 0.28 : 0;
+
+      // Heightfield for tangent-space normal map
+      const h = thumb * 0.52 + fold * 0.24 + micro * 0.14 + flour * 0.10 + speck * 0.22;
+      height[y * size + x] = h;
+
+      // Roughness map multiplier in [0.76, 1.0]:
+      // Thumb-smoothed high areas are slightly satiny; powdery rice-flour grain is matte.
+      const thumbPolish = 1 - thumb * 0.16 - fold * 0.06;
+      const flourMatte = (flour - 0.5) * 0.10 + (micro - 0.5) * 0.06 + Math.max(0, speck) * 0.35;
+      const roughNorm = Math.max(0.76, Math.min(1.0, thumbPolish + flourMatte));
+      const rb = Math.round(roughNorm * 255);
+      const idx = (y * size + x) * 4;
+      roughData[idx] = rb;
+      roughData[idx + 1] = rb;
+      roughData[idx + 2] = rb;
+      roughData[idx + 3] = 255;
     }
   }
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.wrapS = THREE.RepeatWrapping;
-  tex.wrapT = THREE.RepeatWrapping;
-  tex.repeat.set(2, 2);
-  cachedClayBump = tex;
-  return tex;
+
+  // Derive tangent-space normal map via wrapped central differences
+  const normalData = new Uint8Array(size * size * 4);
+  const normalStrength = 4.2;
+  for (let y = 0; y < size; y += 1) {
+    const ym = (y - 1 + size) & (size - 1);
+    const yp = (y + 1) & (size - 1);
+    for (let x = 0; x < size; x += 1) {
+      const xm = (x - 1 + size) & (size - 1);
+      const xp = (x + 1) & (size - 1);
+      const dx = (height[y * size + xp] - height[y * size + xm]) * normalStrength;
+      const dy = (height[yp * size + x] - height[ym * size + x]) * normalStrength;
+      const nx = -dx;
+      const ny = -dy;
+      const nz = 1.0;
+      const invLen = 1 / Math.hypot(nx, ny, nz);
+      const idx = (y * size + x) * 4;
+      normalData[idx] = Math.round((nx * invLen * 0.5 + 0.5) * 255);
+      normalData[idx + 1] = Math.round((ny * invLen * 0.5 + 0.5) * 255);
+      normalData[idx + 2] = Math.round((nz * invLen * 0.5 + 0.5) * 255);
+      normalData[idx + 3] = 255;
+    }
+  }
+
+  const normalTex = new THREE.DataTexture(normalData, size, size, THREE.RGBAFormat);
+  normalTex.colorSpace = THREE.NoColorSpace;
+  normalTex.wrapS = THREE.RepeatWrapping;
+  normalTex.wrapT = THREE.RepeatWrapping;
+  normalTex.repeat.set(2, 2);
+  normalTex.magFilter = THREE.LinearFilter;
+  normalTex.minFilter = THREE.LinearMipmapLinearFilter;
+  normalTex.generateMipmaps = true;
+  normalTex.needsUpdate = true;
+
+  const roughTex = new THREE.DataTexture(roughData, size, size, THREE.RGBAFormat);
+  roughTex.colorSpace = THREE.NoColorSpace;
+  roughTex.wrapS = THREE.RepeatWrapping;
+  roughTex.wrapT = THREE.RepeatWrapping;
+  roughTex.repeat.set(2, 2);
+  roughTex.magFilter = THREE.LinearFilter;
+  roughTex.minFilter = THREE.LinearMipmapLinearFilter;
+  roughTex.generateMipmaps = true;
+  roughTex.needsUpdate = true;
+
+  cachedClayNormal = normalTex;
+  cachedClayRoughness = roughTex;
+  return { normal: normalTex, roughness: roughTex };
+}
+
+/** Cached 512×512 procedural rice-dough tangent-space normal map. */
+export function getClayNormalTexture(): THREE.DataTexture {
+  return ensureClaySurfaceMaps().normal;
+}
+
+/** Cached 512×512 procedural rice-dough roughness map (thumb-smoothed satin + flour micro-grain). */
+export function getClayRoughnessTexture(): THREE.DataTexture {
+  return ensureClaySurfaceMaps().roughness;
+}
+
+function seedToVec3(seed: number): THREE.Vector3 {
+  const rnd = mulberry((seed >>> 0) ^ 0x9e3779b9);
+  return new THREE.Vector3(rnd() * 19.3, rnd() * 19.3, rnd() * 19.3);
+}
+
+/**
+ * Inject lightweight wrap-diffuse + view-dependent back-scatter subsurface scattering
+ * and deterministic 3D object-space marbling into a `MeshPhysicalMaterial` via `onBeforeCompile`.
+ * Uses a stable `customProgramCacheKey` so Three.js reuses compiled WebGL programs across
+ * pigment changes, glaze toggles, and clay swatches.
+ */
+export function applyClayShader(
+  material: THREE.MeshPhysicalMaterial,
+  opts: ClayShaderOptions,
+): ClayShaderUniforms {
+  const uniforms: ClayShaderUniforms = {
+    uSssShadowColor: { value: new THREE.Color(opts.shadowHex) },
+    uSssRimColor: { value: new THREE.Color(opts.rimHex) },
+    uSssStrength: { value: opts.sssStrength ?? 0.82 },
+    uMarbleColorA: { value: new THREE.Color(opts.marbleColorA ?? '#FFF5E2') },
+    uMarbleColorB: { value: new THREE.Color(opts.marbleColorB ?? '#FFF5E2') },
+    uMarbleBlendColor: { value: new THREE.Color(opts.marbleBlendColor ?? material.color) },
+    uMarbleMix: { value: Math.max(0, Math.min(1, opts.marbleMix ?? 1)) },
+    uMarbleSeed: { value: seedToVec3(opts.marbleSeed ?? 0) },
+    uMarbleStrength: { value: opts.marbleStrength ?? 0 },
+  };
+
+  clayUniformsRegistry.set(material, uniforms);
+  material.customProgramCacheKey = () => CLAY_SHADER_CACHE_KEY;
+
+  material.onBeforeCompile = (shader) => {
+    shader.uniforms.uSssShadowColor = uniforms.uSssShadowColor;
+    shader.uniforms.uSssRimColor = uniforms.uSssRimColor;
+    shader.uniforms.uSssStrength = uniforms.uSssStrength;
+    shader.uniforms.uMarbleColorA = uniforms.uMarbleColorA;
+    shader.uniforms.uMarbleColorB = uniforms.uMarbleColorB;
+    shader.uniforms.uMarbleBlendColor = uniforms.uMarbleBlendColor;
+    shader.uniforms.uMarbleMix = uniforms.uMarbleMix;
+    shader.uniforms.uMarbleSeed = uniforms.uMarbleSeed;
+    shader.uniforms.uMarbleStrength = uniforms.uMarbleStrength;
+
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+varying vec3 vClayObjPos;`,
+      )
+      .replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+vClayObjPos = position;`,
+      );
+
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+varying vec3 vClayObjPos;
+uniform vec3 uSssShadowColor;
+uniform vec3 uSssRimColor;
+uniform float uSssStrength;
+uniform vec3 uMarbleColorA;
+uniform vec3 uMarbleColorB;
+uniform vec3 uMarbleBlendColor;
+uniform float uMarbleMix;
+uniform vec3 uMarbleSeed;
+uniform float uMarbleStrength;
+
+float clayHash31(vec3 p) {
+  p = fract(p * vec3(0.1031, 0.1030, 0.0973));
+  p += dot(p, p.yxz + 33.33);
+  return fract((p.x + p.y) * p.z);
+}
+
+float clayNoise3D(vec3 p) {
+  vec3 i = floor(p);
+  vec3 f = fract(p);
+  vec3 u = f * f * (3.0 - 2.0 * f);
+  return mix(
+    mix(
+      mix(clayHash31(i + vec3(0.0, 0.0, 0.0)), clayHash31(i + vec3(1.0, 0.0, 0.0)), u.x),
+      mix(clayHash31(i + vec3(0.0, 1.0, 0.0)), clayHash31(i + vec3(1.0, 1.0, 0.0)), u.x),
+      u.y
+    ),
+    mix(
+      mix(clayHash31(i + vec3(0.0, 0.0, 1.0)), clayHash31(i + vec3(1.0, 0.0, 1.0)), u.x),
+      mix(clayHash31(i + vec3(0.0, 1.0, 1.0)), clayHash31(i + vec3(1.0, 1.0, 1.0)), u.x),
+      u.y
+    ),
+    u.z
+  );
+}
+
+float clayFbm3D(vec3 p) {
+  float v = 0.0;
+  float a = 0.5;
+  for (int i = 0; i < 3; i++) {
+    v += a * clayNoise3D(p);
+    p = p * 2.03 + vec3(17.1, 31.7, 11.3);
+    a *= 0.5;
+  }
+  return v;
+}`,
+      )
+      .replace(
+        '#include <map_fragment>',
+        `#include <map_fragment>
+if (uMarbleStrength > 0.001) {
+  vec3 mp = vClayObjPos * (2.5 + uMarbleMix * 1.45) + uMarbleSeed;
+  float warp1 = clayFbm3D(mp);
+  float warp2 = clayFbm3D(mp + vec3(warp1 * 2.2, -warp1 * 1.8, warp1 * 1.5) + vec3(4.3, 1.9, 7.1));
+  float swirlPhase = (mp.x * 1.15 + mp.y * 1.45 - mp.z * 0.85) + warp2 * (3.6 + uMarbleMix * 2.6);
+  float band = 0.5 + 0.5 * sin(swirlPhase * 3.14159265);
+  float ribbon = smoothstep(0.24, 0.76, band);
+  float fineVein = smoothstep(0.42, 0.58, 0.5 + 0.5 * sin(swirlPhase * 6.2831853 + warp1 * 4.0));
+  vec3 swirled = mix(uMarbleColorA, uMarbleColorB, ribbon);
+  float ribbonWeight = mix(0.86, 0.16, pow(uMarbleMix, 0.85));
+  vec3 marbled = mix(uMarbleBlendColor, swirled, ribbonWeight);
+  marbled = mix(marbled, mix(uMarbleColorA, uMarbleColorB, fineVein), 0.065 * (1.0 - 0.35 * uMarbleMix));
+  diffuseColor.rgb = mix(diffuseColor.rgb, marbled, uMarbleStrength);
+}`,
+      )
+      .replace(
+        '#include <lights_fragment_end>',
+        `#include <lights_fragment_end>
+if (uSssStrength > 0.001) {
+  vec3 sssAccum = vec3(0.0);
+  float sssFresnel = pow(1.0 - clamp(dot(geometryNormal, geometryViewDir), 0.0, 1.0), 2.35);
+  vec3 sssWrapTint = mix(diffuseColor.rgb, uSssShadowColor, 0.72);
+  vec3 sssL;
+  vec3 sssLightCol;
+  float sssNdotL;
+  float sssWrap;
+  float sssWrapExcess;
+  vec3 sssBackDir;
+  float sssBack;
+  #if ( NUM_DIR_LIGHTS > 0 )
+    #pragma unroll_loop_start
+    for ( int i = 0; i < NUM_DIR_LIGHTS; i ++ ) {
+      sssL = directionalLights[ i ].direction;
+      sssLightCol = directionalLights[ i ].color;
+      sssNdotL = dot(geometryNormal, sssL);
+      sssWrap = clamp((sssNdotL + 0.55) / 1.55, 0.0, 1.0);
+      sssWrapExcess = max(0.0, sssWrap - max(0.0, sssNdotL));
+      sssBackDir = normalize(sssL + geometryNormal * 0.45);
+      sssBack = pow(clamp(dot(geometryViewDir, -sssBackDir), 0.0, 1.0), 3.0);
+      sssAccum += sssLightCol * sssWrapTint * sssWrapExcess * 0.28;
+      sssAccum += sssLightCol * uSssRimColor * (sssBack * 0.38 + sssFresnel * (0.16 + 0.34 * sssWrap) * 0.34);
+    }
+    #pragma unroll_loop_end
+  #endif
+  #if ( NUM_POINT_LIGHTS > 0 )
+    IncidentLight sssPtLight;
+    #pragma unroll_loop_start
+    for ( int i = 0; i < NUM_POINT_LIGHTS; i ++ ) {
+      getPointLightInfo( pointLights[ i ], geometryPosition, sssPtLight );
+      sssL = sssPtLight.direction;
+      sssLightCol = sssPtLight.color;
+      sssNdotL = dot(geometryNormal, sssL);
+      sssWrap = clamp((sssNdotL + 0.55) / 1.55, 0.0, 1.0);
+      sssWrapExcess = max(0.0, sssWrap - max(0.0, sssNdotL));
+      sssBackDir = normalize(sssL + geometryNormal * 0.45);
+      sssBack = pow(clamp(dot(geometryViewDir, -sssBackDir), 0.0, 1.0), 3.0);
+      sssAccum += sssLightCol * sssWrapTint * sssWrapExcess * 0.22;
+      sssAccum += sssLightCol * uSssRimColor * (sssBack * 0.32 + sssFresnel * (0.14 + 0.28 * sssWrap) * 0.28);
+    }
+    #pragma unroll_loop_end
+  #endif
+  reflectedLight.directDiffuse += sssAccum * uSssStrength * RECIPROCAL_PI;
+}`,
+      );
+  };
+
+  return uniforms;
 }
 
 /** Fibrous honey-bamboo shaft texture with subtle horizontal bamboo node rings. */
@@ -308,14 +619,22 @@ export function paintMarbledDoughCanvas(
   ctx.restore();
 }
 
+function blendHexToward(baseHex: string, targetHex: string, amount: number): string {
+  const c = new THREE.Color(baseHex).lerp(new THREE.Color(targetHex), amount);
+  return `#${c.getHexString()}`;
+}
+
 /**
  * Derive a lively, multi-tone hand-sculpted Tò He clay palette from `FigurineDNA`.
  * Never washes the whole figurine in flat monochrome: preserves contrasting accent fins,
  * warm cream bellies, rosy cheeks, glossy sesame eyes, and golden folk trim!
  */
 export function createClayMaterials(dna: FigurineDNA, glaze = false): ClayMaterialSet {
-  const bump = getClayBumpTexture();
-  const blend = mixPigments(dna.p1, dna.p2, Math.max(0.65, dna.mix / 100));
+  const normalMap = getClayNormalTexture();
+  const roughnessMap = getClayRoughnessTexture();
+  const mixRatio = Math.max(0, Math.min(1, dna.mix / 100));
+  const blend = mixPigments(dna.p1, dna.p2, mixRatio);
+  const p1Meta = getPigmentMeta(dna.p1);
   const p2Meta = getPigmentMeta(dna.p2);
 
   const primaryCol = new THREE.Color(blend.hex);
@@ -331,39 +650,87 @@ export function createClayMaterials(dna: FigurineDNA, glaze = false): ClayMateri
     accentCol.lerp(new THREE.Color('#FFE4AE'), 0.55);
   }
 
-  const clayRough = glaze ? 0.24 : 0.48;
+  // Compensate slightly for the roughnessMap's ~0.88 average multiplier so unglazed dough
+  // stays soft-satin and glazed dough stays glossy with micro-grain breakup.
+  const clayRough = glaze ? 0.26 : 0.54;
   const clayClearcoat = glaze ? 0.72 : 0.16;
   const clayClearRough = glaze ? 0.14 : 0.38;
+  const clayNormalScale = new THREE.Vector2(glaze ? 0.22 : 0.34, glaze ? 0.22 : 0.34);
 
-  const makeClay = (color: THREE.ColorRepresentation, roughOffset = 0) =>
-    new THREE.MeshPhysicalMaterial({
+  const makeClay = (
+    color: THREE.ColorRepresentation,
+    roughOffset = 0,
+    shaderOpts?: Partial<ClayShaderOptions>,
+  ) => {
+    const baseHex = `#${new THREE.Color(color).getHexString()}`;
+    const mat = new THREE.MeshPhysicalMaterial({
       color,
-      roughness: Math.max(0.14, Math.min(0.85, clayRough + roughOffset)),
+      roughness: Math.max(0.16, Math.min(0.92, clayRough + roughOffset)),
       metalness: 0.0,
       clearcoat: clayClearcoat,
       clearcoatRoughness: clayClearRough,
       sheen: 0.36,
       sheenRoughness: 0.62,
       sheenColor: new THREE.Color('#FFF7E8'),
-      bumpMap: bump,
-      bumpScale: 0.015,
+      normalMap,
+      normalScale: clayNormalScale.clone(),
+      roughnessMap,
     });
+    applyClayShader(mat, {
+      shadowHex: shaderOpts?.shadowHex ?? blendHexToward(baseHex, blend.shadowHex, 0.38),
+      rimHex: shaderOpts?.rimHex ?? blendHexToward(baseHex, blend.rimHex, 0.45),
+      sssStrength: shaderOpts?.sssStrength ?? 0.62,
+      marbleColorA: shaderOpts?.marbleColorA,
+      marbleColorB: shaderOpts?.marbleColorB,
+      marbleBlendColor: shaderOpts?.marbleBlendColor ?? color,
+      marbleMix: shaderOpts?.marbleMix ?? mixRatio,
+      marbleSeed: shaderOpts?.marbleSeed ?? dna.seed,
+      marbleStrength: shaderOpts?.marbleStrength ?? 0,
+    });
+    return mat;
+  };
 
-  const primary = makeClay(primaryCol);
-  const accent = makeClay(accentCol, -0.02);
-  const cream = makeClay('#FFF5E2', 0.04);
-  const blush = makeClay('#F27885', 0.08);
-  const crimson = makeClay('#D63228', -0.03);
-  const jade = makeClay('#2D9A61', 0.0);
-  const navy = makeClay('#243354', 0.06);
-  const charcoal = makeClay('#2B2626', 0.06);
+  const hasDualPigments = dna.p1 !== dna.p2;
+  const accentHex = `#${accentCol.getHexString()}`;
+  const accentRibbonA = blendHexToward(p1Meta.hex, accentHex, 0.42);
+  const accentRibbonB = blendHexToward(p2Meta.hex, accentHex, 0.42);
+
+  const primary = makeClay(primaryCol, 0, {
+    shadowHex: blend.shadowHex,
+    rimHex: blend.rimHex,
+    sssStrength: 0.88,
+    marbleColorA: p1Meta.hex,
+    marbleColorB: hasDualPigments ? p2Meta.hex : p1Meta.highlightHex,
+    marbleBlendColor: primaryCol,
+    marbleMix: mixRatio,
+    marbleSeed: dna.seed,
+    marbleStrength: hasDualPigments ? 1.0 : 0.24,
+  });
+  const accent = makeClay(accentCol, -0.02, {
+    shadowHex: blend.shadowHex,
+    rimHex: blend.rimHex,
+    sssStrength: 0.92,
+    marbleColorA: accentRibbonA,
+    marbleColorB: hasDualPigments ? accentRibbonB : p2Meta.highlightHex,
+    marbleBlendColor: accentCol,
+    marbleMix: mixRatio,
+    marbleSeed: (dna.seed + 137) >>> 0,
+    marbleStrength: hasDualPigments ? 0.48 : 0.16,
+  });
+  const cream = makeClay('#FFF5E2', 0.04, { sssStrength: 0.58 });
+  const blush = makeClay('#F27885', 0.08, { sssStrength: 0.72 });
+  const crimson = makeClay('#D63228', -0.03, { sssStrength: 0.68 });
+  const jade = makeClay('#2D9A61', 0.0, { sssStrength: 0.64 });
+  const navy = makeClay('#243354', 0.06, { sssStrength: 0.36 });
+  const charcoal = makeClay('#2B2626', 0.06, { sssStrength: 0.28 });
 
   const gold = new THREE.MeshStandardMaterial({
     color: '#F3B63A',
-    roughness: 0.32,
+    roughness: 0.34,
     metalness: 0.24,
-    bumpMap: bump,
-    bumpScale: 0.008,
+    normalMap,
+    normalScale: new THREE.Vector2(0.16, 0.16),
+    roughnessMap,
   });
 
   const eye = new THREE.MeshPhysicalMaterial({
@@ -395,10 +762,11 @@ export function createClayMaterials(dna: FigurineDNA, glaze = false): ClayMateri
 
   const fur = new THREE.MeshStandardMaterial({
     color: '#FAF0DC',
-    roughness: 0.92,
+    roughness: 0.94,
     metalness: 0.0,
-    bumpMap: bump,
-    bumpScale: 0.04,
+    normalMap,
+    normalScale: new THREE.Vector2(0.55, 0.55),
+    roughnessMap,
   });
 
   const paper = new THREE.MeshStandardMaterial({
@@ -443,7 +811,10 @@ export function createClayMaterials(dna: FigurineDNA, glaze = false): ClayMateri
     fur,
     paper,
     dispose: () => {
-      for (const m of all) m.dispose();
+      for (const m of all) {
+        clayUniformsRegistry.delete(m);
+        m.dispose();
+      }
     },
   };
 }

@@ -118,6 +118,13 @@ import {
   mergeWallEntries,
   type WallEntry,
 } from '@/atelier/lib/wallChannel';
+import {
+  createClayMaterials,
+  getClayNormalTexture,
+  getClayRoughnessTexture,
+  getClayShaderUniforms,
+  updateClayShaderSssColors,
+} from '@/game/engine/tohe3d/clayMaterials';
 
 // Pure Cloudflare Pages Function validator & handlers (compiled to CJS by run-atelier-tests.mjs)
 // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -1738,4 +1745,105 @@ test('test_mascot_accessory_anchors_60_grid_and_hat_invariants', () => {
     }
   }
   assert.equal(totalChecked, 60);
+});
+
+test('test_clay_materials_sss_marbling_maps_and_disposal', () => {
+  const normalTex = getClayNormalTexture();
+  const roughTex = getClayRoughnessTexture();
+  assert.strictEqual(normalTex, getClayNormalTexture(), 'normalMap should be cached');
+  assert.strictEqual(roughTex, getClayRoughnessTexture(), 'roughnessMap should be cached');
+  assert.equal(normalTex.image.width, 512);
+  assert.equal(normalTex.image.height, 512);
+  assert.equal(roughTex.image.width, 512);
+  assert.equal(roughTex.image.height, 512);
+
+  // Verify non-uniform procedural roughness & tangent-space normal variation
+  const rData = roughTex.image.data as Uint8Array;
+  let minR = 255;
+  let maxR = 0;
+  for (let i = 0; i < rData.length; i += 4) {
+    if (rData[i] < minR) minR = rData[i];
+    if (rData[i] > maxR) maxR = rData[i];
+  }
+  assert.ok(maxR - minR >= 25, `roughnessMap should vary across flour grain & thumb polish (range=${maxR - minR})`);
+
+  const prevDoc = (globalThis as { document?: unknown }).document;
+  (globalThis as { document?: unknown }).document = {
+    createElement: () => ({ width: 0, height: 0, getContext: () => null }),
+  };
+
+  try {
+    const dnaLow = createDefaultDna({ p1: 'gac', p2: 'cham', mix: 10, seed: 101 });
+    const dnaHigh = createDefaultDna({ p1: 'gac', p2: 'cham', mix: 100, seed: 101 });
+    const dnaOtherSeed = createDefaultDna({ p1: 'gac', p2: 'cham', mix: 10, seed: 202 });
+
+    const matsLow = createClayMaterials(dnaLow, false);
+    const matsHigh = createClayMaterials(dnaHigh, true);
+    const matsOtherSeed = createClayMaterials(dnaOtherSeed, false);
+
+    // 0.65 clamp must be removed: mix=10 and mix=100 yield distinct primary colors & uMarbleMix
+    assert.notEqual(
+      matsLow.primary.color.getHexString(),
+      matsHigh.primary.color.getHexString(),
+      'low mix should not be clamped to high blend color',
+    );
+
+    const claySwatches = [
+      matsLow.primary,
+      matsLow.accent,
+      matsLow.cream,
+      matsLow.blush,
+      matsLow.crimson,
+      matsLow.jade,
+      matsLow.navy,
+      matsLow.charcoal,
+    ];
+
+    const expectedCacheKey = matsLow.primary.customProgramCacheKey();
+    assert.ok(expectedCacheKey.length > 0, 'customProgramCacheKey must be non-empty');
+    assert.equal(
+      matsHigh.primary.customProgramCacheKey(),
+      expectedCacheKey,
+      'glaze toggle and mix change must share stable customProgramCacheKey',
+    );
+
+    for (const mat of claySwatches) {
+      assert.strictEqual(mat.normalMap, normalTex);
+      assert.strictEqual(mat.roughnessMap, roughTex);
+      assert.equal(mat.transmission, 0, 'native transmission must remain disabled');
+      assert.equal(mat.customProgramCacheKey(), expectedCacheKey);
+      const u = getClayShaderUniforms(mat);
+      assert.ok(u, 'clay material must register shader uniforms');
+      assert.ok(u.uSssStrength.value > 0, 'SSS strength must be positive');
+    }
+
+    const expectedLowBlend = mixPigments('gac', 'cham', 0.1);
+    const uPrimaryLow = getClayShaderUniforms(matsLow.primary)!;
+    const uPrimaryHigh = getClayShaderUniforms(matsHigh.primary)!;
+    const uPrimaryOther = getClayShaderUniforms(matsOtherSeed.primary)!;
+    assert.equal(`#${uPrimaryLow.uSssShadowColor.value.getHexString()}`.toUpperCase(), expectedLowBlend.shadowHex.toUpperCase());
+    assert.equal(`#${uPrimaryLow.uSssRimColor.value.getHexString()}`.toUpperCase(), expectedLowBlend.rimHex.toUpperCase());
+    assert.ok(Math.abs(uPrimaryLow.uMarbleMix.value - 0.1) < 1e-6);
+    assert.ok(Math.abs(uPrimaryHigh.uMarbleMix.value - 1.0) < 1e-6);
+    assert.equal(uPrimaryLow.uMarbleStrength.value, 1.0);
+    assert.ok(
+      uPrimaryLow.uMarbleSeed.value.distanceTo(uPrimaryOther.uMarbleSeed.value) > 0.01,
+      'different dna.seed must yield different 3D marbling offsets',
+    );
+
+    updateClayShaderSssColors(matsLow.primary, '#112233', '#AABBCC');
+    assert.equal(uPrimaryLow.uSssShadowColor.value.getHexString(), '112233');
+    assert.equal(uPrimaryLow.uSssRimColor.value.getHexString(), 'aabbcc');
+
+    matsLow.dispose();
+    matsHigh.dispose();
+    matsOtherSeed.dispose();
+    assert.equal(getClayShaderUniforms(matsLow.primary), undefined, 'dispose should clean uniform registry');
+  } finally {
+    if (prevDoc === undefined) {
+      delete (globalThis as { document?: unknown }).document;
+    } else {
+      (globalThis as { document?: unknown }).document = prevDoc;
+    }
+  }
 });

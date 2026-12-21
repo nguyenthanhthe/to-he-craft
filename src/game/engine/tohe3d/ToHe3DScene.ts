@@ -10,16 +10,20 @@
  *    physically attached 3D accessories + 3D carved comb grooves + interactive 360° turntable!
  */
 import * as THREE from 'three';
+import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import type { AccessoryId, FigurineDNA } from '@/atelier/engine/figurineDna';
 import { getPigmentMeta, mixPigments } from '@/atelier/engine/pigmentRecipes';
 import type { CraftPhase, FestivalTimeOfDay } from '@/game/engine/craftLoopEngine';
 import {
+  applyClayShader,
   createClayMaterials,
   getBambooTexture,
-  getClayBumpTexture,
+  getClayNormalTexture,
+  getClayRoughnessTexture,
   getWoodTableTexture,
   getWovenTrayTexture,
   paintMarbledDoughCanvas,
+  updateClayShaderSssColors,
   type ClayMaterialSet,
 } from './clayMaterials';
 import {
@@ -110,8 +114,10 @@ export class ToHe3DStudio {
   private activePreviewKey = '';
   private lastModelKey = '';
   private lastDoughPaintKey = '';
+  private lastDoughSssKey = '';
   private lastAtmo: FestivalTimeOfDay | null = null;
   private bgTextures: Partial<Record<FestivalTimeOfDay, THREE.CanvasTexture>> = {};
+  private envRenderTarget: THREE.WebGLRenderTarget | null = null;
   private disposed = false;
 
   constructor(canvas: HTMLCanvasElement) {
@@ -129,6 +135,16 @@ export class ToHe3DStudio {
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
 
     this.scene = new THREE.Scene();
+
+    // Procedural Studio IBL via PMREMGenerator + RoomEnvironment (zero external HDRI downloads)
+    const pmremGenerator = new THREE.PMREMGenerator(this.renderer);
+    pmremGenerator.compileEquirectangularShader();
+    const roomEnv = new RoomEnvironment();
+    this.envRenderTarget = pmremGenerator.fromScene(roomEnv, 0.04);
+    roomEnv.dispose();
+    pmremGenerator.dispose();
+    this.scene.environment = this.envRenderTarget.texture;
+    this.scene.environmentIntensity = 0.58;
 
     this.camera = new THREE.PerspectiveCamera(34, 1, 0.1, 40);
     this.camera.position.set(0, 1.35, 6.2);
@@ -181,15 +197,22 @@ export class ToHe3DStudio {
 
     this.doughMat = new THREE.MeshPhysicalMaterial({
       map: this.doughTexture,
-      roughness: 0.48,
+      roughness: 0.54,
       metalness: 0.0,
       clearcoat: 0.16,
       clearcoatRoughness: 0.42,
       sheen: 0.4,
       sheenRoughness: 0.62,
       sheenColor: new THREE.Color('#FFF7E8'),
-      bumpMap: getClayBumpTexture(),
-      bumpScale: 0.018,
+      normalMap: getClayNormalTexture(),
+      normalScale: new THREE.Vector2(0.36, 0.36),
+      roughnessMap: getClayRoughnessTexture(),
+    });
+    applyClayShader(this.doughMat, {
+      shadowHex: '#D8BA92',
+      rimHex: '#FFF1D4',
+      sssStrength: 0.85,
+      marbleStrength: 0,
     });
 
     const doughGeo = new THREE.SphereGeometry(0.95, 36, 26);
@@ -373,10 +396,17 @@ export class ToHe3DStudio {
     });
     const crimsonMat = new THREE.MeshPhysicalMaterial({
       color: '#D63228',
-      roughness: 0.36,
+      roughness: 0.40,
       clearcoat: 0.35,
-      bumpMap: getClayBumpTexture(),
-      bumpScale: 0.012,
+      normalMap: getClayNormalTexture(),
+      normalScale: new THREE.Vector2(0.28, 0.28),
+      roughnessMap: getClayRoughnessTexture(),
+    });
+    applyClayShader(crimsonMat, {
+      shadowHex: '#8E1D18',
+      rimHex: '#FF8C70',
+      sssStrength: 0.68,
+      marbleStrength: 0,
     });
 
     // Real 3D wooden bamboo comb resting cleanly at back-right on the tray
@@ -531,6 +561,7 @@ export class ToHe3DStudio {
       this.fillLight.intensity = 0.78;
       this.rimLight.color.set('#FFF2D6');
       this.rimLight.intensity = 0.55;
+      this.scene.environmentIntensity = 0.58;
       this.lanternPropsGroup.visible = false;
       pMat.color.set('#FFF8DF');
       pMat.size = 0.075;
@@ -545,6 +576,7 @@ export class ToHe3DStudio {
       this.fillLight.intensity = 0.68;
       this.rimLight.color.set('#FFD482');
       this.rimLight.intensity = 0.92;
+      this.scene.environmentIntensity = 0.46;
       this.lanternPropsGroup.visible = false;
       pMat.color.set('#FFB6C1');
       pMat.size = 0.11;
@@ -560,6 +592,7 @@ export class ToHe3DStudio {
       this.fillLight.intensity = 0.65;
       this.rimLight.color.set('#96A8FF');
       this.rimLight.intensity = 0.78;
+      this.scene.environmentIntensity = 0.28;
       this.lanternPropsGroup.visible = true;
       pMat.color.set('#FFE175');
       pMat.size = 0.105;
@@ -568,7 +601,7 @@ export class ToHe3DStudio {
 
   private syncFigurineModel(dna: FigurineDNA, glaze: boolean): void {
     const groovesKey = dna.grooves.map((g) => g.join(',')).join(';');
-    const key = `${dna.baseId}|${dna.p1}|${dna.p2}|${Math.round(dna.mix / 5)}|${dna.faceId}|${dna.accId}|${glaze ? 1 : 0}|${groovesKey}`;
+    const key = `${dna.baseId}|${dna.p1}|${dna.p2}|${Math.round(dna.mix / 5)}|${dna.seed}|${dna.faceId}|${dna.accId}|${glaze ? 1 : 0}|${groovesKey}`;
     if (key === this.lastModelKey) return;
     this.lastModelKey = key;
 
@@ -730,6 +763,14 @@ export class ToHe3DStudio {
         this.doughTexture.needsUpdate = true;
       }
 
+      // Sync Phase 1 dough subsurface scattering shadow & rim tint with active pigments
+      const doughSssKey = `${state.dna.p1}|${state.dna.p2}|${Math.round(state.dna.mix / 5)}`;
+      if (doughSssKey !== this.lastDoughSssKey) {
+        this.lastDoughSssKey = doughSssKey;
+        const liveBlend = mixPigments(state.dna.p1, state.dna.p2, Math.max(0, Math.min(1, state.dna.mix / 100)));
+        updateClayShaderSssColors(this.doughMat, liveBlend.shadowHex, liveBlend.rimHex);
+      }
+
       // Organic soft-body vertex deformation under kneading fingertip!
       const posAttr = this.doughMesh.geometry.attributes.position as THREE.BufferAttribute;
       const breathe = 1 + Math.sin(timeSec * 2.4) * 0.018;
@@ -833,10 +874,20 @@ export class ToHe3DStudio {
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
+    if (this.activePreviewGroup) {
+      this.figurinePivot.remove(this.activePreviewGroup);
+      disposeObjectTree(this.activePreviewGroup);
+      this.activePreviewGroup = null;
+    }
     this.activeClayMats?.dispose();
     for (const tex of Object.values(this.bgTextures)) tex?.dispose();
     this.doughTexture.dispose();
     this.doughMat.dispose();
+    if (this.envRenderTarget) {
+      this.envRenderTarget.dispose();
+      this.envRenderTarget = null;
+    }
+    this.scene.environment = null;
     disposeObjectTree(this.scene);
     this.renderer.dispose();
   }
