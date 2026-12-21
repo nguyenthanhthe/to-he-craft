@@ -4,6 +4,16 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import * as THREE from 'three';
+
+import {
+  DOUGH_DENT_EPSILON,
+  IDLE_FRAME_INTERVAL_MS,
+  isGameBenchActive,
+  resolveStudioShadowMapSize,
+  updateDoughMeshDeformation,
+  type GameBenchActivitySnapshot,
+} from '@/game/engine/tohe3d/ToHe3DScene';
 
 import {
   FOLK_ORDER_PRESETS,
@@ -2276,4 +2286,178 @@ test('test_telemetry_server_ids_and_append_only_inserts', async () => {
     ),
   );
   assert.ok(executedSql.length > 0);
+});
+
+test('test_dough_mesh_dirty_gate_and_idle_workbench_activity', () => {
+  // 1. Build the exact Phase 1 dough geometry (999 vertices, 1,800 triangles)
+  const doughGeo = new THREE.SphereGeometry(0.95, 36, 26);
+  const posAttr = doughGeo.attributes.position as THREE.BufferAttribute;
+  for (let i = 0; i < posAttr.count; i += 1) {
+    const x = posAttr.getX(i);
+    const y = posAttr.getY(i);
+    const z = posAttr.getZ(i);
+    const flatY = y < 0 ? y * 0.48 : y * 0.72;
+    posAttr.setXYZ(i, x * 1.12, flatY, z * 1.04);
+  }
+  doughGeo.computeVertexNormals();
+  const basePos = new Float32Array(posAttr.array);
+  const normAttr = doughGeo.attributes.normal as THREE.BufferAttribute;
+  const baseNormals = new Float32Array(normAttr.array);
+
+  let computeNormalsCalls = 0;
+  const origComputeVertexNormals = doughGeo.computeVertexNormals.bind(doughGeo);
+  doughGeo.computeVertexNormals = () => {
+    computeNormalsCalls += 1;
+    origComputeVertexNormals();
+  };
+
+  let lastScale = 1;
+  const scale = {
+    setScalar: (s: number) => {
+      lastScale = s;
+    },
+  };
+
+  // 2. Idle Phase 1 frames before any kneading: zero GPU uploads, zero normal recomputes, scale breathing only
+  const posVer0 = posAttr.version;
+  const normVer0 = normAttr.version;
+  let deformed = updateDoughMeshDeformation(doughGeo, scale, basePos, baseNormals, false, 0, 0, 0, 1.0);
+  assert.equal(deformed, false);
+  assert.equal(posAttr.version, posVer0);
+  assert.equal(normAttr.version, normVer0);
+  assert.equal(computeNormalsCalls, 0);
+  assert.ok(Math.abs(lastScale - (1 + Math.sin(1.0 * 2.4) * 0.018)) < 1e-9);
+
+  // 3. Active kneading frame (dentStrength > DOUGH_DENT_EPSILON): deforms vertices matching baseline formula
+  const activeTime = 0.5;
+  const dentX = 0.2;
+  const dentY = -0.15;
+  const dentStrength = 0.85;
+  deformed = updateDoughMeshDeformation(
+    doughGeo,
+    scale,
+    basePos,
+    baseNormals,
+    deformed,
+    dentX,
+    dentY,
+    dentStrength,
+    activeTime,
+  );
+  assert.equal(deformed, true);
+  assert.equal(lastScale, 1);
+  assert.equal(posAttr.version, posVer0 + 1);
+  assert.equal(computeNormalsCalls, 1);
+
+  const expectedBreathe = 1 + Math.sin(activeTime * 2.4) * 0.018;
+  for (let i = 0; i < posAttr.count; i += 47) {
+    const bx = basePos[i * 3];
+    const by = basePos[i * 3 + 1];
+    const bz = basePos[i * 3 + 2];
+    const dist = Math.hypot(bx - dentX * 0.85, bz - dentY * 0.85);
+    const dent = dentStrength * Math.exp(-dist * dist * 3.4);
+    const bulge = dentStrength * 0.24 * Math.exp(-Math.pow(dist - 0.65, 2) * 3.0);
+    const yOff = by > 0 ? -dent * 0.26 + bulge * 0.14 : 0;
+    assert.ok(Math.abs(posAttr.getX(i) - bx * (expectedBreathe + bulge * 0.12)) < 1e-5);
+    assert.ok(Math.abs(posAttr.getY(i) - (by * expectedBreathe + yOff)) < 1e-5);
+    assert.ok(Math.abs(posAttr.getZ(i) - bz * (expectedBreathe + bulge * 0.12)) < 1e-5);
+  }
+
+  // 4. Transition from deformed -> idle restores basePos & baseNormals once without computeVertexNormals()
+  const posVerBeforeRestore = posAttr.version;
+  const normVerBeforeRestore = normAttr.version;
+  deformed = updateDoughMeshDeformation(
+    doughGeo,
+    scale,
+    basePos,
+    baseNormals,
+    deformed,
+    dentX,
+    dentY,
+    DOUGH_DENT_EPSILON,
+    2.0,
+  );
+  assert.equal(deformed, false);
+  assert.equal(posAttr.version, posVerBeforeRestore + 1);
+  assert.equal(normAttr.version, normVerBeforeRestore + 1);
+  assert.equal(computeNormalsCalls, 1);
+  assert.deepEqual(Array.from(posAttr.array), Array.from(basePos));
+  assert.deepEqual(Array.from(normAttr.array), Array.from(baseNormals));
+  assert.ok(Math.abs(lastScale - (1 + Math.sin(2.0 * 2.4) * 0.018)) < 1e-9);
+
+  // 5. Subsequent idle frames perform zero buffer uploads and zero normal recomputes
+  const posVerIdle = posAttr.version;
+  const normVerIdle = normAttr.version;
+  for (let frame = 0; frame < 10; frame += 1) {
+    deformed = updateDoughMeshDeformation(
+      doughGeo,
+      scale,
+      basePos,
+      baseNormals,
+      deformed,
+      dentX,
+      dentY,
+      0,
+      2.1 + frame * 0.042,
+    );
+    assert.equal(deformed, false);
+  }
+  assert.equal(posAttr.version, posVerIdle);
+  assert.equal(normAttr.version, normVerIdle);
+  assert.equal(computeNormalsCalls, 1);
+
+  // 6. Shadow map size resolution & preserveDrawingBuffer defaults
+  assert.equal(resolveStudioShadowMapSize(), 1024);
+  assert.equal(resolveStudioShadowMapSize({ shadowMapSize: 512 }), 512);
+  const sceneSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/game/engine/tohe3d/ToHe3DScene.ts'),
+    'utf8',
+  );
+  assert.match(sceneSrc, /preserveDrawingBuffer\s*=\s*options\.preserveDrawingBuffer\s*\?\?\s*false/);
+  assert.match(sceneSrc, /new ToHe3DStudio\(sharedOffscreenCanvas,\s*\{\s*preserveDrawingBuffer:\s*true,?\s*\}\)/);
+
+  // 7. Idle workbench pacing interval (20-24fps -> 42-50ms) and activity predicate
+  assert.ok(IDLE_FRAME_INTERVAL_MS >= 42 && IDLE_FRAME_INTERVAL_MS <= 50);
+
+  const settledSim = createClaySim();
+  const baseSnap: GameBenchActivitySnapshot = {
+    sim: settledSim,
+    pointerActive: false,
+    isCarving: false,
+    isKneading: false,
+    isOrbiting: false,
+    sculptDragging: false,
+    hasDragPreview: false,
+    dentStrength: 0,
+    whistlePulse: 0,
+    launchOffset: 0,
+    launchVel: 0,
+    yaw: 0.14,
+    yawVel: 0,
+    pitch: 0,
+    cameraSettling: false,
+    nowMs: 5000,
+    lastActivityMs: 0,
+    reducedMotion: false,
+  };
+  assert.equal(isGameBenchActive(baseSnap), false);
+  assert.equal(isGameBenchActive({ ...baseSnap, yaw: 1.5, yawVel: 0 }), false);
+
+  assert.equal(isGameBenchActive({ ...baseSnap, pointerActive: true }), true);
+  assert.equal(isGameBenchActive({ ...baseSnap, isCarving: true }), true);
+  assert.equal(isGameBenchActive({ ...baseSnap, hasDragPreview: true }), true);
+  assert.equal(isGameBenchActive({ ...baseSnap, dentStrength: 0.2 }), true);
+  assert.equal(isGameBenchActive({ ...baseSnap, whistlePulse: 0.5 }), true);
+  assert.equal(isGameBenchActive({ ...baseSnap, launchVel: -1200 }), true);
+  assert.equal(isGameBenchActive({ ...baseSnap, yawVel: 0.5 }), true);
+  assert.equal(isGameBenchActive({ ...baseSnap, yaw: 0.25 }), true);
+  assert.equal(isGameBenchActive({ ...baseSnap, pitch: 0.05 }), true);
+  assert.equal(isGameBenchActive({ ...baseSnap, cameraSettling: true }), true);
+  assert.equal(isGameBenchActive({ ...baseSnap, lastActivityMs: 4900 }), true);
+
+  const activeSim = createClaySim();
+  triggerClaySnapPop(activeSim, 1);
+  assert.equal(isGameBenchActive({ ...baseSnap, sim: activeSim }), true);
+
+  doughGeo.dispose();
 });

@@ -51,7 +51,12 @@ import {
   evaluateSculptGesture,
   getSculptStrokeCanvasPoints,
 } from '@/game/engine/accessoryAnchors';
-import { ToHe3DStudio, type DragPreview3D } from '@/game/engine/tohe3d/ToHe3DScene';
+import {
+  IDLE_FRAME_INTERVAL_MS,
+  ToHe3DStudio,
+  isGameBenchActive,
+  type DragPreview3D,
+} from '@/game/engine/tohe3d/ToHe3DScene';
 import type {
   CraftPhase,
   FestivalTimeOfDay,
@@ -169,6 +174,7 @@ export function GameBenchCanvas({
   const prevSnapKeyRef = useRef<string>(`${dna.baseId}:${dna.faceId}:${dna.accId}`);
   const rectRef = useRef<CanvasRect>({ x: 0, y: 0, w: 320, h: 320 });
   const wakeRef = useRef<(() => void) | null>(null);
+  const lastActivityMsRef = useRef<number>(0);
 
   // 3D turntable & dough dent state
   const viewRef = useRef({
@@ -390,6 +396,8 @@ export function GameBenchCanvas({
 
     let rafId = 0;
     let lastTs = 0;
+    let lastPaintTs = 0;
+    let overlayDirty = false;
     let width = 320;
     let height = 320;
     let dpr = 1;
@@ -404,6 +412,7 @@ export function GameBenchCanvas({
       overlay.height = Math.round(height * dpr);
       overlay.style.width = `${width}px`;
       overlay.style.height = `${height}px`;
+      overlayDirty = false;
       rectRef.current = { x: width * 0.08, y: height * 0.05, w: width * 0.84, h: height * 0.88 };
       studioRef.current?.resize(width, height, dpr);
     };
@@ -485,16 +494,46 @@ export function GameBenchCanvas({
         running = false;
         return;
       }
+
+      const curPhase = phaseRef.current;
+      const p = ptrRef.current;
+      const v = viewRef.current;
+      const active = isGameBenchActive({
+        sim: simRef.current,
+        pointerActive: p.active,
+        isCarving: p.isCarving,
+        isKneading: p.isKneading,
+        isOrbiting: p.isOrbiting,
+        sculptDragging: sculptDragRef.current.active,
+        hasDragPreview: dragPreviewRef.current !== null,
+        dentStrength: v.dentStrength,
+        whistlePulse: whistlePulseRef.current,
+        launchOffset: launchRef.current.offset,
+        launchVel: launchRef.current.vel,
+        yaw: v.yaw,
+        yawVel: v.yawVel,
+        pitch: v.pitch,
+        cameraSettling: studioRef.current ? studioRef.current.isCameraSettling(curPhase) : false,
+        nowMs: ts,
+        lastActivityMs: lastActivityMsRef.current,
+        reducedMotion,
+      });
+
+      if (!active && !reducedMotion && lastPaintTs > 0 && ts - lastPaintTs < IDLE_FRAME_INTERVAL_MS) {
+        rafId = window.requestAnimationFrame(drawFrame);
+        return;
+      }
+
       const dt = lastTs === 0 ? 0.016 : Math.min(0.033, Math.max(0.004, (ts - lastTs) / 1000));
       lastTs = ts;
+      lastPaintTs = ts;
       const timeSec = reducedMotion ? 0 : ts / 1000;
 
       stepClaySim(simRef.current, dt);
       if (whistlePulseRef.current > 0) whistlePulseRef.current = Math.max(0, whistlePulseRef.current - dt * 1.4);
 
-      const v = viewRef.current;
       v.dentStrength = Math.max(0, v.dentStrength - dt * 3.8);
-      if (!ptrRef.current.isOrbiting) {
+      if (!p.isOrbiting) {
         v.yaw += v.yawVel * dt;
         v.yawVel *= Math.exp(-3.4 * dt);
         // Gentle elastic settle toward flattering 3/4 showcase when idle & near front
@@ -508,7 +547,6 @@ export function GameBenchCanvas({
         stepFlickLaunch(launchRef.current, dt, height);
       }
 
-      const curPhase = phaseRef.current;
       const curDna = dnaRef.current;
       const atmo = timeOfDayRef.current;
       const sc = sculptRef.current;
@@ -540,66 +578,99 @@ export function GameBenchCanvas({
       }
 
       // 2. Render transparent 2D HUD overlay (or full 2D fallback if WebGL unavailable)
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      ctx.clearRect(0, 0, width, height);
+      const hasSculptGuides =
+        !webglFailedRef.current && curPhase === 'sculpt' && mascotPickedRef.current && Boolean(sc && !sc.completed);
+      const hasCombStroke = curPhase === 'style' && combRef.current && p.isCarving;
+      let hasActiveTrail = false;
+      const trail = simRef.current.trail;
+      for (let i = 0; i < trail.length; i += 1) {
+        if (trail[i].life > 0) {
+          hasActiveTrail = true;
+          break;
+        }
+      }
+      let hasActiveParticles = false;
+      const particles = simRef.current.particles;
+      for (let i = 0; i < particles.length; i += 1) {
+        if (particles[i].life > 0) {
+          hasActiveParticles = true;
+          break;
+        }
+      }
 
-      const figRect: CanvasRect = {
-        ...rectRef.current,
-        y: rectRef.current.y - launchRef.current.offset,
-      };
+      const needsOverlayDraw =
+        webglFailedRef.current || hasSculptGuides || hasCombStroke || hasActiveTrail || hasActiveParticles;
 
-      if (webglFailedRef.current) {
-        renderIllustratedWorkbench(ctx, width, height, timeSec, atmo);
-        if (curPhase === 'dye') {
-          renderTactileRawDoughBench(ctx, rectRef.current, timeSec, simRef.current, curDna, whistlePulseRef.current, atmo);
-        } else if (curPhase === 'sculpt' && (!mascotPickedRef.current || (sc && !sc.completed))) {
-          renderSculptGuideOverlay(
+      if (needsOverlayDraw) {
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        ctx.clearRect(0, 0, width, height);
+
+        const figRect: CanvasRect = {
+          ...rectRef.current,
+          y: rectRef.current.y - launchRef.current.offset,
+        };
+
+        if (webglFailedRef.current) {
+          renderIllustratedWorkbench(ctx, width, height, timeSec, atmo);
+          if (curPhase === 'dye') {
+            renderTactileRawDoughBench(ctx, rectRef.current, timeSec, simRef.current, curDna, whistlePulseRef.current, atmo);
+          } else if (curPhase === 'sculpt' && (!mascotPickedRef.current || (sc && !sc.completed))) {
+            renderSculptGuideOverlay(
+              ctx,
+              rectRef.current,
+              curDna.baseId,
+              curDna,
+              mascotPickedRef.current ? (sc?.stepIndex ?? 0) : 0,
+              sculptDragRef.current.progress,
+              sculptDragRef.current.pointer,
+              timeSec,
+            );
+          } else {
+            renderIllustratedFigurine(ctx, curDna, figRect, {
+              timeSec,
+              bounce: simRef.current.snapScale,
+              whistlePulse: whistlePulseRef.current,
+              glaze: glazeRef.current,
+              timeOfDay: atmo,
+            });
+          }
+        } else if (hasSculptGuides) {
+          drawSculptGuidesOverlay(timeSec);
+        }
+
+        // Live 3-tooth bamboo comb preview stroke in Style + Comb tab
+        if (hasCombStroke) {
+          ctx.save();
+          ctx.strokeStyle = 'rgba(28, 20, 13, 0.55)';
+          ctx.lineCap = 'round';
+          ctx.lineWidth = 2.4;
+          for (const offset of [-4, 0, 4]) {
+            ctx.beginPath();
+            ctx.moveTo(p.carveStartX, p.carveStartY + offset);
+            ctx.lineTo(p.carveCurX, p.carveCurY + offset);
+            ctx.stroke();
+          }
+          ctx.restore();
+        }
+
+        if (hasActiveTrail) {
+          renderPointerTrail(ctx, simRef.current, width, height);
+        }
+        if (hasActiveParticles) {
+          renderParticles(
             ctx,
-            rectRef.current,
-            curDna.baseId,
-            curDna,
-            mascotPickedRef.current ? (sc?.stepIndex ?? 0) : 0,
-            sculptDragRef.current.progress,
-            sculptDragRef.current.pointer,
-            timeSec,
+            simRef.current,
+            rectRef.current.x + rectRef.current.w * 0.5,
+            rectRef.current.y + rectRef.current.h * 0.5,
+            Math.min(rectRef.current.w, rectRef.current.h) * 0.42,
           );
-        } else {
-          renderIllustratedFigurine(ctx, curDna, figRect, {
-            timeSec,
-            bounce: simRef.current.snapScale,
-            whistlePulse: whistlePulseRef.current,
-            glaze: glazeRef.current,
-            timeOfDay: atmo,
-          });
         }
-      } else if (curPhase === 'sculpt') {
-        drawSculptGuidesOverlay(timeSec);
+        overlayDirty = true;
+      } else if (overlayDirty) {
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        ctx.clearRect(0, 0, width, height);
+        overlayDirty = false;
       }
-
-      // Live 3-tooth bamboo comb preview stroke in Style + Comb tab
-      const p = ptrRef.current;
-      if (curPhase === 'style' && combRef.current && p.isCarving) {
-        ctx.save();
-        ctx.strokeStyle = 'rgba(28, 20, 13, 0.55)';
-        ctx.lineCap = 'round';
-        ctx.lineWidth = 2.4;
-        for (const offset of [-4, 0, 4]) {
-          ctx.beginPath();
-          ctx.moveTo(p.carveStartX, p.carveStartY + offset);
-          ctx.lineTo(p.carveCurX, p.carveCurY + offset);
-          ctx.stroke();
-        }
-        ctx.restore();
-      }
-
-      renderPointerTrail(ctx, simRef.current, width, height);
-      renderParticles(
-        ctx,
-        simRef.current,
-        rectRef.current.x + rectRef.current.w * 0.5,
-        rectRef.current.y + rectRef.current.h * 0.5,
-        Math.min(rectRef.current.w, rectRef.current.h) * 0.42,
-      );
 
       if (!reducedMotion) {
         rafId = window.requestAnimationFrame(drawFrame);
@@ -609,6 +680,8 @@ export function GameBenchCanvas({
     };
 
     const wake = () => {
+      lastActivityMsRef.current = performance.now();
+      lastPaintTs = 0;
       if (running) return;
       running = true;
       lastTs = 0;

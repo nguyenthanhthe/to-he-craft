@@ -10,6 +10,7 @@
  *    physically attached 3D accessories + 3D carved comb grooves + interactive 360° turntable!
  */
 import * as THREE from 'three';
+import { isClaySimActive, type ClaySimState } from '@/atelier/engine/clayPhysics';
 import type { AccessoryId, FigurineDNA } from '@/atelier/engine/figurineDna';
 import { getPigmentMeta, mixPigments } from '@/atelier/engine/pigmentRecipes';
 import type { CraftPhase, FestivalTimeOfDay } from '@/game/engine/craftLoopEngine';
@@ -79,6 +80,130 @@ function disposeObjectTree(root: THREE.Object3D): void {
   });
 }
 
+export const DOUGH_DENT_EPSILON = 0.001;
+export const IDLE_FRAME_INTERVAL_MS = 42;
+export const ACTIVE_TAIL_MS = 600;
+
+export interface ToHe3DStudioOptions {
+  /** Keep WebGL drawing buffer after present (only needed for offscreen drawImage/toDataURL snapshots). Defaults to false. */
+  preserveDrawingBuffer?: boolean;
+  /** Override directional key light shadow map resolution. Defaults to 512 on small/coarse-pointer viewports, 1024 on desktop. */
+  shadowMapSize?: number;
+}
+
+export function resolveStudioShadowMapSize(options?: ToHe3DStudioOptions): number {
+  if (typeof options?.shadowMapSize === 'number' && options.shadowMapSize > 0) {
+    return options.shadowMapSize;
+  }
+  if (typeof window !== 'undefined') {
+    const isSmallViewport = window.innerWidth > 0 && window.innerWidth < 768;
+    const isCoarsePointer =
+      typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches;
+    if (isSmallViewport || isCoarsePointer) {
+      return 512;
+    }
+  }
+  return 1024;
+}
+
+/**
+ * Dirty-gated soft-body dough mesh update:
+ * - Active kneading (`dentStrength > DOUGH_DENT_EPSILON`): applies baseline fingertip dent/bulge
+ *   deformation, resets uniform scale to 1, uploads positions, recomputes vertex normals, and returns `true`.
+ * - Idle (`dentStrength <= DOUGH_DENT_EPSILON`): restores cached rest positions and normals once on the
+ *   deformed -> idle transition, performs zero vertex/normal uploads on subsequent idle frames, and drives
+ *   breathing via uniform mesh scale. Returns `false`.
+ */
+export function updateDoughMeshDeformation(
+  geometry: THREE.BufferGeometry,
+  scale: { setScalar: (s: number) => void },
+  basePos: Float32Array,
+  baseNormals: Float32Array,
+  wasDeformed: boolean,
+  dentX: number,
+  dentY: number,
+  dentStrength: number,
+  timeSec: number,
+): boolean {
+  const breathe = 1 + Math.sin(timeSec * 2.4) * 0.018;
+  const posAttr = geometry.attributes.position as THREE.BufferAttribute;
+
+  if (dentStrength > DOUGH_DENT_EPSILON) {
+    scale.setScalar(1);
+    for (let i = 0; i < posAttr.count; i += 1) {
+      const bx = basePos[i * 3];
+      const by = basePos[i * 3 + 1];
+      const bz = basePos[i * 3 + 2];
+      const dist = Math.hypot(bx - dentX * 0.85, bz - dentY * 0.85);
+      const dent = dentStrength * Math.exp(-dist * dist * 3.4);
+      const bulge = dentStrength * 0.24 * Math.exp(-Math.pow(dist - 0.65, 2) * 3.0);
+      const yOff = by > 0 ? -dent * 0.26 + bulge * 0.14 : 0;
+      posAttr.setXYZ(i, bx * (breathe + bulge * 0.12), by * breathe + yOff, bz * (breathe + bulge * 0.12));
+    }
+    posAttr.needsUpdate = true;
+    geometry.computeVertexNormals();
+    return true;
+  }
+
+  if (wasDeformed) {
+    (posAttr.array as Float32Array).set(basePos);
+    posAttr.needsUpdate = true;
+    const normAttr = geometry.attributes.normal as THREE.BufferAttribute | undefined;
+    if (normAttr) {
+      (normAttr.array as Float32Array).set(baseNormals);
+      normAttr.needsUpdate = true;
+    }
+  }
+  scale.setScalar(breathe);
+  return false;
+}
+
+export interface GameBenchActivitySnapshot {
+  sim: ClaySimState;
+  pointerActive: boolean;
+  isCarving: boolean;
+  isKneading: boolean;
+  isOrbiting: boolean;
+  sculptDragging: boolean;
+  hasDragPreview: boolean;
+  dentStrength: number;
+  whistlePulse: number;
+  launchOffset: number;
+  launchVel: number;
+  yaw: number;
+  yawVel: number;
+  pitch: number;
+  cameraSettling: boolean;
+  nowMs: number;
+  lastActivityMs: number;
+  reducedMotion: boolean;
+}
+
+/** Return true while any workbench interaction, physics, turntable settle, or camera lerp needs 60fps. */
+export function isGameBenchActive(state: GameBenchActivitySnapshot): boolean {
+  if (
+    state.pointerActive ||
+    state.isCarving ||
+    state.isKneading ||
+    state.isOrbiting ||
+    state.sculptDragging ||
+    state.hasDragPreview
+  ) {
+    return true;
+  }
+  if (!state.reducedMotion && state.nowMs - state.lastActivityMs < ACTIVE_TAIL_MS) {
+    return true;
+  }
+  if (state.dentStrength > DOUGH_DENT_EPSILON) return true;
+  if (state.whistlePulse > 0.005) return true;
+  if (state.launchOffset !== 0 || state.launchVel !== 0) return true;
+  if (Math.abs(state.yawVel) > 0.01) return true;
+  if (Math.abs(state.yaw) < 0.35 && Math.abs(0.14 - state.yaw) > 0.005) return true;
+  if (Math.abs(state.pitch) > 0.005) return true;
+  if (state.cameraSettling) return true;
+  return isClaySimActive(state.sim);
+}
+
 export class ToHe3DStudio {
   private renderer: THREE.WebGLRenderer;
   private scene: THREE.Scene;
@@ -92,6 +217,8 @@ export class ToHe3DStudio {
   private doughGroup: THREE.Group;
   private doughMesh: THREE.Mesh;
   private doughBasePos: Float32Array;
+  private doughBaseNormals: Float32Array;
+  private doughDeformed = false;
   private doughCanvas: HTMLCanvasElement;
   private doughTexture: THREE.CanvasTexture;
   private doughMat: THREE.MeshPhysicalMaterial;
@@ -114,12 +241,14 @@ export class ToHe3DStudio {
   private bgTextures: Partial<Record<FestivalTimeOfDay, THREE.CanvasTexture>> = {};
   private disposed = false;
 
-  constructor(canvas: HTMLCanvasElement) {
+  constructor(canvas: HTMLCanvasElement, options: ToHe3DStudioOptions = {}) {
+    const preserveDrawingBuffer = options.preserveDrawingBuffer ?? false;
+    const shadowMapSize = resolveStudioShadowMapSize(options);
     this.renderer = new THREE.WebGLRenderer({
       canvas,
       antialias: true,
       alpha: true,
-      preserveDrawingBuffer: true,
+      preserveDrawingBuffer,
       powerPreference: 'high-performance',
     });
     this.renderer.shadowMap.enabled = true;
@@ -141,7 +270,7 @@ export class ToHe3DStudio {
     this.keyLight = new THREE.DirectionalLight('#FFF5E0', 2.0);
     this.keyLight.position.set(-3.2, 5.4, 4.4);
     this.keyLight.castShadow = true;
-    this.keyLight.shadow.mapSize.set(1024, 1024);
+    this.keyLight.shadow.mapSize.set(shadowMapSize, shadowMapSize);
     this.keyLight.shadow.camera.near = 1;
     this.keyLight.shadow.camera.far = 16;
     this.keyLight.shadow.camera.left = -3.4;
@@ -204,6 +333,8 @@ export class ToHe3DStudio {
     }
     doughGeo.computeVertexNormals();
     this.doughBasePos = new Float32Array(posAttr.array);
+    const normAttr = doughGeo.attributes.normal as THREE.BufferAttribute;
+    this.doughBaseNormals = new Float32Array(normAttr.array);
     this.doughMesh = new THREE.Mesh(doughGeo, this.doughMat);
     this.doughMesh.castShadow = true;
     this.doughMesh.receiveShadow = true;
@@ -687,6 +818,17 @@ export class ToHe3DStudio {
     this.camera.updateProjectionMatrix();
   }
 
+  /** Return true while the camera is still lerping toward the target phase framing. */
+  isCameraSettling(phase: CraftPhase): boolean {
+    const isDoughView = phase === 'dye';
+    const targetCamY = isDoughView ? 3.25 : 1.15;
+    const targetCamZ = isDoughView ? 4.45 : 5.75;
+    return (
+      Math.abs(targetCamY - this.camera.position.y) > 0.005 ||
+      Math.abs(targetCamZ - this.camera.position.z) > 0.005
+    );
+  }
+
   render(state: Scene3DState, timeSec: number): void {
     if (this.disposed) return;
     this.applyAtmosphere(state.timeOfDay);
@@ -730,21 +872,18 @@ export class ToHe3DStudio {
         this.doughTexture.needsUpdate = true;
       }
 
-      // Organic soft-body vertex deformation under kneading fingertip!
-      const posAttr = this.doughMesh.geometry.attributes.position as THREE.BufferAttribute;
-      const breathe = 1 + Math.sin(timeSec * 2.4) * 0.018;
-      for (let i = 0; i < posAttr.count; i += 1) {
-        const bx = this.doughBasePos[i * 3];
-        const by = this.doughBasePos[i * 3 + 1];
-        const bz = this.doughBasePos[i * 3 + 2];
-        const dist = Math.hypot(bx - state.dentX * 0.85, bz - state.dentY * 0.85);
-        const dent = state.dentStrength * Math.exp(-dist * dist * 3.4);
-        const bulge = state.dentStrength * 0.24 * Math.exp(-Math.pow(dist - 0.65, 2) * 3.0);
-        const yOff = by > 0 ? -dent * 0.26 + bulge * 0.14 : 0;
-        posAttr.setXYZ(i, bx * (breathe + bulge * 0.12), by * breathe + yOff, bz * (breathe + bulge * 0.12));
-      }
-      posAttr.needsUpdate = true;
-      this.doughMesh.geometry.computeVertexNormals();
+      // Organic soft-body vertex deformation under kneading fingertip (dirty-gated when idle)
+      this.doughDeformed = updateDoughMeshDeformation(
+        this.doughMesh.geometry,
+        this.doughMesh.scale,
+        this.doughBasePos,
+        this.doughBaseNormals,
+        this.doughDeformed,
+        state.dentX,
+        state.dentY,
+        state.dentStrength,
+        timeSec,
+      );
       this.doughMesh.rotation.y = state.swirlAngle * 0.35;
 
       // Animate Phase 1 whistle soundwave rings
@@ -870,7 +1009,9 @@ export function renderToHe3DSnapshot(
   try {
     if (!sharedOffscreenCanvas || !sharedOffscreenStudio) {
       sharedOffscreenCanvas = document.createElement('canvas');
-      sharedOffscreenStudio = new ToHe3DStudio(sharedOffscreenCanvas);
+      sharedOffscreenStudio = new ToHe3DStudio(sharedOffscreenCanvas, {
+        preserveDrawingBuffer: true,
+      });
     }
     sharedOffscreenStudio.resize(size, size, 1);
 
