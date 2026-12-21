@@ -49,7 +49,7 @@
                         "role":  "studio-s0",
                         "state":  "succeeded",
                         "outcome":  "unknown",
-                        "liveness":  "live",
+                        "liveness":  "unknown",
                         "sha":  "0a26a26242ae0b2d88e1eb88e7aa9d9d04e4710f"
                     }
                 ]
