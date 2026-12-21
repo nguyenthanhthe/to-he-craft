@@ -5,10 +5,10 @@
     "workers":  [
                     {
                         "role":  "ci",
-                        "state":  "ready",
-                        "outcome":  "in_progress",
-                        "liveness":  "live",
-                        "sha":  "14b8ffecc206eddd856f6334cb58717638ccf04f"
+                        "state":  "succeeded",
+                        "outcome":  "unknown",
+                        "liveness":  "unknown",
+                        "sha":  "b0abec827e2d6c045b45aef70a53f2e56417a257"
                     },
                     {
                         "role":  "engine-rd",
@@ -28,7 +28,7 @@
                         "role":  "integration",
                         "state":  "succeeded",
                         "outcome":  "unknown",
-                        "liveness":  "live",
+                        "liveness":  "unknown",
                         "sha":  "273250f09e83507c7e5bc01a0e8a360704ab6b34"
                     },
                     {
