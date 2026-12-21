@@ -51,7 +51,13 @@ import {
   evaluateSculptGesture,
   getSculptStrokeCanvasPoints,
 } from '@/game/engine/accessoryAnchors';
-import { ToHe3DStudio, type DragPreview3D } from '@/game/engine/tohe3d/ToHe3DScene';
+import {
+  ToHe3DStudio,
+  clampStudioDpr,
+  detectWebGLQualityTier,
+  resolveWebGLQualityProfile,
+  type DragPreview3D,
+} from '@/game/engine/tohe3d/ToHe3DScene';
 import type {
   CraftPhase,
   FestivalTimeOfDay,
@@ -234,25 +240,72 @@ export function GameBenchCanvas({
     onKneadMetricsRef.current = onKneadMetrics;
   });
 
-  // Mount Three.js 3D Clay Studio once
+  // Mount Three.js 3D Clay Studio once with WebGL context loss/restore recovery
   useEffect(() => {
     const glCanvas = glCanvasRef.current;
     if (!glCanvas) return;
-    try {
-      const studio = new ToHe3DStudio(glCanvas);
-      studioRef.current = studio;
-      webglFailedRef.current = false;
-      const box = containerRef.current?.getBoundingClientRect();
-      if (box && box.width > 0 && box.height > 0) {
-        studio.resize(box.width, box.height, Math.min(window.devicePixelRatio || 1, 2));
-      }
-    } catch {
+    let active = true;
+
+    const activate2DFallback = (deferStateUpdate: boolean) => {
+      studioRef.current?.dispose();
       studioRef.current = null;
       webglFailedRef.current = true;
-      queueMicrotask(() => setIs3DActive(false));
+      if (deferStateUpdate) {
+        queueMicrotask(() => {
+          if (active) setIs3DActive(false);
+        });
+      } else if (active) {
+        setIs3DActive(false);
+      }
       preloadGameSprites(() => wakeRef.current?.());
-    }
+      wakeRef.current?.();
+    };
+
+    const initStudio = (isInitialMount: boolean) => {
+      if (!active) return;
+      try {
+        studioRef.current?.dispose();
+        const qualityTier = detectWebGLQualityTier();
+        const profile = resolveWebGLQualityProfile(qualityTier);
+        const studio = new ToHe3DStudio(glCanvas, {
+          alpha: false,
+          preserveDrawingBuffer: false,
+          qualityTier,
+        });
+        studioRef.current = studio;
+        webglFailedRef.current = false;
+        const box = containerRef.current?.getBoundingClientRect();
+        if (box && box.width > 0 && box.height > 0) {
+          studio.resize(box.width, box.height, clampStudioDpr(window.devicePixelRatio || 1, profile));
+        }
+        if (!isInitialMount && active) {
+          setIs3DActive(true);
+        }
+        wakeRef.current?.();
+      } catch {
+        activate2DFallback(isInitialMount);
+      }
+    };
+
+    const handleContextLost = (event: Event) => {
+      event.preventDefault();
+      if (!active) return;
+      activate2DFallback(false);
+    };
+
+    const handleContextRestored = () => {
+      if (!active) return;
+      initStudio(false);
+    };
+
+    glCanvas.addEventListener('webglcontextlost', handleContextLost);
+    glCanvas.addEventListener('webglcontextrestored', handleContextRestored);
+    initStudio(true);
+
     return () => {
+      active = false;
+      glCanvas.removeEventListener('webglcontextlost', handleContextLost);
+      glCanvas.removeEventListener('webglcontextrestored', handleContextRestored);
       studioRef.current?.dispose();
       studioRef.current = null;
     };
@@ -399,13 +452,17 @@ export function GameBenchCanvas({
       const box = container.getBoundingClientRect();
       width = Math.max(220, Math.round(box.width));
       height = Math.max(220, Math.round(box.height));
-      dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const rawDpr = window.devicePixelRatio || 1;
+      const studioProfile =
+        studioRef.current?.getQualityProfile() ??
+        resolveWebGLQualityProfile(detectWebGLQualityTier());
+      dpr = Math.min(rawDpr, 2);
       overlay.width = Math.round(width * dpr);
       overlay.height = Math.round(height * dpr);
       overlay.style.width = `${width}px`;
       overlay.style.height = `${height}px`;
       rectRef.current = { x: width * 0.08, y: height * 0.05, w: width * 0.84, h: height * 0.88 };
-      studioRef.current?.resize(width, height, dpr);
+      studioRef.current?.resize(width, height, clampStudioDpr(rawDpr, studioProfile));
     };
 
     const drawSculptGuidesOverlay = (timeSec: number) => {

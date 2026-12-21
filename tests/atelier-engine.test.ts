@@ -38,6 +38,12 @@ import {
   getAccessoryAnchor,
   type AnchoredAccessoryId,
 } from '@/game/engine/accessoryAnchors';
+import {
+  MOBILE_VIEWPORT_MAX_WIDTH,
+  clampStudioDpr,
+  detectWebGLQualityTier,
+  resolveWebGLQualityProfile,
+} from '@/game/engine/tohe3d/webglQuality';
 import { foldGain, mapVideoLandmarkToViewfinder } from '@/game/engine/foldMath';
 import { scoreSpokenMatch } from '@/game/audio/voiceCoach';
 import { getCulturalBridge } from '@/game/data/culturalBridges';
@@ -2277,3 +2283,87 @@ test('test_telemetry_server_ids_and_append_only_inserts', async () => {
   );
   assert.ok(executedSql.length > 0);
 });
+
+test('test_adaptive_mobile_webgl_quality_tier_and_dpr_cap', () => {
+  // Narrow mobile viewports and coarse-pointer devices resolve to mobile tier
+  assert.equal(detectWebGLQualityTier({ innerWidth: 390, coarsePointer: false }), 'mobile');
+  assert.equal(detectWebGLQualityTier({ innerWidth: 360, coarsePointer: true }), 'mobile');
+  assert.equal(
+    detectWebGLQualityTier({ innerWidth: MOBILE_VIEWPORT_MAX_WIDTH, coarsePointer: false }),
+    'mobile',
+  );
+  assert.equal(detectWebGLQualityTier({ innerWidth: 1024, coarsePointer: true }), 'mobile');
+
+  // Desktop fine-pointer viewports retain desktop tier
+  assert.equal(detectWebGLQualityTier({ innerWidth: 1280, coarsePointer: false }), 'desktop');
+  assert.equal(detectWebGLQualityTier({ innerWidth: 1440, coarsePointer: false }), 'desktop');
+
+  const mobile = resolveWebGLQualityProfile('mobile');
+  const desktop = resolveWebGLQualityProfile('desktop');
+
+  // Desktop retains full visual quality (2x DPR, 1024x1024 PCFSoftShadowMap, antialias)
+  assert.equal(desktop.maxDpr, 2);
+  assert.equal(desktop.shadowMapSize, 1024);
+  assert.equal(desktop.shadowFilter, 'pcf-soft');
+  assert.equal(desktop.antialias, true);
+
+  // Mobile caps DPR <= 1.5, drops shadow map to 512x512 (75% fewer texels), uses PCFShadowMap
+  assert.ok(mobile.maxDpr <= 1.5 && mobile.maxDpr >= 1);
+  assert.equal(mobile.shadowMapSize, 512);
+  assert.equal(mobile.shadowFilter, 'pcf');
+  assert.equal(
+    (mobile.shadowMapSize * mobile.shadowMapSize) / (desktop.shadowMapSize * desktop.shadowMapSize),
+    0.25,
+  );
+
+  // Backing-buffer pixel count on 390x844 (374x305 CSS canvas) drops >= 40% at DPR 2 and 3
+  for (const dpr of [2, 3]) {
+    const baselineDpr = clampStudioDpr(dpr, desktop);
+    const mobileDpr = clampStudioDpr(dpr, mobile);
+    const baselinePixels = Math.round(374 * baselineDpr) * Math.round(305 * baselineDpr);
+    const mobilePixels = Math.round(374 * mobileDpr) * Math.round(305 * mobileDpr);
+    const reduction = 1 - mobilePixels / baselinePixels;
+    assert.ok(
+      reduction >= 0.4,
+      `expected >= 40% mobile pixel reduction at DPR ${dpr}, got ${(reduction * 100).toFixed(1)}%`,
+    );
+  }
+
+  // Defensive DPR clamping
+  assert.equal(clampStudioDpr(0, mobile), 1);
+  assert.equal(clampStudioDpr(Number.NaN, desktop), 1);
+  assert.equal(clampStudioDpr(3, desktop), 2);
+  assert.equal(clampStudioDpr(3, mobile), mobile.maxDpr);
+});
+
+test('test_webgl_snapshot_and_context_recovery_contracts', () => {
+  const sceneSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/game/engine/tohe3d/ToHe3DScene.ts'),
+    'utf8',
+  );
+  const benchSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/game/components/GameBenchCanvas.tsx'),
+    'utf8',
+  );
+
+  // Live studio defaults to alpha: false and preserveDrawingBuffer: false; offscreen uses alpha: true
+  assert.match(sceneSrc, /alpha:\s*options\.alpha\s*\?\?\s*false/);
+  assert.match(sceneSrc, /preserveDrawingBuffer:\s*options\.preserveDrawingBuffer\s*\?\?\s*false/);
+  assert.match(sceneSrc, /sharedOffscreenStudio\s*=\s*new ToHe3DStudio\(sharedOffscreenCanvas,\s*\{[\s\S]*?alpha:\s*true/);
+
+  // captureSnapshotDataUrl renders synchronously immediately before drawImage readback
+  const snapIdx = sceneSrc.indexOf('captureSnapshotDataUrl(');
+  assert.ok(snapIdx > 0, 'captureSnapshotDataUrl must exist on ToHe3DStudio');
+  const snapBody = sceneSrc.slice(snapIdx, snapIdx + 900);
+  const renderIdx = snapBody.indexOf('this.renderer.render(this.scene, this.camera)');
+  const drawIdx = snapBody.indexOf('ctx.drawImage(');
+  assert.ok(renderIdx > 0 && drawIdx > renderIdx, 'captureSnapshotDataUrl must render before drawImage');
+
+  // GameBenchCanvas registers and cleans up webglcontextlost & webglcontextrestored listeners
+  assert.match(benchSrc, /addEventListener\(['"]webglcontextlost['"]/);
+  assert.match(benchSrc, /addEventListener\(['"]webglcontextrestored['"]/);
+  assert.match(benchSrc, /removeEventListener\(['"]webglcontextlost['"]/);
+  assert.match(benchSrc, /removeEventListener\(['"]webglcontextrestored['"]/);
+  assert.match(benchSrc, /event\.preventDefault\(\)/);
+});
+

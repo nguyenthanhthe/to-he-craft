@@ -30,6 +30,30 @@ import {
   type SkewerAssembly,
 } from './accessories3d';
 import { buildMascot3D } from './mascots3d';
+import {
+  clampStudioDpr,
+  detectWebGLQualityTier,
+  resolveWebGLQualityProfile,
+  type WebGLQualityProfile,
+  type WebGLQualityTier,
+} from './webglQuality';
+
+export {
+  clampStudioDpr,
+  detectWebGLQualityTier,
+  resolveWebGLQualityProfile,
+  type WebGLQualityProfile,
+  type WebGLQualityTier,
+};
+
+export interface ToHe3DStudioOptions {
+  /** Enable alpha compositing on the WebGL drawing buffer (default false for live opaque canvas). */
+  alpha?: boolean;
+  /** Preserve drawing buffer across frames (default false to avoid mobile framebuffer copies). */
+  preserveDrawingBuffer?: boolean;
+  /** Explicit quality tier override; defaults to runtime detection from viewport and pointer type. */
+  qualityTier?: WebGLQualityTier;
+}
 
 export interface DragPreview3D {
   accId: Exclude<AccessoryId, 'none'>;
@@ -112,18 +136,25 @@ export class ToHe3DStudio {
   private lastDoughPaintKey = '';
   private lastAtmo: FestivalTimeOfDay | null = null;
   private bgTextures: Partial<Record<FestivalTimeOfDay, THREE.CanvasTexture>> = {};
+  private readonly qualityProfile: WebGLQualityProfile;
   private disposed = false;
 
-  constructor(canvas: HTMLCanvasElement) {
+  constructor(canvas: HTMLCanvasElement, options: ToHe3DStudioOptions = {}) {
+    const tier = options.qualityTier ?? detectWebGLQualityTier();
+    this.qualityProfile = resolveWebGLQualityProfile(tier);
+
     this.renderer = new THREE.WebGLRenderer({
       canvas,
-      antialias: true,
-      alpha: true,
-      preserveDrawingBuffer: true,
+      antialias: this.qualityProfile.antialias,
+      alpha: options.alpha ?? false,
+      preserveDrawingBuffer: options.preserveDrawingBuffer ?? false,
       powerPreference: 'high-performance',
     });
     this.renderer.shadowMap.enabled = true;
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.shadowMap.type =
+      this.qualityProfile.shadowFilter === 'pcf'
+        ? THREE.PCFShadowMap
+        : THREE.PCFSoftShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.08;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -141,7 +172,10 @@ export class ToHe3DStudio {
     this.keyLight = new THREE.DirectionalLight('#FFF5E0', 2.0);
     this.keyLight.position.set(-3.2, 5.4, 4.4);
     this.keyLight.castShadow = true;
-    this.keyLight.shadow.mapSize.set(1024, 1024);
+    this.keyLight.shadow.mapSize.set(
+      this.qualityProfile.shadowMapSize,
+      this.qualityProfile.shadowMapSize,
+    );
     this.keyLight.shadow.camera.near = 1;
     this.keyLight.shadow.camera.far = 16;
     this.keyLight.shadow.camera.left = -3.4;
@@ -677,14 +711,52 @@ export class ToHe3DStudio {
     return { nx: (wp.x + 1) * 0.5, ny: (1 - wp.y) * 0.5 };
   }
 
+  getQualityProfile(): WebGLQualityProfile {
+    return this.qualityProfile;
+  }
+
+  isContextLost(): boolean {
+    if (this.disposed) return true;
+    return this.renderer.getContext().isContextLost();
+  }
+
   resize(widthCss: number, heightCss: number, dpr: number): void {
     if (this.disposed) return;
     const w = Math.max(1, Math.round(widthCss));
     const h = Math.max(1, Math.round(heightCss));
-    this.renderer.setPixelRatio(Math.min(2, Math.max(1, dpr)));
+    this.renderer.setPixelRatio(clampStudioDpr(dpr, this.qualityProfile));
     this.renderer.setSize(w, h, false);
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
+  }
+
+  /**
+   * Capture a live canvas snapshot on demand. Performs one synchronous render
+   * immediately before 2D canvas readback so snapshots remain non-blank with
+   * `preserveDrawingBuffer: false`.
+   */
+  captureSnapshotDataUrl(
+    maxSize = 512,
+    mimeType = 'image/webp',
+    quality = 0.86,
+  ): string | null {
+    if (this.disposed || typeof document === 'undefined') return null;
+    if (this.renderer.getContext().isContextLost()) return null;
+    this.renderer.render(this.scene, this.camera);
+    const src = this.renderer.domElement;
+    if (src.width === 0 || src.height === 0) return null;
+    const scale = Math.min(1, maxSize / Math.max(src.width, src.height));
+    const outW = Math.max(1, Math.round(src.width * scale));
+    const outH = Math.max(1, Math.round(src.height * scale));
+    const out = document.createElement('canvas');
+    out.width = outW;
+    out.height = outH;
+    const ctx = out.getContext('2d');
+    if (!ctx) return null;
+    ctx.drawImage(src, 0, 0, outW, outH);
+    const url = out.toDataURL(mimeType, quality);
+    if (url && url !== 'data:,') return url;
+    return out.toDataURL('image/png');
   }
 
   render(state: Scene3DState, timeSec: number): void {
@@ -868,9 +940,14 @@ export function renderToHe3DSnapshot(
   const size = options.size ?? 320;
 
   try {
-    if (!sharedOffscreenCanvas || !sharedOffscreenStudio) {
+    if (!sharedOffscreenCanvas || !sharedOffscreenStudio || sharedOffscreenStudio.isContextLost()) {
+      sharedOffscreenStudio?.dispose();
       sharedOffscreenCanvas = document.createElement('canvas');
-      sharedOffscreenStudio = new ToHe3DStudio(sharedOffscreenCanvas);
+      sharedOffscreenStudio = new ToHe3DStudio(sharedOffscreenCanvas, {
+        alpha: true,
+        preserveDrawingBuffer: false,
+        qualityTier: 'desktop',
+      });
     }
     sharedOffscreenStudio.resize(size, size, 1);
 
