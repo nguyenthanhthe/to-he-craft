@@ -40,6 +40,9 @@ import { playGameSfx } from '@/game/audio/soundEngine';
 import type { GameLangId } from '@/game/data/lexicon';
 import { getUiStrings } from '@/game/data/uiStrings';
 import type { GlossLang } from '@/game/store/game-ui-store';
+import { drawQrCodeOnCanvas } from '@/lib/qrCanvas';
+import { buildGameShareUrl } from '@/lib/routes';
+import { SITE_CONFIG } from '@/lib/siteConfig';
 import { cn } from '@/lib/utils';
 
 export interface PhotoBoothModalProps {
@@ -241,7 +244,7 @@ export function PhotoBoothModal({
 
   // Render composite helper (shared between live preview & high-res 1080×1350 snapshot!)
   const drawCompositeFrame = useCallback(
-    (ctx: CanvasRenderingContext2D, w: number, h: number, timeSec: number) => {
+    (ctx: CanvasRenderingContext2D, w: number, h: number, timeSec: number, includeQrBadge = false) => {
       ctx.save();
       ctx.clearRect(0, 0, w, h);
 
@@ -355,9 +358,49 @@ export function PhotoBoothModal({
         ctx.fillText(shownGloss, pad + Math.round(w * 0.035), barY + barH * 0.72, w - pad * 2 - Math.round(w * 0.07));
       }
 
+      // 5. Compact domain + scannable QR badge in top-left corner on captured high-res snapshots
+      if (includeQrBadge && w >= 540) {
+        const badgeW = Math.round(w * 0.145);
+        const qrPad = Math.round(badgeW * 0.075);
+        const qrInner = badgeW - qrPad * 2;
+        const captionH = Math.round(w * 0.022);
+        const badgeH = qrPad * 2 + qrInner + captionH;
+        const bx = pad;
+        const by = pad;
+
+        ctx.fillStyle = 'rgba(255, 253, 248, 0.94)';
+        ctx.strokeStyle = '#DFD2B8';
+        ctx.lineWidth = Math.max(2, w * 0.0025);
+        ctx.beginPath();
+        ctx.roundRect(bx, by, badgeW, badgeH, Math.round(w * 0.018));
+        ctx.fill();
+        ctx.stroke();
+
+        const shareUrl = buildGameShareUrl(SITE_CONFIG.url, { lang });
+        drawQrCodeOnCanvas(ctx, shareUrl, bx + qrPad, by + qrPad, qrInner, {
+          border: 2,
+          ecc: 'M',
+          darkColor: '#1C140D',
+          lightColor: '#FFFFFF',
+          frameStroke: '',
+          radius: 6,
+        });
+
+        ctx.fillStyle = '#5B4A3A';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.font = `700 ${Math.max(10, Math.round(w * 0.0115))}px "JetBrains Mono", ui-monospace, monospace`;
+        ctx.fillText(
+          SITE_CONFIG.domain,
+          bx + badgeW * 0.5,
+          by + qrPad + qrInner + captionH * 0.62,
+          badgeW - qrPad,
+        );
+      }
+
       ctx.restore();
     },
-    [cameraState, dna, facingMode, shownGloss, nativeLine],
+    [cameraState, dna, facingMode, shownGloss, nativeLine, lang],
   );
 
   // Live 30-60fps viewfinder render loop + optional MediaPipe HandLandmarker tracking
@@ -498,7 +541,7 @@ export function PhotoBoothModal({
     off.height = SNAP_H;
     const octx = off.getContext('2d');
     if (!octx) return;
-    drawCompositeFrame(octx, SNAP_W, SNAP_H, 0.25);
+    drawCompositeFrame(octx, SNAP_W, SNAP_H, 0.25, true);
     const url = off.toDataURL('image/png');
     setSnapshotBlob(null);
     setSnapshotUrl(url);
@@ -514,11 +557,13 @@ export function PhotoBoothModal({
   const handleSaveSnapshot = async () => {
     if (!snapshotUrl) return;
     playGameSfx('sfx-bamboo-tap', 0.6);
+    const shareUrl = buildGameShareUrl(SITE_CONFIG.url, { lang });
     const res = await shareOrDownloadPostcard(
       snapshotBlob,
       snapshotUrl,
-      `to-he-ar-photo-${dna.baseId}-${dna.lang}.png`,
+      `to-he-ar-photo-${dna.baseId}-${lang}.png`,
       lang,
+      shareUrl,
     );
     if (res === 'shared' || res === 'downloaded') setShareStatus(res);
   };

@@ -1,4 +1,6 @@
 import { ULIS_FACULTY_TRACKS, type FacultyTrackId } from '@/data/ulisMultilangData';
+import type { GameLangId } from '@/game/data/lexicon';
+import { buildGameShareUrl } from '@/lib/routes';
 import { SITE_CONFIG } from '@/lib/siteConfig';
 
 /**
@@ -270,15 +272,79 @@ export function recordDailyCompletion(
   return nextState;
 }
 
+interface DailyShareCopy {
+  challenge: (num: number) => string;
+  perfect: string;
+  streak: (days: number) => string;
+  cta: string;
+  tracks: Record<FacultyTrackId, string>;
+}
+
+const DAILY_SHARE_COPY: Record<GameLangId, DailyShareCopy> = {
+  en: {
+    challenge: (n) => `Daily Nuance #${n}`,
+    perfect: '5/5 perfect',
+    streak: (d) => `${d}d streak`,
+    cta: 'Try today’s craft challenge:',
+    tracks: { en: 'English', kr: 'Korean', jp: 'Japanese', fr: 'French', cn: 'Chinese', ru: 'Russian' },
+  },
+  kr: {
+    challenge: (n) => `오늘의 뉘앙스 #${n}`,
+    perfect: '5/5 완주',
+    streak: (d) => `${d}일 연속`,
+    cta: '오늘의 도전에 참여해 보세요:',
+    tracks: { en: '영어', kr: '한국어', jp: '일본어', fr: '프랑스어', cn: '중국어', ru: '러시아어' },
+  },
+  jp: {
+    challenge: (n) => `今日のニュアンス #${n}`,
+    perfect: '5/5 正解',
+    streak: (d) => `${d}日連続`,
+    cta: '今日のクラフトに挑戦：',
+    tracks: { en: '英語', kr: '韓国語', jp: '日本語', fr: 'フランス語', cn: '中国語', ru: 'ロシア語' },
+  },
+  fr: {
+    challenge: (n) => `Nuance du jour #${n}`,
+    perfect: '5/5 parfait',
+    streak: (d) => `Série de ${d} j`,
+    cta: 'Essaie le défi du jour :',
+    tracks: { en: 'Anglais', kr: 'Coréen', jp: 'Japonais', fr: 'Français', cn: 'Chinois', ru: 'Russe' },
+  },
+  cn: {
+    challenge: (n) => `每日语感 #${n}`,
+    perfect: '5/5 全对',
+    streak: (d) => `连续${d}天`,
+    cta: '来挑战今日面人：',
+    tracks: { en: '英语', kr: '韩语', jp: '日语', fr: '法语', cn: '中文', ru: '俄语' },
+  },
+  ru: {
+    challenge: (n) => `Нюанс дня #${n}`,
+    perfect: '5/5 точно',
+    streak: (d) => `Серия ${d} дн.`,
+    cta: 'Попробуй задание дня:',
+    tracks: { en: 'Английский', kr: 'Корейский', jp: 'Японский', fr: 'Французский', cn: 'Китайский', ru: 'Русский' },
+  },
+  vi: {
+    challenge: (n) => `Sắc thái #${n}`,
+    perfect: '5/5 chuẩn',
+    streak: (d) => `Chuỗi ${d} ngày`,
+    cta: 'Thử nặn sắc thái tại:',
+    tracks: FACULTY_SHORT_NAME,
+  },
+};
+
 export function buildDailyShareText(
   spec: DailyChallengeSpec,
   record?: DailyCompletionRecord,
   streak?: number,
+  lang: GameLangId = 'vi',
 ): string {
+  const copy = DAILY_SHARE_COPY[lang] ?? DAILY_SHARE_COPY.en;
+  const trackLabel = copy.tracks[spec.trackId] ?? spec.facultyShortName;
   const timingPart = record ? ` · ${record.elapsedSec}s` : '';
-  const streakPart = streak && streak > 1 ? ` · Chuỗi ${streak} ngày` : '';
-  const line1 = `${SITE_CONFIG.name} · Sắc thái #${spec.challengeNumber} · ${spec.facultyShortName}`;
-  const line2 = `[A2][B1][B2][C1][C2] · 5/5 chuẩn${timingPart}${streakPart}`;
-  const line3 = `Thử nặn sắc thái tại: ${SITE_CONFIG.url}/?daily=1`;
+  const streakPart = streak && streak > 1 ? ` · ${copy.streak(streak)}` : '';
+  const shareUrl = buildGameShareUrl(SITE_CONFIG.url, { mode: 'daily', lang });
+  const line1 = `${SITE_CONFIG.name} · ${copy.challenge(spec.challengeNumber)} · ${trackLabel}`;
+  const line2 = `[A2][B1][B2][C1][C2] · ${copy.perfect}${timingPart}${streakPart}`;
+  const line3 = `${copy.cta} ${shareUrl}`;
   return `${line1}\n${line2}\n${line3}`;
 }

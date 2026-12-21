@@ -73,7 +73,29 @@ import {
   shouldAutoOpenSpotlight,
 } from '@/atelier/lib/spotlightLayout';
 import { createSafeWebStorage } from '@/atelier/store/atelier-store';
-import { wrapTextByWidth } from '@/atelier/engine/postcardExporter';
+import {
+  SHARE_TEXT,
+  resolvePostcardLabels,
+  shareOrDownloadPostcard,
+  wrapTextByWidth,
+} from '@/atelier/engine/postcardExporter';
+import {
+  buildGameShareUrl,
+  parseGameLangParam,
+  parsePlayModeParam,
+  parseRootQueryParams,
+} from '@/lib/routes';
+import { drawQrCodeOnCanvas } from '@/lib/qrCanvas';
+import {
+  buildDailyCraftShareCard,
+  buildRushShareCard,
+  shareTextCard,
+} from '@/lib/shareCards';
+import {
+  buildDailyShareText,
+  getDailyChallengeForDate,
+} from '@/lib/dailyChallenge';
+import { SITE_CONFIG } from '@/lib/siteConfig';
 import {
   ACCESSORY_IDS,
   FOLK_BASE_IDS,
@@ -1738,4 +1760,239 @@ test('test_mascot_accessory_anchors_60_grid_and_hat_invariants', () => {
     }
   }
   assert.equal(totalChecked, 60);
+});
+
+test('test_routes_share_url_builders_and_root_query_parser', () => {
+  // Builders
+  assert.equal(
+    buildGameShareUrl(SITE_CONFIG.url, { lang: 'jp' }),
+    'https://tohe-ulis.pages.dev/?lang=jp',
+  );
+  assert.equal(
+    buildGameShareUrl('https://tohe-ulis.pages.dev/', { mode: 'rush', lang: 'jp' }),
+    'https://tohe-ulis.pages.dev/?mode=rush&lang=jp',
+  );
+  assert.equal(
+    buildGameShareUrl(SITE_CONFIG.url, { mode: 'daily', lang: 'kr' }),
+    'https://tohe-ulis.pages.dev/?mode=daily&lang=kr',
+  );
+  assert.equal(buildGameShareUrl(SITE_CONFIG.url), 'https://tohe-ulis.pages.dev/');
+
+  // Parsers
+  assert.equal(parseGameLangParam('JP'), 'jp');
+  assert.equal(parseGameLangParam('invalid'), null);
+  assert.equal(parsePlayModeParam('RUSH'), 'rush');
+  assert.equal(parsePlayModeParam('stage-express'), null);
+
+  // Root query param parsing: ?daily=1, ?mode=daily&lang=kr, ?mode=rush&lang=jp, invalid values, ?wall= & ?pin=
+  assert.deepEqual(parseRootQueryParams('?daily=1'), {
+    wallCode: '',
+    legacyPin: '',
+    mode: 'daily',
+    lang: null,
+  });
+  assert.deepEqual(parseRootQueryParams('?mode=daily&lang=kr'), {
+    wallCode: '',
+    legacyPin: '',
+    mode: 'daily',
+    lang: 'kr',
+  });
+  assert.deepEqual(parseRootQueryParams('?mode=rush&lang=jp'), {
+    wallCode: '',
+    legacyPin: '',
+    mode: 'rush',
+    lang: 'jp',
+  });
+  assert.deepEqual(parseRootQueryParams('?mode=bogus&lang=xx&daily=0'), {
+    wallCode: '',
+    legacyPin: '',
+    mode: null,
+    lang: null,
+  });
+  assert.deepEqual(parseRootQueryParams('?wall=ab12cd&pin=123456&mode=rush&lang=fr'), {
+    wallCode: 'AB12CD',
+    legacyPin: '123456',
+    mode: 'rush',
+    lang: 'fr',
+  });
+});
+
+test('test_postcard_share_url_branding_localized_header_and_qr_canvas', async () => {
+  const dna = createDefaultDna({ baseId: 'carp', p1: 'gac', p2: 'hoe', accId: 'nonla', lang: 'jp' });
+
+  // 1. SHARE_TEXT has Tò He Craft and zero ULIS across all 7 languages
+  for (const lang of GAME_LANG_ORDER) {
+    assert.ok(SHARE_TEXT[lang].includes('Tò He Craft'), `SHARE_TEXT.${lang} must name Tò He Craft`);
+    assert.equal(SHARE_TEXT[lang].includes('ULIS'), false, `SHARE_TEXT.${lang} must not leak ULIS`);
+
+    const labels = resolvePostcardLabels({
+      dna,
+      titleVi: 'Cá Chép',
+      titleEn: 'Lucky Carp',
+      nativeLine: 'こんにちは',
+      romanization: 'Konnichiwa',
+      glossVi: 'Xin chào',
+      glossEn: 'Hello',
+      locale: lang === 'vi' ? 'vi' : 'en',
+      lang,
+    });
+    assert.equal(
+      labels.langBadge.includes('LANG'),
+      false,
+      `langBadge for ${lang} must not hardcode English LANG`,
+    );
+    assert.ok(
+      labels.langBadge.includes(GAME_LANG_PROFILES[lang].nameNative),
+      `langBadge for ${lang} should include native language name`,
+    );
+  }
+
+  // 2. drawQrCodeOnCanvas draws backing + dark modules on a mock 2D context
+  let fillRectCount = 0;
+  let roundRectCalled = false;
+  const mockCtx = {
+    fillStyle: '',
+    strokeStyle: '',
+    lineWidth: 0,
+    save() {},
+    restore() {},
+    beginPath() {},
+    roundRect() {
+      roundRectCalled = true;
+    },
+    fill() {},
+    stroke() {},
+    fillRect() {
+      fillRectCount += 1;
+    },
+  } as unknown as CanvasRenderingContext2D;
+
+  const qrOk = drawQrCodeOnCanvas(
+    mockCtx,
+    buildGameShareUrl(SITE_CONFIG.url, { lang: 'jp' }),
+    816,
+    1048,
+    168,
+  );
+  assert.equal(qrOk, true);
+  assert.equal(roundRectCalled, true);
+  assert.ok(fillRectCount > 100, `Expected >100 QR modules drawn, got ${fillRectCount}`);
+
+  // 3. shareOrDownloadPostcard passes title, url, and text containing url alongside files
+  const originalNavigator = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+  const sharedPayloads: Array<{ files?: File[]; title?: string; text?: string; url?: string }> = [];
+  Object.defineProperty(globalThis, 'navigator', {
+    configurable: true,
+    value: {
+      canShare: () => true,
+      share: async (data: { files?: File[]; title?: string; text?: string; url?: string }) => {
+        sharedPayloads.push(data);
+      },
+    },
+  });
+
+  try {
+    const blob = new Blob([new Uint8Array([137, 80, 78, 71])], { type: 'image/png' });
+    const res = await shareOrDownloadPostcard(blob, 'data:image/png;base64,iVBORw==', 'test.png', 'kr');
+    assert.equal(res, 'shared');
+    assert.equal(sharedPayloads.length, 1);
+    assert.equal(sharedPayloads[0].title, SITE_CONFIG.name);
+    assert.equal(sharedPayloads[0].url, 'https://tohe-ulis.pages.dev/?lang=kr');
+    assert.ok(sharedPayloads[0].text?.includes('Tò He Craft'));
+    assert.equal(sharedPayloads[0].text?.includes('ULIS'), false);
+    assert.ok(sharedPayloads[0].text?.includes('https://tohe-ulis.pages.dev/?lang=kr'));
+    assert.equal(sharedPayloads[0].files?.length, 1);
+  } finally {
+    if (originalNavigator) {
+      Object.defineProperty(globalThis, 'navigator', originalNavigator);
+    } else {
+      delete (globalThis as Record<string, unknown>).navigator;
+    }
+  }
+});
+
+test('test_mode_share_cards_and_localized_daily_share_text_all_7_languages', async () => {
+  const vnExclusiveRe = /[ăđơưĂĐƠƯảãạấầẩẫậắằẳẵặẻẽẹếềểễệỉĩịỏõọốồổỗộớờởỡợủũụứừửữựỳỷỹỵ]/;
+  const stripCraft = (s: string) => s.replace(/Tò\s*He/gi, 'To He');
+  const spec = getDailyChallengeForDate('2026-12-21');
+
+  for (const lang of GAME_LANG_ORDER) {
+    // 1. 60s Rush share card
+    const rushCard = buildRushShareCard({
+      lang,
+      score: 450,
+      served: 5,
+      bestScore: 450,
+      isNewRecord: true,
+    });
+    assert.equal(rushCard.url, `https://tohe-ulis.pages.dev/?mode=rush&lang=${lang}`);
+    assert.ok(rushCard.text.includes(rushCard.url));
+    assert.ok(rushCard.text.includes('450'));
+    assert.ok(rushCard.text.includes('🍡🍡🍡🍡🍡'));
+
+    // 2. Daily Craft spoiler-free share card
+    const dailyCard = buildDailyCraftShareCard({
+      lang,
+      dateKey: '2026-12-21',
+      stars: 3,
+      dailyStreak: 4,
+      earnedVoiceBadge: true,
+    });
+    assert.equal(dailyCard.url, `https://tohe-ulis.pages.dev/?mode=daily&lang=${lang}`);
+    assert.ok(dailyCard.text.includes(dailyCard.url));
+    assert.ok(dailyCard.text.includes('🟩🟩🟩🟩'));
+    assert.ok(dailyCard.text.includes('⭐⭐⭐'));
+    assert.ok(dailyCard.text.includes('🎙️'));
+
+    // 3. Localized buildDailyShareText from dailyChallenge.ts
+    const studyDailyText = buildDailyShareText(
+      spec,
+      {
+        dateKey: spec.dateKey,
+        challengeNumber: spec.challengeNumber,
+        trackId: spec.trackId,
+        puzzleId: spec.puzzleId,
+        elapsedSec: 42,
+        attempts: 1,
+        perfectFirstTry: true,
+        completedAt: Date.now(),
+      },
+      3,
+      lang,
+    );
+    assert.ok(studyDailyText.includes(`https://tohe-ulis.pages.dev/?mode=daily&lang=${lang}`));
+    assert.ok(studyDailyText.includes('42s'));
+
+    if (lang !== 'vi') {
+      assert.equal(vnExclusiveRe.test(stripCraft(rushCard.text)), false, `VN leak in rush card (${lang})`);
+      assert.equal(vnExclusiveRe.test(stripCraft(dailyCard.text)), false, `VN leak in daily card (${lang})`);
+      assert.equal(vnExclusiveRe.test(stripCraft(studyDailyText)), false, `VN leak in buildDailyShareText (${lang})`);
+    }
+  }
+
+  // 4. shareTextCard falls back to clipboard when navigator.share is absent
+  const originalNavigator = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+  let copiedText = '';
+  Object.defineProperty(globalThis, 'navigator', {
+    configurable: true,
+    value: {
+      clipboard: {
+        writeText: async (text: string) => {
+          copiedText = text;
+        },
+      },
+    },
+  });
+  try {
+    const card = buildRushShareCard({ lang: 'en', score: 300, served: 3, bestScore: 300 });
+    const res = await shareTextCard(card);
+    assert.equal(res, 'copied');
+    assert.equal(copiedText, card.text);
+  } finally {
+    if (originalNavigator) {
+      Object.defineProperty(globalThis, 'navigator', originalNavigator);
+    } else {
+      delete (globalThis as Record<string, unknown>).navigator;
+    }
+  }
 });

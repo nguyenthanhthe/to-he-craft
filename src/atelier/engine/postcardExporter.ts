@@ -16,6 +16,9 @@ import { GAME_LANG_PROFILES, getMixedWord, type GameLangId } from '@/game/data/l
 import { getUiStrings } from '@/game/data/uiStrings';
 import { getUiStringsV6 } from '@/game/data/uiStringsV6';
 import type { GlossLang } from '@/game/store/game-ui-store';
+import { drawQrCodeOnCanvas } from '@/lib/qrCanvas';
+import { buildGameShareUrl } from '@/lib/routes';
+import { SITE_CONFIG } from '@/lib/siteConfig';
 
 export interface PostcardPayload {
   dna: FigurineDNA;
@@ -35,18 +38,19 @@ export interface PostcardPayload {
 }
 
 /** Localized share-sheet copy ("My handcrafted Tò He Craft figurine!"). */
-const SHARE_TEXT: Record<GameLangId, string> = {
+export const SHARE_TEXT: Record<GameLangId, string> = {
   en: 'My handcrafted Tò He Craft figurine!',
-  kr: 'ULIS에서 직접 빚은 나만의 또헤!',
-  jp: 'ULISで手作りしたトーヘ！',
+  kr: 'Tò He Craft에서 직접 빚은 나만의 또헤!',
+  jp: 'Tò He Craftで手作りしたトーヘ！',
   fr: 'Mon Tò He fait main avec Tò He Craft !',
   cn: '我在 Tò He Craft 亲手捏的面人！',
   ru: 'Мой Tò He ручной работы в Tò He Craft!',
   vi: 'Tò He mình tự tay nặn tại Tò He Craft!',
 };
 
-interface PostcardLabels {
+export interface PostcardLabels {
   eyebrow: string;
+  langBadge: string;
   title: string;
   subtitle: string;
   swatches: [string, string, string];
@@ -54,7 +58,7 @@ interface PostcardLabels {
   footer: string;
 }
 
-function resolvePostcardLabels(payload: PostcardPayload): PostcardLabels {
+export function resolvePostcardLabels(payload: PostcardPayload): PostcardLabels {
   const { dna } = payload;
   const p1 = getPigmentMeta(dna.p1);
   const p2 = getPigmentMeta(dna.p2);
@@ -62,8 +66,11 @@ function resolvePostcardLabels(payload: PostcardPayload): PostcardLabels {
 
   if (!payload.lang) {
     const vi = payload.locale === 'vi';
+    const fallbackLang: GameLangId = payload.dna.lang ?? (vi ? 'vi' : 'en');
+    const fallbackProf = GAME_LANG_PROFILES[fallbackLang] ?? GAME_LANG_PROFILES.en;
     return {
       eyebrow: vi ? 'TÒ HE CRAFT · NGHỆ THUẬT DÂN GIAN' : 'TÒ HE CRAFT · VIETNAMESE FOLK ART',
+      langBadge: `${fallbackProf.nameNative} · ${fallbackProf.code}`,
       title: vi ? payload.titleVi : payload.titleEn,
       subtitle: vi ? payload.titleEn : payload.titleVi,
       swatches: vi
@@ -71,10 +78,10 @@ function resolvePostcardLabels(payload: PostcardPayload): PostcardLabels {
         : [p1.nameEn, p2.nameEn, blend.nameEn],
       gloss: vi ? `${payload.glossVi} · ${payload.glossEn}` : payload.glossEn,
       footer: payload.culturalNote
-        ? `${payload.culturalNote} · tohe-ulis.pages.dev`
+        ? `${payload.culturalNote} · ${SITE_CONFIG.domain}`
         : vi
-          ? 'tohe-ulis.pages.dev · Tò He Craft — Nghệ Thuật Nặn Tò He Dân Gian'
-          : 'tohe-ulis.pages.dev · Tò He Craft — Vietnamese Folk Clay Art',
+          ? `${SITE_CONFIG.domain} · Tò He Craft — Nghệ Thuật Nặn Tò He Dân Gian`
+          : `${SITE_CONFIG.domain} · Tò He Craft — Vietnamese Folk Clay Art`,
     };
   }
 
@@ -96,6 +103,7 @@ function resolvePostcardLabels(payload: PostcardPayload): PostcardLabels {
 
   return {
     eyebrow: ui.villageEyebrow.toLocaleUpperCase(),
+    langBadge: `${prof.nameNative} · ${prof.code}`,
     title: acc ? `${base.native} · ${acc.native}` : base.native,
     subtitle,
     swatches: [prof.dyes[dna.p1].native, prof.dyes[dna.p2].native, mixed.native],
@@ -105,7 +113,7 @@ function resolvePostcardLabels(payload: PostcardPayload): PostcardLabels {
         : glossLang === 'en' && lang !== 'en'
           ? payload.glossEn
           : '',
-    footer: `tohe-ulis.pages.dev · ${ui6.heritageFootnote}`,
+    footer: `${SITE_CONFIG.domain} · ${ui6.heritageFootnote}`,
   };
 }
 
@@ -290,8 +298,9 @@ export async function renderPostcardImage(
   ctx.fillText(labels.eyebrow, 78, 98, CARD_W - 360);
 
   ctx.fillStyle = '#5B4A3A';
+  ctx.font = '700 22px "Plus Jakarta Sans", system-ui, sans-serif';
   ctx.textAlign = 'right';
-  ctx.fillText(`LANG · ${(payload.lang ?? payload.dna.lang).toUpperCase()}`, CARD_W - 78, 98);
+  ctx.fillText(labels.langBadge, CARD_W - 78, 98, 320);
 
   // 2. Woven bamboo showcase window
   const stageX = 76;
@@ -395,11 +404,14 @@ export async function renderPostcardImage(
     }
   }
 
-  // 4. Bilingual greeting keepsake panel (generous, vertically balanced mobile-legible typography)
+  // 4. Bilingual greeting keepsake panel + scannable QR code on the right margin
   const quoteY = 1008;
   const quoteH = 248;
   const textX = 118;
-  const textMaxW = CARD_W - 226;
+  const qrSize = 168;
+  const qrBoxX = CARD_W - 76 - 20 - qrSize;
+  const qrBoxY = quoteY + Math.round((quoteH - qrSize) * 0.5);
+  const textMaxW = qrBoxX - textX - 24;
 
   ctx.fillStyle = '#FFFDF8';
   ctx.beginPath();
@@ -414,6 +426,19 @@ export async function renderPostcardImage(
   ctx.beginPath();
   ctx.roundRect(96, quoteY + 26, 6, quoteH - 52, 3);
   ctx.fill();
+
+  // Scannable QR code pointing to localized ?lang= landing URL (preserved quiet zone, zero overlap)
+  const qrLang: GameLangId =
+    payload.lang ?? payload.dna.lang ?? (payload.locale === 'vi' ? 'vi' : 'en');
+  const qrUrl = buildGameShareUrl(SITE_CONFIG.url, { lang: qrLang });
+  drawQrCodeOnCanvas(ctx, qrUrl, qrBoxX, qrBoxY, qrSize, {
+    border: 2,
+    ecc: 'M',
+    darkColor: '#1C140D',
+    lightColor: '#FFFFFF',
+    frameStroke: '#DFD2B8',
+    radius: 14,
+  });
 
   // Measure lines first so the entire bilingual quote block centers cleanly inside the card
   // without truncating long honorific Romanizations (JP/KR/CN/RU/FR/EN) or leaving empty gaps.
@@ -537,18 +562,30 @@ export async function shareOrDownloadPostcard(
   dataUrl: string,
   filename: string,
   lang: GameLangId = 'en',
+  shareUrl?: string,
 ): Promise<'shared' | 'downloaded' | 'fallback'> {
+  const resolvedUrl =
+    shareUrl && shareUrl.trim().length > 0
+      ? shareUrl.trim()
+      : buildGameShareUrl(SITE_CONFIG.url, { lang });
+
   if (typeof navigator !== 'undefined' && blob && typeof File !== 'undefined') {
     const file = new File([blob], filename, { type: 'image/png' });
     const nav = navigator as Navigator & {
       canShare?: (data: { files?: File[] }) => boolean;
     };
     if (typeof nav.share === 'function' && (!nav.canShare || nav.canShare({ files: [file] }))) {
+      const baseText = SHARE_TEXT[lang] ?? SHARE_TEXT.en;
+      // Append URL to text when sharing files because some mobile share targets drop `url` alongside `files`.
+      const textWithUrl = baseText.includes(resolvedUrl)
+        ? baseText
+        : `${baseText}\n${resolvedUrl}`;
       try {
         await nav.share({
           files: [file],
-          title: 'Tò He Craft',
-          text: SHARE_TEXT[lang] ?? SHARE_TEXT.en,
+          title: SITE_CONFIG.name,
+          text: textWithUrl,
+          url: resolvedUrl,
         });
         return 'shared';
       } catch (err) {

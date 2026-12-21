@@ -43,6 +43,7 @@ import {
   Scissors,
   Send,
   Shapes,
+  Share2,
   Smile,
   Sparkles,
   Star,
@@ -132,6 +133,11 @@ import type {
 import { GameBenchCanvas, type AccDragState, type FloatingWordCue } from './GameBenchCanvas';
 import { PhotoBoothModal } from './PhotoBoothModal';
 import { InlineStarRatingBar } from './FeedbackModal';
+import {
+  buildDailyCraftShareCard,
+  buildRushShareCard,
+  shareTextCard,
+} from '@/lib/shareCards';
 import { cn } from '@/lib/utils';
 
 export type PlayMode = 'orders' | 'rush' | 'daily' | 'free' | 'stage-express';
@@ -426,6 +432,27 @@ export function GameStallScreen({
   const orderStartRef = useRef<number>(0);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const toastSeqRef = useRef(0);
+  const [shareFeedback, setShareFeedback] = useState<'idle' | 'rush-copied' | 'daily-copied'>('idle');
+  const shareTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (shareTimerRef.current !== null) {
+        window.clearTimeout(shareTimerRef.current);
+      }
+    };
+  }, []);
+
+  const flashShareCopied = useCallback((kind: 'rush-copied' | 'daily-copied') => {
+    setShareFeedback(kind);
+    if (shareTimerRef.current !== null) {
+      window.clearTimeout(shareTimerRef.current);
+    }
+    shareTimerRef.current = window.setTimeout(() => {
+      setShareFeedback('idle');
+      shareTimerRef.current = null;
+    }, 2200);
+  }, []);
 
   useEffect(() => {
     orderStartRef.current = Date.now();
@@ -1710,6 +1737,32 @@ export function GameStallScreen({
                   </div>
                 </div>
                 <InlineStarRatingBar lang={lang} onPickStar={(s) => onOpenFeedback(s)} />
+                <button
+                  type="button"
+                  data-testid="rush-share-btn"
+                  onClick={async () => {
+                    playGameSfx('sfx-bamboo-tap', 0.6);
+                    const card = buildRushShareCard({
+                      lang,
+                      score: rushScore,
+                      served: rushServed,
+                      bestScore: Math.max(bestRushScore, rushScore),
+                      isNewRecord: rushNewRecord,
+                    });
+                    const res = await shareTextCard(card);
+                    if (res === 'copied') flashShareCopied('rush-copied');
+                  }}
+                  className="teak-btn inline-flex min-h-11 w-full items-center justify-center gap-1.5 rounded-xl px-3 text-xs font-extrabold"
+                >
+                  {shareFeedback === 'rush-copied' ? (
+                    <Check className="size-4 shrink-0 text-[#2E7D4F]" aria-hidden="true" />
+                  ) : (
+                    <Share2 className="size-4 shrink-0 text-[#916033]" aria-hidden="true" />
+                  )}
+                  <span aria-live="polite">
+                    {shareFeedback === 'rush-copied' ? ui6.shareCopiedToast : ui6.shareScoreBtn}
+                  </span>
+                </button>
                 <div className="grid grid-cols-2 gap-2">
                   <button
                     type="button"
@@ -2321,37 +2374,67 @@ export function GameStallScreen({
                     <InlineStarRatingBar lang={lang} onPickStar={(s) => onOpenFeedback(s)} />
                     </div>
 
-                    <div className="mt-auto grid shrink-0 grid-cols-3 gap-1.5">
-                      <button
-                        type="button"
-                        data-testid="open-ar-booth"
-                        onClick={() => {
-                          playGameSfx('sfx-bamboo-tap', 0.6);
-                          setPhotoBoothOpen(true);
-                        }}
-                        className="teak-btn inline-flex min-h-11 items-center justify-center gap-1 rounded-xl px-2 text-[11px] font-bold"
-                      >
-                        <Camera className="size-3.5 shrink-0" aria-hidden="true" />
-                        <span className="truncate">{ui.arPhotoShortBtn}</span>
-                      </button>
-                      <button
-                        type="button"
-                        data-testid="open-postcard-btn"
-                        onClick={handleOpenPostcard}
-                        className="teak-btn inline-flex min-h-11 items-center justify-center gap-1 rounded-xl px-2 text-[11px] font-bold"
-                      >
-                        <Download className="size-3.5 shrink-0" aria-hidden="true" />
-                        <span className="truncate">{ui.postcardShortBtn}</span>
-                      </button>
-                      <button
-                        type="button"
-                        data-testid="next-guest-btn"
-                        onClick={handleNextOrder}
-                        className="lacquer-btn inline-flex min-h-11 items-center justify-center gap-1 rounded-xl px-2 text-[11px] font-extrabold"
-                      >
-                        <span className="truncate">{ui.nextGuestShortBtn}</span>
-                        <ArrowRight className="size-3.5 shrink-0" aria-hidden="true" />
-                      </button>
+                    <div className="mt-auto flex shrink-0 flex-col gap-1.5">
+                      {playMode === 'daily' && (
+                        <button
+                          type="button"
+                          data-testid="daily-share-btn"
+                          onClick={async () => {
+                            playGameSfx('sfx-bamboo-tap', 0.6);
+                            const card = buildDailyCraftShareCard({
+                              lang,
+                              dateKey: dailyOrder.dateKey,
+                              stars: delivery.stars,
+                              dailyStreak: Math.max(1, dailyStreak),
+                              earnedVoiceBadge,
+                            });
+                            const res = await shareTextCard(card);
+                            if (res === 'copied') flashShareCopied('daily-copied');
+                          }}
+                          className="teak-btn inline-flex min-h-10 w-full items-center justify-center gap-1.5 rounded-xl px-3 text-xs font-extrabold"
+                        >
+                          {shareFeedback === 'daily-copied' ? (
+                            <Check className="size-3.5 shrink-0 text-[#2E7D4F]" aria-hidden="true" />
+                          ) : (
+                            <Share2 className="size-3.5 shrink-0 text-[#916033]" aria-hidden="true" />
+                          )}
+                          <span aria-live="polite">
+                            {shareFeedback === 'daily-copied' ? ui6.shareCopiedToast : ui6.shareDailyBtn}
+                          </span>
+                        </button>
+                      )}
+                      <div className="grid grid-cols-3 gap-1.5">
+                        <button
+                          type="button"
+                          data-testid="open-ar-booth"
+                          onClick={() => {
+                            playGameSfx('sfx-bamboo-tap', 0.6);
+                            setPhotoBoothOpen(true);
+                          }}
+                          className="teak-btn inline-flex min-h-11 items-center justify-center gap-1 rounded-xl px-2 text-[11px] font-bold"
+                        >
+                          <Camera className="size-3.5 shrink-0" aria-hidden="true" />
+                          <span className="truncate">{ui.arPhotoShortBtn}</span>
+                        </button>
+                        <button
+                          type="button"
+                          data-testid="open-postcard-btn"
+                          onClick={handleOpenPostcard}
+                          className="teak-btn inline-flex min-h-11 items-center justify-center gap-1 rounded-xl px-2 text-[11px] font-bold"
+                        >
+                          <Download className="size-3.5 shrink-0" aria-hidden="true" />
+                          <span className="truncate">{ui.postcardShortBtn}</span>
+                        </button>
+                        <button
+                          type="button"
+                          data-testid="next-guest-btn"
+                          onClick={handleNextOrder}
+                          className="lacquer-btn inline-flex min-h-11 items-center justify-center gap-1 rounded-xl px-2 text-[11px] font-extrabold"
+                        >
+                          <span className="truncate">{ui.nextGuestShortBtn}</span>
+                          <ArrowRight className="size-3.5 shrink-0" aria-hidden="true" />
+                        </button>
+                      </div>
                     </div>
                   </div>
                 ) : (

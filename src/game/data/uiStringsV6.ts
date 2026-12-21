@@ -134,6 +134,14 @@ export interface GameUiStringsV6 {
   feedbackSuccessSaved: (refId: string) => string;
   feedbackOpenGithubBtn: string;
   feedbackDoneBtn: string;
+  // Mode share cards (60s Festival Rush & Daily Craft)
+  shareScoreBtn: string;
+  shareDailyBtn: string;
+  shareCopiedToast: string;
+  shareRushTitle: string;
+  shareRushCta: string;
+  shareDailyTitle: string;
+  shareDailyCta: string;
 }
 
 export const UI_STRINGS_V6: Record<GameLangId, GameUiStringsV6> = {
@@ -274,6 +282,13 @@ export const UI_STRINGS_V6: Record<GameLangId, GameUiStringsV6> = {
     feedbackSuccessSaved: (id) => `Saved safely (Ref: ${id})`,
     feedbackOpenGithubBtn: 'Open on GitHub Issues',
     feedbackDoneBtn: 'Back to Game',
+    shareScoreBtn: 'Share Score',
+    shareDailyBtn: 'Share Stamp',
+    shareCopiedToast: 'Copied!',
+    shareRushTitle: '60s Festival Rush',
+    shareRushCta: 'Can you beat my 60s Rush?',
+    shareDailyTitle: 'Daily Craft',
+    shareDailyCta: 'Craft today’s mystery Tò He:',
   },
 
   kr: {
@@ -413,6 +428,13 @@ export const UI_STRINGS_V6: Record<GameLangId, GameUiStringsV6> = {
     feedbackSuccessSaved: (id) => `안전하게 저장되었습니다 (${id})`,
     feedbackOpenGithubBtn: 'GitHub Issues 열기',
     feedbackDoneBtn: '게임으로 돌아가기',
+    shareScoreBtn: '점수 공유',
+    shareDailyBtn: '스탬프 공유',
+    shareCopiedToast: '복사됨!',
+    shareRushTitle: '축제 60초 러시',
+    shareRushCta: '60초 러시 기록에 도전해 보세요!',
+    shareDailyTitle: '오늘의 공방',
+    shareDailyCta: '오늘의 미스터리 또헤에 도전하세요:',
   },
 
   jp: {
@@ -552,6 +574,13 @@ export const UI_STRINGS_V6: Record<GameLangId, GameUiStringsV6> = {
     feedbackSuccessSaved: (id) => `安全に記録されました (${id})`,
     feedbackOpenGithubBtn: 'GitHub Issues で開く',
     feedbackDoneBtn: 'ゲームへ戻る',
+    shareScoreBtn: 'スコアを共有',
+    shareDailyBtn: 'スタンプを共有',
+    shareCopiedToast: 'コピーしました！',
+    shareRushTitle: '60秒お祭りラッシュ',
+    shareRushCta: '60秒ラッシュ記録に挑戦！',
+    shareDailyTitle: 'デイリークラフト',
+    shareDailyCta: '今日のミステリートーヘに挑戦：',
   },
 
   fr: {
@@ -691,6 +720,13 @@ export const UI_STRINGS_V6: Record<GameLangId, GameUiStringsV6> = {
     feedbackSuccessSaved: (id) => `Bien enregistré (Réf : ${id})`,
     feedbackOpenGithubBtn: 'Ouvrir sur GitHub Issues',
     feedbackDoneBtn: 'Retour au jeu',
+    shareScoreBtn: 'Partager le score',
+    shareDailyBtn: 'Partager le tampon',
+    shareCopiedToast: 'Copié !',
+    shareRushTitle: 'Rush Festival 60s',
+    shareRushCta: 'Peux-tu battre mon record Rush 60s ?',
+    shareDailyTitle: 'Défi du jour',
+    shareDailyCta: 'Sculpte le Tò He mystère du jour :',
   },
 
   cn: {
@@ -830,6 +866,13 @@ export const UI_STRINGS_V6: Record<GameLangId, GameUiStringsV6> = {
     feedbackSuccessSaved: (id) => `已安全保存 (${id})`,
     feedbackOpenGithubBtn: '在 GitHub Issues 查看',
     feedbackDoneBtn: '返回游戏',
+    shareScoreBtn: '分享成绩',
+    shareDailyBtn: '分享印章',
+    shareCopiedToast: '已复制！',
+    shareRushTitle: '60秒庙会冲刺',
+    shareRushCta: '来挑战我的60秒冲刺纪录吧！',
+    shareDailyTitle: '每日工坊',
+    shareDailyCta: '来捏今日神秘面人：',
   },
 
   ru: {
@@ -969,6 +1012,13 @@ export const UI_STRINGS_V6: Record<GameLangId, GameUiStringsV6> = {
     feedbackSuccessSaved: (id) => `Сохранено (код: ${id})`,
     feedbackOpenGithubBtn: 'Открыть GitHub Issues',
     feedbackDoneBtn: 'Вернуться в игру',
+    shareScoreBtn: 'Поделиться счётом',
+    shareDailyBtn: 'Поделиться штампом',
+    shareCopiedToast: 'Скопировано!',
+    shareRushTitle: 'Фестивальный Раш 60с',
+    shareRushCta: 'Сможешь побить мой рекорд в 60с Раше?',
+    shareDailyTitle: 'Задание дня',
+    shareDailyCta: 'Слепи загадочный Tò He дня:',
   },
 
   vi: {
@@ -1108,6 +1158,13 @@ export const UI_STRINGS_V6: Record<GameLangId, GameUiStringsV6> = {
     feedbackSuccessSaved: (id) => `Đã lưu an toàn (Mã: ${id})`,
     feedbackOpenGithubBtn: 'Mở trên GitHub Issues',
     feedbackDoneBtn: 'Quay lại chơi',
+    shareScoreBtn: 'Chia sẻ điểm',
+    shareDailyBtn: 'Chia sẻ dấu ngày',
+    shareCopiedToast: 'Đã sao chép!',
+    shareRushTitle: 'Lễ Hội 60s',
+    shareRushCta: 'Bạn phá nổi kỷ lục 60s của mình không?',
+    shareDailyTitle: 'Tò He Hằng Ngày',
+    shareDailyCta: 'Thử nặn Tò He bí ẩn hôm nay:',
   },
 };
 

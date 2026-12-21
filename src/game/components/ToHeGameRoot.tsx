@@ -29,7 +29,7 @@ import { CULTURAL_ACCESSORIES, FOLK_BASES } from '@/atelier/data/atelierCatalog'
 import { mixPigments } from '@/atelier/engine/pigmentRecipes';
 import type { PostcardPayload } from '@/atelier/engine/postcardExporter';
 import { PostcardModal } from '@/atelier/components/PostcardModal';
-import { buildStudyPinUrl, normalizeWallCode } from '@/lib/routes';
+import { buildStudyPinUrl, parseRootQueryParams } from '@/lib/routes';
 import { LandingScreen } from './LandingScreen';
 import { GameStallScreen, type PlayMode } from './GameStallScreen';
 import { PhotoBoothModal } from './PhotoBoothModal';
@@ -67,15 +67,12 @@ const CLAY_THUMB: Record<string, string> = {
 
 export function ToHeGameRoot() {
   const searchStr = useSyncExternalStore(emptySubscribe, readUrlSearch, () => '');
-  const { wallCode, legacyPin } = useMemo(() => {
-    const params = new URLSearchParams(searchStr);
-    const normWall = normalizeWallCode(params.get('wall') ?? '');
-    const rawPin = (params.get('pin') ?? '').replace(/\D/g, '');
-    return {
-      wallCode: normWall.length === 6 ? normWall : '',
-      legacyPin: rawPin.length === 6 ? rawPin : '',
-    };
-  }, [searchStr]);
+  const {
+    wallCode,
+    legacyPin,
+    mode: queryMode,
+    lang: queryLang,
+  } = useMemo(() => parseRootQueryParams(searchStr), [searchStr]);
 
   const lang = useToHeGameStore((s) => s.lang);
   const glossLang = useToHeGameStore((s) => s.glossLang);
@@ -103,10 +100,14 @@ export function ToHeGameRoot() {
   const toggleGlaze = useToHeGameStore((s) => s.toggleGlaze);
   const addCollectionItem = useToHeGameStore((s) => s.addCollectionItem);
 
-  const [view, setView] = useState<'landing' | 'play'>(() => (wallCode ? 'play' : 'landing'));
-  const [playMode, setPlayMode] = useState<PlayMode>(() =>
-    wallCode ? 'stage-express' : 'orders',
+  const [view, setView] = useState<'landing' | 'play'>(() =>
+    wallCode || queryMode ? 'play' : 'landing',
   );
+  const [playMode, setPlayMode] = useState<PlayMode>(() =>
+    wallCode ? 'stage-express' : (queryMode ?? 'orders'),
+  );
+  const appliedQueryLangRef = useRef<string | null>(null);
+  const appliedQueryModeRef = useRef<string | null>(null);
   const [albumOpen, setAlbumOpen] = useState(false);
   const [phrasebookOpen, setPhrasebookOpen] = useState(false);
   const [feedbackOpen, setFeedbackOpen] = useState(false);
@@ -151,6 +152,25 @@ export function ToHeGameRoot() {
     if (!legacyPin || typeof window === 'undefined') return;
     window.location.replace(buildStudyPinUrl(window.location.origin, legacyPin));
   }, [legacyPin]);
+
+  // Apply `?lang=` deep-link parameter once after Zustand hydration without blocking later manual switches
+  useEffect(() => {
+    if (!hasHydrated || !queryLang || legacyPin) return;
+    if (appliedQueryLangRef.current === searchStr) return;
+    appliedQueryLangRef.current = searchStr;
+    setLang(queryLang);
+  }, [hasHydrated, queryLang, legacyPin, searchStr, setLang]);
+
+  // Apply `?mode=` or legacy `?daily=1` deep-link on initial load while preserving `?wall=` and `?pin=` precedence
+  useEffect(() => {
+    if (!queryMode || wallCode || legacyPin) return;
+    if (appliedQueryModeRef.current === searchStr) return;
+    appliedQueryModeRef.current = searchStr;
+    queueMicrotask(() => {
+      setPlayMode(queryMode);
+      setView('play');
+    });
+  }, [queryMode, wallCode, legacyPin, searchStr]);
 
   const activeView = wallCode ? 'play' : view;
   const activeMode: PlayMode = wallCode ? 'stage-express' : playMode;
