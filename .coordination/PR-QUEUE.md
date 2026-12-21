@@ -1,3 +1,8 @@
+## 21:33, canary và trùng phạm vi
+
+- #56 `6f91004`: CodeRabbit App bỏ qua tác giả bot. CodeRabbit CLI hoàn tất độc lập trên đúng head/base, 6 file và 3 góp ý minor; không dùng credits. Không coi CLI là GitHub check đã đạt. Giữ PR ngoài hàng merge: Ready thuộc Rush cũ; khả năng phục hồi renderer chưa đủ. Giữ riêng các tiêu chí timer, reduced motion và thu báo cáo khi kiểm thất bại cho Studio.
+- #36 `c201874`, #38 `a17cdef`: đều chưa có review trên head dù CI đạt và cùng sửa phần dựng hình Wall. Không merge nối tiếp cho đến khi đã chọn phương án và kiểm tương thích trên base chung.
+
 ## 21/12, PR đến sau lượt rà đầu
 
 - #33 `330a138`: giữ riêng cho bảo vệ phòng học, phải chứng minh phòng đang mở vẫn hoạt động qua nâng cấp/rollback; không chặn Studio.
