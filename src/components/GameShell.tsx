@@ -161,9 +161,9 @@ export function GameShell({
                 handleOpenRoom();
               }}
               title="Mở phòng lớp học trực tiếp bằng mã PIN & QR"
-              className="inline-flex min-h-9 cursor-pointer items-center gap-1.5 rounded-full border border-[#E11D48]/35 bg-[#FFF1F2] px-3 py-1 text-xs font-bold text-[#E11D48] transition-colors hover:border-[#E11D48] hover:bg-[#FFE4E6] focus-visible:outline-2 focus-visible:outline-[#E11D48]"
+              className="inline-flex min-h-9 cursor-pointer items-center gap-1.5 rounded-full border border-[#E11D48]/35 bg-[#FFF1F2] px-3 py-1 text-xs font-bold text-[var(--accent-tohe)] transition-colors hover:border-[var(--accent-tohe)] hover:bg-[#FFE4E6] focus-visible:outline-2 focus-visible:outline-[var(--accent-tohe)]"
             >
-              <Radio className="size-3.5 text-[#E11D48] animate-live-beacon" aria-hidden="true" />
+              <Radio className="size-3.5 text-[var(--accent-tohe)] animate-live-beacon" aria-hidden="true" />
               {roomSnapshot ? (
                 <>
                   <span className="hidden sm:inline font-mono">Phòng #{roomSnapshot.pin}</span>

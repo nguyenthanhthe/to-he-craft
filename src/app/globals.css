@@ -19,9 +19,11 @@
   --text-primary: #0F172A;
   --text-secondary: #475569;
   --accent-primary: #1D4ED8;
-  --accent-tohe: #E11D48;
-  --accent-emerald: #059669;
-  --accent-amber: #D97706;
+  --accent-tohe: #BE123C;
+  --accent-emerald: #047857;
+  --accent-amber: #92400E;
+  --accent-success-ink: #166534;
+  --accent-gold-ink: #85580A;
   --shadow-tile: 0 2px 0 #CBD5E1;
   /* Tò He Craft paper / bamboo / lacquer tokens */
   --paper: #FAF6EE;
@@ -31,7 +33,7 @@
   --ink: #1C140D;
   --ink-muted: #5B4A3A;
   --bamboo: #D7A764;
-  --bamboo-deep: #916033;
+  --bamboo-deep: #7C4D22;
   --lacquer: #C93B2B;
   --lacquer-deep: #8F2217;
   --focus-ring: #1D4ED8;
@@ -843,6 +845,20 @@ p {
 :is(.teak-panel, .teak-btn, .paper-card, .paper-dialog)
   [class*="text-[#FDBA49]"]:not(.lacquer-btn, .lacquer-btn *, [class*="bg-[#C93B2B]"] *) {
   color: var(--bamboo-deep);
+}
+
+:is(.teak-panel, .teak-btn, .paper-card, .paper-dialog):is([class*="text-[#86EFAC]"]):not(
+    .lacquer-btn,
+    [class*="bg-[#14532D]"]
+  ),
+:is(.teak-panel, .teak-btn, .paper-card, .paper-dialog)
+  [class*="text-[#86EFAC]"]:not(
+    .lacquer-btn,
+    .lacquer-btn *,
+    [class*="bg-[#14532D]"],
+    [class*="bg-[#14532D]"] *
+  ) {
+  color: var(--accent-success-ink);
 }
 
 :is(.teak-panel, .paper-card, .paper-dialog)
