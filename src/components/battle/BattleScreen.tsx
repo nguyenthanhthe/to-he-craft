@@ -18,7 +18,7 @@ import {
   ThumbsUp,
   Volume2,
 } from 'lucide-react';
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { NPCEmotion, QuestTurn, Resolution, TacticalCard } from '@/types';
 import { cn, formatScore } from '@/lib/utils';
 import {
@@ -29,7 +29,7 @@ import {
 import { inferSpeechLang, speakInLanguage, type SpeechLangKey } from '@/lib/speech';
 import { resolveQuestById, useGameStore } from '@/store/game-store';
 import { anonCode, useProfileStore } from '@/store/profile-store';
-import { Button, TabPanel, Tabs, type TabItem } from '@/components/ui';
+import { Button, Tabs, type TabItem } from '@/components/ui';
 import {
   playSoftWarning,
   playStreakChime,
@@ -522,7 +522,6 @@ export function BattleScreen({ onExit }: { onExit?: () => void } = {}) {
   const prefersReduced = useReducedMotion();
   const [translationTurn, setTranslationTurn] = useState<number | null>(null);
   const postedSessionRef = useRef<string | null>(null);
-  const modeTabsId = useId();
 
   if (!landmark || !turn) return null;
 
@@ -871,12 +870,10 @@ export function BattleScreen({ onExit }: { onExit?: () => void } = {}) {
             <Tabs
               items={modeTabItems}
               active={activeTab}
-              idPrefix={modeTabsId}
-              ariaLabel="Chọn cách phản hồi"
               onChange={(mode) => setInputMode(mode)}
             />
 
-            <TabPanel id="cards" active={activeTab} idPrefix={modeTabsId}>
+            {activeTab === 'cards' ? (
               <div className="grid gap-2.5">
                 {turn.cards.map((card, i) => {
                   const letter =
@@ -930,20 +927,16 @@ export function BattleScreen({ onExit }: { onExit?: () => void } = {}) {
                   );
                 })}
               </div>
-            </TabPanel>
-
-            <TabPanel id="phrase" active={activeTab} idPrefix={modeTabsId}>
+            ) : activeTab === 'phrase' ? (
               <PhrasePanel turn={turn} disabled={!canAnswer} />
-            </TabPanel>
-
-            <TabPanel id="ai-parry" active={activeTab} idPrefix={modeTabsId}>
+            ) : (
               <AiParryPanel
                 campaignId={landmark.id}
                 turn={turn}
                 languageBadge={landmark.languageBadge}
                 disabled={!canAnswer}
               />
-            </TabPanel>
+            )}
           </section>
         ) : (
           resolution && (

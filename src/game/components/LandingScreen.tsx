@@ -25,7 +25,6 @@ import {
   Volume2,
   VolumeX,
 } from 'lucide-react';
-import { RadioGroup, type RadioOption } from '@/components/ui';
 import {
   GAME_LANG_ORDER,
   GAME_LANG_PROFILES,
@@ -301,32 +300,36 @@ export function LandingScreen({
                 </span>
                 <span className="truncate text-xs font-bold text-[#1C140D]">{activeProfile.nameNative}</span>
               </div>
-              <RadioGroup
-                ariaLabelledBy="landing-lang-label"
-                value={lang}
-                onChange={handlePickLang}
+              <div
+                role="radiogroup"
+                aria-labelledby="landing-lang-label"
                 className="paper-inset grid grid-cols-7 gap-1 rounded-2xl p-1"
-                getOptionClassName={(_opt, active) =>
-                  cn(
-                    'min-h-10 cursor-pointer rounded-xl font-mono text-xs font-extrabold transition-[background-color,color,box-shadow,transform] duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1D4ED8] active:translate-y-px',
-                    active
-                      ? 'bg-[#1C140D] text-[#FFFDF8] shadow-[0_2px_0_#000,0_0_0_2px_#D7A764]'
-                      : 'text-[#5B4A3A] hover:bg-[#FFFDF8] hover:text-[#1C140D] hover:shadow-[0_1px_0_#CBB896]',
-                  )
-                }
-                options={GAME_LANG_ORDER.map((code): RadioOption<GameLangId> => {
+              >
+                {GAME_LANG_ORDER.map((code) => {
                   const p = GAME_LANG_PROFILES[code];
-                  return {
-                    value: code,
-                    label: p.code,
-                    ariaLabel: p.nameNative,
-                    title: p.nameNative,
-                    buttonProps: {
-                      'data-landing-lang': code,
-                    },
-                  };
+                  const active = code === lang;
+                  return (
+                    <button
+                      key={code}
+                      type="button"
+                      role="radio"
+                      aria-checked={active}
+                      aria-label={p.nameNative}
+                      title={p.nameNative}
+                      data-landing-lang={code}
+                      onClick={() => handlePickLang(code)}
+                      className={cn(
+                        'min-h-10 cursor-pointer rounded-xl font-mono text-xs font-extrabold transition-[background-color,color,box-shadow,transform] duration-150 active:translate-y-px',
+                        active
+                          ? 'bg-[#1C140D] text-[#FFFDF8] shadow-[0_2px_0_#000,0_0_0_2px_#D7A764]'
+                          : 'text-[#5B4A3A] hover:bg-[#FFFDF8] hover:text-[#1C140D] hover:shadow-[0_1px_0_#CBB896]',
+                      )}
+                    >
+                      {p.code}
+                    </button>
+                  );
                 })}
-              />
+              </div>
             </div>
 
             {/* Primary Play CTA */}

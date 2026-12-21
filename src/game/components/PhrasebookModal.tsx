@@ -9,9 +9,8 @@
  * Gloss: `glossLang === 'off'` shows only target-language text + phonetic;
  * 'vi' / 'en' add the Vietnamese / English meaning line.
  */
-import { useEffect, useId, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { BookMarked, Check, Volume2, X } from 'lucide-react';
-import { RadioGroup, TabPanel, Tabs, restoreDialogFocus, type RadioOption } from '@/components/ui';
 import {
   GAME_LANG_ORDER,
   GAME_LANG_PROFILES,
@@ -73,7 +72,6 @@ export interface PhrasebookModalProps {
   glossLang?: GlossLang;
   initialLang: GameLangId;
   discoveredWordKeys: readonly string[];
-  fallbackFocusRef?: RefObject<HTMLElement | null>;
   onDiscoverWord: (lang: GameLangId, audioKey: string) => void;
   onClose: () => void;
 }
@@ -88,13 +86,11 @@ function PhrasebookModalDialog({
   glossLang = 'off',
   initialLang,
   discoveredWordKeys,
-  fallbackFocusRef,
   onDiscoverWord,
   onClose,
 }: PhrasebookModalProps) {
   const ui = getUiStringsV6(lang);
   const dialogRef = useRef<HTMLDialogElement | null>(null);
-  const tabsId = useId();
   const [bookLang, setBookLang] = useState<GameLangId>(initialLang);
   const [tab, setTab] = useState<BookTab>('mascots');
 
@@ -110,9 +106,9 @@ function PhrasebookModalDialog({
     }
     return () => {
       if (dlg.open) dlg.close();
-      restoreDialogFocus(opener, fallbackFocusRef);
+      opener?.focus?.();
     };
-  }, [fallbackFocusRef]);
+  }, []);
 
   const prof = GAME_LANG_PROFILES[bookLang];
   const discoveredSet = useMemo(() => new Set(discoveredWordKeys), [discoveredWordKeys]);
@@ -157,20 +153,9 @@ function PhrasebookModalDialog({
     { id: 'greetings', label: ui.phrasebookTabGreetings },
   ];
 
-  const langOptions: readonly RadioOption<GameLangId>[] = GAME_LANG_ORDER.map((code) => {
-    const p = GAME_LANG_PROFILES[code];
-    return {
-      value: code,
-      label: p.code,
-      ariaLabel: p.nameNative,
-      title: p.nameNative,
-    };
-  });
-
   return (
     <dialog
       ref={dialogRef}
-      aria-modal="true"
       aria-labelledby="phrasebook-title"
       onCancel={(e) => {
         e.preventDefault();
@@ -203,24 +188,34 @@ function PhrasebookModalDialog({
 
         <div className="flex min-h-0 flex-1 flex-col gap-3 p-4">
           {/* 7-language selector */}
-          <RadioGroup
-            ariaLabel={ui.phrasebookTitle}
-            options={langOptions}
-            value={bookLang}
-            onChange={(code) => {
-              playGameSfx('sfx-bamboo-tap', 0.45);
-              setBookLang(code);
-            }}
-            className="paper-inset grid grid-cols-7 gap-1 rounded-2xl p-1"
-            getOptionClassName={(_opt, active) =>
-              cn(
-                'min-h-9 cursor-pointer rounded-xl font-mono text-[11px] font-extrabold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1D4ED8]',
-                active
-                  ? 'bg-[#1C140D] text-[#FFFDF8] shadow-[0_0_0_2px_#D7A764]'
-                  : 'text-[#5B4A3A] hover:bg-[#FFFDF8] hover:text-[#1C140D]',
-              )
-            }
-          />
+          <div className="paper-inset grid grid-cols-7 gap-1 rounded-2xl p-1" role="radiogroup" aria-label={ui.phrasebookTitle}>
+            {GAME_LANG_ORDER.map((code) => {
+              const p = GAME_LANG_PROFILES[code];
+              const active = bookLang === code;
+              return (
+                <button
+                  key={code}
+                  type="button"
+                  role="radio"
+                  aria-checked={active}
+                  aria-label={p.nameNative}
+                  title={p.nameNative}
+                  onClick={() => {
+                    playGameSfx('sfx-bamboo-tap', 0.45);
+                    setBookLang(code);
+                  }}
+                  className={cn(
+                    'min-h-9 cursor-pointer rounded-xl font-mono text-[11px] font-extrabold transition-colors',
+                    active
+                      ? 'bg-[#1C140D] text-[#FFFDF8] shadow-[0_0_0_2px_#D7A764]'
+                      : 'text-[#5B4A3A] hover:bg-[#FFFDF8] hover:text-[#1C140D]',
+                  )}
+                >
+                  {p.code}
+                </button>
+              );
+            })}
+          </div>
 
           {/* Mastery progress */}
           <div className="flex items-center gap-3">
@@ -236,26 +231,29 @@ function PhrasebookModalDialog({
           </div>
 
           {/* Category tabs */}
-          <Tabs
-            items={tabs}
-            active={tab}
-            idPrefix={tabsId}
-            ariaLabel={ui.phrasebookTitle}
-            onChange={(nextTab) => {
-              playGameSfx('sfx-bamboo-tap', 0.45);
-              setTab(nextTab);
-            }}
-            className="grid grid-cols-4 gap-1.5"
-            getTabClassName={(_item, isActive) =>
-              cn('bamboo-chip min-h-9 truncate px-2 text-[11.5px]', isActive && 'is-active')
-            }
-          />
+          <div className="grid grid-cols-4 gap-1.5" role="tablist" aria-label={ui.phrasebookTitle}>
+            {tabs.map(({ id, label }) => (
+              <button
+                key={id}
+                type="button"
+                role="tab"
+                aria-selected={tab === id}
+                onClick={() => {
+                  playGameSfx('sfx-bamboo-tap', 0.45);
+                  setTab(id);
+                }}
+                className={cn('bamboo-chip min-h-9 truncate px-2 text-[11.5px]', tab === id && 'is-active')}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
 
           <p className="text-center text-[11px] font-medium text-[#5B4A3A]">{ui.phrasebookTapHint}</p>
 
           {/* Scrollable audio flashcards */}
           <div className="min-h-0 flex-1 overflow-y-auto pr-0.5">
-            <TabPanel id="mascots" active={tab} idPrefix={tabsId}>
+            {tab === 'mascots' && (
               <div className="grid grid-cols-2 gap-2">
                 {(Object.keys(prof.bases) as FolkBaseId[]).map((baseId) => {
                   const w = prof.bases[baseId];
@@ -271,9 +269,9 @@ function PhrasebookModalDialog({
                   );
                 })}
               </div>
-            </TabPanel>
+            )}
 
-            <TabPanel id="dyes" active={tab} idPrefix={tabsId}>
+            {tab === 'dyes' && (
               <div className="grid grid-cols-2 gap-2">
                 {[
                   ...(Object.entries(prof.dyes) as Array<[PigmentId, WordEntry]>),
@@ -294,9 +292,9 @@ function PhrasebookModalDialog({
                   />
                 ))}
               </div>
-            </TabPanel>
+            )}
 
-            <TabPanel id="props" active={tab} idPrefix={tabsId}>
+            {tab === 'props' && (
               <div className="grid grid-cols-2 gap-2">
                 {(Object.keys(prof.accessories) as Array<Exclude<AccessoryId, 'none'>>).map((accId) => {
                   const w = prof.accessories[accId];
@@ -312,9 +310,9 @@ function PhrasebookModalDialog({
                   );
                 })}
               </div>
-            </TabPanel>
+            )}
 
-            <TabPanel id="greetings" active={tab} idPrefix={tabsId}>
+            {tab === 'greetings' && (
               <div className="space-y-2">
                 {[prof.orderGreeting, ...prof.handoverCards, prof.cheerLine].map((w) => (
                   <WordCard
@@ -332,7 +330,7 @@ function PhrasebookModalDialog({
                   />
                 ))}
               </div>
-            </TabPanel>
+            )}
           </div>
         </div>
       </div>

@@ -7,7 +7,7 @@
  * GitHub Issues pipeline (`POST /api/feedback` -> Cloudflare D1 + GitHub Issues REST API
  * with instant pre-filled GitHub Issue fallback).
  */
-import { useEffect, useRef, useState, type RefObject } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   Check,
   ExternalLink,
@@ -17,7 +17,6 @@ import {
   Star,
   X,
 } from 'lucide-react';
-import { RadioGroup, restoreDialogFocus, type RadioOption } from '@/components/ui';
 import type { GameLangId } from '@/game/data/lexicon';
 import type { GlossLang } from '@/game/store/game-ui-store';
 import {
@@ -42,7 +41,6 @@ export interface FeedbackModalProps {
   /** Accepted for API symmetry with the other modals; feedback copy is fully localized. */
   glossLang?: GlossLang;
   initialRating?: number;
-  fallbackFocusRef?: RefObject<HTMLElement | null>;
   onClose: () => void;
 }
 
@@ -58,7 +56,6 @@ export function FeedbackModal(props: FeedbackModalProps) {
 function FeedbackModalDialog({
   lang,
   initialRating = 0,
-  fallbackFocusRef,
   onClose,
 }: FeedbackModalProps) {
   const ui = getUiStringsV6(lang);
@@ -93,9 +90,9 @@ function FeedbackModalDialog({
     return () => {
       abortRef.current?.abort();
       if (dlg.open) dlg.close();
-      restoreDialogFocus(opener, fallbackFocusRef);
+      opener?.focus?.();
     };
-  }, [fallbackFocusRef]);
+  }, []);
 
   const activeStars = hoverRating || rating;
 
@@ -178,7 +175,6 @@ function FeedbackModalDialog({
   return (
     <dialog
       ref={dialogRef}
-      aria-modal="true"
       aria-labelledby="feedback-title"
       onCancel={(e) => {
         e.preventDefault();
@@ -248,45 +244,39 @@ function FeedbackModalDialog({
 
               {/* 5 Glowing Golden Stars */}
               <div className="paper-inset flex flex-col items-center gap-1.5 rounded-2xl py-3">
-                <RadioGroup
-                  ariaLabel={ui.feedbackTitle}
-                  value={rating > 0 ? rating : null}
-                  onChange={(star) => {
-                    playGameSfx('sfx-bamboo-tap', 0.55);
-                    setRating(star);
-                    if (star >= 4) setCategory('praise');
-                  }}
-                  className="flex items-center gap-1.5"
-                  getOptionClassName={() =>
-                    'cursor-pointer rounded-lg p-1 transition-transform hover:scale-110 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#1D4ED8] active:scale-95 motion-reduce:transition-none'
-                  }
-                  options={([1, 2, 3, 4, 5] as const).map(
-                    (star): RadioOption<number> => {
-                      const lit = star <= activeStars;
-                      return {
-                        value: star,
-                        label: `${star}/5`,
-                        ariaLabel: `${star}/5`,
-                        buttonProps: {
-                          'data-feedback-star': star,
-                          onMouseEnter: () => setHoverRating(star),
-                          onMouseLeave: () => setHoverRating(0),
-                        },
-                        renderContent: () => (
-                          <Star
-                            className={cn(
-                              'size-8 transition-colors',
-                              lit
-                                ? 'fill-[#E9A23B] text-[#B97A1E] drop-shadow-[0_2px_0_rgba(145,96,51,0.35)]'
-                                : 'text-[#C9B89A]',
-                            )}
-                            aria-hidden="true"
-                          />
-                        ),
-                      };
-                    },
-                  )}
-                />
+                <div className="flex items-center gap-1.5" role="radiogroup" aria-label={ui.feedbackTitle}>
+                  {[1, 2, 3, 4, 5].map((star) => {
+                    const lit = star <= activeStars;
+                    return (
+                      <button
+                        key={star}
+                        type="button"
+                        data-feedback-star={star}
+                        onMouseEnter={() => setHoverRating(star)}
+                        onMouseLeave={() => setHoverRating(0)}
+                        onClick={() => {
+                          playGameSfx('sfx-bamboo-tap', 0.55);
+                          setRating(star);
+                          if (star >= 4) setCategory('praise');
+                        }}
+                        aria-label={`${star}/5`}
+                        aria-checked={rating === star}
+                        role="radio"
+                        className="cursor-pointer rounded-lg p-1 transition-transform hover:scale-110 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#1D4ED8] active:scale-95 motion-reduce:transition-none"
+                      >
+                        <Star
+                          className={cn(
+                            'size-8 transition-colors',
+                            lit
+                              ? 'fill-[#E9A23B] text-[#B97A1E] drop-shadow-[0_2px_0_rgba(145,96,51,0.35)]'
+                              : 'text-[#C9B89A]',
+                          )}
+                          aria-hidden="true"
+                        />
+                      </button>
+                    );
+                  })}
+                </div>
                 <span className="min-h-4 text-xs font-bold text-[#916033]">
                   {activeStars > 0 ? ui.feedbackStarLabels[activeStars - 1] : ''}
                 </span>

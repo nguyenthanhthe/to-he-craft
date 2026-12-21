@@ -30,7 +30,7 @@ import {
   Volume2,
   X,
 } from 'lucide-react';
-import { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import Link from 'next/link';
 import { RichText } from '@/components/RichText';
 import {
@@ -70,7 +70,7 @@ import { resolveQuestById, useGameStore } from '@/store/game-store';
 import { anonCode, useProfileStore } from '@/store/profile-store';
 import { QuestStudioModal } from '@/components/report/QuestStudioModal';
 import { NuanceSculptorPanel } from '@/components/lobby/NuanceSculptorPanel';
-import { Button, Input, Modal, TabPanel, Tabs, type TabItem } from '@/components/ui';
+import { Button, Input, Modal } from '@/components/ui';
 import {
   playBambooSlide,
   playButtonPress,
@@ -2107,22 +2107,12 @@ export function LobbyScreen({ onOpenRoom }: { onOpenRoom?: () => void } = {}) {
     }
   };
 
-  const modeTabsId = useId();
   const modeTabs = [
     { id: 'sculpt' as const, label: 'Nặn câu sống', Icon: ToHeStickIcon, featured: true },
     { id: 'ladder' as const, label: 'Thang từ', Icon: ToHeStickIcon, featured: false },
     { id: 'grid' as const, label: 'Nối chủ đề', Icon: ToHeDoughOrbitIcon, featured: false },
     { id: 'tricontext' as const, label: 'Đa nghĩa', Icon: ToHeCarpIcon, featured: false },
   ];
-
-  const modeTabItems: readonly TabItem<NuanceModeId>[] = modeTabs.map((tab) => {
-    const TabIcon = tab.Icon;
-    return {
-      id: tab.id,
-      label: tab.label,
-      icon: <TabIcon size={16} animate={activeMode === tab.id} />,
-    };
-  });
 
   const previewTriWord =
     triStatus !== 'idle'
@@ -2400,31 +2390,42 @@ export function LobbyScreen({ onOpenRoom }: { onOpenRoom?: () => void } = {}) {
           aria-label="Điều khiển chế độ chơi"
           className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between"
         >
-          <Tabs
-            items={modeTabItems}
-            active={activeMode}
-            idPrefix={modeTabsId}
-            ariaLabel="Chế độ chơi Tò He"
-            onChange={(nextMode) => {
-              playTabSwitch();
-              setActiveMode(nextMode);
-              markTimerStart(puzzleStartedAtRef);
-            }}
+          <div
+            role="tablist"
+            aria-label="Chế độ chơi Tò He"
             className="grid w-full grid-cols-2 gap-1 rounded-xl bg-[#EFECE3] p-1 sm:w-auto sm:grid-cols-4 sm:min-w-[460px]"
-            getTabClassName={(item, isSelected) => {
-              const featured = item.id === 'sculpt';
-              return cn(
-                'inline-flex min-h-9 cursor-pointer touch-manipulation items-center justify-center gap-1.5 rounded-lg px-2.5 text-xs font-bold transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1D4ED8]',
-                isSelected
-                  ? featured
-                    ? 'bg-[#E11D48] text-white shadow-sm'
-                    : 'bg-white text-[#1D4ED8] shadow-sm'
-                  : featured
-                    ? 'text-[#BE123C] hover:bg-white/70'
-                    : 'text-[#475569] hover:text-[#0F172A]',
+          >
+            {modeTabs.map((tab) => {
+              const TabIcon = tab.Icon;
+              const isSelected = activeMode === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  role="tab"
+                  type="button"
+                  aria-selected={isSelected}
+                  onClick={() => {
+                    playTabSwitch();
+                    setActiveMode(tab.id);
+                    markTimerStart(puzzleStartedAtRef);
+                  }}
+                  className={cn(
+                    'inline-flex min-h-9 cursor-pointer touch-manipulation items-center justify-center gap-1.5 rounded-lg px-2.5 text-xs font-bold transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1D4ED8]',
+                    isSelected
+                      ? tab.featured
+                        ? 'bg-[#E11D48] text-white shadow-sm'
+                        : 'bg-white text-[#1D4ED8] shadow-sm'
+                      : tab.featured
+                        ? 'text-[#BE123C] hover:bg-white/70'
+                        : 'text-[#475569] hover:text-[#0F172A]',
+                  )}
+                >
+                  <TabIcon size={16} animate={isSelected} />
+                  <span className="truncate">{tab.label}</span>
+                </button>
               );
-            }}
-          />
+            })}
+          </div>
 
           {activeMode === 'sculpt' ? (
             <div className="flex items-center justify-between gap-2 text-xs text-[#475569] sm:justify-end">
@@ -2489,7 +2490,7 @@ export function LobbyScreen({ onOpenRoom }: { onOpenRoom?: () => void } = {}) {
       </header>
 
       {/* MODE 0 (PRIMARY BREAKTHROUGH): Thanh Trượt Nặn Sắc Thái Sống */}
-      <TabPanel id="sculpt" active={activeMode} idPrefix={modeTabsId}>
+      {activeMode === 'sculpt' && (
         <NuanceSculptorPanel
           key={activeTrackId}
           trackId={activeTrackId}
@@ -2519,11 +2520,10 @@ export function LobbyScreen({ onOpenRoom }: { onOpenRoom?: () => void } = {}) {
             }).catch(() => {});
           }}
         />
-      </TabPanel>
+      )}
 
       {/* MODE 1: Thang từ */}
-      <TabPanel id="ladder" active={activeMode} idPrefix={modeTabsId}>
-        {activeLadder && (
+      {activeMode === 'ladder' && activeLadder && (
         <section aria-label="Thang từ sắc thái A2 đến C2" className="grid grid-cols-1 gap-4 lg:grid-cols-12 lg:items-start">
           <div
             className={cn(
@@ -2849,12 +2849,10 @@ export function LobbyScreen({ onOpenRoom }: { onOpenRoom?: () => void } = {}) {
             </div>
           </div>
         </section>
-        )}
-      </TabPanel>
+      )}
 
       {/* MODE 2: Nối chủ đề 4x4 */}
-      <TabPanel id="grid" active={activeMode} idPrefix={modeTabsId}>
-        {activeGrid && (
+      {activeMode === 'grid' && activeGrid && (
         <section aria-label="Ghép nhóm 4 chủ đề và ma trận 16 từ" className="grid grid-cols-1 gap-4 lg:grid-cols-12 lg:items-start">
           <div className="bento-card space-y-3 p-4 sm:p-5 lg:col-span-5">
             <div className="flex items-start justify-between gap-2">
@@ -3052,12 +3050,10 @@ export function LobbyScreen({ onOpenRoom }: { onOpenRoom?: () => void } = {}) {
             )}
           </div>
         </section>
-        )}
-      </TabPanel>
+      )}
 
       {/* MODE 3: Đa nghĩa */}
-      <TabPanel id="tricontext" active={activeMode} idPrefix={modeTabsId}>
-        {activeTri && (
+      {activeMode === 'tricontext' && activeTri && (
         <section aria-label="1 từ 3 ngữ cảnh" className="grid grid-cols-1 gap-4 lg:grid-cols-12 lg:items-start">
           <div className="bento-card space-y-3 p-4 sm:p-5 lg:col-span-7">
             <div className="space-y-1">
@@ -3258,8 +3254,7 @@ export function LobbyScreen({ onOpenRoom }: { onOpenRoom?: () => void } = {}) {
             </div>
           </div>
         </section>
-        )}
-      </TabPanel>
+      )}
 
       {/* Craft Section Part 1: Mẹt Tò He 6 Khoa (Interactive Collectible Cabinet + Artisanal Hero Banner) */}
       <section aria-label="Mẹt Tò He 6 Khoa Festival" className="clay-stage-card overflow-hidden">
