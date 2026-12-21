@@ -12,16 +12,16 @@
                     },
                     {
                         "role":  "integration",
-                        "state":  "stopped",
-                        "outcome":  "unknown",
-                        "liveness":  "unknown",
+                        "state":  "ready",
+                        "outcome":  "in_progress",
+                        "liveness":  "live",
                         "sha":  "9d9b47ed3b99fe483eda3f743579e8bbaed7f55f"
                     },
                     {
                         "role":  "qa",
                         "state":  "succeeded",
                         "outcome":  "unknown",
-                        "liveness":  "live",
+                        "liveness":  "unknown",
                         "sha":  "9d9b47ed3b99fe483eda3f743579e8bbaed7f55f"
                     },
                     {
