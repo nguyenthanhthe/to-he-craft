@@ -19,3 +19,7 @@ Quy tắc mới nhất được ưu tiên. Nhánh này chỉ để điều phố
 - Xác nhận workspace, GitHub main và baseline bằng đọc lại. Khi cần chạy, gọi mục tiêu **riêng lẻ** (batch bốn mục tiêu bị API từ chối dù dry-run hợp lệ 21/12). Ghi mốc theo mục tiêu/SHA và kết quả trả về. Trạng thái QUEUED chỉ là đã nhận, chưa phải phát hiện mới.
 - Kiểm đầu ra trong các lịch hiện có. Chỉ khởi động vòng mới khi có baseline/bằng chứng mới hoặc lượt trước thực sự thất bại; không bắn lặp khi còn hàng đợi hoặc chưa biết kết quả. Nếu gặp 429, lùi theo giới hạn; nếu máy tạm mất kết nối, đọc GitHub và kiểm Stitch ở lượt sau. Không cam kết dịch vụ Google không bao giờ trễ.
 - Xem [trạng thái cloud](CLOUD-STATUS.md), [trạng thái local](LOCAL-STATUS.json) và [hàng PR](PR-QUEUE.md). Bảng PR có ghi thời điểm chụp; trạng thái GitHub mới nhất là nguồn xác nhận.
+
+### Feed CI/Pages đã kiểm
+- Tác vụ Windows sẵn có chạy 10 phút/lần khi máy hoạt động. Một script duy nhất đọc GitHub Actions và Cloudflare Pages, lọc SHA/trạng thái/thời gian/môi trường công khai, rồi cập nhật **cùng một** context Stitch. Không đổi nội dung thì không ghi; lỗi đọc giữ trạng thái cũ. Không gửi log, người chơi, SQL hay transcript.
+- 21/12: 5 kiểm thử đạt; xác thực lược đồ và dry-run trước khi edit; lần cập nhật thật đọc lại được **15 dòng CI, 2 dòng Pages**. SHA mã nguồn và SHA deploy là hai trường khác nhau; cập nhật context không phải deploy. Lượt chạy lịch tự động của chính bản script mới vẫn cần đọc lại.
