@@ -472,7 +472,7 @@ test('test_wall_http_handlers_atomic_and_readonly_get', async () => {
           if (upper.startsWith('CREATE TABLE')) {
             tableExists = true;
           }
-          if (upper.startsWith('INSERT OR REPLACE')) {
+          if (upper.startsWith('INSERT OR IGNORE')) {
             const [id, wall_code, dna, lang, created_at] = this.args as [
               string,
               string,
@@ -480,12 +480,14 @@ test('test_wall_http_handlers_atomic_and_readonly_get', async () => {
               string,
               number,
             ];
-            const idx = rows.findIndex((r) => r.id === id);
-            const rec = { id, wall_code, dna, lang, created_at };
-            if (idx >= 0) rows[idx] = rec;
-            else rows.push(rec);
+            const exists = rows.some((r) => r.id === id);
+            if (exists) {
+              return { success: true, meta: { changes: 0 } };
+            }
+            rows.push({ id, wall_code, dna, lang, created_at });
+            return { success: true, meta: { changes: 1 } };
           }
-          return { success: true };
+          return { success: true, meta: { changes: 0 } };
         },
         async all() {
           if (!tableExists) {
@@ -1175,6 +1177,168 @@ test('test_room_http_handlers_normalized_atomic_and_readonly_get', async () => {
   } finally {
     Date.now = origNow;
   }
+});
+
+test('test_wall_post_append_only_blocks_id_overwrite_and_cross_wall_move', async () => {
+  let tableExists = false;
+  const rows: Array<{
+    id: string;
+    wall_code: string;
+    dna: string;
+    lang: string;
+    created_at: number;
+  }> = [];
+
+  const mockDb = {
+    prepare(sql: string) {
+      const upper = sql.trim().toUpperCase();
+      return {
+        args: [] as unknown[],
+        bind(...args: unknown[]) {
+          this.args = args;
+          return this;
+        },
+        async run() {
+          if (upper.startsWith('CREATE TABLE')) {
+            tableExists = true;
+            return { success: true, meta: { changes: 0 } };
+          }
+          if (upper.startsWith('INSERT OR IGNORE')) {
+            const [id, wall_code, dna, lang, created_at] = this.args as [
+              string,
+              string,
+              string,
+              string,
+              number,
+            ];
+            if (rows.some((r) => r.id === id)) {
+              return { success: true, meta: { changes: 0 } };
+            }
+            rows.push({ id, wall_code, dna, lang, created_at });
+            return { success: true, meta: { changes: 1 } };
+          }
+          if (upper.startsWith('DELETE FROM WALL_FIGURINES')) {
+            const [cutoff] = this.args as [number];
+            const before = rows.length;
+            for (let i = rows.length - 1; i >= 0; i -= 1) {
+              if (rows[i].created_at < cutoff) rows.splice(i, 1);
+            }
+            return { success: true, meta: { changes: before - rows.length } };
+          }
+          return { success: true, meta: { changes: 0 } };
+        },
+        async all() {
+          if (!tableExists) {
+            throw new Error('D1_ERROR: no such table: wall_figurines');
+          }
+          const [code, since, limit] = this.args as [string, number, number];
+          const filtered = rows
+            .filter((r) => r.wall_code === code && r.created_at >= since)
+            .sort((a, b) => b.created_at - a.created_at)
+            .slice(0, limit);
+          return { results: filtered };
+        },
+      };
+    },
+  };
+
+  const victimDna = createDefaultDna({
+    baseId: 'carp',
+    p1: 'gac',
+    p2: 'hoe',
+    mix: 100,
+    accId: 'nonla',
+    lang: 'en',
+  });
+  const attackerDna = createDefaultDna({
+    baseId: 'dragon',
+    p1: 'nhonoi',
+    p2: 'cham',
+    mix: 50,
+    accId: 'ushanka',
+    lang: 'ru',
+  });
+
+  // 1. Victim posts figurine to wall AAAAAA
+  const r1 = await wallPost({
+    request: new Request('https://tohe-ulis.pages.dev/api/wall', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'CF-Connecting-IP': '198.51.100.10' },
+      body: JSON.stringify({ code: 'AAAAAA', id: 'fig_victim_01', dna: victimDna }),
+    }),
+    env: { ROOMS: mockDb },
+  });
+  assert.equal(r1.status, 200);
+  const r1Json = (await r1.json()) as { ok: boolean; id: string; code: string };
+  assert.equal(r1Json.ok, true);
+  assert.equal(r1Json.id, 'fig_victim_01');
+  assert.equal(r1Json.code, 'AAAAAA');
+
+  // 2. Same-wall overwrite attempt with existing id returns 409 and preserves original DNA
+  const r2 = await wallPost({
+    request: new Request('https://tohe-ulis.pages.dev/api/wall', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'CF-Connecting-IP': '198.51.100.11' },
+      body: JSON.stringify({ code: 'AAAAAA', id: 'fig_victim_01', dna: attackerDna }),
+    }),
+    env: { ROOMS: mockDb },
+  });
+  assert.equal(r2.status, 409);
+  const r2Json = (await r2.json()) as { ok: boolean; error: string };
+  assert.deepEqual(r2Json, { ok: false, error: 'figurine_id_conflict' });
+
+  // 3. Cross-wall overwrite/move attempt with existing id under wall BBBBBB returns 409
+  const r3 = await wallPost({
+    request: new Request('https://tohe-ulis.pages.dev/api/wall', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'CF-Connecting-IP': '198.51.100.20' },
+      body: JSON.stringify({ code: 'BBBBBB', id: 'fig_victim_01', dna: attackerDna }),
+    }),
+    env: { ROOMS: mockDb },
+  });
+  assert.equal(r3.status, 409);
+  const r3Json = (await r3.json()) as { ok: boolean; error: string };
+  assert.deepEqual(r3Json, { ok: false, error: 'figurine_id_conflict' });
+
+  // 4. Verify wall AAAAAA still has intact victim figurine (baseId 'carp')
+  const getA = await wallGet({
+    request: new Request('https://tohe-ulis.pages.dev/api/wall?code=AAAAAA&since=0'),
+    env: { ROOMS: mockDb },
+  });
+  assert.equal(getA.status, 200);
+  const getAJson = (await getA.json()) as {
+    ok: boolean;
+    entries: Array<{ id: string; code: string; dna: { baseId: string } }>;
+  };
+  assert.equal(getAJson.ok, true);
+  assert.equal(getAJson.entries.length, 1);
+  assert.equal(getAJson.entries[0].id, 'fig_victim_01');
+  assert.equal(getAJson.entries[0].code, 'AAAAAA');
+  assert.equal(getAJson.entries[0].dna.baseId, 'carp');
+
+  // 5. Verify wall BBBBBB has no fig_victim_01
+  const getB = await wallGet({
+    request: new Request('https://tohe-ulis.pages.dev/api/wall?code=BBBBBB&since=0'),
+    env: { ROOMS: mockDb },
+  });
+  assert.equal(getB.status, 200);
+  const getBJson = (await getB.json()) as {
+    ok: boolean;
+    entries: Array<{ id: string }>;
+  };
+  assert.equal(getBJson.ok, true);
+  assert.equal(getBJson.entries.length, 0);
+
+  // 6. Fresh unique id on wall BBBBBB still succeeds with 200
+  const r4 = await wallPost({
+    request: new Request('https://tohe-ulis.pages.dev/api/wall', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'CF-Connecting-IP': '198.51.100.20' },
+      body: JSON.stringify({ code: 'BBBBBB', id: 'fig_fresh_02', dna: attackerDna }),
+    }),
+    env: { ROOMS: mockDb },
+  });
+  assert.equal(r4.status, 200);
 });
 
 test('test_postcard_text_wrapping_cjk_and_layout_whistle', () => {
