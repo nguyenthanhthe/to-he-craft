@@ -40,7 +40,7 @@ const VALID_ACCESSORIES = new Set([
   'lantern',
   'ushanka',
 ]);
-const VALID_LANGS = new Set(['en', 'kr', 'jp', 'fr', 'cn', 'ru']);
+const VALID_LANGS = new Set(['en', 'kr', 'jp', 'fr', 'cn', 'ru', 'vi']);
 const VALID_TIERS = new Set(['blunt', 'friendly', 'respectful']);
 const ALLOWED_DNA_KEYS = new Set([
   'v',

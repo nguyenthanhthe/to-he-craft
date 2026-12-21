@@ -9,8 +9,10 @@
  */
 import { motion, useReducedMotion } from 'framer-motion';
 import {
+  AlertTriangle,
   Award,
   BookMarked,
+  BookOpen,
   CalendarCheck,
   Check,
   Coins,
@@ -24,12 +26,14 @@ import {
   Sparkles,
   Volume2,
   VolumeX,
+  X,
 } from 'lucide-react';
 import {
   GAME_LANG_ORDER,
   GAME_LANG_PROFILES,
   type GameLangId,
 } from '@/game/data/lexicon';
+import { getKeepsakeStrings } from '@/game/data/keepsakeStrings';
 import { getUiStrings } from '@/game/data/uiStrings';
 import { getUiStringsV6 } from '@/game/data/uiStringsV6';
 import type { GlossLang } from '@/game/store/game-ui-store';
@@ -56,8 +60,11 @@ export interface LandingScreenProps {
   onStartRush: () => void;
   onStartDaily: () => void;
   onStartFree: () => void;
+  onOpenAlbum: () => void;
   onOpenPhrasebook: () => void;
   onOpenFeedback: () => void;
+  invalidKeepsakeNotice?: boolean;
+  onDismissInvalidKeepsake?: () => void;
 }
 
 /** Floating sunlit flour motes (decorative, skipped for reduced motion). */
@@ -85,12 +92,16 @@ export function LandingScreen({
   onStartRush,
   onStartDaily,
   onStartFree,
+  onOpenAlbum,
   onOpenPhrasebook,
   onOpenFeedback,
+  invalidKeepsakeNotice = false,
+  onDismissInvalidKeepsake,
 }: LandingScreenProps) {
   const prefersReduced = useReducedMotion();
   const ui = getUiStrings(lang);
   const ui6 = getUiStringsV6(lang);
+  const ks = getKeepsakeStrings(lang);
   const rank = getArtisanRank(coins);
   const activeProfile = GAME_LANG_PROFILES[lang];
   const todayKey = new Date().toISOString().slice(5, 10);
@@ -182,13 +193,19 @@ export function LandingScreen({
               <span className="font-mono tabular-nums text-[#1C140D]">{coins}</span>
               <span className="hidden text-[#5B4A3A] sm:inline">{ui6.coinsShortLabel}</span>
             </div>
-            {collectionCount > 0 && (
-              <div className="paper-card hidden min-h-10 items-center gap-1.5 rounded-full px-3 text-xs font-bold sm:inline-flex">
-                <Sparkles className="size-3.5 text-[#C93B2B]" aria-hidden="true" />
-                <span className="font-mono tabular-nums">{collectionCount}</span>
-                <span className="text-[#5B4A3A]">{ui.sculptedCountSuffix}</span>
-              </div>
-            )}
+            <button
+              type="button"
+              data-testid="landing-shelf-btn"
+              onClick={tapUtility(onOpenAlbum)}
+              aria-label={`${ks.landingShelfAria} (${collectionCount})`}
+              className="bamboo-chip inline-flex min-h-10 cursor-pointer items-center gap-1.5 rounded-full px-3 text-xs font-bold sm:min-h-11"
+            >
+              <BookOpen className="size-3.5 text-[#C93B2B]" aria-hidden="true" />
+              <span>{ks.landingShelfBtn}</span>
+              <span className="rounded-full bg-[#1C140D] px-1.5 py-0.5 font-mono text-[10px] font-extrabold tabular-nums text-[#FFFDF8]">
+                {collectionCount}
+              </span>
+            </button>
           </div>
 
           <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
@@ -242,7 +259,29 @@ export function LandingScreen({
         </header>
 
         {/* 5. Menu card — right column on desktop so the stall art stays visible */}
-        <main className="flex flex-1 items-end justify-center px-3 pb-4 sm:px-6 lg:items-center lg:justify-end lg:pb-8 lg:pr-[5vw]">
+        <main className="flex flex-1 flex-col items-center justify-end gap-3 px-3 pb-4 sm:px-6 lg:items-end lg:justify-center lg:pb-8 lg:pr-[5vw]">
+          {invalidKeepsakeNotice && (
+            <div
+              role="status"
+              data-testid="keepsake-invalid-notice"
+              className="paper-card flex w-full max-w-[468px] items-center justify-between gap-2 rounded-2xl border border-[#C93B2B]/40 bg-[#FDECE8] px-3.5 py-2.5 text-xs font-semibold text-[#7A1F14]"
+            >
+              <div className="flex items-center gap-2">
+                <AlertTriangle className="size-4 shrink-0" aria-hidden="true" />
+                <span>{ks.invalidKeepsakeNotice}</span>
+              </div>
+              {onDismissInvalidKeepsake && (
+                <button
+                  type="button"
+                  onClick={onDismissInvalidKeepsake}
+                  aria-label={ks.dismissNoticeAria}
+                  className="inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-lg hover:bg-[#C93B2B]/10"
+                >
+                  <X className="size-3.5" aria-hidden="true" />
+                </button>
+              )}
+            </div>
+          )}
           <motion.div
             initial={prefersReduced ? false : { opacity: 0, y: 18 }}
             animate={{ opacity: 1, y: 0 }}

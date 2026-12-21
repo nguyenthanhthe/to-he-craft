@@ -517,7 +517,7 @@ export function PhotoBoothModal({
     const res = await shareOrDownloadPostcard(
       snapshotBlob,
       snapshotUrl,
-      `to-he-ar-photo-${dna.baseId}-${dna.lang}.png`,
+      `to-he-ar-photo-${dna.baseId}-${lang}.png`,
       lang,
     );
     if (res === 'shared' || res === 'downloaded') setShareStatus(res);

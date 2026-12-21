@@ -14,10 +14,12 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   ArrowRight,
   Award,
   BookMarked,
   BookOpen,
+  BookmarkPlus,
   CalendarCheck,
   Camera,
   Check,
@@ -91,6 +93,7 @@ import {
 } from '@/game/data/lexicon';
 import { getUiStrings } from '@/game/data/uiStrings';
 import { getUiStringsV6 } from '@/game/data/uiStringsV6';
+import { getKeepsakeStrings } from '@/game/data/keepsakeStrings';
 import { playGameSfx, playNativeVoice, unlockAndStartBgm } from '@/game/audio/soundEngine';
 import {
   isVoiceRecognitionSupported,
@@ -128,6 +131,7 @@ import type {
   CollectedToHe,
   CraftRewardPayload,
   GlossLang,
+  StorageStatus,
 } from '@/game/store/game-ui-store';
 import { GameBenchCanvas, type AccDragState, type FloatingWordCue } from './GameBenchCanvas';
 import { PhotoBoothModal } from './PhotoBoothModal';
@@ -234,6 +238,9 @@ interface GameStallScreenProps {
   onCompleteDaily: (dateKey: string) => void;
   onSaveResult: (item: Omit<CollectedToHe, 'id' | 'createdAt'>) => void;
   onApplyReward: (reward: CraftRewardPayload) => void;
+  storageStatus?: StorageStatus;
+  onDownloadBackup?: () => void;
+  initialFigurine?: CollectedToHe | null;
 }
 
 type MicFeedbackEvent =
@@ -244,7 +251,7 @@ type MicFeedbackEvent =
   | { kind: 'no-speech' };
 
 function toStageLang(lang: GameLangId): AtelierLangId {
-  return lang === 'vi' ? 'en' : lang;
+  return lang;
 }
 
 /** Strip a leading step number ("1. Mix" -> "Mix") from stepper labels for compact reuse. */
@@ -326,9 +333,13 @@ export function GameStallScreen({
   onCompleteDaily,
   onSaveResult,
   onApplyReward,
+  storageStatus = 'persisted',
+  onDownloadBackup,
+  initialFigurine = null,
 }: GameStallScreenProps) {
   const ui = getUiStrings(lang);
   const ui6 = getUiStringsV6(lang);
+  const ks = getKeepsakeStrings(lang);
   const langProfile = GAME_LANG_PROFILES[lang];
   const isRush = playMode === 'rush';
   const isScored = playMode === 'orders' || playMode === 'daily';
@@ -363,29 +374,46 @@ export function GameStallScreen({
 
   /* ───────────── Core craft state ───────────── */
   const [phase, setPhase] = useState<CraftPhase>(() =>
-    playMode === 'stage-express' ? 'style' : 'dye',
+    initialFigurine ? 'style' : playMode === 'stage-express' ? 'style' : 'dye',
   );
   const [styleTab, setStyleTab] = useState<StyleTab>('acc');
-  const [dyeA, setDyeA] = useState<PigmentId | null>(() => (isFree ? 'gac' : null));
-  const [dyeB, setDyeB] = useState<PigmentId | null>(() => (isFree ? 'hoe' : null));
+  const [dyeA, setDyeA] = useState<PigmentId | null>(() =>
+    initialFigurine ? initialFigurine.dna.p1 : isFree ? 'gac' : null,
+  );
+  const [dyeB, setDyeB] = useState<PigmentId | null>(() =>
+    initialFigurine ? initialFigurine.dna.p2 : isFree ? 'hoe' : null,
+  );
   const [activeSlot, setActiveSlot] = useState<'A' | 'B'>('A');
   const [kneadMetrics, setKneadMetrics] = useState<KneadMetrics>(createInitialKneadMetrics);
   const [kneadResult, setKneadResult] = useState<KneadEvaluation | null>(null);
-  const [mascotPicked, setMascotPicked] = useState<boolean>(isFree);
+  const [mascotPicked, setMascotPicked] = useState<boolean>(Boolean(initialFigurine) || isFree);
   const [sculpt, setSculpt] = useState<SculptChallengeState | null>(null);
   const [dna, setDna] = useState<FigurineDNA>(() =>
-    isFree
-      ? createDefaultDna({
-          baseId: 'carp',
-          p1: 'gac',
-          p2: 'hoe',
-          mix: playMode === 'stage-express' ? 100 : 0,
-          accId: playMode === 'stage-express' ? 'nonla' : 'none',
-          lang: toStageLang(lang),
-          seed: 20260831,
-        })
-      : createOrderDna(lang, 20260831),
+    initialFigurine
+      ? {
+          ...initialFigurine.dna,
+          grooves: initialFigurine.dna.grooves.map((g): GrooveStroke => [g[0], g[1], g[2], g[3]]),
+        }
+      : isFree
+        ? createDefaultDna({
+            baseId: 'carp',
+            p1: 'gac',
+            p2: 'hoe',
+            mix: playMode === 'stage-express' ? 100 : 0,
+            accId: playMode === 'stage-express' ? 'nonla' : 'none',
+            lang: toStageLang(lang),
+            seed: 20260831,
+          })
+        : createOrderDna(lang, 20260831),
   );
+  const [freeSavedSig, setFreeSavedSig] = useState<string | null>(null);
+  const [bestRushServe, setBestRushServe] = useState<{
+    dna: FigurineDNA;
+    points: number;
+    orderId: string;
+    stars: 1 | 2 | 3;
+  } | null>(null);
+  const [rushBestSaved, setRushBestSaved] = useState(false);
   const [clueRevealed, setClueRevealed] = useState(false);
 
   const wordSeqRef = useRef(1);
@@ -974,6 +1002,17 @@ export function GameStallScreen({
     }
     unlockAndStartBgm();
     const res = evaluateRushOrder({ order: currentOrder, dna, combo: rushCombo });
+    const servedDna: FigurineDNA = {
+      ...dna,
+      lang: toStageLang(lang),
+      grooves: dna.grooves.map((g): GrooveStroke => [g[0], g[1], g[2], g[3]]),
+    };
+    const serveStars: 1 | 2 | 3 = res.matchedParts >= 3 ? 3 : res.matchedParts === 2 ? 2 : 1;
+    setBestRushServe((prev) =>
+      !prev || res.points >= prev.points
+        ? { dna: servedDna, points: res.points, orderId: `rush-${currentOrder.id}`, stars: serveStars }
+        : prev,
+    );
     setRushCombo(res.nextCombo);
     setRushServed((c) => c + 1);
     setRushScore((s) => s + res.points);
@@ -1006,6 +1045,8 @@ export function GameStallScreen({
     setRushServed(0);
     setRushFinished(false);
     setRushNewRecord(false);
+    setBestRushServe(null);
+    setRushBestSaved(false);
     const now = Date.now();
     setRushNow(now);
     setGuestStartAt(now);
@@ -1050,6 +1091,48 @@ export function GameStallScreen({
     playGameSfx('sfx-bamboo-tap', 0.5);
     const i = ATMO_CYCLE.indexOf(atmosphereOverride);
     onSetAtmosphere(ATMO_CYCLE[(i + 1) % ATMO_CYCLE.length]);
+  };
+
+  const handleSaveFreeToShelf = () => {
+    playGameSfx('sfx-clay-pop', 0.68);
+    const saveDna: FigurineDNA = {
+      ...dna,
+      lang: toStageLang(lang),
+    };
+    const winCard = langProfile.handoverCards[1];
+    onSaveResult({
+      dna: saveDna,
+      lang,
+      orderId: 'free-sculpt',
+      stars: 3,
+      nativeLine: winCard.native,
+      phonetic: winCard.phonetic,
+      glossVi: winCard.meaningVi,
+      glossEn: winCard.meaningEn,
+      culturalTitleVi: culturalStory.titleVi,
+      culturalTitleEn: culturalStory.titleEn,
+    });
+    setFreeSavedSig(JSON.stringify(saveDna));
+  };
+
+  const handleSaveBestRushToShelf = () => {
+    if (!bestRushServe) return;
+    playGameSfx('sfx-clay-pop', 0.68);
+    const winCard = langProfile.handoverCards[1];
+    const bridge = getCulturalBridge(bestRushServe.dna.baseId, bestRushServe.dna.accId, lang, lang);
+    onSaveResult({
+      dna: bestRushServe.dna,
+      lang,
+      orderId: bestRushServe.orderId,
+      stars: bestRushServe.stars,
+      nativeLine: winCard.native,
+      phonetic: winCard.phonetic,
+      glossVi: winCard.meaningVi,
+      glossEn: winCard.meaningEn,
+      culturalTitleVi: bridge.titleVi,
+      culturalTitleEn: bridge.titleEn,
+    });
+    setRushBestSaved(true);
   };
 
   const handleOpenPostcard = () => {
@@ -1709,6 +1792,58 @@ export function GameStallScreen({
                     )}
                   </div>
                 </div>
+                {bestRushServe && (
+                  <div className="space-y-1.5">
+                    {rushBestSaved && storageStatus === 'persisted' ? (
+                      <div
+                        data-testid="rush-saved-badge"
+                        className="inline-flex min-h-10 w-full items-center justify-center gap-1.5 rounded-xl border border-[#15803D]/35 bg-[#E3F6E8] px-3 text-xs font-extrabold text-[#14532D]"
+                      >
+                        <Check className="size-4 shrink-0" aria-hidden="true" />
+                        <span>{ks.savedToShelfBadge}</span>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        data-testid="rush-save-best-btn"
+                        onClick={handleSaveBestRushToShelf}
+                        className="teak-btn inline-flex min-h-10 w-full cursor-pointer items-center justify-center gap-1.5 rounded-xl px-3 text-xs font-extrabold"
+                      >
+                        <BookmarkPlus className="size-4 shrink-0 text-[#916033]" aria-hidden="true" />
+                        <span>{ks.saveBestRushBtn}</span>
+                      </button>
+                    )}
+                    {rushBestSaved && storageStatus !== 'persisted' && (
+                      <div
+                        role="alert"
+                        data-testid="storage-warning-banner"
+                        className="rounded-xl border border-[#C93B2B]/40 bg-[#FDECE8] p-2.5 text-left text-[11px] text-[#7A1F14]"
+                      >
+                        <div className="flex items-start gap-1.5">
+                          <AlertTriangle className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
+                          <div className="min-w-0 flex-1">
+                            <p className="font-extrabold">
+                              {storageStatus === 'quota-exceeded'
+                                ? ks.storageQuotaTitle
+                                : ks.storageFallbackTitle}
+                            </p>
+                            <p className="mt-0.5 font-medium">{ks.storageBackupHint}</p>
+                          </div>
+                        </div>
+                        {onDownloadBackup && (
+                          <button
+                            type="button"
+                            onClick={onDownloadBackup}
+                            className="teak-btn mt-1.5 inline-flex min-h-7 items-center gap-1 rounded-lg px-2 text-[10px] font-bold"
+                          >
+                            <Download className="size-3" aria-hidden="true" />
+                            <span>{ks.downloadJsonBackupBtn}</span>
+                          </button>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )}
                 <InlineStarRatingBar lang={lang} onPickStar={(s) => onOpenFeedback(s)} />
                 <div className="grid grid-cols-2 gap-2">
                   <button
@@ -2201,6 +2336,64 @@ export function GameStallScreen({
               <div className="flex min-h-0 flex-1 flex-col gap-2 lg:gap-3">
                 {!isScored ? (
                   <div className="flex flex-col gap-2 py-1">
+                    {(() => {
+                      const currentSig = JSON.stringify({ ...dna, lang: toStageLang(lang) });
+                      const isCurrentSaved = freeSavedSig === currentSig;
+                      const showVerified = isCurrentSaved && storageStatus === 'persisted';
+                      const showStorageWarn = isCurrentSaved && storageStatus !== 'persisted';
+                      return (
+                        <>
+                          {showVerified ? (
+                            <div
+                              data-testid="free-saved-badge"
+                              className="inline-flex min-h-11 w-full items-center justify-center gap-1.5 rounded-xl border border-[#15803D]/35 bg-[#E3F6E8] px-3 text-xs font-extrabold text-[#14532D]"
+                            >
+                              <Check className="size-4 shrink-0" aria-hidden="true" />
+                              <span>{ks.savedToShelfBadge}</span>
+                            </div>
+                          ) : (
+                            <button
+                              type="button"
+                              data-testid="free-save-shelf-btn"
+                              onClick={handleSaveFreeToShelf}
+                              className="lacquer-btn inline-flex min-h-11 w-full cursor-pointer items-center justify-center gap-1.5 rounded-xl px-3 text-xs font-extrabold"
+                            >
+                              <BookmarkPlus className="size-4 shrink-0" aria-hidden="true" />
+                              <span>{ks.saveToShelfBtn}</span>
+                            </button>
+                          )}
+                          {showStorageWarn && (
+                            <div
+                              role="alert"
+                              data-testid="storage-warning-banner"
+                              className="rounded-xl border border-[#C93B2B]/40 bg-[#FDECE8] p-2.5 text-[11px] text-[#7A1F14]"
+                            >
+                              <div className="flex items-start gap-1.5">
+                                <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+                                <div className="min-w-0 flex-1">
+                                  <p className="font-extrabold">
+                                    {storageStatus === 'quota-exceeded'
+                                      ? ks.storageQuotaTitle
+                                      : ks.storageFallbackTitle}
+                                  </p>
+                                  <p className="mt-0.5 font-medium">{ks.storageBackupHint}</p>
+                                </div>
+                              </div>
+                              {onDownloadBackup && (
+                                <button
+                                  type="button"
+                                  onClick={onDownloadBackup}
+                                  className="teak-btn mt-2 inline-flex min-h-8 items-center gap-1.5 rounded-lg px-2.5 text-[11px] font-bold"
+                                >
+                                  <Download className="size-3.5" aria-hidden="true" />
+                                  <span>{ks.downloadJsonBackupBtn}</span>
+                                </button>
+                              )}
+                            </div>
+                          )}
+                        </>
+                      );
+                    })()}
                     <div className="grid grid-cols-2 gap-2">
                       <button
                         type="button"
@@ -2217,7 +2410,7 @@ export function GameStallScreen({
                       <button
                         type="button"
                         onClick={handleOpenPostcard}
-                        className="lacquer-btn inline-flex min-h-11 items-center justify-center gap-1.5 rounded-xl px-3 text-xs font-extrabold"
+                        className="teak-btn inline-flex min-h-11 items-center justify-center gap-1.5 rounded-xl px-3 text-xs font-extrabold"
                       >
                         <Download className="size-4" aria-hidden="true" />
                         <span>{ui.savePostcardFullBtn}</span>

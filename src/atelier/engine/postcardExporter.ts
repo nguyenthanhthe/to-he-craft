@@ -3,6 +3,7 @@
  * Awaits `document.fonts.ready` before drawing so Fraunces / Plus Jakarta Sans / JetBrains Mono
  * render crisply with 100% same-origin Canvas art (zero CORS taint).
  */
+import { encode as encodeQr } from 'uqr';
 import type { FigurineDNA } from './figurineDna';
 import { renderBambooTrayBackdrop, renderFigurine } from './figurineRenderer';
 import { getPigmentMeta, mixPigments } from './pigmentRecipes';
@@ -32,13 +33,15 @@ export interface PostcardPayload {
   lang?: GameLangId;
   /** Gloss line under the greeting: 'off' (default) shows only native text + romanization. */
   glossLang?: GlossLang;
+  /** Optional stateless `#keepsake=` share URL embedded as a scannable QR code on exported postcards. */
+  keepsakeUrl?: string;
 }
 
 /** Localized share-sheet copy ("My handcrafted Tò He Craft figurine!"). */
-const SHARE_TEXT: Record<GameLangId, string> = {
+export const SHARE_TEXT: Record<GameLangId, string> = {
   en: 'My handcrafted Tò He Craft figurine!',
-  kr: 'ULIS에서 직접 빚은 나만의 또헤!',
-  jp: 'ULISで手作りしたトーヘ！',
+  kr: 'Tò He Craft에서 직접 빚은 나만의 또헤!',
+  jp: 'Tò He Craftで手作りしたトーヘ！',
   fr: 'Mon Tò He fait main avec Tò He Craft !',
   cn: '我在 Tò He Craft 亲手捏的面人！',
   ru: 'Мой Tò He ручной работы в Tò He Craft!',
@@ -225,6 +228,48 @@ function drawFolkSeal(ctx: CanvasRenderingContext2D, x: number, y: number, size:
   ctx.restore();
 }
 
+function drawPostcardQr(
+  ctx: CanvasRenderingContext2D,
+  url: string,
+  x: number,
+  y: number,
+  boxSize: number,
+): void {
+  try {
+    const qr = encodeQr(url, { border: 1, ecc: 'M' });
+    const modules = qr.size;
+    if (!modules) return;
+    ctx.save();
+    ctx.fillStyle = '#FFFDF8';
+    ctx.strokeStyle = '#DFD2B8';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.roundRect(x, y, boxSize, boxSize, 14);
+    ctx.fill();
+    ctx.stroke();
+
+    const pad = 10;
+    const inner = boxSize - pad * 2;
+    const cell = inner / modules;
+    ctx.fillStyle = '#1C140D';
+    for (let row = 0; row < modules; row += 1) {
+      for (let col = 0; col < modules; col += 1) {
+        if (qr.data[row][col]) {
+          ctx.fillRect(
+            x + pad + col * cell,
+            y + pad + row * cell,
+            Math.ceil(cell),
+            Math.ceil(cell),
+          );
+        }
+      }
+    }
+    ctx.restore();
+  } catch {
+    // Gracefully skip QR if encoding fails in constrained runtimes.
+  }
+}
+
 function dataUrlToBlob(dataUrl: string): Blob | null {
   try {
     const commaIdx = dataUrl.indexOf(',');
@@ -398,8 +443,12 @@ export async function renderPostcardImage(
   // 4. Bilingual greeting keepsake panel (generous, vertically balanced mobile-legible typography)
   const quoteY = 1008;
   const quoteH = 248;
+  const hasQr = Boolean(payload.keepsakeUrl);
+  const qrSize = 186;
+  const qrX = CARD_W - 76 - 24 - qrSize;
+  const qrY = quoteY + Math.round((quoteH - qrSize) * 0.5);
   const textX = 118;
-  const textMaxW = CARD_W - 226;
+  const textMaxW = hasQr ? qrX - textX - 24 : CARD_W - 226;
 
   ctx.fillStyle = '#FFFDF8';
   ctx.beginPath();
@@ -493,8 +542,12 @@ export async function renderPostcardImage(
     ctx.fillText(line, textX, cursorY + idx * glossLineH);
   });
 
-  // Reset baseline before footer colophon
+  // Reset baseline before QR and footer colophon
   ctx.textBaseline = 'alphabetic';
+
+  if (hasQr && payload.keepsakeUrl) {
+    drawPostcardQr(ctx, payload.keepsakeUrl, qrX, qrY, qrSize);
+  }
 
   // Footer colophon (optionally includes Cultural Bridge title)
   ctx.fillStyle = '#7A5428';
@@ -537,24 +590,39 @@ export async function shareOrDownloadPostcard(
   dataUrl: string,
   filename: string,
   lang: GameLangId = 'en',
+  shareUrl?: string,
 ): Promise<'shared' | 'downloaded' | 'fallback'> {
   if (typeof navigator !== 'undefined' && blob && typeof File !== 'undefined') {
     const file = new File([blob], filename, { type: 'image/png' });
     const nav = navigator as Navigator & {
-      canShare?: (data: { files?: File[] }) => boolean;
+      canShare?: (data: { files?: File[]; title?: string; text?: string; url?: string }) => boolean;
     };
-    if (typeof nav.share === 'function' && (!nav.canShare || nav.canShare({ files: [file] }))) {
-      try {
-        await nav.share({
-          files: [file],
-          title: 'Tò He Craft',
-          text: SHARE_TEXT[lang] ?? SHARE_TEXT.en,
-        });
-        return 'shared';
-      } catch (err) {
-        // User cancel or unsupported share target falls through to download
-        if (err instanceof DOMException && err.name === 'AbortError') {
-          return 'fallback';
+    if (typeof nav.share === 'function') {
+      const shareData: { files?: File[]; title: string; text: string; url?: string } = {
+        files: [file],
+        title: 'Tò He Craft',
+        text: SHARE_TEXT[lang] ?? SHARE_TEXT.en,
+        ...(shareUrl ? { url: shareUrl } : {}),
+      };
+      const canShareFull = !nav.canShare || nav.canShare(shareData);
+      const fallbackData = shareUrl
+        ? {
+            files: [file],
+            title: 'Tò He Craft',
+            text: `${SHARE_TEXT[lang] ?? SHARE_TEXT.en} ${shareUrl}`,
+          }
+        : shareData;
+      const canShareFallback = !nav.canShare || nav.canShare(fallbackData);
+
+      if (canShareFull || canShareFallback) {
+        try {
+          await nav.share(canShareFull ? shareData : fallbackData);
+          return 'shared';
+        } catch (err) {
+          // User cancel or unsupported share target falls through to download
+          if (err instanceof DOMException && err.name === 'AbortError') {
+            return 'fallback';
+          }
         }
       }
     }

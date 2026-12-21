@@ -29,9 +29,11 @@ import {
 
 export type GlossLang = 'off' | 'vi' | 'en';
 export type AtmosphereOverride = 'auto' | FestivalTimeOfDay;
+export type StorageStatus = 'persisted' | 'memory-fallback' | 'quota-exceeded';
 
 export const STORE_STORAGE_KEY = 'tohe-game-v4';
 export const LEGACY_V3_STORAGE_KEY = 'tohe-game-v3';
+export const MAX_COLLECTION_ITEMS = 30;
 
 export interface CollectedToHe {
   id: string;
@@ -48,6 +50,8 @@ export interface CollectedToHe {
   culturalTitleVi?: string;
   culturalTitleEn?: string;
   voiceBadge?: boolean;
+  /** Optional pin flag protecting favorite figurines from 30-item FIFO eviction. */
+  pinned?: boolean;
 }
 
 export interface CraftRewardPayload {
@@ -79,6 +83,8 @@ export interface PersistedToHeGameState {
 
 export interface ToHeGameStore extends PersistedToHeGameState {
   hasHydrated: boolean;
+  storageStatus: StorageStatus;
+  shelfEvictionNotice: boolean;
   setLang: (lang: GameLangId) => void;
   setGlossLang: (glossLang: GlossLang) => void;
   cycleGlossLang: () => void;
@@ -86,11 +92,15 @@ export interface ToHeGameStore extends PersistedToHeGameState {
   applyCraftReward: (reward: CraftRewardPayload) => void;
   markCoachSeen: () => void;
   setHasHydrated: (v: boolean) => void;
+  setStorageStatus: (status: StorageStatus) => void;
+  dismissShelfEvictionNotice: () => void;
   recordRushScore: (score: number) => void;
   markDailyCompleted: (dateKey: string) => void;
   markWordDiscovered: (lang: GameLangId, audioKey: string) => void;
   toggleGlaze: () => void;
   addCollectionItem: (item: Omit<CollectedToHe, 'id' | 'createdAt'>) => void;
+  removeCollectionItem: (id: string) => void;
+  togglePinCollectionItem: (id: string) => void;
 }
 
 const VALID_GLOSS_LANGS: readonly GlossLang[] = ['off', 'vi', 'en'];
@@ -177,10 +187,47 @@ function sanitizeCollection(raw: unknown): CollectedToHe[] {
       culturalTitleEn:
         typeof obj.culturalTitleEn === 'string' ? obj.culturalTitleEn : undefined,
       voiceBadge: typeof obj.voiceBadge === 'boolean' ? obj.voiceBadge : undefined,
+      pinned: typeof obj.pinned === 'boolean' ? obj.pinned : undefined,
     });
-    if (out.length >= 30) break;
+    if (out.length >= MAX_COLLECTION_ITEMS) break;
   }
   return out;
+}
+
+/**
+ * Cap collection at `cap` items while preserving `pinned` keepsakes over older unpinned entries.
+ */
+export function applyCollectionCap(
+  items: CollectedToHe[],
+  cap = MAX_COLLECTION_ITEMS,
+): { next: CollectedToHe[]; evicted: boolean } {
+  if (items.length <= cap) {
+    return { next: items, evicted: false };
+  }
+  const next = [...items];
+  for (let i = next.length - 1; i >= 0 && next.length > cap; i -= 1) {
+    if (!next[i].pinned) {
+      next.splice(i, 1);
+    }
+  }
+  if (next.length > cap) {
+    next.length = cap;
+  }
+  return { next, evicted: true };
+}
+
+/** Serialize shelf keepsakes into a clean JSON backup for Private Mode / quota-exceeded fallback. */
+export function serializeCollectionBackup(collection: readonly CollectedToHe[]): string {
+  return JSON.stringify(
+    {
+      format: 'tohe-keepsake-backup-v1',
+      exportedAt: new Date().toISOString(),
+      count: collection.length,
+      collection,
+    },
+    null,
+    2,
+  );
 }
 
 const DEFAULT_PERSISTED_STATE: PersistedToHeGameState = {
@@ -203,40 +250,81 @@ const DEFAULT_PERSISTED_STATE: PersistedToHeGameState = {
 };
 
 const memFallback = new Map<string, string>();
-const safeStorage: StateStorage = {
+let currentStorageStatus: StorageStatus = 'persisted';
+const storageStatusListeners = new Set<(status: StorageStatus) => void>();
+
+function classifyStorageError(err: unknown): StorageStatus {
+  if (err && typeof err === 'object') {
+    const e = err as { name?: unknown; code?: unknown };
+    if (
+      e.name === 'QuotaExceededError' ||
+      e.name === 'NS_ERROR_DOM_QUOTA_REACHED' ||
+      e.code === 22 ||
+      e.code === 1014
+    ) {
+      return 'quota-exceeded';
+    }
+  }
+  return 'memory-fallback';
+}
+
+function notifyStorageStatus(status: StorageStatus): void {
+  if (currentStorageStatus === status) return;
+  currentStorageStatus = status;
+  for (const listener of storageStatusListeners) {
+    listener(status);
+  }
+}
+
+export function getStorageStatus(): StorageStatus {
+  return currentStorageStatus;
+}
+
+export function subscribeStorageStatus(listener: (status: StorageStatus) => void): () => void {
+  storageStatusListeners.add(listener);
+  return () => {
+    storageStatusListeners.delete(listener);
+  };
+}
+
+export const safeStorage: StateStorage = {
   getItem: (k) => {
     try {
-      if (typeof window !== 'undefined') {
+      if (typeof window !== 'undefined' && window.localStorage) {
         const stored = window.localStorage.getItem(k);
         return stored !== null ? stored : (memFallback.get(k) ?? null);
       }
       return memFallback.get(k) ?? null;
-    } catch {
+    } catch (err) {
+      notifyStorageStatus(classifyStorageError(err));
       return memFallback.get(k) ?? null;
     }
   },
   setItem: (k, v) => {
     try {
-      if (typeof window !== 'undefined') {
+      if (typeof window !== 'undefined' && window.localStorage) {
         window.localStorage.setItem(k, v);
         memFallback.delete(k);
+        notifyStorageStatus('persisted');
       } else {
         memFallback.set(k, v);
       }
-    } catch {
+    } catch (err) {
       memFallback.set(k, v);
+      notifyStorageStatus(classifyStorageError(err));
     }
   },
   removeItem: (k) => {
     try {
-      if (typeof window !== 'undefined') {
+      if (typeof window !== 'undefined' && window.localStorage) {
         window.localStorage.removeItem(k);
         memFallback.delete(k);
       } else {
         memFallback.delete(k);
       }
-    } catch {
+    } catch (err) {
       memFallback.delete(k);
+      notifyStorageStatus(classifyStorageError(err));
     }
   },
 };
@@ -350,6 +438,8 @@ export const useToHeGameStore = create<ToHeGameStore>()(
     (set) => ({
       ...DEFAULT_PERSISTED_STATE,
       hasHydrated: false,
+      storageStatus: currentStorageStatus,
+      shelfEvictionNotice: false,
 
       setLang: (lang) =>
         set((s) => (isValidLang(lang) && s.lang !== lang ? { lang } : s)),
@@ -406,6 +496,8 @@ export const useToHeGameStore = create<ToHeGameStore>()(
 
       markCoachSeen: () => set({ coachSeen: true }),
       setHasHydrated: (hasHydrated) => set({ hasHydrated }),
+      setStorageStatus: (storageStatus) => set({ storageStatus }),
+      dismissShelfEvictionNotice: () => set({ shelfEvictionNotice: false }),
 
       recordRushScore: (score) =>
         set((s) => ({
@@ -445,12 +537,26 @@ export const useToHeGameStore = create<ToHeGameStore>()(
             id: `tohe-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
             createdAt: Date.now(),
           };
+          const { next, evicted } = applyCollectionCap([entry, ...s.collection]);
           return {
             completedKeys,
-            collection: [entry, ...s.collection].slice(0, 30),
+            collection: next,
             coachSeen: true,
+            shelfEvictionNotice: evicted ? true : s.shelfEvictionNotice,
           };
         }),
+
+      removeCollectionItem: (id) =>
+        set((s) => ({
+          collection: s.collection.filter((entry) => entry.id !== id),
+        })),
+
+      togglePinCollectionItem: (id) =>
+        set((s) => ({
+          collection: s.collection.map((entry) =>
+            entry.id === id ? { ...entry, pinned: !entry.pinned } : entry,
+          ),
+        })),
     }),
     {
       name: STORE_STORAGE_KEY,
@@ -519,7 +625,12 @@ export const useToHeGameStore = create<ToHeGameStore>()(
       },
       onRehydrateStorage: () => (state) => {
         state?.setHasHydrated(true);
+        state?.setStorageStatus(getStorageStatus());
       },
     },
   ),
 );
+
+subscribeStorageStatus((status) => {
+  useToHeGameStore.setState({ storageStatus: status });
+});

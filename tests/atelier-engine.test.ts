@@ -43,6 +43,16 @@ import { scoreSpokenMatch } from '@/game/audio/voiceCoach';
 import { getCulturalBridge } from '@/game/data/culturalBridges';
 import { getUiStrings, UI_STRINGS } from '@/game/data/uiStrings';
 import { getUiStringsV6, UI_STRINGS_V6 } from '@/game/data/uiStringsV6';
+import { getKeepsakeStrings, KEEPSAKE_UI_STRINGS } from '@/game/data/keepsakeStrings';
+import {
+  applyCollectionCap,
+  getStorageStatus,
+  safeStorage,
+  serializeCollectionBackup,
+  useToHeGameStore,
+  type CollectedToHe,
+} from '@/game/store/game-ui-store';
+import { buildKeepsakeUrl, extractKeepsakeParam } from '@/lib/routes';
 
 import {
   FOLK_PIGMENTS,
@@ -75,12 +85,15 @@ import {
   shouldAutoOpenSpotlight,
 } from '@/atelier/lib/spotlightLayout';
 import { createSafeWebStorage } from '@/atelier/store/atelier-store';
-import { wrapTextByWidth } from '@/atelier/engine/postcardExporter';
+import { SHARE_TEXT, wrapTextByWidth } from '@/atelier/engine/postcardExporter';
 import {
   ACCESSORY_IDS,
+  ATELIER_LANG_IDS,
   FOLK_BASE_IDS,
   MAX_DNA_BYTES,
   createDefaultDna,
+  decodeKeepsakeParam,
+  encodeKeepsakeParam,
   mulberry32,
   normalizeGrooveStroke,
   parseFigurineDna,
@@ -2276,4 +2289,180 @@ test('test_telemetry_server_ids_and_append_only_inserts', async () => {
     ),
   );
   assert.ok(executedSql.length > 0);
+});
+
+test('test_keepsake_7lang_dna_wall_and_stateless_codec', () => {
+  // 1. All 7 languages (including 'vi') pass parseFigurineDna, validateStrictDnaPayload, and validateWallPostBody without coercion
+  assert.equal(ATELIER_LANG_IDS.length, 7);
+  assert.ok(ATELIER_LANG_IDS.includes('vi'));
+
+  const maxGrooves: GrooveStroke[] = [
+    [10, 20, 230, 200],
+    [25, 45, 220, 190],
+    [35, 55, 200, 175],
+    [45, 65, 185, 160],
+    [55, 75, 170, 145],
+    [100, 110, 255, 255],
+  ];
+
+  for (const lang of GAME_LANG_ORDER) {
+    const dna = createDefaultDna({
+      baseId: 'phoenix',
+      p1: 'gac',
+      p2: 'hoe',
+      mix: 100,
+      squash: 12,
+      faceId: 'proud',
+      accId: 'nonla',
+      grooves: maxGrooves,
+      lang,
+      tier: 'respectful',
+      seed: 12345678,
+    });
+    const parsed = parseFigurineDna(dna);
+    assert.equal(parsed.lang, lang, `parseFigurineDna must not coerce ${lang}`);
+    assert.equal(validateStrictDnaPayload(dna).ok, true, `validateStrictDnaPayload for ${lang}`);
+    const wallRes = validateWallPostBody({ code: 'TOHE26', dna });
+    assert.equal(wallRes.ok, true, `validateWallPostBody for ${lang}`);
+    if (wallRes.ok) {
+      assert.equal(wallRes.dna.lang, lang);
+    }
+
+    // Encode / decode stateless keepsake param and verify URL hash < 260 chars
+    const token = encodeKeepsakeParam(dna);
+    const fullUrl = buildKeepsakeUrl('https://tohe-ulis.pages.dev', dna);
+    const hashPart = fullUrl.slice(fullUrl.indexOf('#'));
+    assert.ok(
+      hashPart.length < 260,
+      `Expected #keepsake= hash < 260 chars for ${lang}, got ${hashPart.length}`,
+    );
+    assert.equal(extractKeepsakeParam(hashPart, ''), token);
+    assert.equal(extractKeepsakeParam('', `?keepsake=${token}`), token);
+
+    const decoded = decodeKeepsakeParam(token);
+    assert.equal(decoded.ok, true, `decodeKeepsakeParam for ${lang}`);
+    if (decoded.ok) {
+      assert.deepEqual(decoded.dna, dna);
+    }
+  }
+
+  // 2. Tamper / malformed / oversized inputs are strictly rejected
+  assert.equal(decodeKeepsakeParam('').ok, false);
+  assert.equal(decodeKeepsakeParam('not valid base64!!!').ok, false);
+  assert.equal(decodeKeepsakeParam('A'.repeat(MAX_DNA_BYTES + 10)).ok, false);
+  const badJsonToken = Buffer.from(
+    JSON.stringify({ ...createDefaultDna({ lang: 'vi' }), pii: 'user@example.com' }),
+    'utf8',
+  ).toString('base64url');
+  assert.equal(decodeKeepsakeParam(badJsonToken).ok, false);
+  const badTupleToken = Buffer.from(
+    JSON.stringify([1, 99, 0, 0, 100, 0, 0, 0, 0, 1, 1, []]),
+    'utf8',
+  ).toString('base64url');
+  assert.equal(decodeKeepsakeParam(badTupleToken).ok, false);
+});
+
+test('test_keepsake_storage_fallback_pin_cap_and_branding', () => {
+  // 1. Throwing localStorage.setItem transitions storageStatus to memory-fallback / quota-exceeded
+  const origWindow = (globalThis as { window?: unknown }).window;
+  try {
+    (globalThis as { window?: unknown }).window = {
+      localStorage: {
+        getItem: () => null,
+        setItem: () => {
+          throw new Error('SecurityError: storage blocked');
+        },
+        removeItem: () => {},
+      },
+    };
+    safeStorage.setItem('tohe-test-key', 'value');
+    assert.equal(getStorageStatus(), 'memory-fallback');
+    assert.equal(useToHeGameStore.getState().storageStatus, 'memory-fallback');
+
+    (globalThis as { window?: unknown }).window = {
+      localStorage: {
+        getItem: () => null,
+        setItem: () => {
+          const err = new Error('QuotaExceededError');
+          err.name = 'QuotaExceededError';
+          throw err;
+        },
+        removeItem: () => {},
+      },
+    };
+    safeStorage.setItem('tohe-test-key', 'value-2');
+    assert.equal(getStorageStatus(), 'quota-exceeded');
+    assert.equal(useToHeGameStore.getState().storageStatus, 'quota-exceeded');
+
+    const backing = new Map<string, string>();
+    (globalThis as { window?: unknown }).window = {
+      localStorage: {
+        getItem: (k: string) => backing.get(k) ?? null,
+        setItem: (k: string, v: string) => {
+          backing.set(k, v);
+        },
+        removeItem: (k: string) => {
+          backing.delete(k);
+        },
+      },
+    };
+    safeStorage.setItem('tohe-test-key', 'value-ok');
+    assert.equal(getStorageStatus(), 'persisted');
+    assert.equal(useToHeGameStore.getState().storageStatus, 'persisted');
+  } finally {
+    if (origWindow === undefined) {
+      delete (globalThis as { window?: unknown }).window;
+    } else {
+      (globalThis as { window?: unknown }).window = origWindow;
+    }
+  }
+
+  // 2. applyCollectionCap protects pinned items past 30 and evicts oldest unpinned first
+  const items: CollectedToHe[] = Array.from({ length: 31 }, (_, idx) => ({
+    id: `item-${idx}`,
+    dna: createDefaultDna({ seed: idx + 1, lang: 'vi' }),
+    lang: 'vi',
+    orderId: 'free-sculpt',
+    stars: 3,
+    createdAt: 1000 + idx,
+    pinned: idx === 30, // oldest item is pinned!
+  }));
+  const capped = applyCollectionCap(items, 30);
+  assert.equal(capped.evicted, true);
+  assert.equal(capped.next.length, 30);
+  assert.ok(capped.next.some((it) => it.id === 'item-30'), 'pinned oldest item must be preserved');
+  assert.ok(!capped.next.some((it) => it.id === 'item-29'), 'oldest unpinned item must be evicted');
+
+  // 3. JSON backup serialization round-trips cleanly
+  const backup = JSON.parse(serializeCollectionBackup(capped.next)) as {
+    format: string;
+    count: number;
+    collection: CollectedToHe[];
+  };
+  assert.equal(backup.format, 'tohe-keepsake-backup-v1');
+  assert.equal(backup.count, 30);
+
+  // 4. Clean Tò He Craft branding in SHARE_TEXT (zero stale ULIS branding)
+  for (const lang of GAME_LANG_ORDER) {
+    assert.ok(SHARE_TEXT[lang].includes('Tò He Craft'), `SHARE_TEXT.${lang} must include Tò He Craft`);
+    assert.equal(/\bULIS\b/i.test(SHARE_TEXT[lang]), false, `Stale ULIS in SHARE_TEXT.${lang}`);
+  }
+
+  // 5. All 7 languages in KEEPSAKE_UI_STRINGS have zero Vietnamese leaks in non-VI languages
+  const vnExclusiveRe = /[ăđơưĂĐƠƯảãạấầẩẫậắằẳẵặẻẽẹếềểễệỉĩịỏõọốồổỗộớờởỡợủũụứừửữựỳỷỹỵ]/;
+  const stripCraft = (s: string) => s.replace(/Tò\s*He/gi, 'To He');
+  for (const lang of GAME_LANG_ORDER) {
+    const ks = getKeepsakeStrings(lang);
+    assert.equal(ks, KEEPSAKE_UI_STRINGS[lang]);
+    for (const [k, val] of Object.entries(ks)) {
+      assert.ok(val.trim().length > 0, `Empty keepsake string ${lang}.${k}`);
+      if (lang !== 'vi') {
+        assert.equal(
+          vnExclusiveRe.test(stripCraft(val)),
+          false,
+          `VN leak in KEEPSAKE_UI_STRINGS.${lang}.${k}: "${val}"`,
+        );
+      }
+    }
+  }
 });

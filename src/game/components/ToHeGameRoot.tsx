@@ -1,4 +1,3 @@
-/* eslint-disable @next/next/no-img-element */
 'use client';
 
 /**
@@ -10,8 +9,22 @@
  * - ONE authoritative `lang` (store v4) drives 100% of UI, guest dialogue, `<html lang>`,
  *   `document.title` and audio. `glossLang` (off | vi | en) is the only extra meaning layer.
  */
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { BookOpen, Camera, Download, Mic, Sparkles, Star, X } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import {
+  AlertTriangle,
+  BookOpen,
+  Camera,
+  Check,
+  Download,
+  Hammer,
+  Link2,
+  Mic,
+  Pin,
+  Sparkles,
+  Star,
+  Trash2,
+  X,
+} from 'lucide-react';
 import {
   getGameAudioState,
   hydrateGameAudioPrefs,
@@ -22,24 +35,46 @@ import {
 } from '@/game/audio/soundEngine';
 import { GAME_LANG_PROFILES, type GameLangId } from '@/game/data/lexicon';
 import { getCulturalBridge } from '@/game/data/culturalBridges';
+import { getKeepsakeStrings } from '@/game/data/keepsakeStrings';
 import { getUiStrings } from '@/game/data/uiStrings';
 import { getUiStringsV6 } from '@/game/data/uiStringsV6';
-import { useToHeGameStore, type CollectedToHe } from '@/game/store/game-ui-store';
+import {
+  serializeCollectionBackup,
+  useToHeGameStore,
+  type CollectedToHe,
+} from '@/game/store/game-ui-store';
 import { CULTURAL_ACCESSORIES, FOLK_BASES } from '@/atelier/data/atelierCatalog';
+import { decodeKeepsakeParam, type FigurineDNA } from '@/atelier/engine/figurineDna';
 import { mixPigments } from '@/atelier/engine/pigmentRecipes';
 import type { PostcardPayload } from '@/atelier/engine/postcardExporter';
 import { PostcardModal } from '@/atelier/components/PostcardModal';
-import { buildStudyPinUrl, normalizeWallCode } from '@/lib/routes';
+import {
+  buildKeepsakeUrl,
+  buildStudyPinUrl,
+  extractKeepsakeParam,
+  normalizeWallCode,
+} from '@/lib/routes';
 import { LandingScreen } from './LandingScreen';
 import { GameStallScreen, type PlayMode } from './GameStallScreen';
 import { PhotoBoothModal } from './PhotoBoothModal';
 import { PhrasebookModal } from './PhrasebookModal';
 import { FeedbackModal } from './FeedbackModal';
+import { FigurineThumb } from './FigurineThumb';
+import { KeepsakeViewerModal } from './KeepsakeViewerModal';
 
 const emptySubscribe = () => () => {};
 function readUrlSearch(): string {
   if (typeof window === 'undefined') return '';
   return window.location.search;
+}
+function subscribeHashChange(cb: () => void): () => void {
+  if (typeof window === 'undefined') return () => {};
+  window.addEventListener('hashchange', cb);
+  return () => window.removeEventListener('hashchange', cb);
+}
+function readUrlHash(): string {
+  if (typeof window === 'undefined') return '';
+  return window.location.hash;
 }
 
 const HTML_LANG: Record<GameLangId, string> = {
@@ -52,30 +87,36 @@ const HTML_LANG: Record<GameLangId, string> = {
   vi: 'vi',
 };
 
-const CLAY_THUMB: Record<string, string> = {
-  carp: '/game-art/clay-carp.webp',
-  lotus: '/game-art/clay-lotus.webp',
-  dragon: '/game-art/clay-dragon.webp',
-  cat: '/game-art/clay-cat.webp',
-  dragonfly: '/game-art/clay-dragonfly.webp',
-  rabbit: '/game-art/clay-rabbit.webp',
-  phoenix: '/game-art/clay-phoenix.webp',
-  buffalo: '/game-art/clay-buffalo.webp',
-  teu: '/game-art/clay-teu.webp',
-  monkey: '/game-art/clay-monkey.webp',
-};
-
 export function ToHeGameRoot() {
   const searchStr = useSyncExternalStore(emptySubscribe, readUrlSearch, () => '');
-  const { wallCode, legacyPin } = useMemo(() => {
+  const hashStr = useSyncExternalStore(subscribeHashChange, readUrlHash, () => '');
+  const { wallCode, legacyPin, keepsakeRaw } = useMemo(() => {
     const params = new URLSearchParams(searchStr);
     const normWall = normalizeWallCode(params.get('wall') ?? '');
     const rawPin = (params.get('pin') ?? '').replace(/\D/g, '');
     return {
       wallCode: normWall.length === 6 ? normWall : '',
       legacyPin: rawPin.length === 6 ? rawPin : '',
+      keepsakeRaw: extractKeepsakeParam(hashStr, searchStr),
     };
-  }, [searchStr]);
+  }, [hashStr, searchStr]);
+
+  const parsedKeepsake = useMemo<{
+    dna: FigurineDNA | null;
+    invalid: boolean;
+  }>(() => {
+    if (keepsakeRaw === null) return { dna: null, invalid: false };
+    const decoded = decodeKeepsakeParam(keepsakeRaw);
+    if (decoded.ok) return { dna: decoded.dna, invalid: false };
+    return { dna: null, invalid: true };
+  }, [keepsakeRaw]);
+
+  const [keepsakeDismissedRaw, setKeepsakeDismissedRaw] = useState<string | null>(null);
+  const [invalidDismissedRaw, setInvalidDismissedRaw] = useState<string | null>(null);
+  const activeKeepsakeDna =
+    keepsakeRaw !== null && keepsakeDismissedRaw !== keepsakeRaw ? parsedKeepsake.dna : null;
+  const showInvalidKeepsakeNotice =
+    keepsakeRaw !== null && parsedKeepsake.invalid && invalidDismissedRaw !== keepsakeRaw;
 
   const lang = useToHeGameStore((s) => s.lang);
   const glossLang = useToHeGameStore((s) => s.glossLang);
@@ -87,6 +128,8 @@ export function ToHeGameRoot() {
   const completedOrderIds = useToHeGameStore((s) => s.completedOrderIds);
   const coachSeen = useToHeGameStore((s) => s.coachSeen);
   const hasHydrated = useToHeGameStore((s) => s.hasHydrated);
+  const storageStatus = useToHeGameStore((s) => s.storageStatus);
+  const shelfEvictionNotice = useToHeGameStore((s) => s.shelfEvictionNotice);
   const collection = useToHeGameStore((s) => s.collection);
   const bestRushScore = useToHeGameStore((s) => s.bestRushScore);
   const dailyCompletedDates = useToHeGameStore((s) => s.dailyCompletedDates);
@@ -97,16 +140,24 @@ export function ToHeGameRoot() {
   const setAtmosphereOverride = useToHeGameStore((s) => s.setAtmosphereOverride);
   const applyCraftReward = useToHeGameStore((s) => s.applyCraftReward);
   const markCoachSeen = useToHeGameStore((s) => s.markCoachSeen);
+  const dismissShelfEvictionNotice = useToHeGameStore((s) => s.dismissShelfEvictionNotice);
   const recordRushScore = useToHeGameStore((s) => s.recordRushScore);
   const markDailyCompleted = useToHeGameStore((s) => s.markDailyCompleted);
   const markWordDiscovered = useToHeGameStore((s) => s.markWordDiscovered);
   const toggleGlaze = useToHeGameStore((s) => s.toggleGlaze);
   const addCollectionItem = useToHeGameStore((s) => s.addCollectionItem);
+  const removeCollectionItem = useToHeGameStore((s) => s.removeCollectionItem);
+  const togglePinCollectionItem = useToHeGameStore((s) => s.togglePinCollectionItem);
 
   const [view, setView] = useState<'landing' | 'play'>(() => (wallCode ? 'play' : 'landing'));
   const [playMode, setPlayMode] = useState<PlayMode>(() =>
     wallCode ? 'stage-express' : 'orders',
   );
+  const [workbenchSeed, setWorkbenchSeed] = useState<{
+    token: number;
+    item: CollectedToHe;
+  } | null>(null);
+  const [copiedShelfId, setCopiedShelfId] = useState<string | null>(null);
   const [albumOpen, setAlbumOpen] = useState(false);
   const [phrasebookOpen, setPhrasebookOpen] = useState(false);
   const [feedbackOpen, setFeedbackOpen] = useState(false);
@@ -155,6 +206,7 @@ export function ToHeGameRoot() {
   const activeView = wallCode ? 'play' : view;
   const activeMode: PlayMode = wallCode ? 'stage-express' : playMode;
   const ui = getUiStrings(lang);
+  const ks = getKeepsakeStrings(lang);
 
   // Sync <html lang> + browser tab title with the ONE active language on mount, hydration,
   // every language change, and if Next.js streaming metadata touches <title> post-mount.
@@ -182,8 +234,64 @@ export function ToHeGameRoot() {
 
   const toggleMute = () => setGameMuted(!audioState.muted);
   const startMode = (mode: PlayMode) => {
+    setWorkbenchSeed(null);
     setPlayMode(mode);
     setView('play');
+  };
+
+  const clearKeepsakeUrlFromLocation = useCallback(() => {
+    if (typeof window === 'undefined') return;
+    try {
+      const url = new URL(window.location.href);
+      if (url.hash.includes('keepsake=')) url.hash = '';
+      if (url.searchParams.has('keepsake')) url.searchParams.delete('keepsake');
+      window.history.replaceState(null, '', `${url.pathname}${url.search}${url.hash}`);
+    } catch {
+      // Ignore history errors in restricted sandboxes.
+    }
+  }, []);
+
+  const handleDownloadCollectionBackup = useCallback(() => {
+    if (typeof document === 'undefined') return;
+    playGameSfx('sfx-bamboo-tap', 0.55);
+    const json = serializeCollectionBackup(collection);
+    const blob = new Blob([json], { type: 'application/json;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `to-he-craft-shelf-backup-${new Date().toISOString().slice(0, 10)}.json`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }, [collection]);
+
+  const handleOpenWorkbenchFromShelf = (item: CollectedToHe) => {
+    playGameSfx('sfx-clay-pop', 0.68);
+    setAlbumOpen(false);
+    setWorkbenchSeed({ token: Date.now(), item });
+    setPlayMode('free');
+    setView('play');
+  };
+
+  const handleCopyShelfShareLink = async (item: CollectedToHe) => {
+    playGameSfx('sfx-bamboo-tap', 0.55);
+    const origin =
+      typeof window !== 'undefined' && window.location?.origin
+        ? window.location.origin
+        : 'https://tohe-ulis.pages.dev';
+    const url = buildKeepsakeUrl(origin, item.dna);
+    try {
+      if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(url);
+      }
+      setCopiedShelfId(item.id);
+      window.setTimeout(() => {
+        setCopiedShelfId((curr) => (curr === item.id ? null : curr));
+      }, 2200);
+    } catch {
+      setCopiedShelfId(null);
+    }
   };
 
   const openSavedPostcard = (item: CollectedToHe) => {
@@ -192,7 +300,13 @@ export function ToHeGameRoot() {
     const baseMeta = FOLK_BASES.find((b) => b.id === item.dna.baseId) ?? FOLK_BASES[0];
     const accMeta = CULTURAL_ACCESSORIES.find((a) => a.id === item.dna.accId);
     const fallbackCard = prof.handoverCards[1];
-    const localizedBridge = getCulturalBridge(item.dna.baseId, item.dna.accId, item.lang, lang);
+    // Keep postcard card language consistent with `item.lang` & `item.nativeLine`;
+    // viewer can toggle gloss separately inside PostcardModal.
+    const localizedBridge = getCulturalBridge(item.dna.baseId, item.dna.accId, item.lang, item.lang);
+    const origin =
+      typeof window !== 'undefined' && window.location?.origin
+        ? window.location.origin
+        : 'https://tohe-ulis.pages.dev';
     setAlbumPostcard({
       dna: item.dna,
       titleVi:
@@ -208,8 +322,10 @@ export function ToHeGameRoot() {
       glossVi: item.glossVi ?? fallbackCard.meaningVi,
       glossEn: item.glossEn ?? fallbackCard.meaningEn,
       culturalNote: localizedBridge.title,
-      locale: lang === 'vi' ? 'vi' : 'en',
-      lang,
+      locale: item.lang === 'vi' ? 'vi' : 'en',
+      lang: item.lang,
+      glossLang,
+      keepsakeUrl: buildKeepsakeUrl(origin, item.dna),
     });
   };
 
@@ -233,15 +349,21 @@ export function ToHeGameRoot() {
           onStartRush={() => startMode('rush')}
           onStartDaily={() => startMode('daily')}
           onStartFree={() => startMode('free')}
+          onOpenAlbum={() => setAlbumOpen(true)}
           onOpenPhrasebook={() => setPhrasebookOpen(true)}
           onOpenFeedback={() => {
             setFeedbackInitialStar(0);
             setFeedbackOpen(true);
           }}
+          invalidKeepsakeNotice={showInvalidKeepsakeNotice}
+          onDismissInvalidKeepsake={() => {
+            setInvalidDismissedRaw(keepsakeRaw);
+            clearKeepsakeUrlFromLocation();
+          }}
         />
       ) : (
         <GameStallScreen
-          key={`${activeMode}:${wallCode}`}
+          key={`${activeMode}:${wallCode}:${workbenchSeed?.token ?? 0}`}
           playMode={activeMode}
           wallCode={wallCode}
           lang={lang}
@@ -259,8 +381,16 @@ export function ToHeGameRoot() {
           dailyStreak={dailyCompletedDates.length}
           showInitialCoach={hasHydrated && !coachSeen}
           collectionCount={collection.length}
-          onGoHome={() => setView('landing')}
-          onSwitchPlayMode={(nextMode) => setPlayMode(nextMode)}
+          storageStatus={storageStatus}
+          initialFigurine={workbenchSeed?.item ?? null}
+          onGoHome={() => {
+            setWorkbenchSeed(null);
+            setView('landing');
+          }}
+          onSwitchPlayMode={(nextMode) => {
+            setWorkbenchSeed(null);
+            setPlayMode(nextMode);
+          }}
           onSelectLang={setLang}
           onCycleGloss={cycleGlossLang}
           onSetAtmosphere={setAtmosphereOverride}
@@ -279,6 +409,7 @@ export function ToHeGameRoot() {
           onCompleteDaily={markDailyCompleted}
           onSaveResult={(item) => addCollectionItem(item)}
           onApplyReward={applyCraftReward}
+          onDownloadBackup={handleDownloadCollectionBackup}
         />
       )}
 
@@ -337,6 +468,54 @@ export function ToHeGameRoot() {
               </button>
             </div>
 
+            {storageStatus !== 'persisted' && (
+              <div
+                role="alert"
+                data-testid="shelf-storage-warning"
+                className="mb-2.5 rounded-xl border border-[#C93B2B]/40 bg-[#FDECE8] p-2.5 text-[11px] text-[#7A1F14]"
+              >
+                <div className="flex items-start gap-2">
+                  <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+                  <div className="min-w-0 flex-1">
+                    <p className="font-extrabold">
+                      {storageStatus === 'quota-exceeded'
+                        ? ks.storageQuotaTitle
+                        : ks.storageFallbackTitle}
+                    </p>
+                    <p className="mt-0.5 font-medium">{ks.storageBackupHint}</p>
+                  </div>
+                </div>
+                {collection.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={handleDownloadCollectionBackup}
+                    className="teak-btn mt-2 inline-flex min-h-8 items-center gap-1.5 rounded-lg px-2.5 text-[11px] font-bold"
+                  >
+                    <Download className="size-3.5" aria-hidden="true" />
+                    <span>{ks.downloadJsonBackupBtn}</span>
+                  </button>
+                )}
+              </div>
+            )}
+
+            {shelfEvictionNotice && (
+              <div
+                role="status"
+                data-testid="shelf-eviction-notice"
+                className="mb-2.5 flex items-start justify-between gap-2 rounded-xl border border-[#D7A764] bg-[#FEF6E4] px-3 py-2 text-[11px] font-semibold text-[#5B3E16]"
+              >
+                <span>{ks.evictionWarningText}</span>
+                <button
+                  type="button"
+                  onClick={dismissShelfEvictionNotice}
+                  aria-label={ks.dismissNoticeAria}
+                  className="inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md hover:bg-[#D7A764]/20"
+                >
+                  <X className="size-3.5" aria-hidden="true" />
+                </button>
+              </div>
+            )}
+
             {collection.length === 0 ? (
               <div className="flex flex-col items-center gap-2 py-8 text-center text-sm text-[#5C4A38]">
                 <Sparkles className="size-8 text-[#D7A764]" aria-hidden="true" />
@@ -353,17 +532,47 @@ export function ToHeGameRoot() {
                     item.lang,
                     lang,
                   );
+                  const isCopied = copiedShelfId === item.id;
                   return (
                     <div
                       key={item.id}
-                      className="paper-inset flex flex-col items-center gap-1.5 rounded-xl p-2.5 text-center"
+                      data-testid={`shelf-card-${item.id}`}
+                      className="paper-inset relative flex flex-col items-center gap-1.5 rounded-xl p-2.5 text-center"
                     >
-                      <div className="relative flex size-16 items-center justify-center rounded-xl bg-[#F3E7D0] p-1">
-                        <img
-                          src={CLAY_THUMB[item.dna.baseId] ?? CLAY_THUMB.carp}
-                          alt=""
-                          className="h-full w-full object-contain"
-                        />
+                      <div className="flex w-full items-center justify-between gap-1">
+                        <button
+                          type="button"
+                          data-testid={`shelf-pin-${item.id}`}
+                          aria-pressed={Boolean(item.pinned)}
+                          aria-label={item.pinned ? ks.unpinAria : ks.pinAria}
+                          onClick={() => {
+                            playGameSfx('sfx-bamboo-tap', 0.5);
+                            togglePinCollectionItem(item.id);
+                          }}
+                          className={
+                            item.pinned
+                              ? 'inline-flex size-7 cursor-pointer items-center justify-center rounded-lg bg-[#D7A764] text-[#1C140D]'
+                              : 'inline-flex size-7 cursor-pointer items-center justify-center rounded-lg bg-[#EFE4CC] text-[#6B5440] hover:text-[#1C140D]'
+                          }
+                        >
+                          <Pin className="size-3.5" aria-hidden="true" />
+                        </button>
+                        <button
+                          type="button"
+                          data-testid={`shelf-delete-${item.id}`}
+                          aria-label={ks.deleteAria}
+                          onClick={() => {
+                            playGameSfx('sfx-bamboo-tap', 0.5);
+                            removeCollectionItem(item.id);
+                          }}
+                          className="inline-flex size-7 cursor-pointer items-center justify-center rounded-lg bg-[#EFE4CC] text-[#8F2217] hover:bg-[#FBE0DB]"
+                        >
+                          <Trash2 className="size-3.5" aria-hidden="true" />
+                        </button>
+                      </div>
+
+                      <div className="relative flex size-18 items-center justify-center rounded-xl bg-[#F3E7D0] p-1">
+                        <FigurineThumb dna={item.dna} size={64} className="h-full w-full object-contain" />
                         <span
                           className="absolute bottom-1 right-1 size-3.5 rounded-full border border-white"
                           style={{ backgroundColor: blend.hex }}
@@ -401,7 +610,32 @@ export function ToHeGameRoot() {
                           ))}
                         </span>
                       </div>
+
                       <div className="mt-0.5 grid w-full grid-cols-2 gap-1">
+                        <button
+                          type="button"
+                          data-testid={`shelf-workbench-${item.id}`}
+                          onClick={() => handleOpenWorkbenchFromShelf(item)}
+                          className="lacquer-btn inline-flex min-h-8 cursor-pointer items-center justify-center gap-1 rounded-lg px-1.5 text-[10px] font-extrabold"
+                        >
+                          <Hammer className="size-3 shrink-0" aria-hidden="true" />
+                          <span className="truncate">{ks.openWorkbenchBtn}</span>
+                        </button>
+                        <button
+                          type="button"
+                          data-testid={`shelf-share-${item.id}`}
+                          onClick={() => void handleCopyShelfShareLink(item)}
+                          title={ks.shareLinkBtn}
+                          aria-label={ks.shareLinkBtn}
+                          className="teak-btn inline-flex min-h-8 cursor-pointer items-center justify-center gap-1 rounded-lg px-1.5 text-[10px] font-bold"
+                        >
+                          {isCopied ? (
+                            <Check className="size-3 shrink-0 text-[#15803D]" aria-hidden="true" />
+                          ) : (
+                            <Link2 className="size-3 shrink-0" aria-hidden="true" />
+                          )}
+                          <span className="truncate">{isCopied ? ks.copiedLinkBadge : ks.shareLinkBtn}</span>
+                        </button>
                         <button
                           type="button"
                           onClick={(e) => {
@@ -410,7 +644,7 @@ export function ToHeGameRoot() {
                           }}
                           className="teak-btn inline-flex min-h-8 cursor-pointer items-center justify-center gap-1 rounded-lg px-1.5 text-[10px] font-bold"
                         >
-                          <Download className="size-3" aria-hidden="true" />
+                          <Download className="size-3 shrink-0" aria-hidden="true" />
                           <span className="truncate">{ui.shelfCardBtn}</span>
                         </button>
                         <button
@@ -420,9 +654,9 @@ export function ToHeGameRoot() {
                             playGameSfx('sfx-bamboo-tap', 0.6);
                             setAlbumPhotoItem(item);
                           }}
-                          className="lacquer-btn inline-flex min-h-8 cursor-pointer items-center justify-center gap-1 rounded-lg px-1.5 text-[10px] font-bold"
+                          className="teak-btn inline-flex min-h-8 cursor-pointer items-center justify-center gap-1 rounded-lg px-1.5 text-[10px] font-bold"
                         >
-                          <Camera className="size-3" aria-hidden="true" />
+                          <Camera className="size-3 shrink-0" aria-hidden="true" />
                           <span className="truncate">{ui.shelfArBtn}</span>
                         </button>
                       </div>
@@ -483,6 +717,26 @@ export function ToHeGameRoot() {
         discoveredWordKeys={discoveredWordKeys}
         onDiscoverWord={markWordDiscovered}
         onClose={() => setPhrasebookOpen(false)}
+      />
+
+      {/* Read-only International Keepsake Viewer opened via #keepsake=... */}
+      <KeepsakeViewerModal
+        open={Boolean(activeKeepsakeDna)}
+        dna={activeKeepsakeDna}
+        initialViewerLang={lang}
+        storageStatus={storageStatus}
+        onSelectViewerLang={setLang}
+        onSaveToShelf={(item) => addCollectionItem(item)}
+        onDownloadBackup={handleDownloadCollectionBackup}
+        onCraftOwn={() => {
+          setKeepsakeDismissedRaw(keepsakeRaw);
+          clearKeepsakeUrlFromLocation();
+          startMode('free');
+        }}
+        onClose={() => {
+          setKeepsakeDismissedRaw(keepsakeRaw);
+          clearKeepsakeUrlFromLocation();
+        }}
       />
 
       {/* 5-Star Community Review & Feedback -> GitHub Issues */}

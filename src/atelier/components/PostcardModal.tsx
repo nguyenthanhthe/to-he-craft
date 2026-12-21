@@ -5,16 +5,19 @@
  * direct download & iOS Safari press-and-hold preview.
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Check, Download, Loader2, Mail, Send, Share2, X } from 'lucide-react';
+import { Check, Download, Languages, Link2, Loader2, Mail, Send, Share2, X } from 'lucide-react';
 import {
   renderPostcardImage,
   shareOrDownloadPostcard,
   type PostcardPayload,
 } from '@/atelier/engine/postcardExporter';
 import type { GameLangId } from '@/game/data/lexicon';
+import { getKeepsakeStrings } from '@/game/data/keepsakeStrings';
 import { getUiStrings } from '@/game/data/uiStrings';
+import { getUiStringsV6 } from '@/game/data/uiStringsV6';
 import type { GlossLang } from '@/game/store/game-ui-store';
 import { playButtonPress } from '@/lib/audioFeedback';
+import { buildKeepsakeUrl } from '@/lib/routes';
 
 interface PostcardModalProps {
   open: boolean;
@@ -44,6 +47,7 @@ function getPayloadKey(payload: PostcardPayload | null): string {
     payload.locale,
     payload.lang,
     payload.glossLang,
+    payload.keepsakeUrl,
   ]);
 }
 
@@ -58,17 +62,30 @@ export function PostcardModal({
 }: PostcardModalProps) {
   const [rendered, setRendered] = useState<RenderedCard | null>(null);
   const [status, setStatus] = useState<'idle' | 'shared' | 'downloaded' | 'fallback'>('idle');
+  const [linkCopied, setLinkCopied] = useState(false);
+  const [localGloss, setLocalGloss] = useState<GlossLang | null>(null);
   const panelRef = useRef<HTMLDivElement | null>(null);
   const closeBtnRef = useRef<HTMLButtonElement | null>(null);
 
-  // Effective payload: modal-level lang/glossLang override the payload's own values.
-  const effectiveLang = lang ?? payload?.lang;
+  // Preserve payload.lang when explicitly set so saved postcards keep item.lang consistent with nativeLine.
+  const effectiveLang = payload?.lang ?? lang;
+  const activeGloss: GlossLang = localGloss ?? glossLang ?? payload?.glossLang ?? 'off';
+  const keepsakeUrl = useMemo(() => {
+    if (!payload) return '';
+    if (payload.keepsakeUrl) return payload.keepsakeUrl;
+    const origin =
+      typeof window !== 'undefined' && window.location?.origin
+        ? window.location.origin
+        : 'https://tohe-ulis.pages.dev';
+    return buildKeepsakeUrl(origin, payload.dna);
+  }, [payload]);
+
   const effectivePayload = useMemo<PostcardPayload | null>(
     () =>
       payload
-        ? { ...payload, lang: effectiveLang, glossLang: glossLang ?? payload.glossLang ?? 'off' }
+        ? { ...payload, lang: effectiveLang, glossLang: activeGloss, keepsakeUrl }
         : null,
-    [payload, effectiveLang, glossLang],
+    [payload, effectiveLang, activeGloss, keepsakeUrl],
   );
   const payloadKey = getPayloadKey(effectivePayload);
 
@@ -130,18 +147,47 @@ export function PostcardModal({
   }, [open, onClose]);
 
   if (!open || !payload) return null;
-  const uiLang: GameLangId = effectiveLang ?? payload.locale;
+  const uiLang: GameLangId = lang ?? effectiveLang ?? payload.locale;
   const ui = getUiStrings(uiLang);
+  const ui6 = getUiStringsV6(uiLang);
+  const ks = getKeepsakeStrings(uiLang);
   const isReady = rendered?.key === payloadKey && Boolean(rendered.dataUrl);
   const dataUrl = isReady ? rendered.dataUrl : '';
   const blob = isReady ? rendered.blob : null;
-  const filename = `to-he-craft-${payload.dna.baseId}-${uiLang}.png`;
+  const filename = `to-he-craft-${payload.dna.baseId}-${effectiveLang ?? uiLang}.png`;
 
   const handleShare = async () => {
     playButtonPress();
-    const res = await shareOrDownloadPostcard(blob, dataUrl, filename, uiLang);
+    const res = await shareOrDownloadPostcard(blob, dataUrl, filename, effectiveLang ?? uiLang, keepsakeUrl);
     setStatus(res);
   };
+
+  const handleCopyKeepsakeLink = async () => {
+    playButtonPress();
+    if (!keepsakeUrl) return;
+    try {
+      if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(keepsakeUrl);
+      }
+      setLinkCopied(true);
+      window.setTimeout(() => setLinkCopied(false), 2400);
+    } catch {
+      setLinkCopied(false);
+    }
+  };
+
+  const handleCycleLocalGloss = () => {
+    playButtonPress();
+    const next: GlossLang = activeGloss === 'off' ? 'vi' : activeGloss === 'vi' ? 'en' : 'off';
+    setLocalGloss(next);
+  };
+
+  const glossChipLabel =
+    activeGloss === 'vi'
+      ? ui6.glossViLabel
+      : activeGloss === 'en'
+        ? ui6.glossEnLabel
+        : ui6.glossOffLabel;
 
   const handleDownloadOnly = () => {
     playButtonPress();
@@ -204,7 +250,19 @@ export function PostcardModal({
             )}
           </div>
 
-          <p className="mt-3 text-center text-[11px] text-[#5B4A3A]">{ui.postcardIosTip}</p>
+          <div className="mt-2.5 flex items-center justify-between gap-2">
+            <p className="text-[11px] text-[#5B4A3A]">{ui.postcardIosTip}</p>
+            <button
+              type="button"
+              data-testid="postcard-gloss-toggle"
+              onClick={handleCycleLocalGloss}
+              aria-pressed={activeGloss !== 'off'}
+              className="bamboo-chip shrink-0 min-h-8 px-2.5 text-[11px]"
+            >
+              <Languages className="size-3.5 text-[#916033]" aria-hidden="true" />
+              <span>{glossChipLabel}</span>
+            </button>
+          </div>
 
           <div className="mt-3 grid grid-cols-2 gap-2">
             <button
@@ -235,6 +293,20 @@ export function PostcardModal({
               <span>{ui.postcardDownloadBtn}</span>
             </button>
           </div>
+
+          <button
+            type="button"
+            data-testid="postcard-copy-link-btn"
+            onClick={() => void handleCopyKeepsakeLink()}
+            className="teak-btn mt-2 inline-flex min-h-11 w-full items-center justify-center gap-1.5 rounded-xl px-3 text-xs font-bold"
+          >
+            {linkCopied ? (
+              <Check className="size-4 shrink-0 text-[#15803D]" aria-hidden="true" />
+            ) : (
+              <Link2 className="size-4 shrink-0 text-[#916033]" aria-hidden="true" />
+            )}
+            <span>{linkCopied ? ks.keepsakeLinkCopied : ks.copyKeepsakeLinkBtn}</span>
+          </button>
 
           {wallCode && onPlantToWall && (
             <button
