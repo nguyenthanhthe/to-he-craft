@@ -2,12 +2,16 @@
  * Tò He — Pages Function relay cho phòng học liên thiết bị (/api/room).
  *
  * GET  /api/room?pin=123456[&pingId=...&pingName=...&pingFaculty=...]
- *      -> trạng thái phòng (members được prune, countdown tự chuyển live).
+ *      -> trạng thái phòng (read-only cho poll chuẩn; legacy pingId chỉ ghi tối đa 1 lần / 8s).
  * POST /api/room  body JSON: { pin, action, ...payload }
  *      action: create | reclaim | configure | join | ping | leave | score | start | end | reset
  *
  * Lưu trữ 1 dòng JSON trong D1 (`env.ROOMS`). Không thu thập dữ liệu cá nhân,
- * tự dọn phòng quá hạn TTL 12 giờ và giới hạn 50 thành viên mỗi phòng.
+ * tự dọn phòng quá hạn TTL 12 giờ (indexed + waitUntil) và giới hạn 50 thành viên mỗi phòng.
+ *
+ * Lưu ý kiến trúc: Tách heartbeat khỏi GET giảm >80% tần suất ghi D1, nhưng không loại bỏ
+ * hoàn toàn tranh chấp read-modify-write trên cùng 1 dòng JSON khi nhiều POST (`score`, `ping`,
+ * `configure`) xảy ra đồng thời.
  */
 
 const DEFAULT_TOPIC = 'Thang từ CEFR A2→C2';
@@ -18,6 +22,7 @@ const MIN_DURATION_SEC = 30;
 const MAX_DURATION_SEC = 300;
 const MEMBER_CAP = 50;
 const MEMBER_STALE_MS = 15000;
+const LEGACY_PING_WRITE_GATE_MS = 8000;
 const COUNTDOWN_MS = 3200;
 const ROOM_TTL_MS = 12 * 60 * 60 * 1000;
 const MISTAKES_CAP = 40;
@@ -201,7 +206,7 @@ function normalizeState(raw, now) {
 
   if (state.phase === 'countdown' && state.countdownEndsAt > 0 && now >= state.countdownEndsAt) {
     state.phase = 'live';
-    state.startedAt = now;
+    state.startedAt = state.countdownEndsAt;
     state.countdownEndsAt = 0;
     transitionedToLive = true;
   }
@@ -271,15 +276,29 @@ async function ensureSchema(db) {
       'CREATE TABLE IF NOT EXISTS rooms (pin TEXT PRIMARY KEY, state TEXT NOT NULL, updated_at INTEGER NOT NULL)',
     )
     .run();
+  await db
+    .prepare('CREATE INDEX IF NOT EXISTS idx_rooms_updated_at ON rooms(updated_at)')
+    .run();
   initializedDbs.add(db);
 }
 
-async function readRoom(db, pin, now) {
-  await ensureSchema(db);
-  const row = await db
-    .prepare('SELECT state, updated_at FROM rooms WHERE pin = ?1')
-    .bind(pin)
-    .first();
+async function readRoom(db, pin, now, { ensureTable = true } = {}) {
+  if (ensureTable) {
+    await ensureSchema(db);
+  }
+  let row = null;
+  try {
+    row = await db
+      .prepare('SELECT state, updated_at FROM rooms WHERE pin = ?1')
+      .bind(pin)
+      .first();
+  } catch (err) {
+    if (!ensureTable && /no such table/i.test(String(err?.message || err || ''))) {
+      const { state } = normalizeState(null, now);
+      return { state, persistedAt: 0, transitionedToLive: false };
+    }
+    throw err;
+  }
   let parsed = null;
   if (row && typeof row.state === 'string') {
     try {
@@ -340,15 +359,18 @@ export async function onRequestGet(context) {
   if (pin.length !== 6) return json({ ok: false, error: 'invalid-pin' }, 400);
 
   try {
-    const { state, persistedAt, transitionedToLive } = await readRoom(env.ROOMS, pin, now);
+    const { state } = await readRoom(env.ROOMS, pin, now, { ensureTable: false });
     const pingId = clampStr(url.searchParams.get('pingId'), 64);
-    let dirty = transitionedToLive && persistedAt > 0;
+    let dirty = false;
 
     if (pingId) {
       const member = state.members.find((m) => m.id === pingId);
       if (member) {
-        member.lastSeen = now;
-      } else {
+        if (now - member.lastSeen >= LEGACY_PING_WRITE_GATE_MS) {
+          member.lastSeen = now;
+          dirty = true;
+        }
+      } else if (state.members.length < MEMBER_CAP) {
         upsertMember(
           state,
           {
@@ -359,8 +381,8 @@ export async function onRequestGet(context) {
           false,
           now,
         );
+        dirty = true;
       }
-      dirty = true;
     }
 
     if (dirty) {
@@ -523,9 +545,13 @@ export async function onRequestPost(context) {
 
     await writeRoom(env.ROOMS, pin, state, now);
     if (now % 20 < 2) {
-      await env.ROOMS.prepare('DELETE FROM rooms WHERE updated_at < ?1')
+      const prunePromise = env.ROOMS.prepare('DELETE FROM rooms WHERE updated_at < ?1')
         .bind(now - ROOM_TTL_MS)
-        .run();
+        .run()
+        .catch((pruneErr) => console.error('[api/room] TTL prune error:', pruneErr));
+      if (typeof context.waitUntil === 'function') {
+        context.waitUntil(prunePromise);
+      }
     }
     return json({ ok: true, state: toPublicState(state), serverNow: now });
   } catch {

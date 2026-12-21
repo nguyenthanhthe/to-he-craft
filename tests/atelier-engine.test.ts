@@ -137,6 +137,20 @@ const wallApi = require('../functions/api/wall.js') as {
 };
 const { validateWallPostBody, onRequestGet: wallGet, onRequestPost: wallPost } = wallApi;
 
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+const roomApi = require('../functions/api/room.js') as {
+  onRequestGet: (ctx: {
+    request: Request;
+    env: { ROOMS?: unknown };
+  }) => Promise<Response>;
+  onRequestPost: (ctx: {
+    request: Request;
+    env: { ROOMS?: unknown };
+    waitUntil?: (p: Promise<unknown>) => void;
+  }) => Promise<Response>;
+};
+const { onRequestGet: roomGet, onRequestPost: roomPost } = roomApi;
+
 const HEX_RE = /^#[0-9A-Fa-f]{6}$/;
 
 test('test_pigment_mixing_recipes', () => {
@@ -582,6 +596,180 @@ test('test_wall_http_handlers_atomic_and_readonly_get', async () => {
     lastStatus = r.status;
   }
   assert.equal(lastStatus, 429);
+});
+
+test('test_room_http_handlers_readonly_get_and_write_gating', async () => {
+  // Missing D1 binding degrades cleanly to 503
+  const missingDbRes = await roomGet({
+    request: new Request('https://tohe-ulis.pages.dev/api/room?pin=123456'),
+    env: {},
+  });
+  assert.equal(missingDbRes.status, 503);
+
+  let tableExists = false;
+  let indexCreated = false;
+  const rooms = new Map<string, { state: string; updated_at: number }>();
+  let writesOrDdlDuringGet = 0;
+  let inGet = false;
+  const deleteResolvers: Array<() => void> = [];
+  const waitUntilPromises: Array<Promise<unknown>> = [];
+
+  const mockDb = {
+    prepare(sql: string) {
+      const upper = sql.trim().toUpperCase();
+      return {
+        args: [] as unknown[],
+        bind(...args: unknown[]) {
+          this.args = args;
+          return this;
+        },
+        async first() {
+          if (!tableExists) {
+            throw new Error('D1_ERROR: no such table: rooms');
+          }
+          const [pin] = this.args as [string];
+          return rooms.get(pin) ?? null;
+        },
+        async run() {
+          if (inGet) {
+            writesOrDdlDuringGet += 1;
+          }
+          if (upper.startsWith('CREATE TABLE')) {
+            tableExists = true;
+          } else if (upper.startsWith('CREATE INDEX') && sql.includes('idx_rooms_updated_at')) {
+            indexCreated = true;
+          } else if (upper.startsWith('INSERT INTO ROOMS')) {
+            const [pin, state, updated_at] = this.args as [string, string, number];
+            rooms.set(pin, { state, updated_at });
+          } else if (upper.startsWith('DELETE FROM ROOMS')) {
+            const [cutoff] = this.args as [number];
+            await new Promise<void>((resolveDel) => {
+              deleteResolvers.push(() => {
+                for (const [k, v] of rooms.entries()) {
+                  if (v.updated_at < cutoff) rooms.delete(k);
+                }
+                resolveDel();
+              });
+            });
+          }
+          return { success: true };
+        },
+      };
+    },
+  };
+
+  const origDateNow = Date.now;
+  let fakeNow = 1_700_000_000_000; // divisible by 20 -> triggers TTL prune on POST
+  Date.now = () => fakeNow;
+
+  try {
+    // 1. Cold-start GET before any POST: 0 write/DDL statements, returns empty lobby state
+    inGet = true;
+    const coldGetRes = await roomGet({
+      request: new Request('https://tohe-ulis.pages.dev/api/room?pin=123456'),
+      env: { ROOMS: mockDb },
+    });
+    inGet = false;
+    assert.equal(coldGetRes.status, 200);
+    assert.equal(writesOrDdlDuringGet, 0);
+    assert.equal(tableExists, false);
+    const coldJson = (await coldGetRes.json()) as {
+      ok: boolean;
+      state: { phase: string; members: unknown[] };
+      serverNow: number;
+    };
+    assert.equal(coldJson.ok, true);
+    assert.equal(coldJson.state.phase, 'lobby');
+    assert.equal(coldJson.state.members.length, 0);
+    assert.equal(coldJson.serverNow, fakeNow);
+
+    // 2. POST create initializes table + idx_rooms_updated_at and schedules TTL delete via waitUntil
+    //    without blocking the response (deleteResolvers is still pending when roomPost resolves!)
+    const createRes = await roomPost({
+      request: new Request('https://tohe-ulis.pages.dev/api/room', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          pin: '123456',
+          action: 'create',
+          self: { id: 'host1', name: 'Co Giao', faculty: 'jp' },
+        }),
+      }),
+      env: { ROOMS: mockDb },
+      waitUntil: (p) => {
+        waitUntilPromises.push(p);
+      },
+    });
+    assert.equal(createRes.status, 200);
+    assert.equal(tableExists, true);
+    assert.equal(indexCreated, true);
+    assert.equal(waitUntilPromises.length, 1);
+    assert.equal(deleteResolvers.length, 1, 'TTL DELETE must not be awaited synchronously on POST');
+    // Flush waitUntil background task
+    deleteResolvers.splice(0).forEach((fn) => fn());
+    await Promise.all(waitUntilPromises.splice(0));
+
+    // 3. Start round (enters countdown), then advance past COUNTDOWN_MS (3200ms)
+    fakeNow += 1005; // not divisible by 20
+    const startRes = await roomPost({
+      request: new Request('https://tohe-ulis.pages.dev/api/room', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ pin: '123456', action: 'start' }),
+      }),
+      env: { ROOMS: mockDb },
+    });
+    assert.equal(startRes.status, 200);
+    const startJson = (await startRes.json()) as {
+      ok: boolean;
+      state: { phase: string; countdownEndsAt: number };
+    };
+    assert.equal(startJson.state.phase, 'countdown');
+    const expectedStartedAt = startJson.state.countdownEndsAt;
+
+    // Warm GET after countdown expires must transition to 'live' in memory with ZERO D1 writes
+    fakeNow = expectedStartedAt + 500;
+    inGet = true;
+    const liveGetRes = await roomGet({
+      request: new Request('https://tohe-ulis.pages.dev/api/room?pin=123456'),
+      env: { ROOMS: mockDb },
+    });
+    inGet = false;
+    assert.equal(liveGetRes.status, 200);
+    assert.equal(writesOrDdlDuringGet, 0);
+    const liveJson = (await liveGetRes.json()) as {
+      ok: boolean;
+      state: { phase: string; startedAt: number; countdownEndsAt: number };
+    };
+    assert.equal(liveJson.state.phase, 'live');
+    assert.equal(liveJson.state.startedAt, expectedStartedAt);
+    assert.equal(liveJson.state.countdownEndsAt, 0);
+
+    // 4. Legacy GET with pingId=u1: 1st request adds missing member (1 write),
+    //    repeated requests within 8000ms perform 0 additional writes (at most 1 write total)
+    const legacyUrl = 'https://tohe-ulis.pages.dev/api/room?pin=123456&pingId=u1&pingName=An&pingFaculty=jp';
+    inGet = true;
+    const leg1 = await roomGet({ request: new Request(legacyUrl), env: { ROOMS: mockDb } });
+    assert.equal(leg1.status, 200);
+    assert.equal(writesOrDdlDuringGet, 1);
+
+    // 4 more polls at +1600ms, +3200ms, +4800ms, +6400ms (< 8000ms) -> 0 additional writes
+    for (const delta of [1600, 3200, 4800, 6400]) {
+      fakeNow = expectedStartedAt + 500 + delta;
+      const legRepeat = await roomGet({ request: new Request(legacyUrl), env: { ROOMS: mockDb } });
+      assert.equal(legRepeat.status, 200);
+    }
+    assert.equal(writesOrDdlDuringGet, 1);
+
+    // At +8000ms -> write gate opens and refreshes lastSeen (1 write -> total 2)
+    fakeNow = expectedStartedAt + 500 + 8000;
+    const legAfterWindow = await roomGet({ request: new Request(legacyUrl), env: { ROOMS: mockDb } });
+    inGet = false;
+    assert.equal(legAfterWindow.status, 200);
+    assert.equal(writesOrDdlDuringGet, 2);
+  } finally {
+    Date.now = origDateNow;
+  }
 });
 
 test('test_postcard_text_wrapping_cjk_and_layout_whistle', () => {
