@@ -124,7 +124,12 @@ import {
   VolumetricSdfVolume,
   sanitizeVolumetricDoc,
 } from '@/game/engine/tohe3d/volumetricSdf';
-import { extractChunkSurfaceNet } from '@/game/engine/tohe3d/volumetricMesher';
+import {
+  extractChunkSurfaceNet,
+  flushDirtyChunksBudgeted,
+  srgbToLinear,
+  updateChunkVertexColorsInPlace,
+} from '@/game/engine/tohe3d/volumetricMesher';
 
 // Pure Cloudflare Pages Function validator & handlers (compiled to CJS by run-atelier-tests.mjs)
 // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -2038,6 +2043,173 @@ test('test_volumetric_surface_nets_mesher_watertight_normals_and_quality_switch'
   assert.equal(vol.setQuality('detailed'), true);
   assert.equal(vol.resolution, 48);
   assert.ok(vol.sampleSdf(0.5, 0.6, 0.1) < 0, 'detailed quality switch should preserve added clay');
+});
+
+test('test_volumetric_paint_color_only_dirty_chunks_and_in_place_vertex_colors', () => {
+  const vol = new VolumetricSdfVolume('balanced', '#E11D48');
+  vol.clearDirtyChunks();
+
+  // Extract initial meshes for all non-empty chunks
+  const initialMeshes = new Map<number, { positions: Float32Array; linearColors: Float32Array; vertexCount: number }>();
+  const cpa = vol.chunksPerAxis;
+  for (let cz = 0; cz < cpa; cz += 1) {
+    for (let cy = 0; cy < cpa; cy += 1) {
+      for (let cx = 0; cx < cpa; cx += 1) {
+        const mesh = extractChunkSurfaceNet(vol, cx, cy, cz);
+        if (mesh.triangleCount > 0) {
+          const linearColors = new Float32Array(mesh.colors.length);
+          for (let i = 0; i < mesh.colors.length; i += 1) {
+            linearColors[i] = srgbToLinear(mesh.colors[i]);
+          }
+          initialMeshes.set(vol.chunkIndex(cx, cy, cz), {
+            positions: mesh.positions,
+            linearColors,
+            vertexCount: mesh.vertexCount,
+          });
+        }
+      }
+    }
+  }
+
+  // Paint stroke must mark ZERO geometry-dirty chunks and >0 color-only dirty chunks
+  vol.applyStroke('paint', [0, 0.24, 0.52], [0.22, 0.34, 0.45], 0.22, 0.12, '#059669', true);
+  assert.equal(vol.getDirtyChunkIndices().length, 0, 'paint must not mark geometry-dirty chunks');
+  const colorDirty = vol.getColorDirtyChunkIndices();
+  assert.ok(colorDirty.length > 0, 'paint must mark color-only dirty chunks');
+  assert.equal(vol.hasDirtyChunks(), true);
+
+  // In-place vertex color update must match full Surface Nets extraction + sRGB->linear exactly
+  let updatedChunks = 0;
+  for (const chunkIdx of colorDirty) {
+    const cached = initialMeshes.get(chunkIdx);
+    if (!cached) continue;
+    updateChunkVertexColorsInPlace(vol, cached.positions, cached.linearColors, cached.vertexCount);
+    const [cx, cy, cz] = vol.decodeChunkIndex(chunkIdx);
+    const fresh = extractChunkSurfaceNet(vol, cx, cy, cz);
+    assert.equal(fresh.vertexCount, cached.vertexCount, 'paint must preserve vertex count');
+    for (let i = 0; i < fresh.colors.length; i += 1) {
+      const expected = srgbToLinear(fresh.colors[i]);
+      assert.ok(
+        Math.abs(cached.linearColors[i] - expected) < 1e-6,
+        `in-place color mismatch at float ${i}: ${cached.linearColors[i]} vs ${expected}`,
+      );
+    }
+    updatedChunks += 1;
+  }
+  assert.ok(updatedChunks > 0, 'expected at least one mesh chunk updated in place');
+
+  // Subsequent geometry stroke promotes overlapping color-dirty chunks to geometry-dirty
+  vol.applyStroke('add', [0, 0.24, 0.52], [0.22, 0.34, 0.45], 0.22, 0.12, '#EAB308', false);
+  const geoSet = new Set(vol.getDirtyChunkIndices());
+  assert.ok(geoSet.size > 0, 'add stroke should mark geometry-dirty chunks');
+  for (const idx of vol.getColorDirtyChunkIndices()) {
+    assert.equal(geoSet.has(idx), false, 'chunk cannot be in both geometry-dirty and color-only dirty sets');
+  }
+});
+
+test('test_volumetric_pooled_mesher_equivalence', () => {
+  const vol = new VolumetricSdfVolume('balanced', '#E11D48');
+  vol.applyStroke('add', [0.3, 0.4, 0.1], [0.55, 0.6, 0.15], 0.2, 0.14, '#EAB308', true);
+  vol.applyStroke('carve', [0, 0.24, 0.45], [0, 0.35, 0.45], 0.16, 0.08, '#E11D48', false);
+
+  const cpa = vol.chunksPerAxis;
+  let checkedChunks = 0;
+  for (let cz = 0; cz < cpa; cz += 1) {
+    for (let cy = 0; cy < cpa; cy += 1) {
+      for (let cx = 0; cx < cpa; cx += 1) {
+        const owned = extractChunkSurfaceNet(vol, cx, cy, cz);
+        const pooled = extractChunkSurfaceNet(vol, cx, cy, cz, { reuseOutput: true });
+        assert.equal(pooled.vertexCount, owned.vertexCount);
+        assert.equal(pooled.triangleCount, owned.triangleCount);
+        assert.equal(pooled.positions.length, owned.positions.length);
+        assert.equal(pooled.normals.length, owned.normals.length);
+        assert.equal(pooled.colors.length, owned.colors.length);
+        assert.equal(pooled.indices.length, owned.indices.length);
+        for (let i = 0; i < owned.positions.length; i += 1) {
+          assert.equal(pooled.positions[i], owned.positions[i]);
+          assert.equal(pooled.normals[i], owned.normals[i]);
+          assert.equal(pooled.colors[i], owned.colors[i]);
+        }
+        for (let i = 0; i < owned.indices.length; i += 1) {
+          assert.equal(pooled.indices[i], owned.indices[i]);
+        }
+        if (owned.triangleCount > 0) checkedChunks += 1;
+      }
+    }
+  }
+  assert.ok(checkedChunks > 4, 'expected multiple non-empty chunks verified');
+});
+
+test('test_volumetric_budgeted_chunk_flush_priority_and_drain', () => {
+  const vol = new VolumetricSdfVolume('balanced', '#E11D48');
+  // All 64 chunks start geometry-dirty
+  const totalInitial = vol.getDirtyChunkIndices().length;
+  assert.equal(totalInitial, 64);
+
+  const focus: [number, number, number] = [0.8, 1.2, 0.8];
+  const processedOrder: number[] = [];
+  let fakeClockMs = 0;
+
+  // Frame 1: 5.0ms budget, each chunk costs 2.0ms -> should process 3 chunks (0ms, 2ms, 4ms -> stops at 6ms >= 5ms)
+  const frame1 = flushDirtyChunksBudgeted(
+    vol,
+    {
+      onColorOnlyChunk: () => {
+        fakeClockMs += 0.5;
+      },
+      onGeometryChunk: (chunkIdx) => {
+        processedOrder.push(chunkIdx);
+        fakeClockMs += 2.0;
+      },
+    },
+    {
+      budgetMs: 5.0,
+      focus,
+      now: () => fakeClockMs,
+    },
+  );
+  assert.equal(frame1.processed, 3, 'budgeted flush should stop once elapsed >= budgetMs');
+  assert.equal(frame1.remaining, totalInitial - 3);
+  assert.equal(vol.hasDirtyChunks(), true);
+
+  // Verify chunks processed in Frame 1 are strictly closer to focus than the farthest remaining chunk
+  const distSq = (idx: number) => {
+    const c = vol.getChunkCenterWorld(idx);
+    return (c[0] - focus[0]) ** 2 + (c[1] - focus[1]) ** 2 + (c[2] - focus[2]) ** 2;
+  };
+  for (let i = 1; i < processedOrder.length; i += 1) {
+    assert.ok(
+      distSq(processedOrder[i - 1]) <= distSq(processedOrder[i]) + 1e-6,
+      'dirty chunks must be prioritized nearest to focus',
+    );
+  }
+
+  // Subsequent frames drain all remaining chunks cleanly
+  let frames = 1;
+  while (vol.hasDirtyChunks()) {
+    const res = flushDirtyChunksBudgeted(
+      vol,
+      {
+        onColorOnlyChunk: () => {
+          fakeClockMs += 0.5;
+        },
+        onGeometryChunk: (chunkIdx) => {
+          processedOrder.push(chunkIdx);
+          fakeClockMs += 2.0;
+        },
+      },
+      {
+        budgetMs: 5.0,
+        focus,
+        now: () => fakeClockMs,
+      },
+    );
+    assert.ok(res.processed > 0, 'each budgeted frame must make forward progress');
+    frames += 1;
+    assert.ok(frames < 40, 'drain loop should terminate cleanly');
+  }
+  assert.equal(processedOrder.length, totalInitial);
+  assert.equal(vol.hasDirtyChunks(), false);
 });
 
 test('test_harden_out_secret_scan_and_no_obfuscation', () => {

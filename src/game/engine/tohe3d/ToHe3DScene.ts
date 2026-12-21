@@ -30,7 +30,13 @@ import {
   type SkewerAssembly,
 } from './accessories3d';
 import { buildMascot3D } from './mascots3d';
-import { extractChunkSurfaceNet } from './volumetricMesher';
+import {
+  DEFAULT_VOLUMETRIC_REMESH_BUDGET_MS,
+  extractChunkSurfaceNet,
+  flushDirtyChunksBudgeted,
+  srgbToLinear,
+  updateChunkVertexColorsInPlace,
+} from './volumetricMesher';
 import {
   VOLUME_MAX,
   VOLUME_MIN,
@@ -44,8 +50,11 @@ export interface VolumetricHitResult {
   worldDepth: number;
 }
 
-function srgbToLinear(c: number): number {
-  return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+interface VolumetricChunkEntry {
+  mesh: THREE.Mesh;
+  vertexCount: number;
+  vertexCapacity: number;
+  indexCapacity: number;
 }
 
 export interface DragPreview3D {
@@ -134,12 +143,17 @@ export class ToHe3DStudio {
   private lastAtmo: FestivalTimeOfDay | null = null;
   private bgTextures: Partial<Record<FestivalTimeOfDay, THREE.CanvasTexture>> = {};
   private volumetricGroup: THREE.Group;
-  private volumetricChunkMeshes = new Map<number, THREE.Mesh>();
+  private volumetricChunkMeshes = new Map<number, VolumetricChunkEntry>();
+  private volumetricChunkTargets: THREE.Mesh[] = [];
+  private volumetricChunkTargetsDirty = true;
   private volumetricMat: THREE.MeshPhysicalMaterial;
   private volumetricVolume: VolumetricSdfVolume | null = null;
   private volumetricChunksPerAxis = 0;
   private volumetricSkewerGroup: THREE.Group | null = null;
   private volumetricRaycaster = new THREE.Raycaster();
+  private volumetricBrushFocus: [number, number, number] | null = null;
+  private raycastNdcScratch = new THREE.Vector2();
+  private raycastWorldScratch = new THREE.Vector3();
   private disposed = false;
 
   constructor(canvas: HTMLCanvasElement) {
@@ -729,11 +743,94 @@ export class ToHe3DStudio {
   }
 
   private clearVolumetricChunkMeshes(): void {
-    for (const mesh of this.volumetricChunkMeshes.values()) {
-      this.volumetricGroup.remove(mesh);
-      mesh.geometry.dispose();
+    for (const entry of this.volumetricChunkMeshes.values()) {
+      this.volumetricGroup.remove(entry.mesh);
+      entry.mesh.geometry.dispose();
     }
     this.volumetricChunkMeshes.clear();
+    this.volumetricChunkTargets.length = 0;
+    this.volumetricChunkTargetsDirty = true;
+  }
+
+  private getVolumetricRaycastTargets(): THREE.Mesh[] {
+    if (this.volumetricChunkTargetsDirty) {
+      this.volumetricChunkTargets.length = 0;
+      for (const entry of this.volumetricChunkMeshes.values()) {
+        if (entry.mesh.visible) {
+          this.volumetricChunkTargets.push(entry.mesh);
+        }
+      }
+      this.volumetricChunkTargetsDirty = false;
+    }
+    return this.volumetricChunkTargets;
+  }
+
+  private updateGeometryBounds(
+    geo: THREE.BufferGeometry,
+    positions: Float32Array,
+    vertexCount: number,
+  ): void {
+    if (vertexCount <= 0) {
+      geo.boundingBox = null;
+      geo.boundingSphere = null;
+      return;
+    }
+    let minX = Infinity;
+    let minY = Infinity;
+    let minZ = Infinity;
+    let maxX = -Infinity;
+    let maxY = -Infinity;
+    let maxZ = -Infinity;
+    const len = vertexCount * 3;
+    for (let i = 0; i < len; i += 3) {
+      const x = positions[i];
+      const y = positions[i + 1];
+      const z = positions[i + 2];
+      if (x < minX) minX = x;
+      if (y < minY) minY = y;
+      if (z < minZ) minZ = z;
+      if (x > maxX) maxX = x;
+      if (y > maxY) maxY = y;
+      if (z > maxZ) maxZ = z;
+    }
+    if (!geo.boundingBox) geo.boundingBox = new THREE.Box3();
+    geo.boundingBox.min.set(minX, minY, minZ);
+    geo.boundingBox.max.set(maxX, maxY, maxZ);
+
+    const cx = (minX + maxX) * 0.5;
+    const cy = (minY + maxY) * 0.5;
+    const cz = (minZ + maxZ) * 0.5;
+    let maxRadiusSq = 0;
+    for (let i = 0; i < len; i += 3) {
+      const dx = positions[i] - cx;
+      const dy = positions[i + 1] - cy;
+      const dz = positions[i + 2] - cz;
+      const dSq = dx * dx + dy * dy + dz * dz;
+      if (dSq > maxRadiusSq) maxRadiusSq = dSq;
+    }
+    if (!geo.boundingSphere) geo.boundingSphere = new THREE.Sphere();
+    geo.boundingSphere.center.set(cx, cy, cz);
+    geo.boundingSphere.radius = Math.sqrt(maxRadiusSq);
+  }
+
+  /** Set the latest brush point in volume local space to prioritize nearby dirty chunks. */
+  setVolumetricBrushFocus(point: readonly [number, number, number] | null): void {
+    if (!point) {
+      this.volumetricBrushFocus = null;
+      return;
+    }
+    if (!this.volumetricBrushFocus) {
+      this.volumetricBrushFocus = [point[0], point[1], point[2]];
+    } else {
+      this.volumetricBrushFocus[0] = point[0];
+      this.volumetricBrushFocus[1] = point[1];
+      this.volumetricBrushFocus[2] = point[2];
+    }
+  }
+
+  /** Returns true when dirty volumetric chunks remain queued for subsequent animation frames. */
+  hasPendingVolumetricChunks(): boolean {
+    return Boolean(!this.disposed && this.volumetricVolume?.hasDirtyChunks());
   }
 
   private ensureVolumetricSkewer(): void {
@@ -781,8 +878,15 @@ export class ToHe3DStudio {
     this.syncDirtyVolumetricChunks();
   }
 
-  /** Remesh only dirty 8×8×8 chunks of the attached volumetric SDF volume. */
-  syncDirtyVolumetricChunks(): number {
+  /**
+   * Remesh dirty 8×8×8 chunks up to `budgetMs` per frame, prioritizing chunks nearest
+   * the latest brush focus. Color-only dirty chunks (from Paint strokes) update vertex
+   * colors in place without invoking Surface Nets or disposing `BufferGeometry`.
+   */
+  syncDirtyVolumetricChunks(
+    budgetMs: number = DEFAULT_VOLUMETRIC_REMESH_BUDGET_MS,
+    focusPoint?: readonly [number, number, number] | null,
+  ): number {
     const vol = this.volumetricVolume;
     if (!vol || this.disposed) return 0;
 
@@ -792,44 +896,168 @@ export class ToHe3DStudio {
       vol.markAllChunksDirty();
     }
 
-    const dirty = vol.getDirtyChunkIndices();
-    if (dirty.length === 0) return 0;
+    if (!vol.hasDirtyChunks()) return 0;
 
-    for (const chunkIdx of dirty) {
-      const [cx, cy, cz] = vol.decodeChunkIndex(chunkIdx);
-      const data = extractChunkSurfaceNet(vol, cx, cy, cz);
+    const focus = focusPoint !== undefined ? focusPoint : this.volumetricBrushFocus;
 
-      const prev = this.volumetricChunkMeshes.get(chunkIdx);
-      if (prev) {
-        this.volumetricGroup.remove(prev);
-        prev.geometry.dispose();
-        this.volumetricChunkMeshes.delete(chunkIdx);
-      }
+    const result = flushDirtyChunksBudgeted(
+      vol,
+      {
+        onColorOnlyChunk: (chunkIdx) => {
+          const entry = this.volumetricChunkMeshes.get(chunkIdx);
+          if (!entry || !entry.mesh.visible || entry.vertexCount === 0) return;
+          const posAttr = entry.mesh.geometry.getAttribute('position') as THREE.BufferAttribute | undefined;
+          const colAttr = entry.mesh.geometry.getAttribute('color') as THREE.BufferAttribute | undefined;
+          if (!posAttr || !colAttr) return;
+          updateChunkVertexColorsInPlace(
+            vol,
+            posAttr.array as Float32Array,
+            colAttr.array as Float32Array,
+            entry.vertexCount,
+          );
+          colAttr.needsUpdate = true;
+        },
+        onGeometryChunk: (chunkIdx, cx, cy, cz) => {
+          const data = extractChunkSurfaceNet(vol, cx, cy, cz, { reuseOutput: true });
+          const entry = this.volumetricChunkMeshes.get(chunkIdx);
 
-      if (data.triangleCount === 0) continue;
+          if (data.triangleCount === 0) {
+            if (entry) {
+              entry.vertexCount = 0;
+              entry.mesh.geometry.setDrawRange(0, 0);
+              entry.mesh.geometry.boundingBox = null;
+              entry.mesh.geometry.boundingSphere = null;
+              if (entry.mesh.visible) {
+                entry.mesh.visible = false;
+                this.volumetricChunkTargetsDirty = true;
+              }
+            }
+            return;
+          }
 
-      // Convert sRGB pigment colors to linear RGB for physically-based Three.js vertex colors
-      const linearColors = new Float32Array(data.colors.length);
-      for (let i = 0; i < data.colors.length; i += 1) {
-        linearColors[i] = srgbToLinear(data.colors[i]);
-      }
+          const neededVerts = data.vertexCount;
+          const neededIndices = data.triangleCount * 3;
 
-      const geo = new THREE.BufferGeometry();
-      geo.setAttribute('position', new THREE.BufferAttribute(data.positions, 3));
-      geo.setAttribute('normal', new THREE.BufferAttribute(data.normals, 3));
-      geo.setAttribute('color', new THREE.BufferAttribute(linearColors, 3));
-      geo.setIndex(new THREE.BufferAttribute(data.indices, 1));
-      geo.computeBoundingSphere();
+          if (entry && entry.vertexCapacity >= neededVerts && entry.indexCapacity >= neededIndices) {
+            const geo = entry.mesh.geometry;
+            const posAttr = geo.getAttribute('position') as THREE.BufferAttribute;
+            const normAttr = geo.getAttribute('normal') as THREE.BufferAttribute;
+            const colAttr = geo.getAttribute('color') as THREE.BufferAttribute;
+            const idxAttr = geo.getIndex() as THREE.BufferAttribute;
 
-      const mesh = new THREE.Mesh(geo, this.volumetricMat);
-      mesh.castShadow = true;
-      mesh.receiveShadow = true;
-      this.volumetricGroup.add(mesh);
-      this.volumetricChunkMeshes.set(chunkIdx, mesh);
+            const posArr = posAttr.array as Float32Array;
+            const normArr = normAttr.array as Float32Array;
+            const colArr = colAttr.array as Float32Array;
+            const idxArr = idxAttr.array as Uint32Array;
+
+            posArr.set(data.positions);
+            normArr.set(data.normals);
+            const colLen = data.colors.length;
+            for (let i = 0; i < colLen; i += 1) {
+              colArr[i] = srgbToLinear(data.colors[i]);
+            }
+            idxArr.set(data.indices);
+
+            posAttr.needsUpdate = true;
+            normAttr.needsUpdate = true;
+            colAttr.needsUpdate = true;
+            idxAttr.needsUpdate = true;
+            geo.setDrawRange(0, neededIndices);
+            this.updateGeometryBounds(geo, posArr, neededVerts);
+
+            entry.vertexCount = neededVerts;
+            if (!entry.mesh.visible) {
+              entry.mesh.visible = true;
+              this.volumetricChunkTargetsDirty = true;
+            }
+            return;
+          }
+
+          // Allocate with modest headroom so subsequent edits fit in place without reallocating
+          const vertCap = Math.max(neededVerts, Math.ceil(neededVerts * 1.25));
+          const idxCap = Math.max(neededIndices, Math.ceil(neededIndices * 1.25));
+
+          const posArr = new Float32Array(vertCap * 3);
+          const normArr = new Float32Array(vertCap * 3);
+          const colArr = new Float32Array(vertCap * 3);
+          const idxArr = new Uint32Array(idxCap);
+
+          posArr.set(data.positions);
+          normArr.set(data.normals);
+          const colLen = data.colors.length;
+          for (let i = 0; i < colLen; i += 1) {
+            colArr[i] = srgbToLinear(data.colors[i]);
+          }
+          idxArr.set(data.indices);
+
+          const geo = new THREE.BufferGeometry();
+          geo.setAttribute('position', new THREE.BufferAttribute(posArr, 3));
+          geo.setAttribute('normal', new THREE.BufferAttribute(normArr, 3));
+          geo.setAttribute('color', new THREE.BufferAttribute(colArr, 3));
+          geo.setIndex(new THREE.BufferAttribute(idxArr, 1));
+          geo.setDrawRange(0, neededIndices);
+          this.updateGeometryBounds(geo, posArr, neededVerts);
+
+          if (entry) {
+            entry.mesh.geometry.dispose();
+            entry.mesh.geometry = geo;
+            entry.vertexCount = neededVerts;
+            entry.vertexCapacity = vertCap;
+            entry.indexCapacity = idxCap;
+            if (!entry.mesh.visible) {
+              entry.mesh.visible = true;
+              this.volumetricChunkTargetsDirty = true;
+            }
+          } else {
+            const mesh = new THREE.Mesh(geo, this.volumetricMat);
+            mesh.castShadow = true;
+            mesh.receiveShadow = true;
+            this.volumetricGroup.add(mesh);
+            this.volumetricChunkMeshes.set(chunkIdx, {
+              mesh,
+              vertexCount: neededVerts,
+              vertexCapacity: vertCap,
+              indexCapacity: idxCap,
+            });
+            this.volumetricChunkTargetsDirty = true;
+          }
+        },
+      },
+      { budgetMs, focus },
+    );
+
+    return result.processed;
+  }
+
+  private projectCurrentRayAtDepth(worldDepth: number): [number, number, number] {
+    this.volumetricRaycaster.ray.at(worldDepth, this.raycastWorldScratch);
+    const localPt = this.figurinePivot.worldToLocal(this.raycastWorldScratch);
+    const pad = 0.08;
+    const cx = Math.max(VOLUME_MIN[0] + pad, Math.min(VOLUME_MAX[0] - pad, localPt.x));
+    const cy = Math.max(VOLUME_MIN[1] + pad, Math.min(VOLUME_MAX[1] - pad, localPt.y));
+    const cz = Math.max(VOLUME_MIN[2] + pad, Math.min(VOLUME_MAX[2] - pad, localPt.z));
+    return [cx, cy, cz];
+  }
+
+  /**
+   * Project normalized device coordinates directly onto `worldDepth` along the camera ray
+   * without running a mesh intersection test. Pass `reuseCurrentRay = true` immediately
+   * after `raycastVolumetricClay` for the same NDC coordinates to reuse the active ray.
+   */
+  projectVolumetricRayAtDepth(
+    ndcX: number,
+    ndcY: number,
+    worldDepth: number,
+    reuseCurrentRay = false,
+  ): [number, number, number] | null {
+    if (this.disposed || !this.volumetricVolume || !Number.isFinite(worldDepth)) return null;
+    if (!reuseCurrentRay) {
+      this.camera.updateMatrixWorld();
+      this.figurinePivot.updateMatrixWorld(true);
+      this.raycastNdcScratch.set(ndcX, ndcY);
+      this.volumetricRaycaster.setFromCamera(this.raycastNdcScratch, this.camera);
     }
-
-    vol.clearDirtyChunks();
-    return dirty.length;
+    return this.projectCurrentRayAtDepth(worldDepth);
   }
 
   /**
@@ -845,14 +1073,16 @@ export class ToHe3DStudio {
     if (this.disposed || !this.volumetricVolume) return null;
     this.camera.updateMatrixWorld();
     this.figurinePivot.updateMatrixWorld(true);
-    this.volumetricRaycaster.setFromCamera(new THREE.Vector2(ndcX, ndcY), this.camera);
+    this.raycastNdcScratch.set(ndcX, ndcY);
+    this.volumetricRaycaster.setFromCamera(this.raycastNdcScratch, this.camera);
 
-    const targets = Array.from(this.volumetricChunkMeshes.values());
+    const targets = this.getVolumetricRaycastTargets();
     if (targets.length > 0) {
       const hits = this.volumetricRaycaster.intersectObjects(targets, false);
       if (hits.length > 0) {
         const hit = hits[0];
-        const localPt = this.figurinePivot.worldToLocal(hit.point.clone());
+        this.raycastWorldScratch.copy(hit.point);
+        const localPt = this.figurinePivot.worldToLocal(this.raycastWorldScratch);
         const n = this.volumetricVolume.computeGradientNormal(localPt.x, localPt.y, localPt.z);
         return {
           localPoint: [localPt.x, localPt.y, localPt.z],
@@ -864,15 +1094,8 @@ export class ToHe3DStudio {
     }
 
     if (fallbackWorldDepth !== undefined && Number.isFinite(fallbackWorldDepth)) {
-      const worldPt = new THREE.Vector3();
-      this.volumetricRaycaster.ray.at(fallbackWorldDepth, worldPt);
-      const localPt = this.figurinePivot.worldToLocal(worldPt);
-      const pad = 0.08;
-      const cx = Math.max(VOLUME_MIN[0] + pad, Math.min(VOLUME_MAX[0] - pad, localPt.x));
-      const cy = Math.max(VOLUME_MIN[1] + pad, Math.min(VOLUME_MAX[1] - pad, localPt.y));
-      const cz = Math.max(VOLUME_MIN[2] + pad, Math.min(VOLUME_MAX[2] - pad, localPt.z));
       return {
-        localPoint: [cx, cy, cz],
+        localPoint: this.projectCurrentRayAtDepth(fallbackWorldDepth),
         localNormal: [0, 1, 0],
         hitClay: false,
         worldDepth: fallbackWorldDepth,
@@ -886,6 +1109,10 @@ export class ToHe3DStudio {
   captureSnapshotDataUrl(size = 384): string | null {
     if (this.disposed || typeof document === 'undefined') return null;
     try {
+      if (this.volumetricVolume?.hasDirtyChunks()) {
+        this.syncDirtyVolumetricChunks(Infinity);
+        this.renderer.render(this.scene, this.camera);
+      }
       const src = this.renderer.domElement;
       if (src.width === 0 || src.height === 0) return null;
       const out = document.createElement('canvas');

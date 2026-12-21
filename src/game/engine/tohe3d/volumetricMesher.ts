@@ -22,6 +22,39 @@ export interface ChunkMeshData {
   triangleCount: number;
 }
 
+export interface ExtractChunkOptions {
+  /**
+   * When true, returns subarray views backed by module-level pooled typed arrays
+   * (zero per-chunk allocations in steady state). Callers must consume or copy
+   * the arrays before invoking `extractChunkSurfaceNet` again.
+   */
+  reuseOutput?: boolean;
+}
+
+export interface BudgetedFlushCallbacks {
+  onColorOnlyChunk: (chunkIdx: number, cx: number, cy: number, cz: number) => void;
+  onGeometryChunk: (chunkIdx: number, cx: number, cy: number, cz: number) => void;
+}
+
+export interface BudgetedFlushOptions {
+  budgetMs?: number;
+  focus?: readonly [number, number, number] | null;
+  now?: () => number;
+}
+
+export interface BudgetedFlushResult {
+  processed: number;
+  colorOnlyProcessed: number;
+  geometryProcessed: number;
+  remaining: number;
+}
+
+export const DEFAULT_VOLUMETRIC_REMESH_BUDGET_MS = 5.0;
+
+export function srgbToLinear(c: number): number {
+  return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+}
+
 const CUBE_CORNERS: ReadonlyArray<readonly [number, number, number]> = [
   [0, 0, 0],
   [1, 0, 0],
@@ -48,6 +81,130 @@ const CUBE_EDGES: ReadonlyArray<readonly [number, number]> = [
   [3, 7],
 ];
 
+// Module-level pooled scratch buffers reused across chunk extractions
+let pooledCellToVertex = new Int32Array((CHUNK_SIZE + 1) ** 3);
+const pooledCornerVals = new Float32Array(8);
+let pooledPositions = new Float32Array(1024 * 3);
+let pooledNormals = new Float32Array(1024 * 3);
+let pooledColors = new Float32Array(1024 * 3);
+let pooledIndices = new Uint32Array(2048 * 3);
+const pooledColorSample = new Float32Array(3);
+
+function ensureVertexCapacity(requiredFloats: number): void {
+  if (requiredFloats <= pooledPositions.length) return;
+  let nextCap = pooledPositions.length;
+  while (nextCap < requiredFloats) nextCap *= 2;
+  const nextPos = new Float32Array(nextCap);
+  nextPos.set(pooledPositions);
+  pooledPositions = nextPos;
+
+  const nextNorm = new Float32Array(nextCap);
+  nextNorm.set(pooledNormals);
+  pooledNormals = nextNorm;
+
+  const nextCol = new Float32Array(nextCap);
+  nextCol.set(pooledColors);
+  pooledColors = nextCol;
+}
+
+function ensureIndexCapacity(requiredIndices: number): void {
+  if (requiredIndices <= pooledIndices.length) return;
+  let nextCap = pooledIndices.length;
+  while (nextCap < requiredIndices) nextCap *= 2;
+  const nextIdx = new Uint32Array(nextCap);
+  nextIdx.set(pooledIndices);
+  pooledIndices = nextIdx;
+}
+
+/**
+ * Re-sample trilinear pigment colors at existing chunk vertex positions and write
+ * linear RGB values in place into `linearColorsOut` without re-running Surface Nets.
+ */
+export function updateChunkVertexColorsInPlace(
+  volume: VolumetricSdfVolume,
+  positions: Float32Array,
+  linearColorsOut: Float32Array,
+  vertexCount: number,
+): number {
+  const count = Math.min(vertexCount, Math.floor(positions.length / 3), Math.floor(linearColorsOut.length / 3));
+  for (let i = 0; i < count; i += 1) {
+    const i3 = i * 3;
+    volume.sampleColorInto(positions[i3], positions[i3 + 1], positions[i3 + 2], pooledColorSample, 0);
+    linearColorsOut[i3] = srgbToLinear(pooledColorSample[0]);
+    linearColorsOut[i3 + 1] = srgbToLinear(pooledColorSample[1]);
+    linearColorsOut[i3 + 2] = srgbToLinear(pooledColorSample[2]);
+  }
+  return count;
+}
+
+/** Sort chunk indices by ascending squared distance from `focus` in volume local space. */
+export function sortChunkIndicesByDistance(
+  volume: VolumetricSdfVolume,
+  indices: number[],
+  focus: readonly [number, number, number] | null | undefined,
+): number[] {
+  if (!focus || indices.length <= 1) return indices;
+  const fx = focus[0];
+  const fy = focus[1];
+  const fz = focus[2];
+  return indices.sort((a, b) => {
+    const ca = volume.getChunkCenterWorld(a);
+    const cb = volume.getChunkCenterWorld(b);
+    const da = (ca[0] - fx) * (ca[0] - fx) + (ca[1] - fy) * (ca[1] - fy) + (ca[2] - fz) * (ca[2] - fz);
+    const db = (cb[0] - fx) * (cb[0] - fx) + (cb[1] - fy) * (cb[1] - fy) + (cb[2] - fz) * (cb[2] - fz);
+    return da - db;
+  });
+}
+
+/**
+ * Process color-only and geometry-dirty chunks up to `budgetMs` per frame, prioritizing
+ * chunks nearest `focus`. Always processes at least one dirty chunk when any exist.
+ */
+export function flushDirtyChunksBudgeted(
+  volume: VolumetricSdfVolume,
+  callbacks: BudgetedFlushCallbacks,
+  options: BudgetedFlushOptions = {},
+): BudgetedFlushResult {
+  const budgetMs = options.budgetMs ?? DEFAULT_VOLUMETRIC_REMESH_BUDGET_MS;
+  const focus = options.focus ?? null;
+  const now = options.now ?? (() => performance.now());
+
+  const colorDirty = sortChunkIndicesByDistance(volume, volume.getColorDirtyChunkIndices(), focus);
+  const geoDirty = sortChunkIndicesByDistance(volume, volume.getDirtyChunkIndices(), focus);
+  const totalQueued = colorDirty.length + geoDirty.length;
+  if (totalQueued === 0) {
+    return { processed: 0, colorOnlyProcessed: 0, geometryProcessed: 0, remaining: 0 };
+  }
+
+  const startMs = now();
+  let processed = 0;
+  let colorOnlyProcessed = 0;
+  let geometryProcessed = 0;
+
+  for (let i = 0; i < colorDirty.length; i += 1) {
+    if (processed > 0 && now() - startMs >= budgetMs) break;
+    const chunkIdx = colorDirty[i];
+    const [cx, cy, cz] = volume.decodeChunkIndex(chunkIdx);
+    callbacks.onColorOnlyChunk(chunkIdx, cx, cy, cz);
+    volume.clearColorDirtyChunk(chunkIdx);
+    processed += 1;
+    colorOnlyProcessed += 1;
+  }
+
+  for (let i = 0; i < geoDirty.length; i += 1) {
+    if (processed > 0 && now() - startMs >= budgetMs) break;
+    const chunkIdx = geoDirty[i];
+    const [cx, cy, cz] = volume.decodeChunkIndex(chunkIdx);
+    callbacks.onGeometryChunk(chunkIdx, cx, cy, cz);
+    volume.clearDirtyChunk(chunkIdx);
+    processed += 1;
+    geometryProcessed += 1;
+  }
+
+  const remaining = volume.getDirtyChunkIndices().length + volume.getColorDirtyChunkIndices().length;
+  return { processed, colorOnlyProcessed, geometryProcessed, remaining };
+}
+
 /**
  * Extract the Surface Nets mesh for chunk `(cx, cy, cz)`.
  * Evaluates a 1-cell negative overlap border so adjacent chunks stitch seamlessly
@@ -58,6 +215,7 @@ export function extractChunkSurfaceNet(
   cx: number,
   cy: number,
   cz: number,
+  options?: ExtractChunkOptions,
 ): ChunkMeshData {
   const res = volume.resolution;
   const x0 = cx * CHUNK_SIZE;
@@ -74,20 +232,22 @@ export function extractChunkSurfaceNet(
   const spanX = x1 - bx0;
   const spanY = y1 - by0;
   const spanZ = z1 - bz0;
+  const cellCount = spanX * spanY * spanZ;
 
-  const cellToVertex = new Int32Array(spanX * spanY * spanZ);
-  cellToVertex.fill(-1);
-
-  const positions: number[] = [];
-  const normals: number[] = [];
-  const colors: number[] = [];
-  const indices: number[] = [];
+  if (pooledCellToVertex.length < cellCount) {
+    pooledCellToVertex = new Int32Array(cellCount);
+  }
+  const cellToVertex = pooledCellToVertex;
+  cellToVertex.fill(-1, 0, cellCount);
 
   const sdf = volume.sdf;
   const dx = volume.cellSizeX;
   const dy = volume.cellSizeY;
   const dz = volume.cellSizeZ;
-  const cornerVals = new Float32Array(8);
+  const cornerVals = pooledCornerVals;
+
+  let vertCount = 0;
+  let indexCount = 0;
 
   // Pass 1: Place one dual vertex inside every sign-changing cell
   for (let iz = bz0; iz < z1; iz += 1) {
@@ -128,13 +288,16 @@ export function extractChunkSurfaceNet(
         const wy = VOLUME_MIN[1] + (iy + sumY / crossings) * dy;
         const wz = VOLUME_MIN[2] + (iz + sumZ / crossings) * dz;
 
-        const [nx, ny, nz] = volume.computeGradientNormal(wx, wy, wz);
-        const [cr, cg, cb] = volume.sampleColor(wx, wy, wz);
+        const vertIdx = vertCount;
+        const floatOffset = vertIdx * 3;
+        ensureVertexCapacity(floatOffset + 3);
 
-        const vertIdx = positions.length / 3;
-        positions.push(wx, wy, wz);
-        normals.push(nx, ny, nz);
-        colors.push(cr, cg, cb);
+        pooledPositions[floatOffset] = wx;
+        pooledPositions[floatOffset + 1] = wy;
+        pooledPositions[floatOffset + 2] = wz;
+        volume.computeGradientNormalInto(wx, wy, wz, pooledNormals, floatOffset);
+        volume.sampleColorInto(wx, wy, wz, pooledColors, floatOffset);
+        vertCount += 1;
 
         const localCellIdx = ((iz - bz0) * spanY + (iy - by0)) * spanX + (ix - bx0);
         cellToVertex[localCellIdx] = vertIdx;
@@ -157,11 +320,23 @@ export function extractChunkSurfaceNet(
   ) => {
     if (v0 < 0 || v1 < 0 || v2 < 0 || v3 < 0) return;
 
+    ensureIndexCapacity(indexCount + 6);
     if (startIsInside) {
-      indices.push(v0, v1, v2, v0, v2, v3);
+      pooledIndices[indexCount] = v0;
+      pooledIndices[indexCount + 1] = v1;
+      pooledIndices[indexCount + 2] = v2;
+      pooledIndices[indexCount + 3] = v0;
+      pooledIndices[indexCount + 4] = v2;
+      pooledIndices[indexCount + 5] = v3;
     } else {
-      indices.push(v0, v2, v1, v0, v3, v2);
+      pooledIndices[indexCount] = v0;
+      pooledIndices[indexCount + 1] = v2;
+      pooledIndices[indexCount + 2] = v1;
+      pooledIndices[indexCount + 3] = v0;
+      pooledIndices[indexCount + 4] = v3;
+      pooledIndices[indexCount + 5] = v2;
     }
+    indexCount += 6;
   };
 
   // Pass 2: Emit quads for every sign-changing edge owned by this chunk
@@ -215,17 +390,24 @@ export function extractChunkSurfaceNet(
     }
   }
 
-  const posArr = new Float32Array(positions);
-  const normArr = new Float32Array(normals);
-  const colArr = new Float32Array(colors);
-  const idxArr = new Uint32Array(indices);
+  const floatLen = vertCount * 3;
+  if (options?.reuseOutput) {
+    return {
+      positions: pooledPositions.subarray(0, floatLen),
+      normals: pooledNormals.subarray(0, floatLen),
+      colors: pooledColors.subarray(0, floatLen),
+      indices: pooledIndices.subarray(0, indexCount),
+      vertexCount: vertCount,
+      triangleCount: indexCount / 3,
+    };
+  }
 
   return {
-    positions: posArr,
-    normals: normArr,
-    colors: colArr,
-    indices: idxArr,
-    vertexCount: posArr.length / 3,
-    triangleCount: idxArr.length / 3,
+    positions: pooledPositions.slice(0, floatLen),
+    normals: pooledNormals.slice(0, floatLen),
+    colors: pooledColors.slice(0, floatLen),
+    indices: pooledIndices.slice(0, indexCount),
+    vertexCount: vertCount,
+    triangleCount: indexCount / 3,
   };
 }

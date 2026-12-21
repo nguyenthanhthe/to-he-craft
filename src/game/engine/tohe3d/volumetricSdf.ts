@@ -230,6 +230,7 @@ export class VolumetricSdfVolume {
   public baseColorHex: string;
 
   private dirtyChunks = new Set<number>();
+  private colorDirtyChunks = new Set<number>();
   private ops: VolumetricStrokeOp[] = [];
   private activeStroke: VolumetricStrokeOp | null = null;
 
@@ -270,13 +271,42 @@ export class VolumetricSdfVolume {
     return Array.from(this.dirtyChunks);
   }
 
+  public getColorDirtyChunkIndices(): number[] {
+    return Array.from(this.colorDirtyChunks);
+  }
+
+  public hasDirtyChunks(): boolean {
+    return this.dirtyChunks.size > 0 || this.colorDirtyChunks.size > 0;
+  }
+
+  public clearDirtyChunk(idx: number): void {
+    this.dirtyChunks.delete(idx);
+    this.colorDirtyChunks.delete(idx);
+  }
+
+  public clearColorDirtyChunk(idx: number): void {
+    this.colorDirtyChunks.delete(idx);
+  }
+
   public clearDirtyChunks(): void {
     this.dirtyChunks.clear();
+    this.colorDirtyChunks.clear();
   }
 
   public markAllChunksDirty(): void {
     const total = this.chunksPerAxis * this.chunksPerAxis * this.chunksPerAxis;
+    this.colorDirtyChunks.clear();
     for (let i = 0; i < total; i += 1) this.dirtyChunks.add(i);
+  }
+
+  public getChunkCenterWorld(chunkIdx: number): [number, number, number] {
+    const [cx, cy, cz] = this.decodeChunkIndex(chunkIdx);
+    const halfChunk = CHUNK_SIZE * 0.5;
+    return [
+      VOLUME_MIN[0] + (cx * CHUNK_SIZE + halfChunk) * this.cellSizeX,
+      VOLUME_MIN[1] + (cy * CHUNK_SIZE + halfChunk) * this.cellSizeY,
+      VOLUME_MIN[2] + (cz * CHUNK_SIZE + halfChunk) * this.cellSizeZ,
+    ];
   }
 
   public getStrokeCount(): number {
@@ -515,14 +545,21 @@ export class VolumetricSdfVolume {
     const tz = fz - iz;
 
     const d = this.sdf;
-    const c000 = d[this.vertexIndex(ix, iy, iz)];
-    const c100 = d[this.vertexIndex(ix + 1, iy, iz)];
-    const c010 = d[this.vertexIndex(ix, iy + 1, iz)];
-    const c110 = d[this.vertexIndex(ix + 1, iy + 1, iz)];
-    const c001 = d[this.vertexIndex(ix, iy, iz + 1)];
-    const c101 = d[this.vertexIndex(ix + 1, iy, iz + 1)];
-    const c011 = d[this.vertexIndex(ix, iy + 1, iz + 1)];
-    const c111 = d[this.vertexIndex(ix + 1, iy + 1, iz + 1)];
+    const dim = this.gridDim;
+    const plane = dim * dim;
+    const i000 = (iz * dim + iy) * dim + ix;
+    const i010 = i000 + dim;
+    const i001 = i000 + plane;
+    const i011 = i010 + plane;
+
+    const c000 = d[i000];
+    const c100 = d[i000 + 1];
+    const c010 = d[i010];
+    const c110 = d[i010 + 1];
+    const c001 = d[i001];
+    const c101 = d[i001 + 1];
+    const c011 = d[i011];
+    const c111 = d[i011 + 1];
 
     const c00 = c000 + (c100 - c000) * tx;
     const c10 = c010 + (c110 - c010) * tx;
@@ -536,6 +573,19 @@ export class VolumetricSdfVolume {
 
   /** Trilinear RGB color sample at world-space coordinate (x, y, z). */
   public sampleColor(x: number, y: number, z: number): [number, number, number] {
+    const out: [number, number, number] = [0, 0, 0];
+    this.sampleColorInto(x, y, z, out, 0);
+    return out;
+  }
+
+  /** Zero-allocation trilinear RGB color sample writing 3 floats into `out` at `offset`. */
+  public sampleColorInto(
+    x: number,
+    y: number,
+    z: number,
+    out: Float32Array | number[],
+    offset: number,
+  ): void {
     const fx = clamp((x - VOLUME_MIN[0]) / this.cellSizeX, 0, this.resolution - 1e-4);
     const fy = clamp((y - VOLUME_MIN[1]) / this.cellSizeY, 0, this.resolution - 1e-4);
     const fz = clamp((z - VOLUME_MIN[2]) / this.cellSizeZ, 0, this.resolution - 1e-4);
@@ -548,30 +598,61 @@ export class VolumetricSdfVolume {
     const tz = fz - iz;
 
     const cols = this.colors;
-    const i000 = this.vertexIndex(ix, iy, iz) * 3;
-    const i100 = this.vertexIndex(ix + 1, iy, iz) * 3;
-    const i010 = this.vertexIndex(ix, iy + 1, iz) * 3;
-    const i110 = this.vertexIndex(ix + 1, iy + 1, iz) * 3;
-    const i001 = this.vertexIndex(ix, iy, iz + 1) * 3;
-    const i101 = this.vertexIndex(ix + 1, iy, iz + 1) * 3;
-    const i011 = this.vertexIndex(ix, iy + 1, iz + 1) * 3;
-    const i111 = this.vertexIndex(ix + 1, iy + 1, iz + 1) * 3;
+    const dim = this.gridDim;
+    const dim3 = dim * 3;
+    const plane3 = dim * dim3;
+    const i000 = ((iz * dim + iy) * dim + ix) * 3;
+    const i100 = i000 + 3;
+    const i010 = i000 + dim3;
+    const i110 = i010 + 3;
+    const i001 = i000 + plane3;
+    const i101 = i001 + 3;
+    const i011 = i010 + plane3;
+    const i111 = i011 + 3;
 
-    const out: [number, number, number] = [0, 0, 0];
-    for (let ch = 0; ch < 3; ch += 1) {
-      const c00 = cols[i000 + ch] + (cols[i100 + ch] - cols[i000 + ch]) * tx;
-      const c10 = cols[i010 + ch] + (cols[i110 + ch] - cols[i010 + ch]) * tx;
-      const c01 = cols[i001 + ch] + (cols[i101 + ch] - cols[i001 + ch]) * tx;
-      const c11 = cols[i011 + ch] + (cols[i111 + ch] - cols[i011 + ch]) * tx;
-      const c0 = c00 + (c10 - c00) * ty;
-      const c1 = c01 + (c11 - c01) * ty;
-      out[ch] = clamp(c0 + (c1 - c0) * tz, 0, 1);
-    }
-    return out;
+    // Channel 0 (R)
+    const r00 = cols[i000] + (cols[i100] - cols[i000]) * tx;
+    const r10 = cols[i010] + (cols[i110] - cols[i010]) * tx;
+    const r01 = cols[i001] + (cols[i101] - cols[i001]) * tx;
+    const r11 = cols[i011] + (cols[i111] - cols[i011]) * tx;
+    const r0 = r00 + (r10 - r00) * ty;
+    const r1 = r01 + (r11 - r01) * ty;
+    out[offset] = clamp(r0 + (r1 - r0) * tz, 0, 1);
+
+    // Channel 1 (G)
+    const g00 = cols[i000 + 1] + (cols[i100 + 1] - cols[i000 + 1]) * tx;
+    const g10 = cols[i010 + 1] + (cols[i110 + 1] - cols[i010 + 1]) * tx;
+    const g01 = cols[i001 + 1] + (cols[i101 + 1] - cols[i001 + 1]) * tx;
+    const g11 = cols[i011 + 1] + (cols[i111 + 1] - cols[i011 + 1]) * tx;
+    const g0 = g00 + (g10 - g00) * ty;
+    const g1 = g01 + (g11 - g01) * ty;
+    out[offset + 1] = clamp(g0 + (g1 - g0) * tz, 0, 1);
+
+    // Channel 2 (B)
+    const b00 = cols[i000 + 2] + (cols[i100 + 2] - cols[i000 + 2]) * tx;
+    const b10 = cols[i010 + 2] + (cols[i110 + 2] - cols[i010 + 2]) * tx;
+    const b01 = cols[i001 + 2] + (cols[i101 + 2] - cols[i001 + 2]) * tx;
+    const b11 = cols[i011 + 2] + (cols[i111 + 2] - cols[i011 + 2]) * tx;
+    const b0 = b00 + (b10 - b00) * ty;
+    const b1 = b01 + (b11 - b01) * ty;
+    out[offset + 2] = clamp(b0 + (b1 - b0) * tz, 0, 1);
   }
 
   /** Smooth outward unit normal via central-difference SDF gradient. */
   public computeGradientNormal(x: number, y: number, z: number): [number, number, number] {
+    const out: [number, number, number] = [0, 1, 0];
+    this.computeGradientNormalInto(x, y, z, out, 0);
+    return out;
+  }
+
+  /** Zero-allocation central-difference SDF gradient normal writing 3 floats into `out` at `offset`. */
+  public computeGradientNormalInto(
+    x: number,
+    y: number,
+    z: number,
+    out: Float32Array | number[],
+    offset: number,
+  ): void {
     const hx = this.cellSizeX * 0.75;
     const hy = this.cellSizeY * 0.75;
     const hz = this.cellSizeZ * 0.75;
@@ -579,8 +660,15 @@ export class VolumetricSdfVolume {
     const gy = this.sampleSdf(x, y + hy, z) - this.sampleSdf(x, y - hy, z);
     const gz = this.sampleSdf(x, y, z + hz) - this.sampleSdf(x, y, z - hz);
     const len = Math.hypot(gx, gy, gz);
-    if (len < 1e-7) return [0, 1, 0];
-    return [gx / len, gy / len, gz / len];
+    if (len < 1e-7) {
+      out[offset] = 0;
+      out[offset + 1] = 1;
+      out[offset + 2] = 0;
+      return;
+    }
+    out[offset] = gx / len;
+    out[offset + 1] = gy / len;
+    out[offset + 2] = gz / len;
   }
 
   private replayStrokeOp(
@@ -663,7 +751,38 @@ export class VolumetricSdfVolume {
     for (let cz = cz0; cz <= cz1; cz += 1) {
       for (let cy = cy0; cy <= cy1; cy += 1) {
         for (let cx = cx0; cx <= cx1; cx += 1) {
-          this.dirtyChunks.add(this.chunkIndex(cx, cy, cz));
+          const idx = this.chunkIndex(cx, cy, cz);
+          this.dirtyChunks.add(idx);
+          this.colorDirtyChunks.delete(idx);
+        }
+      }
+    }
+  }
+
+  private markGridRegionColorDirty(
+    x0: number,
+    x1: number,
+    y0: number,
+    y1: number,
+    z0: number,
+    z1: number,
+  ): void {
+    const maxC = this.chunksPerAxis - 1;
+    // Expand by 1 cell because boundary vertices trilinearly sample colors across chunk seams
+    const cx0 = clamp(Math.floor((x0 - 1) / CHUNK_SIZE), 0, maxC);
+    const cx1 = clamp(Math.floor((x1 + 1) / CHUNK_SIZE), 0, maxC);
+    const cy0 = clamp(Math.floor((y0 - 1) / CHUNK_SIZE), 0, maxC);
+    const cy1 = clamp(Math.floor((y1 + 1) / CHUNK_SIZE), 0, maxC);
+    const cz0 = clamp(Math.floor((z0 - 1) / CHUNK_SIZE), 0, maxC);
+    const cz1 = clamp(Math.floor((z1 + 1) / CHUNK_SIZE), 0, maxC);
+
+    for (let cz = cz0; cz <= cz1; cz += 1) {
+      for (let cy = cy0; cy <= cy1; cy += 1) {
+        for (let cx = cx0; cx <= cx1; cx += 1) {
+          const idx = this.chunkIndex(cx, cy, cz);
+          if (!this.dirtyChunks.has(idx)) {
+            this.colorDirtyChunks.add(idx);
+          }
         }
       }
     }
@@ -829,6 +948,10 @@ export class VolumetricSdfVolume {
       }
     }
 
-    this.markGridRegionDirty(x0, x1, y0, y1, z0, z1);
+    if (tool === 'paint') {
+      this.markGridRegionColorDirty(x0, x1, y0, y1, z0, z1);
+    } else {
+      this.markGridRegionDirty(x0, x1, y0, y1, z0, z1);
+    }
   }
 }
