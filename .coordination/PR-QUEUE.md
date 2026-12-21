@@ -1,3 +1,7 @@
+## 21:50, ưu tiên Studio S0
+
+- #59 `6c7ac48` là draft Studio, CI đạt trên đúng head, chưa có review. #40 `5aaa99a`, #42 `bb81188` và #49 `ca1c5bc` cũng đều mở và cùng sửa `src/app/layout.tsx`, chưa có review. Để Stitch tuần tự chọn ứng viên/cách trích phần cần thiết; không gộp song song hoặc tạo PR mới vì một insight theo main cũ.
+
 ## 21:33, canary và trùng phạm vi
 
 - #56 `6f91004`: CodeRabbit App bỏ qua tác giả bot. CodeRabbit CLI hoàn tất độc lập trên đúng head/base, 6 file và 3 góp ý minor; không dùng credits. Không coi CLI là GitHub check đã đạt. Giữ PR ngoài hàng merge: Ready thuộc Rush cũ; khả năng phục hồi renderer chưa đủ. Giữ riêng các tiêu chí timer, reduced motion và thu báo cáo khi kiểm thất bại cho Studio.
