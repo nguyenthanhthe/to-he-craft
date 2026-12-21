@@ -9,4 +9,4 @@
 
 ## 19:30 PR intake
 - Do not merge PR #31: its proposed WebGL opening and controls from time zero conflict with the approved silent Stitch + Motion opening. Three.js applies to interactive gameplay after the cut. Its reported E2E tests are for a different candidate and do not change this decision.
-- PR heads #15, #16, #17 and #22 have changed. Any earlier review is stale for these branches; re-pin, inspect overlap, and test on current main before a per-change decision.
+- PRs #15, #16, #17 and #22 show recent activity; #16 has a verified new head. Re-pin all four, inspect overlap, and test on current main before relying on any earlier review.
