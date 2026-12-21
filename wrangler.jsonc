@@ -2,6 +2,15 @@
   // Cloudflare Pages deployment configuration for Tò He (ULIS × UET).
   // Default Pages build deploys to https://tohe-ulis.pages.dev; custom `.dev` domain
   // routing (https://tohe-ulis.dev) or Workers Routes attach to this same project name.
+  //
+  // Cookieless Cloudflare Web Analytics:
+  //   - Enable automatic Web Analytics on the `tohe-ulis` Pages project in the Cloudflare
+  //     Dashboard (Pages -> tohe-ulis -> Metrics -> Enable Web Analytics), OR
+  //   - Set `NEXT_PUBLIC_CF_BEACON_TOKEN` in Pages build environment variables so
+  //     `src/app/layout.tsx` emits the cookieless beacon script at build time.
+  //
+  // Admin telemetry secret (provision via `wrangler pages secret put TELEMETRY_ADMIN_TOKEN`):
+  //   - Guards raw `recentSessions` / `recentFeedback` rows on `GET /api/telemetry`.
   "name": "tohe-ulis",
   "compatibility_date": "2026-04-01",
   "compatibility_flags": ["nodejs_compat"],
@@ -13,6 +22,13 @@
       "binding": "ROOMS",
       "database_name": "tohe-rooms",
       "database_id": "f3747565-4411-423b-957d-41c18bcfcf4c"
+    }
+  ],
+  // Cloudflare Workers Analytics Engine dataset for cookieless main game telemetry (/api/events).
+  "analytics_engine_datasets": [
+    {
+      "binding": "GAME_ANALYTICS",
+      "dataset": "tohe_game_events"
     }
   ],
   // Cloudflare Workers AI binding cho AI Pragmatic Judge & Quest Studio.

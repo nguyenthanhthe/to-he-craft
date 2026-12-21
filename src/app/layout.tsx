@@ -49,12 +49,25 @@ export const metadata: Metadata = {
   },
 };
 
+const CF_BEACON_TOKEN = (process.env.NEXT_PUBLIC_CF_BEACON_TOKEN ?? "")
+  .trim()
+  .replace(/[^a-zA-Z0-9_-]/g, "");
+
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
     <html
       lang="en"
       className={`${jakarta.variable} ${fraunces.variable} ${jetbrainsMono.variable} h-full antialiased`}
     >
+      <head>
+        {CF_BEACON_TOKEN ? (
+          <script
+            defer
+            src="https://static.cloudflareinsights.com/beacon.min.js"
+            data-cf-beacon={JSON.stringify({ token: CF_BEACON_TOKEN, spa: true })}
+          />
+        ) : null}
+      </head>
       <body className="min-h-full flex flex-col">
         <StoreHydrator />
         {children}

@@ -41,6 +41,13 @@ import { scoreSpokenMatch } from '@/game/audio/voiceCoach';
 import { getCulturalBridge } from '@/game/data/culturalBridges';
 import { getUiStrings, UI_STRINGS } from '@/game/data/uiStrings';
 import { getUiStringsV6, UI_STRINGS_V6 } from '@/game/data/uiStringsV6';
+import {
+  extractReferrerDomain,
+  extractUtmTags,
+  resetTelemetryStateForTests,
+  sanitizeClientErrorDetail,
+  trackGameEvent,
+} from '@/game/lib/gameTelemetry';
 
 import {
   FOLK_PIGMENTS,
@@ -1739,3 +1746,379 @@ test('test_mascot_accessory_anchors_60_grid_and_hat_invariants', () => {
   }
   assert.equal(totalChecked, 60);
 });
+
+test('test_events_api_same_origin_allowlist_and_analytics_engine_schema', async () => {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const eventsApi = require('../functions/api/events.js') as {
+    ANALYTICS_SCHEMA: { maxBlobs: number; maxDoubles: number };
+    onRequestPost: (ctx: {
+      request: Request & { cf?: { country?: string } };
+      env?: { GAME_ANALYTICS?: { writeDataPoint: (dp: unknown) => void } };
+    }) => Promise<Response>;
+  };
+
+  // 1. Cross-origin request is rejected with 403
+  const crossOriginReq = new Request('https://tohe-ulis.pages.dev/api/events', {
+    method: 'POST',
+    headers: { Origin: 'https://evil.example', 'Content-Type': 'application/json' },
+    body: JSON.stringify({ event: 'mode_start', lang: 'en', playMode: 'orders' }),
+  });
+  const crossRes = await eventsApi.onRequestPost({ request: crossOriginReq, env: {} });
+  assert.equal(crossRes.status, 403);
+
+  // 2. Missing Origin and Referer is rejected with 403
+  const noOriginReq = new Request('https://tohe-ulis.pages.dev/api/events', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ event: 'mode_start', lang: 'en', playMode: 'orders' }),
+  });
+  const noOriginRes = await eventsApi.onRequestPost({ request: noOriginReq, env: {} });
+  assert.equal(noOriginRes.status, 403);
+
+  // 3. Disallowed event name is rejected with 400
+  const badEventReq = new Request('https://tohe-ulis.pages.dev/api/events', {
+    method: 'POST',
+    headers: { Origin: 'https://tohe-ulis.pages.dev', 'Content-Type': 'application/json' },
+    body: JSON.stringify({ event: 'arbitrary_custom_event', lang: 'en' }),
+  });
+  const badEventRes = await eventsApi.onRequestPost({ request: badEventReq, env: {} });
+  assert.equal(badEventRes.status, 400);
+
+  // 4. Valid same-origin event writes structured blobs/doubles with request.cf.country & zero PII
+  const written: Array<{ indexes: string[]; blobs: string[]; doubles: number[] }> = [];
+  const validReq = new Request('https://tohe-ulis.pages.dev/api/events', {
+    method: 'POST',
+    headers: {
+      Origin: 'https://tohe-ulis.pages.dev',
+      'CF-Connecting-IP': '203.0.113.42',
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      event: 'mode_complete',
+      lang: 'jp',
+      playMode: 'orders',
+      sessionId: 'tab-abc-123',
+      referrerDomain: 'https://news.ycombinator.com/item?id=123',
+      utmSource: 'reddit',
+      utmMedium: 'social',
+      utmCampaign: 'launch_2026',
+      action: 'orders',
+      detail: 'carp user@example.com https://secret.example/token',
+      path: '/?pin=123456',
+      value: 3,
+      durationSec: 42,
+    }),
+  }) as Request & { cf?: { country?: string } };
+  validReq.cf = { country: 'jp' };
+
+  const okRes = await eventsApi.onRequestPost({
+    request: validReq,
+    env: {
+      GAME_ANALYTICS: {
+        writeDataPoint: (dp) => written.push(dp as { indexes: string[]; blobs: string[]; doubles: number[] }),
+      },
+    },
+  });
+  assert.equal(okRes.status, 202);
+  const okBody = (await okRes.json()) as { ok: boolean; recorded: boolean };
+  assert.equal(okBody.ok, true);
+  assert.equal(okBody.recorded, true);
+  assert.equal(written.length, 1);
+
+  const dp = written[0];
+  assert.ok(dp.blobs.length <= eventsApi.ANALYTICS_SCHEMA.maxBlobs);
+  assert.ok(dp.doubles.length <= eventsApi.ANALYTICS_SCHEMA.maxDoubles);
+  assert.deepEqual(dp.indexes, ['tab-abc-123']);
+  assert.equal(dp.blobs[0], 'mode_complete');
+  assert.equal(dp.blobs[1], 'JP');
+  assert.equal(dp.blobs[2], 'jp');
+  assert.equal(dp.blobs[3], 'orders');
+  assert.equal(dp.blobs[4], 'tab-abc-123');
+  assert.equal(dp.blobs[5], 'news.ycombinator.com');
+  assert.equal(dp.blobs[6], 'reddit');
+  assert.equal(dp.blobs[7], 'social');
+  assert.equal(dp.blobs[8], 'launch_2026');
+  assert.equal(dp.blobs[9], 'orders');
+  assert.ok(!dp.blobs[10].includes('user@example.com'));
+  assert.ok(!dp.blobs[10].includes('secret.example'));
+  assert.equal(dp.blobs[11], '/');
+  assert.ok(!dp.blobs.join('|').includes('203.0.113.42'));
+  assert.deepEqual(dp.doubles, [3, 42, 1]);
+
+  // 5. Missing GAME_ANALYTICS binding in local dev never fails the HTTP response
+  const localReq = new Request('http://localhost:3000/api/events', {
+    method: 'POST',
+    headers: { Origin: 'http://localhost:3000', 'Content-Type': 'text/plain;charset=UTF-8' },
+    body: JSON.stringify({ event: 'lang_change', lang: 'vi', playMode: 'landing', action: 'en' }),
+  });
+  const localRes = await eventsApi.onRequestPost({ request: localReq, env: {} });
+  assert.equal(localRes.status, 202);
+  const localBody = (await localRes.json()) as { ok: boolean; recorded: boolean; reason: string };
+  assert.equal(localBody.ok, true);
+  assert.equal(localBody.recorded, false);
+  assert.equal(localBody.reason, 'binding_not_configured');
+
+  // 6. Throwing writeDataPoint never fails the HTTP response
+  const throwingReq = new Request('https://tohe-ulis.pages.dev/api/events', {
+    method: 'POST',
+    headers: { Origin: 'https://tohe-ulis.pages.dev', 'Content-Type': 'application/json' },
+    body: JSON.stringify({ event: 'share_action', lang: 'en', playMode: 'free', action: 'postcard_shared' }),
+  });
+  const throwingRes = await eventsApi.onRequestPost({
+    request: throwingReq,
+    env: {
+      GAME_ANALYTICS: {
+        writeDataPoint: () => {
+          throw new Error('transient');
+        },
+      },
+    },
+  });
+  assert.equal(throwingRes.status, 202);
+  const throwingBody = (await throwingRes.json()) as { ok: boolean; recorded: boolean; reason: string };
+  assert.equal(throwingBody.ok, true);
+  assert.equal(throwingBody.recorded, false);
+  assert.equal(throwingBody.reason, 'write_error');
+});
+
+test('test_telemetry_get_requires_admin_bearer_for_raw_rows', async () => {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const telemetryApi = require('../functions/api/telemetry.js') as {
+    onRequestGet: (ctx: {
+      request: Request;
+      env: { ROOMS: unknown; TELEMETRY_ADMIN_TOKEN?: string };
+    }) => Promise<Response>;
+  };
+
+  const mockDb = {
+    prepare(sql: string) {
+      return {
+        run: async () => ({ success: true }),
+        first: async () => {
+          if (sql.includes('total_feedback')) return { total_feedback: 4 };
+          return {
+            total: 9,
+            completed_count: 7,
+            avg_duration: 65,
+            avg_confidence: 4.2,
+            avg_first_try: 82.5,
+            avg_retry: 94.0,
+          };
+        },
+        all: async () => {
+          if (sql.includes('GROUP BY faculty')) {
+            return {
+              results: [{ faculty: 'EN', sessions: 9, avg_score: 88, figurines_sculpted: 7 }],
+            };
+          }
+          if (sql.includes('GROUP BY date')) {
+            return { results: [{ date: '2026-12-17', sessions: 9 }] };
+          }
+          if (sql.includes('FROM student_feedback')) {
+            return {
+              results: [
+                {
+                  id: 'fb-1',
+                  anon_code: 'SV-1024',
+                  faculty: 'EN',
+                  learned_new: 1,
+                  comment: 'Private student comment',
+                  created_at: 1700000000000,
+                },
+              ],
+            };
+          }
+          if (sql.includes('FROM telemetry_sessions')) {
+            return {
+              results: [
+                {
+                  id: 'sess-1',
+                  anon_code: 'SV-1024',
+                  faculty: 'EN',
+                  mode: 'ladder',
+                  campaign_id: 'c1',
+                  score: 90,
+                  first_try_accuracy: 85,
+                  retry_accuracy: 95,
+                  duration_sec: 60,
+                  completed: 1,
+                  confidence: 5,
+                  failed_trap: null,
+                  created_at: 1700000000000,
+                },
+              ],
+            };
+          }
+          return { results: [] };
+        },
+      };
+    },
+  };
+
+  // 1. Unauthenticated GET returns aggregates only (no raw sessions or feedback text)
+  const anonRes = await telemetryApi.onRequestGet({
+    request: new Request('https://tohe-ulis.pages.dev/api/telemetry'),
+    env: { ROOMS: mockDb, TELEMETRY_ADMIN_TOKEN: 'secret-admin-token' },
+  });
+  assert.equal(anonRes.status, 200);
+  const anonBody = (await anonRes.json()) as Record<string, unknown>;
+  assert.equal(anonBody.ok, true);
+  assert.equal(anonBody.totalLiveSessions, 9);
+  assert.equal(anonBody.completedCount, 7);
+  assert.equal(anonBody.totalFeedback, 4);
+  assert.ok(Array.isArray(anonBody.facultyCup));
+  assert.ok(Array.isArray(anonBody.dailyTrend));
+  assert.equal('recentSessions' in anonBody, false);
+  assert.equal('recentFeedback' in anonBody, false);
+
+  // 2. Wrong Bearer token still omits raw rows
+  const wrongTokenRes = await telemetryApi.onRequestGet({
+    request: new Request('https://tohe-ulis.pages.dev/api/telemetry', {
+      headers: { Authorization: 'Bearer wrong-token' },
+    }),
+    env: { ROOMS: mockDb, TELEMETRY_ADMIN_TOKEN: 'secret-admin-token' },
+  });
+  const wrongBody = (await wrongTokenRes.json()) as Record<string, unknown>;
+  assert.equal('recentSessions' in wrongBody, false);
+  assert.equal('recentFeedback' in wrongBody, false);
+
+  // 3. Unset TELEMETRY_ADMIN_TOKEN fails closed even with Bearer header
+  const unsetRes = await telemetryApi.onRequestGet({
+    request: new Request('https://tohe-ulis.pages.dev/api/telemetry', {
+      headers: { Authorization: 'Bearer anything' },
+    }),
+    env: { ROOMS: mockDb },
+  });
+  const unsetBody = (await unsetRes.json()) as Record<string, unknown>;
+  assert.equal('recentSessions' in unsetBody, false);
+  assert.equal('recentFeedback' in unsetBody, false);
+
+  // 4. Valid Bearer token returns raw rows
+  const adminRes = await telemetryApi.onRequestGet({
+    request: new Request('https://tohe-ulis.pages.dev/api/telemetry', {
+      headers: { Authorization: 'Bearer secret-admin-token' },
+    }),
+    env: { ROOMS: mockDb, TELEMETRY_ADMIN_TOKEN: 'secret-admin-token' },
+  });
+  assert.equal(adminRes.status, 200);
+  const adminBody = (await adminRes.json()) as {
+    recentSessions?: unknown[];
+    recentFeedback?: unknown[];
+  };
+  assert.equal(adminBody.recentSessions?.length, 1);
+  assert.equal(adminBody.recentFeedback?.length, 1);
+});
+
+test('test_game_telemetry_client_helpers_and_send_beacon', async () => {
+  resetTelemetryStateForTests();
+  assert.equal(extractReferrerDomain('https://tohe-ulis.pages.dev/study', 'tohe-ulis.pages.dev'), 'direct');
+  assert.equal(extractReferrerDomain('https://www.google.com/search?q=tohe', 'tohe-ulis.pages.dev'), 'www.google.com');
+  assert.equal(extractReferrerDomain('', 'tohe-ulis.pages.dev'), 'direct');
+
+  assert.deepEqual(
+    extractUtmTags('?utm_source=twitter&utm_medium=social&utm_campaign=tet-2026'),
+    { utmSource: 'twitter', utmMedium: 'social', utmCampaign: 'tet-2026' },
+  );
+
+  const cleanErr = sanitizeClientErrorDetail(
+    new TypeError('Failed at https://tohe-ulis.pages.dev/secret for user@test.com'),
+  );
+  assert.ok(!cleanErr.includes('user@test.com'));
+  assert.ok(!cleanErr.includes('https://tohe-ulis.pages.dev'));
+
+  // Mock browser globals for sendBeacon verification
+  const storageMap = new Map<string, string>();
+  const sent: Array<{ url: string; body: string }> = [];
+  const origWindow = globalThis.window;
+  const origDocument = globalThis.document;
+  const origNavigator = globalThis.navigator;
+
+  try {
+    Object.defineProperty(globalThis, 'window', {
+      configurable: true,
+      value: {
+        location: {
+          host: 'tohe-ulis.pages.dev',
+          pathname: '/',
+          search: '?utm_source=hn&utm_medium=referral&utm_campaign=showhn',
+        },
+        sessionStorage: {
+          getItem: (k: string) => storageMap.get(k) ?? null,
+          setItem: (k: string, v: string) => storageMap.set(k, v),
+        },
+      },
+    });
+    Object.defineProperty(globalThis, 'document', {
+      configurable: true,
+      value: { referrer: 'https://news.ycombinator.com/news' },
+    });
+    Object.defineProperty(globalThis, 'navigator', {
+      configurable: true,
+      value: {
+        sendBeacon: (url: string, data: Blob) => {
+          sent.push({ url, body: '' });
+          void data.text().then((t) => {
+            sent[sent.length - 1].body = t;
+          });
+          return true;
+        },
+      },
+    });
+
+    const ok = trackGameEvent({
+      event: 'mode_start',
+      lang: 'kr',
+      playMode: 'rush',
+      action: 'landing',
+    });
+    assert.equal(ok, true);
+    await new Promise((r) => setTimeout(r, 10));
+    assert.equal(sent.length, 1);
+    assert.equal(sent[0].url, '/api/events');
+    const parsed = JSON.parse(sent[0].body) as Record<string, unknown>;
+    assert.equal(parsed.event, 'mode_start');
+    assert.equal(parsed.lang, 'kr');
+    assert.equal(parsed.playMode, 'rush');
+    assert.equal(parsed.referrerDomain, 'news.ycombinator.com');
+    assert.equal(parsed.utmSource, 'hn');
+    assert.equal(parsed.utmMedium, 'referral');
+    assert.equal(parsed.utmCampaign, 'showhn');
+    assert.equal(typeof parsed.sessionId, 'string');
+    assert.ok((parsed.sessionId as string).length >= 6);
+
+    // Silent failure when sendBeacon throws
+    Object.defineProperty(globalThis, 'navigator', {
+      configurable: true,
+      value: {
+        sendBeacon: () => {
+          throw new Error('offline');
+        },
+      },
+    });
+    assert.equal(
+      trackGameEvent({ event: 'lang_change', lang: 'fr', playMode: 'landing', action: 'kr' }),
+      false,
+    );
+  } finally {
+    Object.defineProperty(globalThis, 'window', { configurable: true, value: origWindow });
+    Object.defineProperty(globalThis, 'document', { configurable: true, value: origDocument });
+    Object.defineProperty(globalThis, 'navigator', { configurable: true, value: origNavigator });
+    resetTelemetryStateForTests();
+  }
+});
+
+test('test_wrangler_jsonc_has_analytics_engine_binding', () => {
+  const raw = fs.readFileSync(path.resolve(process.cwd(), 'wrangler.jsonc'), 'utf8');
+  const withoutComments = raw.replace(/^\s*\/\/.*$/gm, '');
+  const config = JSON.parse(withoutComments) as {
+    name?: string;
+    analytics_engine_datasets?: Array<{ binding?: string; dataset?: string }>;
+  };
+  assert.equal(config.name, 'tohe-ulis');
+  assert.ok(Array.isArray(config.analytics_engine_datasets));
+  const gameBinding = config.analytics_engine_datasets?.find(
+    (d) => d.binding === 'GAME_ANALYTICS' && d.dataset === 'tohe_game_events',
+  );
+  assert.ok(gameBinding, 'expected GAME_ANALYTICS -> tohe_game_events binding in wrangler.jsonc');
+});
+

@@ -94,28 +94,47 @@ async function ensureSchema(db) {
   initializedDbs.add(db);
 }
 
+function constantTimeEqual(a, b) {
+  const enc = new TextEncoder();
+  const bufA = enc.encode(a);
+  const bufB = enc.encode(b);
+  const len = Math.max(bufA.length, bufB.length);
+  let diff = bufA.length ^ bufB.length;
+  for (let i = 0; i < len; i += 1) {
+    diff |= (bufA[i] ?? 0) ^ (bufB[i] ?? 0);
+  }
+  return diff === 0;
+}
+
+export function isTelemetryAdminAuthorized(request, env) {
+  const expected =
+    typeof env?.TELEMETRY_ADMIN_TOKEN === 'string' ? env.TELEMETRY_ADMIN_TOKEN.trim() : '';
+  if (!expected) return false;
+  const authHeader = request?.headers?.get?.('Authorization') || '';
+  const match = /^Bearer\s+(.+)$/i.exec(authHeader.trim());
+  if (!match || !match[1]) return false;
+  return constantTimeEqual(match[1].trim(), expected);
+}
+
 export async function onRequestGet(context) {
-  const { env } = context;
+  const { request, env } = context;
   if (!env?.ROOMS) return json({ ok: false, error: 'db_not_configured' }, 503);
+
+  const isAdmin = isTelemetryAdminAuthorized(request, env);
 
   try {
     await ensureSchema(env.ROOMS);
 
-    const [summaryRow, cupRes, trendRes, feedbackRes, sessionsRes] = await Promise.all([
+    const [summaryRow, feedbackCountRow, cupRes, trendRes] = await Promise.all([
       env.ROOMS.prepare(
         'SELECT COUNT(*) AS total, COALESCE(SUM(CASE WHEN completed = 1 THEN 1 ELSE 0 END), 0) AS completed_count, COALESCE(ROUND(AVG(duration_sec)), 0) AS avg_duration, ROUND(AVG(confidence), 1) AS avg_confidence, ROUND(AVG(first_try_accuracy), 1) AS avg_first_try, ROUND(AVG(retry_accuracy), 1) AS avg_retry FROM telemetry_sessions',
       ).first(),
+      env.ROOMS.prepare('SELECT COUNT(*) AS total_feedback FROM student_feedback').first(),
       env.ROOMS.prepare(
         'SELECT faculty, COUNT(*) AS sessions, COALESCE(ROUND(AVG(score)), 0) AS avg_score, COALESCE(SUM(CASE WHEN completed = 1 THEN 1 ELSE 0 END), 0) AS figurines_sculpted FROM telemetry_sessions GROUP BY faculty ORDER BY figurines_sculpted DESC, avg_score DESC, sessions DESC LIMIT 20',
       ).all(),
       env.ROOMS.prepare(
         "SELECT date(created_at / 1000, 'unixepoch') AS date, COUNT(*) AS sessions FROM telemetry_sessions GROUP BY date ORDER BY date DESC LIMIT 14",
-      ).all(),
-      env.ROOMS.prepare(
-        'SELECT id, anon_code, faculty, learned_new, comment, created_at FROM student_feedback ORDER BY created_at DESC LIMIT 25',
-      ).all(),
-      env.ROOMS.prepare(
-        'SELECT id, anon_code, faculty, mode, campaign_id, score, first_try_accuracy, retry_accuracy, duration_sec, completed, confidence, failed_trap, created_at FROM telemetry_sessions ORDER BY created_at DESC LIMIT 30',
       ).all(),
     ]);
 
@@ -134,48 +153,11 @@ export async function onRequestGet(context) {
       }))
       .reverse();
 
-    const recentFeedback = (
-      Array.isArray(feedbackRes?.results) ? feedbackRes.results : []
-    ).map((row) => ({
-      id: row.id,
-      anonCode: row.anon_code || 'SV-0000',
-      faculty: row.faculty,
-      learnedNew: Number(row.learned_new) === 1,
-      comment: row.comment || '',
-      createdAt: Number(row.created_at) || 0,
-    }));
-
-    const recentSessions = (
-      Array.isArray(sessionsRes?.results) ? sessionsRes.results : []
-    ).map((row) => ({
-      id: row.id,
-      anonCode: row.anon_code || 'SV-0000',
-      faculty: row.faculty,
-      mode: row.mode,
-      campaignId: row.campaign_id || '',
-      score: Number(row.score) || 0,
-      firstTryAccuracy:
-        row.first_try_accuracy !== null && row.first_try_accuracy !== undefined
-          ? Number(row.first_try_accuracy)
-          : null,
-      retryAccuracy:
-        row.retry_accuracy !== null && row.retry_accuracy !== undefined
-          ? Number(row.retry_accuracy)
-          : null,
-      durationSec: Number(row.duration_sec) || 0,
-      completed: Number(row.completed) === 1,
-      confidence:
-        row.confidence !== null && row.confidence !== undefined
-          ? Number(row.confidence)
-          : null,
-      failedTrap: row.failed_trap || null,
-      createdAt: Number(row.created_at) || 0,
-    }));
-
-    return json({
+    const payload = {
       ok: true,
       totalLiveSessions: Number(summaryRow?.total) || 0,
       completedCount: Number(summaryRow?.completed_count) || 0,
+      totalFeedback: Number(feedbackCountRow?.total_feedback) || 0,
       avgDurationSec: Number(summaryRow?.avg_duration) || 0,
       avgConfidence:
         summaryRow?.avg_confidence !== null && summaryRow?.avg_confidence !== undefined
@@ -191,9 +173,58 @@ export async function onRequestGet(context) {
           : null,
       facultyCup,
       dailyTrend,
-      recentFeedback,
-      recentSessions,
-    });
+    };
+
+    if (isAdmin) {
+      const [feedbackRes, sessionsRes] = await Promise.all([
+        env.ROOMS.prepare(
+          'SELECT id, anon_code, faculty, learned_new, comment, created_at FROM student_feedback ORDER BY created_at DESC LIMIT 25',
+        ).all(),
+        env.ROOMS.prepare(
+          'SELECT id, anon_code, faculty, mode, campaign_id, score, first_try_accuracy, retry_accuracy, duration_sec, completed, confidence, failed_trap, created_at FROM telemetry_sessions ORDER BY created_at DESC LIMIT 30',
+        ).all(),
+      ]);
+
+      payload.recentFeedback = (
+        Array.isArray(feedbackRes?.results) ? feedbackRes.results : []
+      ).map((row) => ({
+        id: row.id,
+        anonCode: row.anon_code || 'SV-0000',
+        faculty: row.faculty,
+        learnedNew: Number(row.learned_new) === 1,
+        comment: row.comment || '',
+        createdAt: Number(row.created_at) || 0,
+      }));
+
+      payload.recentSessions = (
+        Array.isArray(sessionsRes?.results) ? sessionsRes.results : []
+      ).map((row) => ({
+        id: row.id,
+        anonCode: row.anon_code || 'SV-0000',
+        faculty: row.faculty,
+        mode: row.mode,
+        campaignId: row.campaign_id || '',
+        score: Number(row.score) || 0,
+        firstTryAccuracy:
+          row.first_try_accuracy !== null && row.first_try_accuracy !== undefined
+            ? Number(row.first_try_accuracy)
+            : null,
+        retryAccuracy:
+          row.retry_accuracy !== null && row.retry_accuracy !== undefined
+            ? Number(row.retry_accuracy)
+            : null,
+        durationSec: Number(row.duration_sec) || 0,
+        completed: Number(row.completed) === 1,
+        confidence:
+          row.confidence !== null && row.confidence !== undefined
+            ? Number(row.confidence)
+            : null,
+        failedTrap: row.failed_trap || null,
+        createdAt: Number(row.created_at) || 0,
+      }));
+    }
+
+    return json(payload);
   } catch {
     return json({ ok: false, error: 'telemetry_query_failed' }, 500);
   }

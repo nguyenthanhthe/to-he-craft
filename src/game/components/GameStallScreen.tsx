@@ -132,6 +132,7 @@ import type {
 import { GameBenchCanvas, type AccDragState, type FloatingWordCue } from './GameBenchCanvas';
 import { PhotoBoothModal } from './PhotoBoothModal';
 import { InlineStarRatingBar } from './FeedbackModal';
+import { trackGameEvent } from '@/game/lib/gameTelemetry';
 import { cn } from '@/lib/utils';
 
 export type PlayMode = 'orders' | 'rush' | 'daily' | 'free' | 'stage-express';
@@ -515,6 +516,11 @@ export function GameStallScreen({
     [cancelVoiceMic, lang],
   );
 
+  const langRef = useRef<GameLangId>(lang);
+  useEffect(() => {
+    langRef.current = lang;
+  }, [lang]);
+
   // Rush clock + per-guest patience (real Date.now() deadline so the timer never drifts)
   useEffect(() => {
     if (!isRush || rushFinished || rushDeadline === 0) return;
@@ -527,6 +533,15 @@ export function GameStallScreen({
         const finalScore = rushScoreRef.current;
         if (finalScore > bestRushScore && finalScore > 0) setRushNewRecord(true);
         onRecordRushScore(finalScore);
+        trackGameEvent({
+          event: 'mode_complete',
+          lang: langRef.current,
+          playMode: 'rush',
+          action: 'rush_finish',
+          detail: 'rush',
+          value: finalScore,
+          durationSec: RUSH_INITIAL_SECONDS,
+        });
         playGameSfx('sfx-celebrate', 0.72);
         fireHeritageConfetti(finalScore >= 600 ? 'grand' : 'normal');
       }
@@ -876,6 +891,15 @@ export function GameStallScreen({
       glazeUnlocked: result.glazeUnlocked,
     });
     if (playMode === 'daily') onCompleteDaily(dailyOrder.dateKey);
+    trackGameEvent({
+      event: 'mode_complete',
+      lang,
+      playMode,
+      action: playMode,
+      detail: dna.baseId,
+      value: result.stars,
+      durationSec: Math.max(0, Math.round((Date.now() - orderStartRef.current) / 1000)),
+    });
 
     playGameSfx('sfx-whistle-tote', 0.76);
     fireHeritageConfetti(voiceAwarded || result.stars === 3 ? 'grand' : 'normal');
@@ -1085,6 +1109,14 @@ export function GameStallScreen({
       setStagePlanted(true);
       setCelebrationTick((t) => t + 1);
       fireHeritageConfetti('normal');
+      trackGameEvent({
+        event: 'mode_complete',
+        lang,
+        playMode: 'stage-express',
+        action: 'stage_plant',
+        detail: dna.baseId,
+        value: 3,
+      });
       const winCard = langProfile.handoverCards[1];
       onSaveResult({
         dna,
@@ -2522,6 +2554,7 @@ export function GameStallScreen({
         payload={postcardPayload}
         lang={lang}
         glossLang={glossLang}
+        playMode={playMode}
         wallCode={wallCode}
         onClose={() => setPostcardPayload(null)}
         onPlantToWall={wallCode ? () => void handlePlantToStage() : undefined}
@@ -2532,6 +2565,7 @@ export function GameStallScreen({
         dna={dna}
         lang={lang}
         glossLang={glossLang}
+        playMode={playMode}
         nativeLine={
           (langProfile.handoverCards.find((c) => c.tier === currentOrder.targetTier) ?? langProfile.handoverCards[1]).native
         }

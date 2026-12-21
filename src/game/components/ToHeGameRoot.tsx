@@ -30,6 +30,7 @@ import { mixPigments } from '@/atelier/engine/pigmentRecipes';
 import type { PostcardPayload } from '@/atelier/engine/postcardExporter';
 import { PostcardModal } from '@/atelier/components/PostcardModal';
 import { buildStudyPinUrl, normalizeWallCode } from '@/lib/routes';
+import { installGlobalErrorTelemetry, trackGameEvent } from '@/game/lib/gameTelemetry';
 import { LandingScreen } from './LandingScreen';
 import { GameStallScreen, type PlayMode } from './GameStallScreen';
 import { PhotoBoothModal } from './PhotoBoothModal';
@@ -156,6 +157,34 @@ export function ToHeGameRoot() {
   const activeMode: PlayMode = wallCode ? 'stage-express' : playMode;
   const ui = getUiStrings(lang);
 
+  const telemetryContextRef = useRef<{ lang: GameLangId; playMode: PlayMode | 'landing' }>({
+    lang,
+    playMode: activeView === 'landing' ? 'landing' : activeMode,
+  });
+  const trackedWallCodeRef = useRef('');
+
+  useEffect(() => {
+    telemetryContextRef.current = {
+      lang,
+      playMode: activeView === 'landing' ? 'landing' : activeMode,
+    };
+  }, [lang, activeView, activeMode]);
+
+  useEffect(() => {
+    return installGlobalErrorTelemetry(() => telemetryContextRef.current);
+  }, []);
+
+  useEffect(() => {
+    if (!wallCode || trackedWallCodeRef.current === wallCode) return;
+    trackedWallCodeRef.current = wallCode;
+    trackGameEvent({
+      event: 'mode_start',
+      lang: telemetryContextRef.current.lang,
+      playMode: 'stage-express',
+      action: 'wall_qr',
+    });
+  }, [wallCode]);
+
   // Sync <html lang> + browser tab title with the ONE active language on mount, hydration,
   // every language change, and if Next.js streaming metadata touches <title> post-mount.
   useEffect(() => {
@@ -181,9 +210,37 @@ export function ToHeGameRoot() {
   }, [lang, hasHydrated, activeView]);
 
   const toggleMute = () => setGameMuted(!audioState.muted);
+  const handleSelectLang = (nextLang: GameLangId) => {
+    if (nextLang !== lang) {
+      trackGameEvent({
+        event: 'lang_change',
+        lang: nextLang,
+        playMode: activeView === 'landing' ? 'landing' : activeMode,
+        action: lang,
+      });
+    }
+    setLang(nextLang);
+  };
   const startMode = (mode: PlayMode) => {
+    trackGameEvent({
+      event: 'mode_start',
+      lang,
+      playMode: mode,
+      action: 'landing',
+    });
     setPlayMode(mode);
     setView('play');
+  };
+  const handleSwitchPlayMode = (nextMode: PlayMode) => {
+    if (nextMode !== playMode) {
+      trackGameEvent({
+        event: 'mode_start',
+        lang,
+        playMode: nextMode,
+        action: 'switch',
+      });
+    }
+    setPlayMode(nextMode);
   };
 
   const openSavedPostcard = (item: CollectedToHe) => {
@@ -226,7 +283,7 @@ export function ToHeGameRoot() {
           bestRushScore={bestRushScore}
           dailyCompletedToday={dailyCompletedToday}
           coins={coins}
-          onSelectLang={setLang}
+          onSelectLang={handleSelectLang}
           onCycleGloss={cycleGlossLang}
           onToggleMute={toggleMute}
           onStartPlay={() => startMode('orders')}
@@ -260,8 +317,8 @@ export function ToHeGameRoot() {
           showInitialCoach={hasHydrated && !coachSeen}
           collectionCount={collection.length}
           onGoHome={() => setView('landing')}
-          onSwitchPlayMode={(nextMode) => setPlayMode(nextMode)}
-          onSelectLang={setLang}
+          onSwitchPlayMode={handleSwitchPlayMode}
+          onSelectLang={handleSelectLang}
           onCycleGloss={cycleGlossLang}
           onSetAtmosphere={setAtmosphereOverride}
           onToggleMute={toggleMute}
@@ -441,6 +498,7 @@ export function ToHeGameRoot() {
         payload={albumPostcard}
         lang={lang}
         glossLang={glossLang}
+        playMode="album"
         onClose={() => {
           setAlbumPostcard(null);
           window.setTimeout(() => albumNestedOpenerRef.current?.focus(), 0);
@@ -454,6 +512,7 @@ export function ToHeGameRoot() {
           dna={albumPhotoItem.dna}
           lang={lang}
           glossLang={glossLang}
+          playMode="album"
           nativeLine={
             albumPhotoItem.nativeLine ??
             (GAME_LANG_PROFILES[albumPhotoItem.lang] ?? GAME_LANG_PROFILES.en).handoverCards[1]

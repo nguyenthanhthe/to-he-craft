@@ -39,6 +39,7 @@ import { fireHeritageConfetti } from '@/game/engine/confettiBurst';
 import { playGameSfx } from '@/game/audio/soundEngine';
 import type { GameLangId } from '@/game/data/lexicon';
 import { getUiStrings } from '@/game/data/uiStrings';
+import { trackGameEvent, type GameTelemetryMode } from '@/game/lib/gameTelemetry';
 import type { GlossLang } from '@/game/store/game-ui-store';
 import { cn } from '@/lib/utils';
 
@@ -48,6 +49,7 @@ export interface PhotoBoothModalProps {
   lang: GameLangId;
   /** 'off' (default) hides the gloss line so only the target-language greeting shows. */
   glossLang?: GlossLang;
+  playMode?: GameTelemetryMode;
   nativeLine: string;
   glossLine: string;
   onClose: () => void;
@@ -69,6 +71,7 @@ export function PhotoBoothModal({
   dna,
   lang,
   glossLang = 'off',
+  playMode = 'album',
   nativeLine,
   glossLine,
   onClose,
@@ -520,7 +523,16 @@ export function PhotoBoothModal({
       `to-he-ar-photo-${dna.baseId}-${dna.lang}.png`,
       lang,
     );
-    if (res === 'shared' || res === 'downloaded') setShareStatus(res);
+    if (res === 'shared' || res === 'downloaded') {
+      setShareStatus(res);
+      trackGameEvent({
+        event: 'share_action',
+        lang,
+        playMode,
+        action: `photobooth_${res}`,
+        detail: dna.baseId,
+      });
+    }
   };
 
   return (
