@@ -1,10 +1,11 @@
 /**
  * Tò He — Pages Function relay cho phòng học liên thiết bị (/api/room).
  *
- * GET  /api/room?pin=123456[&pingId=...&pingName=...&pingFaculty=...]
- *      -> trạng thái phòng (members được prune, countdown tự chuyển live).
+ * GET  /api/room?pin=123456
+ *      -> đọc trạng thái phòng (strictly read-only, không ghi D1).
  * POST /api/room  body JSON: { pin, action, ...payload }
  *      action: create | reclaim | configure | join | ping | leave | score | start | end | reset
+ *      (`ping` chỉ cập nhật heartbeat cho phòng đã tồn tại).
  *
  * Lưu trữ 1 dòng JSON trong D1 (`env.ROOMS`). Không thu thập dữ liệu cá nhân,
  * tự dọn phòng quá hạn TTL 12 giờ và giới hạn 50 thành viên mỗi phòng.
@@ -201,7 +202,7 @@ function normalizeState(raw, now) {
 
   if (state.phase === 'countdown' && state.countdownEndsAt > 0 && now >= state.countdownEndsAt) {
     state.phase = 'live';
-    state.startedAt = now;
+    state.startedAt = state.countdownEndsAt;
     state.countdownEndsAt = 0;
     transitionedToLive = true;
   }
@@ -340,33 +341,13 @@ export async function onRequestGet(context) {
   if (pin.length !== 6) return json({ ok: false, error: 'invalid-pin' }, 400);
 
   try {
-    const { state, persistedAt, transitionedToLive } = await readRoom(env.ROOMS, pin, now);
-    const pingId = clampStr(url.searchParams.get('pingId'), 64);
-    let dirty = transitionedToLive && persistedAt > 0;
-
-    if (pingId) {
-      const member = state.members.find((m) => m.id === pingId);
-      if (member) {
-        member.lastSeen = now;
-      } else {
-        upsertMember(
-          state,
-          {
-            id: pingId,
-            name: clampStr(url.searchParams.get('pingName'), 40) || 'Khách',
-            faculty: clampStr(url.searchParams.get('pingFaculty'), 40),
-          },
-          false,
-          now,
-        );
-      }
-      dirty = true;
-    }
-
-    if (dirty) {
-      await writeRoom(env.ROOMS, pin, state, now);
-    }
-    return json({ ok: true, state: toPublicState(state), serverNow: now });
+    const { state, persistedAt } = await readRoom(env.ROOMS, pin, now);
+    return json({
+      ok: true,
+      exists: persistedAt > 0,
+      state: toPublicState(state),
+      serverNow: now,
+    });
   } catch {
     return json({ ok: false, error: 'relay-error' }, 500);
   }
@@ -390,13 +371,13 @@ export async function onRequestPost(context) {
 
   const self = body?.self || {};
   const selfMember = {
-    id: clampStr(self.id, 64),
-    name: clampStr(self.name, 40) || 'Khách',
-    faculty: clampStr(self.faculty, 40),
+    id: clampStr(self.id ?? body?.pingId, 64),
+    name: clampStr(self.name ?? body?.pingName, 40) || 'Khách',
+    faculty: clampStr(self.faculty ?? body?.pingFaculty, 40),
   };
 
   try {
-    const { state } = await readRoom(env.ROOMS, pin, now);
+    const { state, persistedAt } = await readRoom(env.ROOMS, pin, now);
 
     switch (action) {
       case 'create': {
@@ -435,10 +416,16 @@ export async function onRequestPost(context) {
         break;
       }
       case 'ping': {
+        if (persistedAt <= 0) {
+          return json({ ok: false, error: 'room-not-found' }, 404);
+        }
+        if (!selfMember.id) {
+          return json({ ok: false, error: 'missing-self' }, 400);
+        }
         const member = state.members.find((m) => m.id === selfMember.id);
         if (member) {
           member.lastSeen = now;
-        } else if (selfMember.id && state.members.length < MEMBER_CAP) {
+        } else if (state.members.length < MEMBER_CAP) {
           state.members.push({ ...selfMember, isHost: false, lastSeen: now });
         }
         break;

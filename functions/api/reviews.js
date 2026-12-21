@@ -6,6 +6,13 @@
  *                                    sau khi xác thực mentor passcode.
  */
 
+import {
+  checkAuthLockout,
+  createRateLimitedResponse,
+  getClientIp,
+  recordAuthFailure,
+} from '../_middleware.js';
+
 const VALID_STATUSES = new Set(['approved', 'needs_edit']);
 const DEFAULT_MENTOR_PASSCODE = 'Tò He Craft';
 
@@ -103,6 +110,16 @@ export async function onRequestPost(context) {
   const { request, env } = context;
   if (!env?.ROOMS) return json({ ok: false, error: 'db_not_configured' }, 503);
 
+  const ip = context?.data?.clientIp || getClientIp(request);
+  const waitUntil =
+    typeof context.waitUntil === 'function' ? (p) => context.waitUntil(p) : null;
+  const authNow = Date.now();
+
+  const lockout = await checkAuthLockout(env.ROOMS, 'auth:reviews', ip, authNow);
+  if (lockout.locked) {
+    return createRateLimitedResponse(lockout.retryAfterSec);
+  }
+
   let body;
   try {
     body = await request.json();
@@ -118,6 +135,10 @@ export async function onRequestPost(context) {
     typeof body?.passcode === 'string' ? body.passcode.trim() : '';
 
   if (!timingSafeEqualStr(providedPasscode, expectedPasscode)) {
+    const failure = await recordAuthFailure(env.ROOMS, 'auth:reviews', ip, Date.now(), waitUntil);
+    if (failure.locked) {
+      return createRateLimitedResponse(failure.retryAfterSec);
+    }
     return json({ ok: false, error: 'invalid_passcode' }, 401);
   }
 

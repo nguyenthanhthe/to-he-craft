@@ -2277,3 +2277,387 @@ test('test_telemetry_server_ids_and_append_only_inserts', async () => {
   );
   assert.ok(executedSql.length > 0);
 });
+
+test('test_d1_rate_limiter_middleware_auth_throttling_readonly_room_lru_and_pagination', async () => {
+  // Real in-memory SQLite adapter matching Cloudflare D1 prepared statement contract
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const { DatabaseSync } = require('node:sqlite') as {
+    DatabaseSync: new (path: string) => {
+      prepare: (sql: string) => {
+        run: (...args: unknown[]) => { changes: number };
+        get: (...args: unknown[]) => Record<string, unknown> | undefined;
+        all: (...args: unknown[]) => Array<Record<string, unknown>>;
+      };
+      close: () => void;
+    };
+  };
+
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const middleware = require('../functions/_middleware.js') as {
+    onRequest: (ctx: {
+      request: Request;
+      env: { ROOMS: unknown };
+      data?: Record<string, unknown>;
+      next: () => Promise<Response>;
+    }) => Promise<Response>;
+    getClientIp: (req: Request) => string;
+    pruneExpiredRateLimits: (db: unknown, now?: number) => Promise<void>;
+    _resetMemoryRateLimiterForTests: () => void;
+  };
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const profilesApi = require('../functions/api/profiles.js') as {
+    onRequestGet: (ctx: unknown) => Promise<Response>;
+    onRequestPost: (ctx: unknown) => Promise<Response>;
+    onRequestDelete: (ctx: unknown) => Promise<Response>;
+  };
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const reviewsApi = require('../functions/api/reviews.js') as {
+    onRequestPost: (ctx: unknown) => Promise<Response>;
+  };
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const roomApi = require('../functions/api/room.js') as {
+    onRequestGet: (ctx: unknown) => Promise<Response>;
+    onRequestPost: (ctx: unknown) => Promise<Response>;
+  };
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const sculptApi = require('../functions/api/sculpt.js') as {
+    onRequestPost: (ctx: unknown) => Promise<Response>;
+  };
+
+  middleware._resetMemoryRateLimiterForTests();
+
+  const sqlite = new DatabaseSync(':memory:');
+  const d1 = {
+    prepare(sql: string) {
+      const stmt = sqlite.prepare(sql);
+      let bound: unknown[] = [];
+      return {
+        bind(...args: unknown[]) {
+          bound = args;
+          return this;
+        },
+        async run() {
+          const res = stmt.run(...bound);
+          return { success: true, meta: { changes: Number(res.changes) || 0 } };
+        },
+        async first() {
+          const row = stmt.get(...bound);
+          return row ? { ...row } : null;
+        },
+        async all() {
+          const rows = stmt.all(...bound).map((r) => ({ ...r }));
+          return { results: rows };
+        },
+      };
+    },
+  };
+
+  const dispatch = async (
+    request: Request,
+    handler: (ctx: unknown) => Promise<Response>,
+    extraEnv: Record<string, unknown> = {},
+  ) => {
+    const env: { ROOMS: unknown; [key: string]: unknown } = { ROOMS: d1, ...extraEnv };
+    const ctx: {
+      request: Request;
+      env: { ROOMS: unknown; [key: string]: unknown };
+      data: Record<string, unknown>;
+      next: () => Promise<Response>;
+    } = {
+      request,
+      env,
+      data: {},
+      next: () => handler(ctx),
+    };
+    return middleware.onRequest(ctx);
+  };
+
+  try {
+    // 0. getClientIp must trust CF-Connecting-IP only and never fall back to X-Forwarded-For
+    assert.equal(
+      middleware.getClientIp(
+        new Request('https://tohe-ulis.pages.dev/api/profiles', {
+          headers: { 'X-Forwarded-For': '1.2.3.4' },
+        }),
+      ),
+      'unknown',
+    );
+    assert.equal(
+      middleware.getClientIp(
+        new Request('https://tohe-ulis.pages.dev/api/profiles', {
+          headers: { 'CF-Connecting-IP': '203.0.113.7', 'X-Forwarded-For': '1.2.3.4' },
+        }),
+      ),
+      '203.0.113.7',
+    );
+
+    // 1. Create legit-1, then send 100 POST /api/profiles from one CF-Connecting-IP
+    const legitRes = await dispatch(
+      new Request('https://tohe-ulis.pages.dev/api/profiles', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'CF-Connecting-IP': '198.51.100.1' },
+        body: JSON.stringify({
+          id: 'legit-1',
+          deleteToken: 'secret-token-legit-1',
+          faculty: 'EN',
+          level: 'B2',
+          visibility: 'public',
+          displayName: 'Legit Student',
+        }),
+      }),
+      profilesApi.onRequestPost,
+    );
+    assert.equal(legitRes.status, 200);
+
+    let profile429Count = 0;
+    let profile200Count = 0;
+    for (let i = 0; i < 100; i += 1) {
+      const r = await dispatch(
+        new Request('https://tohe-ulis.pages.dev/api/profiles', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'CF-Connecting-IP': '198.51.100.2' },
+          body: JSON.stringify({
+            id: `flood-${i}`,
+            deleteToken: `token-${i}`,
+            faculty: 'JP',
+            level: 'B1',
+            visibility: 'anonymous',
+          }),
+        }),
+        profilesApi.onRequestPost,
+      );
+      if (r.status === 429) {
+        profile429Count += 1;
+        assert.ok(Number(r.headers.get('Retry-After')) >= 1, '429 must include Retry-After header');
+      } else if (r.status === 200) {
+        profile200Count += 1;
+      }
+    }
+    assert.ok(profile429Count > 0, 'Burst profile writes must trigger HTTP 429');
+    assert.ok(profile200Count < 100, 'Burst writes must be capped well below 100');
+
+    const getProfilesRes = await dispatch(
+      new Request('https://tohe-ulis.pages.dev/api/profiles', {
+        headers: { 'CF-Connecting-IP': '198.51.100.1' },
+      }),
+      profilesApi.onRequestGet,
+    );
+    assert.equal(getProfilesRes.status, 200);
+    const getProfilesJson = (await getProfilesRes.json()) as {
+      ok: boolean;
+      profiles: Array<{ id: string }>;
+      total: number;
+      hasMore: boolean;
+      nextCursor: string | null;
+    };
+    assert.ok(
+      getProfilesJson.profiles.some((p) => p.id === 'legit-1'),
+      'legit-1 must still be present in GET /api/profiles',
+    );
+
+    // 1b. Cursor and offset pagination on GET /api/profiles
+    const page1Res = await dispatch(
+      new Request('https://tohe-ulis.pages.dev/api/profiles?limit=5', {
+        headers: { 'CF-Connecting-IP': '198.51.100.1' },
+      }),
+      profilesApi.onRequestGet,
+    );
+    const page1 = (await page1Res.json()) as {
+      profiles: Array<{ id: string }>;
+      hasMore: boolean;
+      nextCursor: string | null;
+      total: number;
+    };
+    assert.equal(page1.profiles.length, 5);
+    assert.equal(page1.hasMore, true);
+    assert.ok(typeof page1.nextCursor === 'string' && page1.nextCursor.includes(':'));
+    assert.equal(page1.total, profile200Count + 1);
+
+    const page2Res = await dispatch(
+      new Request(
+        `https://tohe-ulis.pages.dev/api/profiles?limit=5&cursor=${encodeURIComponent(page1.nextCursor!)}`,
+        { headers: { 'CF-Connecting-IP': '198.51.100.1' } },
+      ),
+      profilesApi.onRequestGet,
+    );
+    const page2 = (await page2Res.json()) as { profiles: Array<{ id: string }> };
+    assert.equal(page2.profiles.length, 5);
+    const page1Ids = new Set(page1.profiles.map((p) => p.id));
+    for (const row of page2.profiles) {
+      assert.ok(!page1Ids.has(row.id), 'Cursor page 2 must not duplicate page 1 rows');
+    }
+
+    const offsetPageRes = await dispatch(
+      new Request('https://tohe-ulis.pages.dev/api/profiles?limit=5&offset=5', {
+        headers: { 'CF-Connecting-IP': '198.51.100.1' },
+      }),
+      profilesApi.onRequestGet,
+    );
+    const offsetPage = (await offsetPageRes.json()) as { profiles: Array<{ id: string }> };
+    assert.deepEqual(
+      offsetPage.profiles.map((p) => p.id),
+      page2.profiles.map((p) => p.id),
+    );
+
+    // 1c. Failed delete-token brute-force on DELETE /api/profiles locks out after 5 attempts
+    let delete429Count = 0;
+    for (let i = 0; i < 8; i += 1) {
+      const r = await dispatch(
+        new Request(`https://tohe-ulis.pages.dev/api/profiles?id=legit-1&token=wrong-${i}`, {
+          method: 'DELETE',
+          headers: { 'CF-Connecting-IP': '198.51.100.3' },
+        }),
+        profilesApi.onRequestDelete,
+      );
+      if (r.status === 429) {
+        delete429Count += 1;
+        assert.ok(Number(r.headers.get('Retry-After')) >= 1);
+      }
+    }
+    assert.ok(delete429Count >= 3, 'Repeated failed delete-token checks must return 429');
+
+    // 2. Send 25 wrong-passcode POST /api/reviews from one CF-Connecting-IP; expect HTTP 429
+    let review401Count = 0;
+    let review429Count = 0;
+    for (let i = 0; i < 25; i += 1) {
+      const r = await dispatch(
+        new Request('https://tohe-ulis.pages.dev/api/reviews', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'CF-Connecting-IP': '198.51.100.4' },
+          body: JSON.stringify({
+            passcode: `wrong-pass-${i}`,
+            itemId: 'item-1',
+            trackId: 'en',
+            status: 'approved',
+            reviewerName: 'Mentor',
+          }),
+        }),
+        reviewsApi.onRequestPost,
+      );
+      if (r.status === 401) review401Count += 1;
+      if (r.status === 429) {
+        review429Count += 1;
+        assert.ok(Number(r.headers.get('Retry-After')) >= 1);
+      }
+    }
+    assert.equal(review401Count, 5, 'Should allow at most 5 wrong passcode guesses before lockout');
+    assert.equal(review429Count, 20, 'Remaining 20 guesses must be blocked with HTTP 429');
+
+    // 3. Send 20 GET /api/room?pin=111100&pingId=probe-0; expect 0 phantom rows created in D1 rooms
+    for (let i = 0; i < 20; i += 1) {
+      const r = await dispatch(
+        new Request(`https://tohe-ulis.pages.dev/api/room?pin=11110${i % 10}&pingId=probe-${i}`, {
+          headers: { 'CF-Connecting-IP': '198.51.100.5' },
+        }),
+        roomApi.onRequestGet,
+      );
+      assert.equal(r.status, 200);
+      const data = (await r.json()) as { ok: boolean; exists: boolean };
+      assert.equal(data.ok, true);
+      assert.equal(data.exists, false);
+    }
+    const roomCountRow = sqlite.prepare('SELECT COUNT(*) AS cnt FROM rooms').get() as {
+      cnt: number;
+    };
+    assert.equal(roomCountRow.cnt, 0, 'GET /api/room must create 0 phantom rows in D1 rooms');
+
+    // 3b. POST /api/room action:"ping" on nonexistent room returns 404 and creates 0 rows
+    const pingMissing = await dispatch(
+      new Request('https://tohe-ulis.pages.dev/api/room', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'CF-Connecting-IP': '198.51.100.5' },
+        body: JSON.stringify({
+          pin: '111100',
+          action: 'ping',
+          self: { id: 'probe-0', name: 'Probe', faculty: 'en' },
+        }),
+      }),
+      roomApi.onRequestPost,
+    );
+    assert.equal(pingMissing.status, 404);
+    assert.equal(
+      (sqlite.prepare('SELECT COUNT(*) AS cnt FROM rooms').get() as { cnt: number }).cnt,
+      0,
+    );
+
+    // 3c. POST /api/room action:"create" then action:"ping" succeeds on existing room
+    const createRoomRes = await dispatch(
+      new Request('https://tohe-ulis.pages.dev/api/room', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'CF-Connecting-IP': '198.51.100.5' },
+        body: JSON.stringify({
+          pin: '654321',
+          action: 'create',
+          self: { id: 'host-1', name: 'Host', faculty: 'en' },
+        }),
+      }),
+      roomApi.onRequestPost,
+    );
+    assert.equal(createRoomRes.status, 200);
+    const pingExisting = await dispatch(
+      new Request('https://tohe-ulis.pages.dev/api/room', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'CF-Connecting-IP': '198.51.100.5' },
+        body: JSON.stringify({
+          pin: '654321',
+          action: 'ping',
+          self: { id: 'student-1', name: 'Student', faculty: 'en' },
+        }),
+      }),
+      roomApi.onRequestPost,
+    );
+    assert.equal(pingExisting.status, 200);
+    const pingExistingJson = (await pingExisting.json()) as {
+      ok: boolean;
+      state: { members: Array<{ id: string }> };
+    };
+    assert.ok(pingExistingJson.state.members.some((m) => m.id === 'student-1'));
+
+    // 4. sculpt.js fallback bounded LRU: 501 distinct IPs must NOT clear active rate limit for IP #0
+    middleware._resetMemoryRateLimiterForTests();
+    for (let i = 0; i < 25; i += 1) {
+      const r = await sculptApi.onRequestPost({
+        request: new Request('https://tohe-ulis.pages.dev/api/sculpt', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'CF-Connecting-IP': '203.0.113.100' },
+          body: JSON.stringify({ inputText: 'hello there', targetLang: 'en' }),
+        }),
+        env: {},
+      });
+      assert.equal(r.status, 503); // No AI binding in unit test, but not rate limited yet
+    }
+    // Now 501 distinct IPs hit sculpt.js
+    for (let i = 0; i < 501; i += 1) {
+      const ip = `198.18.${Math.floor(i / 250)}.${(i % 250) + 1}`;
+      await sculptApi.onRequestPost({
+        request: new Request('https://tohe-ulis.pages.dev/api/sculpt', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'CF-Connecting-IP': ip },
+          body: JSON.stringify({ inputText: 'hello there', targetLang: 'en' }),
+        }),
+        env: {},
+      });
+    }
+    // Original IP must STILL be rate-limited (429 with Retry-After)
+    const stillLimited = await sculptApi.onRequestPost({
+      request: new Request('https://tohe-ulis.pages.dev/api/sculpt', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'CF-Connecting-IP': '203.0.113.100' },
+        body: JSON.stringify({ inputText: 'hello there', targetLang: 'en' }),
+      }),
+      env: {},
+    });
+    assert.equal(stillLimited.status, 429);
+    assert.ok(Number(stillLimited.headers.get('Retry-After')) >= 1);
+
+    // 5. Periodic pruning removes expired rate_limits rows
+    await middleware.pruneExpiredRateLimits(d1, Date.now() + 60 * 60 * 1000);
+    const remainingRateRows = sqlite
+      .prepare('SELECT COUNT(*) AS cnt FROM rate_limits')
+      .get() as { cnt: number };
+    assert.equal(remainingRateRows.cnt, 0, 'Expired rate_limits rows must be pruned');
+  } finally {
+    sqlite.close();
+  }
+});
+

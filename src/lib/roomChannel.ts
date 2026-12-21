@@ -132,6 +132,7 @@ interface RoomSession {
 const SESSION_KEY = 'tohe-room-session';
 const RELAY_URL = '/api/room';
 const POLL_MS = 1600;
+const RELAY_PING_MS = 8000;
 const RELAY_CONNECTED_MS = 8000;
 const GUEST_PRUNE_MS = 8000;
 const LOCAL_HOST_SILENCE_MS = 12000;
@@ -175,6 +176,7 @@ let lastRosterAt = 0; // local: roster từ Host gần nhất
 let lastRelayOkAt = 0; // relay: server trả lời OK gần nhất
 
 let pollTimer: number | null = null;
+let relayPingTimer: number | null = null;
 let localHostTimer: number | null = null;
 let guestTimer: number | null = null;
 let countdownTimer: number | null = null;
@@ -397,9 +399,6 @@ async function relayPostSafe(action: string, payload: Record<string, unknown>): 
 async function relayPollOnce(): Promise<void> {
   if (!session || session.mode !== 'relay') return;
   const params = new URLSearchParams({ pin: session.pin });
-  params.set('pingId', session.self.id);
-  params.set('pingName', session.self.name);
-  params.set('pingFaculty', session.self.faculty);
   try {
     const response = await fetch(`${RELAY_URL}?${params.toString()}`);
     if (!response.ok) throw new Error(`relay ${response.status}`);
@@ -411,6 +410,16 @@ async function relayPollOnce(): Promise<void> {
     // Poll hỏng tạm thời — giữ mirror, connected sẽ tự false nếu kéo dài.
   }
   emit();
+}
+
+async function relayPingOnce(): Promise<void> {
+  if (!session || session.mode !== 'relay') return;
+  await relayPostSafe('ping', { self: session.self });
+}
+
+function startRelayTimers(): void {
+  pollTimer = window.setInterval(() => void relayPollOnce(), POLL_MS);
+  relayPingTimer = window.setInterval(() => void relayPingOnce(), RELAY_PING_MS);
 }
 
 function broadcastLocalSnapshot(): void {
@@ -568,6 +577,10 @@ function clearTimers(): void {
     window.clearInterval(pollTimer);
     pollTimer = null;
   }
+  if (relayPingTimer !== null) {
+    window.clearInterval(relayPingTimer);
+    relayPingTimer = null;
+  }
   if (localHostTimer !== null) {
     window.clearInterval(localHostTimer);
     localHostTimer = null;
@@ -615,8 +628,8 @@ function startSession(next: RoomSession): void {
   wireChannel();
 
   if (session.mode === 'relay') {
-    // Poll duy nhất cho cả giữ kết nối + nhận state.
-    pollTimer = window.setInterval(() => void relayPollOnce(), POLL_MS);
+    // GET chỉ đọc state; heartbeat tách sang POST action:"ping" định kỳ.
+    startRelayTimers();
     void relayPollOnce();
   } else {
     // Local v1: Host prune + phát roster định kỳ; guest ping 3s.
@@ -709,7 +722,7 @@ export function createRoom(self: RoomSelf): string {
         lastRelayOkAt = Date.now();
         persistSession();
         clearTimers();
-        pollTimer = window.setInterval(() => void relayPollOnce(), POLL_MS);
+        startRelayTimers();
         broadcastLocalSnapshot();
         emit();
       }
@@ -752,7 +765,7 @@ export function joinRoom(pin: string, self: RoomSelf): void {
         lastRelayOkAt = Date.now();
         persistSession();
         clearTimers();
-        pollTimer = window.setInterval(() => void relayPollOnce(), POLL_MS);
+        startRelayTimers();
         broadcastLocalSnapshot();
         emit();
       }

@@ -17,14 +17,18 @@ const VALID_EMOTIONS = new Set([
   'angry',
 ]);
 
+import {
+  checkMemoryRateLimit,
+  createRateLimitedResponse,
+  getClientIp,
+} from '../_middleware.js';
+
 const RATE_WINDOW_MS = 60 * 1000;
 const RATE_LIMIT_MAX = 30;
 const PROVIDER_TIMEOUT_MS = 5500;
 const GEMINI_ENDPOINT =
   'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent';
 const WORKERS_AI_MODEL = '@cf/meta/llama-3.1-8b-instruct-fast';
-
-const ipBuckets = new Map();
 
 const SYSTEM_PROMPT = [
   'You are an applied linguistics and cross-cultural pragmatics coach for Festival Vietnam students in the educational app "To He".',
@@ -55,33 +59,6 @@ function json(data, status = 200, extraHeaders = {}) {
 function clampStr(value, max) {
   if (typeof value !== 'string') return '';
   return value.trim().slice(0, max);
-}
-
-function getClientIp(request) {
-  const cfIp = request.headers.get('CF-Connecting-IP');
-  if (cfIp) return cfIp.trim().slice(0, 64);
-  const forwarded = request.headers.get('X-Forwarded-For');
-  if (forwarded) return forwarded.split(',')[0].trim().slice(0, 64) || 'unknown';
-  return 'unknown';
-}
-
-function checkRateLimit(ip, now) {
-  if (ipBuckets.size > 500) {
-    for (const [key, entry] of ipBuckets.entries()) {
-      if (now >= entry.resetAt) ipBuckets.delete(key);
-    }
-  }
-  const existing = ipBuckets.get(ip);
-  if (!existing || now >= existing.resetAt) {
-    ipBuckets.set(ip, { count: 1, resetAt: now + RATE_WINDOW_MS });
-    return { allowed: true, retryAfterSec: 0 };
-  }
-  if (existing.count >= RATE_LIMIT_MAX) {
-    const retryAfterSec = Math.max(1, Math.ceil((existing.resetAt - now) / 1000));
-    return { allowed: false, retryAfterSec };
-  }
-  existing.count += 1;
-  return { allowed: true, retryAfterSec: 0 };
 }
 
 function extractJsonObject(rawText) {
@@ -211,13 +188,17 @@ export async function onRequestPost(context) {
   const { request, env } = context;
   const now = Date.now();
 
-  const rate = checkRateLimit(getClientIp(request), now);
-  if (!rate.allowed) {
-    return json(
-      { fallback: true, error: 'rate_limited', retryAfterSec: rate.retryAfterSec },
-      429,
-      { 'Retry-After': String(rate.retryAfterSec) },
+  if (!context?.data?.rateLimitChecked) {
+    const rate = checkMemoryRateLimit(
+      'evaluate:post',
+      getClientIp(request),
+      RATE_LIMIT_MAX,
+      RATE_WINDOW_MS,
+      now,
     );
+    if (!rate.allowed) {
+      return createRateLimitedResponse(rate.retryAfterSec, { fallback: true });
+    }
   }
 
   let body;

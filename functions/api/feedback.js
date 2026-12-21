@@ -12,6 +12,12 @@
  */
 
 const DEFAULT_REPO = 'nguyenthanhthe/to-he-craft';
+import {
+  checkMemoryRateLimit,
+  createRateLimitedResponse,
+  getClientIp,
+} from '../_middleware.js';
+
 const RATE_WINDOW_MS = 10 * 60 * 1000;
 const RATE_LIMIT_MAX = 8;
 
@@ -27,7 +33,6 @@ const CATEGORY_TITLES = {
   praise: 'Player Praise',
 };
 
-const ipBuckets = new Map();
 const initializedDbs = new WeakSet();
 
 function json(data, status = 200) {
@@ -166,27 +171,6 @@ function isSameOrigin(request) {
   }
 }
 
-function checkRateLimit(request) {
-  const ip =
-    request.headers.get('cf-connecting-ip') ||
-    request.headers.get('x-forwarded-for')?.split(',')[0]?.trim() ||
-    'local';
-  const now = Date.now();
-  const bucket = ipBuckets.get(ip) || [];
-  const fresh = bucket.filter((ts) => now - ts < RATE_WINDOW_MS);
-  if (fresh.length >= RATE_LIMIT_MAX) {
-    ipBuckets.set(ip, fresh);
-    return false;
-  }
-  fresh.push(now);
-  ipBuckets.set(ip, fresh);
-  if (ipBuckets.size > 500) {
-    const firstKey = ipBuckets.keys().next().value;
-    if (firstKey) ipBuckets.delete(firstKey);
-  }
-  return true;
-}
-
 async function ensureFeedbackTable(db) {
   if (!db || initializedDbs.has(db)) return;
   await db
@@ -213,8 +197,17 @@ export async function onRequestPost(context) {
   if (!isSameOrigin(request)) {
     return json({ ok: false, error: 'forbidden-origin' }, 403);
   }
-  if (!checkRateLimit(request)) {
-    return json({ ok: false, error: 'rate-limited' }, 429);
+  if (!context?.data?.rateLimitChecked) {
+    const rate = checkMemoryRateLimit(
+      'feedback:post',
+      getClientIp(request),
+      RATE_LIMIT_MAX,
+      RATE_WINDOW_MS,
+      Date.now(),
+    );
+    if (!rate.allowed) {
+      return createRateLimitedResponse(rate.retryAfterSec, {}, 'rate-limited');
+    }
   }
 
   let raw;

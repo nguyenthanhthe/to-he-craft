@@ -11,6 +11,12 @@
  *  - Per-IP rate limit (30 POST/min) + 12h automatic TTL cleanup on POST.
  */
 
+import {
+  checkMemoryRateLimit,
+  createRateLimitedResponse,
+  getClientIp,
+} from '../_middleware.js';
+
 const RATE_WINDOW_MS = 60 * 1000;
 const RATE_LIMIT_MAX = 30;
 const WALL_TTL_MS = 12 * 60 * 60 * 1000;
@@ -57,7 +63,6 @@ const ALLOWED_DNA_KEYS = new Set([
   'seed',
 ]);
 
-const ipBuckets = new Map();
 const initializedDbs = new WeakSet();
 
 function json(data, status = 200, extraHeaders = {}) {
@@ -87,35 +92,6 @@ function sanitizeId(raw) {
   }
   const rand = Math.random().toString(36).slice(2, 10);
   return `w_${Date.now().toString(36)}_${rand}`;
-}
-
-function getClientIp(request) {
-  const cfIp = request.headers.get('CF-Connecting-IP');
-  if (cfIp) return cfIp.trim().slice(0, 64);
-  const forwarded = request.headers.get('X-Forwarded-For');
-  if (forwarded) return forwarded.split(',')[0].trim().slice(0, 64) || 'unknown';
-  return 'unknown';
-}
-
-function checkRateLimit(ip, now) {
-  if (ipBuckets.size > 500) {
-    for (const [key, entry] of ipBuckets.entries()) {
-      if (now >= entry.resetAt) ipBuckets.delete(key);
-    }
-  }
-  const existing = ipBuckets.get(ip);
-  if (!existing || now >= existing.resetAt) {
-    ipBuckets.set(ip, { count: 1, resetAt: now + RATE_WINDOW_MS });
-    return { allowed: true, retryAfterSec: 0 };
-  }
-  if (existing.count >= RATE_LIMIT_MAX) {
-    return {
-      allowed: false,
-      retryAfterSec: Math.max(1, Math.ceil((existing.resetAt - now) / 1000)),
-    };
-  }
-  existing.count += 1;
-  return { allowed: true, retryAfterSec: 0 };
 }
 
 /**
@@ -317,14 +293,12 @@ export async function onRequestPost(context) {
   if (!env?.ROOMS) return json({ ok: false, error: 'db_not_configured' }, 503);
 
   const now = Date.now();
-  const ip = getClientIp(request);
-  const rate = checkRateLimit(ip, now);
-  if (!rate.allowed) {
-    return json(
-      { ok: false, error: 'rate_limited', retryAfterSec: rate.retryAfterSec },
-      429,
-      { 'Retry-After': String(rate.retryAfterSec) },
-    );
+  if (!context?.data?.rateLimitChecked) {
+    const ip = getClientIp(request);
+    const rate = checkMemoryRateLimit('wall:post', ip, RATE_LIMIT_MAX, RATE_WINDOW_MS, now);
+    if (!rate.allowed) {
+      return createRateLimitedResponse(rate.retryAfterSec);
+    }
   }
 
   let body;

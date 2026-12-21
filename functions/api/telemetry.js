@@ -5,10 +5,15 @@
  * POST /api/telemetry -> ghi nhận phiên chơi (kind: 'session') hoặc khảo sát 3s (kind: 'feedback').
  */
 
+import {
+  checkMemoryRateLimit,
+  createRateLimitedResponse,
+  getClientIp,
+} from '../_middleware.js';
+
 const RATE_WINDOW_MS = 60 * 1000;
 const RATE_LIMIT_MAX = 60;
 
-const ipBuckets = new Map();
 const initializedDbs = new WeakSet();
 
 function json(data, status = 200, extraHeaders = {}) {
@@ -40,33 +45,6 @@ function clampNum(value, min, max, fallback) {
   const num = Number(value);
   if (!Number.isFinite(num)) return fallback;
   return Math.min(max, Math.max(min, num));
-}
-
-function getClientIp(request) {
-  const cfIp = request.headers.get('CF-Connecting-IP');
-  if (cfIp) return cfIp.trim().slice(0, 64);
-  const forwarded = request.headers.get('X-Forwarded-For');
-  if (forwarded) return forwarded.split(',')[0].trim().slice(0, 64) || 'unknown';
-  return 'unknown';
-}
-
-function checkRateLimit(ip, now) {
-  if (ipBuckets.size > 500) {
-    for (const [key, entry] of ipBuckets.entries()) {
-      if (now >= entry.resetAt) ipBuckets.delete(key);
-    }
-  }
-  const existing = ipBuckets.get(ip);
-  if (!existing || now >= existing.resetAt) {
-    ipBuckets.set(ip, { count: 1, resetAt: now + RATE_WINDOW_MS });
-    return { allowed: true, retryAfterSec: 0 };
-  }
-  if (existing.count >= RATE_LIMIT_MAX) {
-    const retryAfterSec = Math.max(1, Math.ceil((existing.resetAt - now) / 1000));
-    return { allowed: false, retryAfterSec };
-  }
-  existing.count += 1;
-  return { allowed: true, retryAfterSec: 0 };
 }
 
 async function ensureSchema(db) {
@@ -202,13 +180,17 @@ export async function onRequestPost(context) {
   if (!env?.ROOMS) return json({ ok: false, error: 'db_not_configured' }, 503);
 
   const now = Date.now();
-  const rate = checkRateLimit(getClientIp(request), now);
-  if (!rate.allowed) {
-    return json(
-      { ok: false, error: 'rate_limited', retryAfterSec: rate.retryAfterSec },
-      429,
-      { 'Retry-After': String(rate.retryAfterSec) },
+  if (!context?.data?.rateLimitChecked) {
+    const rate = checkMemoryRateLimit(
+      'telemetry:post',
+      getClientIp(request),
+      RATE_LIMIT_MAX,
+      RATE_WINDOW_MS,
+      now,
     );
+    if (!rate.allowed) {
+      return createRateLimitedResponse(rate.retryAfterSec);
+    }
   }
 
   let body;

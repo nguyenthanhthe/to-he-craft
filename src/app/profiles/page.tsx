@@ -30,6 +30,9 @@ interface ProfilesApiRow {
 
 interface ProfilesApiResponse {
   profiles?: ProfilesApiRow[];
+  total?: number;
+  hasMore?: boolean;
+  nextCursor?: string | null;
   source?: string;
 }
 
@@ -69,15 +72,23 @@ export default function ProfilesPage() {
   const [faculty, setFaculty] = useState('');
   const [level, setLevel] = useState('');
   const [remoteProfiles, setRemoteProfiles] = useState<Profile[] | null>(null);
+  const [nextCursor, setNextCursor] = useState<string | null>(null);
+  const [hasMore, setHasMore] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [dataSource, setDataSource] = useState<'loading' | 'd1' | 'local'>('loading');
   const [reloadNonce, setReloadNonce] = useState(0);
 
-  const fetchProfiles = useCallback(async (signal?: AbortSignal) => {
-    setDataSource((prev) => (prev === 'd1' ? 'd1' : 'loading'));
+  const fetchProfiles = useCallback(async (signal?: AbortSignal, cursor?: string | null) => {
+    if (cursor) {
+      setLoadingMore(true);
+    } else {
+      setDataSource((prev) => (prev === 'd1' ? 'd1' : 'loading'));
+    }
     const params = new URLSearchParams();
     if (q.trim()) params.set('q', q.trim());
     if (faculty) params.set('faculty', faculty);
     if (level) params.set('level', level);
+    if (cursor) params.set('cursor', cursor);
 
     try {
       const res = await fetch(`/api/profiles?${params.toString()}`, { signal });
@@ -89,12 +100,24 @@ export default function ProfilesPage() {
         .map(normalizeRemoteProfile)
         .filter((p): p is Profile => p !== null);
 
-      setRemoteProfiles(parsed);
+      setRemoteProfiles((prev) => {
+        if (!cursor || !prev) return parsed;
+        const seen = new Set(prev.map((p) => p.id));
+        return [...prev, ...parsed.filter((p) => !seen.has(p.id))];
+      });
+      setHasMore(Boolean(data.hasMore && data.nextCursor));
+      setNextCursor(typeof data.nextCursor === 'string' ? data.nextCursor : null);
       setDataSource('d1');
     } catch {
       if (signal?.aborted) return;
-      setRemoteProfiles(null);
-      setDataSource('local');
+      if (!cursor) {
+        setRemoteProfiles(null);
+        setHasMore(false);
+        setNextCursor(null);
+        setDataSource('local');
+      }
+    } finally {
+      if (cursor) setLoadingMore(false);
     }
   }, [q, faculty, level]);
 
@@ -252,6 +275,18 @@ export default function ProfilesPage() {
             );
           })}
         </ul>
+      )}
+
+      {dataSource === 'd1' && hasMore && nextCursor && (
+        <div className="flex justify-center pt-2">
+          <Button
+            variant="outline"
+            disabled={loadingMore}
+            onClick={() => void fetchProfiles(undefined, nextCursor)}
+          >
+            {loadingMore ? 'Đang tải thêm...' : 'Tải thêm hồ sơ'}
+          </Button>
+        </div>
       )}
     </ProfileFrame>
   );

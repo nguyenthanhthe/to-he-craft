@@ -11,9 +11,19 @@
  * - `delete_token` được băm SHA-256 (Web Crypto) trước khi lưu và không bao giờ trả về.
  */
 
+import {
+  checkAuthLockout,
+  createRateLimitedResponse,
+  getClientIp,
+  recordAuthFailure,
+} from '../_middleware.js';
+
 const VALID_FACULTIES = new Set(['EN', 'KR', 'JP', 'FR', 'CN', 'RU', 'UET', 'CNN']);
 const VALID_LEVELS = new Set(['A2', 'B1', 'B2', 'C1', 'C2']);
 const VALID_VISIBILITIES = new Set(['public', 'anonymous']);
+const DEFAULT_PAGE_LIMIT = 100;
+const MAX_PAGE_LIMIT = 100;
+const MAX_PAGE_OFFSET = 100000;
 
 const initializedDbs = new WeakSet();
 
@@ -79,7 +89,26 @@ async function ensureSchema(db) {
   await db
     .prepare('CREATE INDEX IF NOT EXISTS idx_profiles_updated ON profiles(updated_at DESC)')
     .run();
+  await db
+    .prepare('CREATE INDEX IF NOT EXISTS idx_profiles_updated_id ON profiles(updated_at DESC, id DESC)')
+    .run();
   initializedDbs.add(db);
+}
+
+function parseCursor(raw) {
+  if (!raw) return null;
+  const sep = raw.indexOf(':');
+  if (sep <= 0 || sep === raw.length - 1) return { invalid: true };
+  const tsStr = raw.slice(0, sep);
+  const id = raw.slice(sep + 1);
+  if (!/^\d{1,16}$/.test(tsStr) || !/^[a-zA-Z0-9_-]{1,64}$/.test(id)) {
+    return { invalid: true };
+  }
+  const updatedAt = Number(tsStr);
+  if (!Number.isSafeInteger(updatedAt) || updatedAt < 0) {
+    return { invalid: true };
+  }
+  return { invalid: false, updatedAt, id };
 }
 
 function toPublicProfile(row) {
@@ -105,50 +134,119 @@ export async function onRequestGet(context) {
   const q = clampStr(url.searchParams.get('q'), 64).toLowerCase();
   const facultyParam = clampStr(url.searchParams.get('faculty'), 16).toUpperCase();
   const levelParam = clampStr(url.searchParams.get('level'), 8).toUpperCase();
+  const rawLimit = url.searchParams.get('limit');
+  const rawOffset = url.searchParams.get('offset');
+  const rawCursor = clampStr(url.searchParams.get('cursor'), 96);
+
+  const limit =
+    rawLimit !== null && rawLimit !== ''
+      ? clampInt(rawLimit, 1, MAX_PAGE_LIMIT, DEFAULT_PAGE_LIMIT)
+      : DEFAULT_PAGE_LIMIT;
+  const offset =
+    !rawCursor && rawOffset !== null && rawOffset !== ''
+      ? clampInt(rawOffset, 0, MAX_PAGE_OFFSET, 0)
+      : 0;
+
+  const parsedCursor = rawCursor ? parseCursor(rawCursor) : null;
+  if (parsedCursor?.invalid) {
+    return json({ ok: false, error: 'invalid_cursor' }, 400);
+  }
 
   try {
     await ensureSchema(env.ROOMS);
 
-    const clauses = [];
-    const params = [];
+    const baseClauses = [];
+    const baseParams = [];
 
     if (facultyParam) {
       if (!VALID_FACULTIES.has(facultyParam)) {
-        return json({ ok: true, profiles: [], total: 0, source: 'd1' });
+        return json({
+          ok: true,
+          profiles: [],
+          total: 0,
+          limit,
+          offset,
+          hasMore: false,
+          nextCursor: null,
+          source: 'd1',
+        });
       }
-      params.push(facultyParam);
-      clauses.push(`faculty = ?${params.length}`);
+      baseParams.push(facultyParam);
+      baseClauses.push(`faculty = ?${baseParams.length}`);
     }
 
     if (levelParam) {
       if (!VALID_LEVELS.has(levelParam)) {
-        return json({ ok: true, profiles: [], total: 0, source: 'd1' });
+        return json({
+          ok: true,
+          profiles: [],
+          total: 0,
+          limit,
+          offset,
+          hasMore: false,
+          nextCursor: null,
+          source: 'd1',
+        });
       }
-      params.push(levelParam);
-      clauses.push(`level = ?${params.length}`);
+      baseParams.push(levelParam);
+      baseClauses.push(`level = ?${baseParams.length}`);
     }
 
     if (q) {
       const pattern = `%${escapeLike(q)}%`;
-      params.push(pattern);
-      const idx = params.length;
-      clauses.push(
+      baseParams.push(pattern);
+      const idx = baseParams.length;
+      baseClauses.push(
         `(LOWER(anon_code) LIKE ?${idx} ESCAPE '\\' OR (visibility = 'public' AND LOWER(display_name) LIKE ?${idx} ESCAPE '\\'))`,
       );
     }
 
-    const whereSql = clauses.length > 0 ? `WHERE ${clauses.join(' AND ')}` : '';
-    const sql = `SELECT id, anon_code, display_name, faculty, level, visibility, figurines_count, best_score, updated_at FROM profiles ${whereSql} ORDER BY updated_at DESC LIMIT 100`;
-
-    let stmt = env.ROOMS.prepare(sql);
-    if (params.length > 0) {
-      stmt = stmt.bind(...params);
+    const baseWhereSql = baseClauses.length > 0 ? `WHERE ${baseClauses.join(' AND ')}` : '';
+    let countStmt = env.ROOMS.prepare(`SELECT COUNT(*) AS total FROM profiles ${baseWhereSql}`);
+    if (baseParams.length > 0) {
+      countStmt = countStmt.bind(...baseParams);
     }
-    const result = await stmt.all();
-    const rows = Array.isArray(result?.results) ? result.results : [];
-    const profiles = rows.map(toPublicProfile);
+    const countRow = await countStmt.first();
+    const totalCount = Number(countRow?.total) || 0;
 
-    return json({ ok: true, profiles, total: profiles.length, source: 'd1' });
+    const queryClauses = [...baseClauses];
+    const queryParams = [...baseParams];
+    if (parsedCursor && !parsedCursor.invalid) {
+      queryParams.push(parsedCursor.updatedAt);
+      const tsIdx = queryParams.length;
+      queryParams.push(parsedCursor.id);
+      const idIdx = queryParams.length;
+      queryClauses.push(`(updated_at < ?${tsIdx} OR (updated_at = ?${tsIdx} AND id < ?${idIdx}))`);
+    }
+
+    const whereSql = queryClauses.length > 0 ? `WHERE ${queryClauses.join(' AND ')}` : '';
+    queryParams.push(limit + 1);
+    const limitIdx = queryParams.length;
+
+    let sql = `SELECT id, anon_code, display_name, faculty, level, visibility, figurines_count, best_score, updated_at FROM profiles ${whereSql} ORDER BY updated_at DESC, id DESC LIMIT ?${limitIdx}`;
+    if (!parsedCursor && offset > 0) {
+      queryParams.push(offset);
+      sql += ` OFFSET ?${queryParams.length}`;
+    }
+
+    const result = await env.ROOMS.prepare(sql).bind(...queryParams).all();
+    const rawRows = Array.isArray(result?.results) ? result.results : [];
+    const hasMore = rawRows.length > limit;
+    const pageRows = hasMore ? rawRows.slice(0, limit) : rawRows;
+    const profiles = pageRows.map(toPublicProfile);
+    const lastRow = pageRows.length > 0 ? pageRows[pageRows.length - 1] : null;
+    const nextCursor = hasMore && lastRow ? `${Number(lastRow.updated_at) || 0}:${lastRow.id}` : null;
+
+    return json({
+      ok: true,
+      profiles,
+      total: totalCount,
+      limit,
+      offset,
+      hasMore,
+      nextCursor,
+      source: 'd1',
+    });
   } catch {
     return json({ ok: false, error: 'profiles_query_failed' }, 500);
   }
@@ -210,7 +308,18 @@ export async function onRequestPost(context) {
       .first();
 
     if (existing) {
+      const ip = context?.data?.clientIp || getClientIp(request);
+      const waitUntil =
+        typeof context.waitUntil === 'function' ? (p) => context.waitUntil(p) : null;
+      const lockout = await checkAuthLockout(env.ROOMS, 'auth:profiles', ip, now);
+      if (lockout.locked) {
+        return createRateLimitedResponse(lockout.retryAfterSec);
+      }
       if (!timingSafeEqualStr(existing.delete_token_hash, tokenHash)) {
+        const failure = await recordAuthFailure(env.ROOMS, 'auth:profiles', ip, now, waitUntil);
+        if (failure.locked) {
+          return createRateLimitedResponse(failure.retryAfterSec);
+        }
         return json({ ok: false, error: 'forbidden' }, 403);
       }
     }
@@ -326,8 +435,21 @@ export async function onRequestDelete(context) {
       return json({ ok: false, error: 'not_found' }, 404);
     }
 
+    const ip = context?.data?.clientIp || getClientIp(request);
+    const waitUntil =
+      typeof context.waitUntil === 'function' ? (p) => context.waitUntil(p) : null;
+    const now = Date.now();
+    const lockout = await checkAuthLockout(env.ROOMS, 'auth:profiles', ip, now);
+    if (lockout.locked) {
+      return createRateLimitedResponse(lockout.retryAfterSec);
+    }
+
     const tokenHash = await sha256Hex(token);
     if (!timingSafeEqualStr(existing.delete_token_hash, tokenHash)) {
+      const failure = await recordAuthFailure(env.ROOMS, 'auth:profiles', ip, now, waitUntil);
+      if (failure.locked) {
+        return createRateLimitedResponse(failure.retryAfterSec);
+      }
       return json({ ok: false, error: 'forbidden' }, 403);
     }
 

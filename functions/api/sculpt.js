@@ -10,6 +10,12 @@
  * Trả 503 { fallback: true } nếu offline để client dùng bộ engine cục bộ không gián đoạn.
  */
 
+import {
+  checkMemoryRateLimit,
+  createRateLimitedResponse,
+  getClientIp,
+} from '../_middleware.js';
+
 const WORKERS_AI_PRIMARY = '@cf/meta/llama-3.1-8b-instruct-fast';
 const WORKERS_AI_FALLBACK = '@cf/meta/llama-3.1-8b-instruct';
 const GEMINI_ENDPOINT =
@@ -28,7 +34,6 @@ const LANG_META = {
 };
 
 const LEVELS = ['A2', 'B1', 'B2', 'C1', 'C2'];
-const ipBuckets = new Map();
 
 function json(data, status = 200, extraHeaders = {}) {
   return new Response(JSON.stringify(data), {
@@ -44,20 +49,6 @@ function json(data, status = 200, extraHeaders = {}) {
 function clampStr(v, max) {
   if (typeof v !== 'string') return '';
   return v.trim().slice(0, max);
-}
-
-function checkRateLimit(ip, now) {
-  const bucket = ipBuckets.get(ip);
-  if (!bucket || now >= bucket.resetAt) {
-    if (ipBuckets.size > 500) ipBuckets.clear();
-    ipBuckets.set(ip, { count: 1, resetAt: now + RATE_WINDOW_MS });
-    return { allowed: true };
-  }
-  if (bucket.count >= RATE_LIMIT_MAX) {
-    return { allowed: false, retryAfterSec: Math.max(1, Math.ceil((bucket.resetAt - now) / 1000)) };
-  }
-  bucket.count += 1;
-  return { allowed: true };
 }
 
 function extractJsonObject(raw) {
@@ -214,13 +205,12 @@ export async function onRequestGet(context) {
 
 export async function onRequestPost(context) {
   const { request, env } = context;
-  const ip =
-    request.headers.get('CF-Connecting-IP') ||
-    request.headers.get('X-Forwarded-For')?.split(',')[0]?.trim() ||
-    'unknown';
-  const rate = checkRateLimit(ip, Date.now());
-  if (!rate.allowed) {
-    return json({ fallback: true, error: 'rate_limited' }, 429);
+  if (!context?.data?.rateLimitChecked) {
+    const ip = getClientIp(request);
+    const rate = checkMemoryRateLimit('sculpt:post', ip, RATE_LIMIT_MAX, RATE_WINDOW_MS, Date.now());
+    if (!rate.allowed) {
+      return createRateLimitedResponse(rate.retryAfterSec, { fallback: true });
+    }
   }
 
   let body;
