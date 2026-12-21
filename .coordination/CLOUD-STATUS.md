@@ -1,3 +1,6 @@
+## Studio S0 gửi review
+- [Draft PR #59](https://github.com/nguyenthanhthe/to-he-craft/pull/59) head `6c7ac48eaa88390b1906d21e0a769cce60067c5c` vào main `3455ad9`. Hai commit dùng GitHub noreply; cây nguồn trùng từng bước với ứng viên local đã kiểm, lịch sử local không đổi. Kiểm Windows độc lập: 43/43 test, build 25 trang, TypeScript và secret scan đạt. Chờ CI/review trên PR; không merge, deploy hay mở localhost.
+
 ## 21:30 ICT: local Studio và hàng nghiệm thu
 - Studio quality worker hoàn thành local `d078aa766bf776e9b2820ac955fde2f43fe8ec8c`, chưa đưa lên GitHub main hay deploy. Bộ ảnh 16:9 402.899 B, 9:16 322.148 B, giảm khoảng 87–89%; không phải số đo thời gian tải. Hai chế độ yêu cầu renderer 3D thật, có trạng thái lỗi/thử lại ngoài phim. Cần kiểm độc lập trên commit mới.
 - Loop nghiệm thu trả phát hiện đầu tiên: #36 `c201874` và #38 `a17cdef` cùng sửa hai tệp render Wall và đều chưa có review trên GitHub; CI có kết quả xanh nhưng để hold, không gộp. Tổng 42 PR mở tại lần chụp; không khởi động thêm để chạy đua số PR.
