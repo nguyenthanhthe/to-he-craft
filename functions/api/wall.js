@@ -6,7 +6,7 @@
  *
  * Security & Concurrency Invariants:
  *  - Strictly enum-only v1 FigurineDNA (`<= 400` UTF-8 bytes); ZERO arbitrary text fields.
- *  - Atomic `INSERT OR REPLACE` per figurine row — zero lost updates under 50–200 concurrent phones.
+ *  - Atomic append-only `INSERT OR IGNORE` per figurine row — zero lost updates or cross-wall overwrites under 50–200 concurrent phones.
  *  - `GET /api/wall?code=XXXXXX&since=0` performs ZERO D1 writes; capped at 60 newest figurines.
  *  - Per-IP rate limit (30 POST/min) + 12h automatic TTL cleanup on POST.
  */
@@ -346,11 +346,15 @@ export async function onRequestPost(context) {
   try {
     await ensureSchema(env.ROOMS);
 
-    await env.ROOMS.prepare(
-      'INSERT OR REPLACE INTO wall_figurines (id, wall_code, dna, lang, created_at) VALUES (?, ?, ?, ?, ?)',
+    const insertResult = await env.ROOMS.prepare(
+      'INSERT OR IGNORE INTO wall_figurines (id, wall_code, dna, lang, created_at) VALUES (?, ?, ?, ?, ?)',
     )
       .bind(checked.id, checked.code, checked.dnaJson, checked.dna.lang, now)
       .run();
+
+    if (insertResult?.meta?.changes === 0) {
+      return json({ ok: false, error: 'figurine_id_conflict' }, 409);
+    }
 
     // Opportunistic 12h TTL prune scheduled via waitUntil so Cloudflare Workers never cancels it early
     const cutoff = now - WALL_TTL_MS;
