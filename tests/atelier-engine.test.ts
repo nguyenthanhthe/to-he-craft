@@ -137,6 +137,19 @@ const wallApi = require('../functions/api/wall.js') as {
 };
 const { validateWallPostBody, onRequestGet: wallGet, onRequestPost: wallPost } = wallApi;
 
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+const reviewsApi = require('../functions/api/reviews.js') as {
+  onRequestGet: (ctx: {
+    request: Request;
+    env: { ROOMS?: unknown; MENTOR_PASSCODE?: string };
+  }) => Promise<Response>;
+  onRequestPost: (ctx: {
+    request: Request;
+    env: { ROOMS?: unknown; MENTOR_PASSCODE?: string };
+  }) => Promise<Response>;
+};
+const { onRequestGet: reviewsGet, onRequestPost: reviewsPost } = reviewsApi;
+
 const HEX_RE = /^#[0-9A-Fa-f]{6}$/;
 
 test('test_pigment_mixing_recipes', () => {
@@ -1738,4 +1751,183 @@ test('test_mascot_accessory_anchors_60_grid_and_hat_invariants', () => {
     }
   }
   assert.equal(totalChecked, 60);
+});
+
+test('test_reviews_api_fail_closed_auth_and_rate_limit', async () => {
+  const rows: Array<{
+    item_id: string;
+    track_id: string;
+    status: string;
+    reviewer_name: string;
+    reviewer_unit: string;
+    note: string;
+    updated_at: number;
+  }> = [];
+
+  const mockDb = {
+    prepare(sql: string) {
+      const upper = sql.trim().toUpperCase();
+      return {
+        args: [] as unknown[],
+        bind(...args: unknown[]) {
+          this.args = args;
+          return this;
+        },
+        async run() {
+          if (upper.startsWith('INSERT INTO CONTENT_REVIEWS')) {
+            const [item_id, track_id, status, reviewer_name, reviewer_unit, note, updated_at] =
+              this.args as [string, string, string, string, string, string, number];
+            const idx = rows.findIndex((r) => r.item_id === item_id);
+            const rec = {
+              item_id,
+              track_id,
+              status,
+              reviewer_name,
+              reviewer_unit,
+              note,
+              updated_at,
+            };
+            if (idx >= 0) rows[idx] = rec;
+            else rows.push(rec);
+          }
+          return { success: true };
+        },
+        async all() {
+          const trackId = this.args[0] as string | undefined;
+          const filtered = trackId ? rows.filter((r) => r.track_id === trackId) : rows;
+          return {
+            results: [...filtered].sort((a, b) => b.updated_at - a.updated_at),
+          };
+        },
+      };
+    },
+  };
+
+  const makePostReq = (body: unknown, ip = '198.51.100.10') =>
+    new Request('https://tohe-ulis.pages.dev/api/reviews', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'CF-Connecting-IP': ip,
+      },
+      body: typeof body === 'string' ? body : JSON.stringify(body),
+    });
+
+  const samplePayload = {
+    itemId: 'audit-marker-item',
+    trackId: 'en',
+    status: 'approved',
+    reviewerName: 'Audit Test',
+    reviewerUnit: 'QA',
+    note: 'inert-test',
+    passcode: 'Tò He Craft',
+  };
+
+  // 1. Fail closed with HTTP 503 when MENTOR_PASSCODE is unset (even with legacy default passcode)
+  const unsetRes = await reviewsPost({
+    request: makePostReq(samplePayload, '198.51.100.1'),
+    env: { ROOMS: mockDb },
+  });
+  assert.equal(unsetRes.status, 503);
+  const unsetJson = (await unsetRes.json()) as { ok: boolean; error: string };
+  assert.equal(unsetJson.ok, false);
+  assert.equal(unsetJson.error, 'mentor_auth_not_configured');
+  assert.equal(rows.length, 0);
+
+  // 2. Fail closed with HTTP 503 when MENTOR_PASSCODE is blank/whitespace (even before parsing body)
+  const blankRes = await reviewsPost({
+    request: makePostReq('not-valid-json', '198.51.100.1'),
+    env: { ROOMS: mockDb, MENTOR_PASSCODE: '   ' },
+  });
+  assert.equal(blankRes.status, 503);
+  const blankJson = (await blankRes.json()) as { ok: boolean; error: string };
+  assert.equal(blankJson.error, 'mentor_auth_not_configured');
+  assert.equal(rows.length, 0);
+
+  // 3. Reject wrong passcode (both different length and same length) with HTTP 401
+  const configuredPasscode = 'Festival-2026-Secret!';
+  const wrongShortRes = await reviewsPost({
+    request: makePostReq({ ...samplePayload, passcode: 'Tò He Craft' }, '198.51.100.2'),
+    env: { ROOMS: mockDb, MENTOR_PASSCODE: configuredPasscode },
+  });
+  assert.equal(wrongShortRes.status, 401);
+  const wrongShortJson = (await wrongShortRes.json()) as { ok: boolean; error: string };
+  assert.equal(wrongShortJson.error, 'invalid_passcode');
+  assert.equal(rows.length, 0);
+
+  const wrongSameLenRes = await reviewsPost({
+    request: makePostReq(
+      { ...samplePayload, passcode: 'Festival-2026-Wrong!!' },
+      '198.51.100.2',
+    ),
+    env: { ROOMS: mockDb, MENTOR_PASSCODE: configuredPasscode },
+  });
+  assert.equal(wrongSameLenRes.status, 401);
+  assert.equal(rows.length, 0);
+
+  // 4. Succeed with HTTP 200 when configured MENTOR_PASSCODE matches and persist to D1
+  const okRes = await reviewsPost({
+    request: makePostReq(
+      { ...samplePayload, passcode: `  ${configuredPasscode}  ` },
+      '198.51.100.3',
+    ),
+    env: { ROOMS: mockDb, MENTOR_PASSCODE: configuredPasscode },
+  });
+  assert.equal(okRes.status, 200);
+  const okJson = (await okRes.json()) as {
+    ok: boolean;
+    review: { itemId: string; status: string; reviewerName: string };
+  };
+  assert.equal(okJson.ok, true);
+  assert.equal(okJson.review.itemId, 'audit-marker-item');
+  assert.equal(okJson.review.status, 'approved');
+  assert.equal(rows.length, 1);
+
+  // Verify GET /api/reviews remains public and returns the persisted review
+  const getRes = await reviewsGet({
+    request: new Request('https://tohe-ulis.pages.dev/api/reviews?trackId=en'),
+    env: { ROOMS: mockDb },
+  });
+  assert.equal(getRes.status, 200);
+  const getJson = (await getRes.json()) as {
+    ok: boolean;
+    approvedCount: number;
+    reviews: Record<string, { itemId: string }>;
+  };
+  assert.equal(getJson.ok, true);
+  assert.equal(getJson.approvedCount, 1);
+  assert.equal(getJson.reviews['audit-marker-item']?.itemId, 'audit-marker-item');
+
+  // 5. Rate-limit repeated failed attempts from the same IP with HTTP 429 + Retry-After
+  const bruteIp = '203.0.113.77';
+  let lastStatus = 401;
+  let lastRetryAfter: string | null = null;
+  for (let i = 0; i < 11; i += 1) {
+    const res = await reviewsPost({
+      request: makePostReq({ ...samplePayload, passcode: `guess-${i}` }, bruteIp),
+      env: { ROOMS: mockDb, MENTOR_PASSCODE: configuredPasscode },
+    });
+    lastStatus = res.status;
+    lastRetryAfter = res.headers.get('Retry-After');
+  }
+  assert.equal(lastStatus, 429);
+  assert.ok(lastRetryAfter && Number(lastRetryAfter) >= 1, 'Expected Retry-After header on 429');
+
+  // Another IP is unaffected by the rate-limited IP
+  const otherIpRes = await reviewsPost({
+    request: makePostReq(
+      { ...samplePayload, itemId: 'other-ip-item', passcode: configuredPasscode },
+      '203.0.113.88',
+    ),
+    env: { ROOMS: mockDb, MENTOR_PASSCODE: configuredPasscode },
+  });
+  assert.equal(otherIpRes.status, 200);
+  assert.equal(rows.length, 2);
+
+  // 6. Client review page must not contain the legacy hardcoded default passcode
+  const reviewPageSrc = fs.readFileSync(
+    path.join(process.cwd(), 'src', 'app', 'review', 'page.tsx'),
+    'utf8',
+  );
+  assert.equal(reviewPageSrc.includes('Tò He Craft'), false);
 });

@@ -7,16 +7,19 @@
  */
 
 const VALID_STATUSES = new Set(['approved', 'needs_edit']);
-const DEFAULT_MENTOR_PASSCODE = 'Tò He Craft';
+const RATE_WINDOW_MS = 5 * 60 * 1000;
+const RATE_LIMIT_MAX = 10;
 
+const ipBuckets = new Map();
 const initializedDbs = new WeakSet();
 
-function json(data, status = 200) {
+function json(data, status = 200, extraHeaders = {}) {
   return new Response(JSON.stringify(data), {
     status,
     headers: {
       'Content-Type': 'application/json; charset=utf-8',
       'Cache-Control': 'no-store',
+      ...extraHeaders,
     },
   });
 }
@@ -26,13 +29,48 @@ function clampStr(value, max) {
   return value.trim().slice(0, max);
 }
 
-function timingSafeEqualStr(a, b) {
-  if (typeof a !== 'string' || typeof b !== 'string' || a.length !== b.length) {
+function getClientIp(request) {
+  const cfIp = request.headers.get('CF-Connecting-IP');
+  if (cfIp) return cfIp.trim().slice(0, 64);
+  const forwarded = request.headers.get('X-Forwarded-For');
+  if (forwarded) return forwarded.split(',')[0].trim().slice(0, 64) || 'unknown';
+  return 'unknown';
+}
+
+function checkRateLimit(ip, now) {
+  const bucket = ipBuckets.get(ip) || [];
+  const fresh = bucket.filter((ts) => now - ts < RATE_WINDOW_MS);
+  if (fresh.length >= RATE_LIMIT_MAX) {
+    ipBuckets.set(ip, fresh);
+    const oldest = fresh[0];
+    return {
+      allowed: false,
+      retryAfterSec: Math.max(1, Math.ceil((oldest + RATE_WINDOW_MS - now) / 1000)),
+    };
+  }
+  fresh.push(now);
+  ipBuckets.set(ip, fresh);
+  if (ipBuckets.size > 500) {
+    const firstKey = ipBuckets.keys().next().value;
+    if (firstKey) ipBuckets.delete(firstKey);
+  }
+  return { allowed: true, retryAfterSec: 0 };
+}
+
+async function timingSafeEqualStr(a, b) {
+  if (typeof a !== 'string' || typeof b !== 'string') {
     return false;
   }
+  const encoder = new TextEncoder();
+  const [hashA, hashB] = await Promise.all([
+    crypto.subtle.digest('SHA-256', encoder.encode(a)),
+    crypto.subtle.digest('SHA-256', encoder.encode(b)),
+  ]);
+  const bytesA = new Uint8Array(hashA);
+  const bytesB = new Uint8Array(hashB);
   let diff = 0;
-  for (let i = 0; i < a.length; i += 1) {
-    diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  for (let i = 0; i < bytesA.length; i += 1) {
+    diff |= bytesA[i] ^ bytesB[i];
   }
   return diff === 0;
 }
@@ -103,6 +141,23 @@ export async function onRequestPost(context) {
   const { request, env } = context;
   if (!env?.ROOMS) return json({ ok: false, error: 'db_not_configured' }, 503);
 
+  const expectedPasscode =
+    typeof env?.MENTOR_PASSCODE === 'string' ? env.MENTOR_PASSCODE.trim() : '';
+  if (!expectedPasscode) {
+    return json({ ok: false, error: 'mentor_auth_not_configured' }, 503);
+  }
+
+  const now = Date.now();
+  const ip = getClientIp(request);
+  const rate = checkRateLimit(ip, now);
+  if (!rate.allowed) {
+    return json(
+      { ok: false, error: 'rate_limited', retryAfterSec: rate.retryAfterSec },
+      429,
+      { 'Retry-After': String(rate.retryAfterSec) },
+    );
+  }
+
   let body;
   try {
     body = await request.json();
@@ -110,14 +165,10 @@ export async function onRequestPost(context) {
     return json({ ok: false, error: 'invalid_json' }, 400);
   }
 
-  const expectedPasscode =
-    typeof env?.MENTOR_PASSCODE === 'string' && env.MENTOR_PASSCODE.trim()
-      ? env.MENTOR_PASSCODE.trim()
-      : DEFAULT_MENTOR_PASSCODE;
   const providedPasscode =
     typeof body?.passcode === 'string' ? body.passcode.trim() : '';
 
-  if (!timingSafeEqualStr(providedPasscode, expectedPasscode)) {
+  if (!(await timingSafeEqualStr(providedPasscode, expectedPasscode))) {
     return json({ ok: false, error: 'invalid_passcode' }, 401);
   }
 
@@ -138,14 +189,14 @@ export async function onRequestPost(context) {
     return json({ ok: false, error: 'invalid_reviewer_name' }, 400);
   }
 
-  const now = Date.now();
+  const savedAt = Date.now();
 
   try {
     await ensureSchema(env.ROOMS);
     await env.ROOMS.prepare(
       'INSERT INTO content_reviews (item_id, track_id, status, reviewer_name, reviewer_unit, note, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7) ON CONFLICT(item_id) DO UPDATE SET track_id = ?2, status = ?3, reviewer_name = ?4, reviewer_unit = ?5, note = ?6, updated_at = ?7',
     )
-      .bind(itemId, trackId, status, reviewerName, reviewerUnit, note, now)
+      .bind(itemId, trackId, status, reviewerName, reviewerUnit, note, savedAt)
       .run();
 
     return json({
@@ -157,7 +208,7 @@ export async function onRequestPost(context) {
         reviewerName,
         reviewerUnit,
         note,
-        updatedAt: now,
+        updatedAt: savedAt,
       },
     });
   } catch {

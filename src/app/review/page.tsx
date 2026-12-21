@@ -249,7 +249,7 @@ export default function ReviewPage() {
 
   const [reviewerName, setReviewerName] = useState('Giảng viên Festival');
   const [reviewerUnit, setReviewerUnit] = useState('Khoa Ngôn ngữ Festival');
-  const [passcode, setPasscode] = useState('Tò He Craft');
+  const [passcode, setPasscode] = useState('');
 
   const [reviews, setReviews] = useState<Record<string, MentorReviewRecord>>({});
   const [syncState, setSyncState] = useState<'loading' | 'd1' | 'local'>('loading');
@@ -311,11 +311,9 @@ export default function ReviewPage() {
           const parsed = JSON.parse(rawMeta) as {
             reviewerName?: string;
             reviewerUnit?: string;
-            passcode?: string;
           };
           if (parsed.reviewerName) setReviewerName(parsed.reviewerName);
           if (parsed.reviewerUnit) setReviewerUnit(parsed.reviewerUnit);
-          if (parsed.passcode) setPasscode(parsed.passcode);
         }
         const rawCache = window.localStorage.getItem(LOCAL_REVIEWS_KEY);
         if (rawCache) {
@@ -343,10 +341,10 @@ export default function ReviewPage() {
     try {
       window.localStorage.setItem(
         LOCAL_MENTOR_KEY,
-        JSON.stringify({ reviewerName, reviewerUnit, passcode }),
+        JSON.stringify({ reviewerName, reviewerUnit }),
       );
     } catch {}
-  }, [reviewerName, reviewerUnit, passcode]);
+  }, [reviewerName, reviewerUnit]);
 
   const handleRefreshReviews = () => {
     setSyncState('loading');
@@ -369,7 +367,7 @@ export default function ReviewPage() {
     if (!passcode.trim()) {
       setFeedbackBanner({
         tone: 'error',
-        message: 'Vui lòng nhập Mã duyệt Mentor (mặc định Tò He Craft).',
+        message: 'Vui lòng nhập Mã duyệt Mentor trước khi thẩm định.',
       });
       return;
     }
@@ -402,9 +400,28 @@ export default function ReviewPage() {
       if (res.status === 401) {
         setFeedbackBanner({
           tone: 'error',
-          message: 'Mã duyệt Mentor không chính xác (401). Kiểm tra lại Mã duyệt (mặc định Tò He Craft).',
+          message: 'Mã duyệt Mentor không chính xác (401). Vui lòng kiểm tra lại Mã duyệt với Ban tổ chức.',
         });
-        setSavingItemId(null);
+        return;
+      }
+
+      if (res.status === 429) {
+        setFeedbackBanner({
+          tone: 'error',
+          message: 'Quá nhiều lượt gửi thẩm định (429). Vui lòng đợi ít phút rồi thử lại.',
+        });
+        return;
+      }
+
+      if (res.status === 503) {
+        const errData = (await res.json().catch(() => null)) as ReviewsApiPostResponse | null;
+        setFeedbackBanner({
+          tone: 'error',
+          message:
+            errData?.error === 'mentor_auth_not_configured'
+              ? 'Cổng thẩm định Mentor chưa được cấu hình mã duyệt trên máy chủ (503). Vui lòng liên hệ quản trị viên.'
+              : 'Cơ sở dữ liệu thẩm định hiện chưa sẵn sàng (503). Vui lòng thử lại sau.',
+        });
         return;
       }
 
