@@ -73,12 +73,4 @@ export function ProfileFrame({
   );
 }
 
-export function Field({ label, error, children }: { label: string; error?: string; children: ReactNode }) {
-  return (
-    <label className="block space-y-1 text-sm font-semibold">
-      <span>{label}</span>
-      {children}
-      {error && <span role="alert" className="block text-xs text-[#E11D48]">{error}</span>}
-    </label>
-  );
-}
+export { Field, type FieldProps } from '@/components/ui';
