@@ -3,6 +3,7 @@
  * Awaits `document.fonts.ready` before drawing so Fraunces / Plus Jakarta Sans / JetBrains Mono
  * render crisply with 100% same-origin Canvas art (zero CORS taint).
  */
+import { encode } from 'uqr';
 import type { FigurineDNA } from './figurineDna';
 import { renderBambooTrayBackdrop, renderFigurine } from './figurineRenderer';
 import { getPigmentMeta, mixPigments } from './pigmentRecipes';
@@ -16,6 +17,8 @@ import { GAME_LANG_PROFILES, getMixedWord, type GameLangId } from '@/game/data/l
 import { getUiStrings } from '@/game/data/uiStrings';
 import { getUiStringsV6 } from '@/game/data/uiStringsV6';
 import type { GlossLang } from '@/game/store/game-ui-store';
+import { buildFigurineShareUrl } from '@/lib/routes';
+import { SITE_CONFIG } from '@/lib/siteConfig';
 
 export interface PostcardPayload {
   dna: FigurineDNA;
@@ -32,18 +35,48 @@ export interface PostcardPayload {
   lang?: GameLangId;
   /** Gloss line under the greeting: 'off' (default) shows only native text + romanization. */
   glossLang?: GlossLang;
+  /** Optional custom origin for QR deep link (defaults to window.location.origin or SITE_CONFIG.url). */
+  shareOrigin?: string;
 }
 
 /** Localized share-sheet copy ("My handcrafted Tò He Craft figurine!"). */
-const SHARE_TEXT: Record<GameLangId, string> = {
+export const SHARE_TEXT: Record<GameLangId, string> = {
   en: 'My handcrafted Tò He Craft figurine!',
-  kr: 'ULIS에서 직접 빚은 나만의 또헤!',
-  jp: 'ULISで手作りしたトーヘ！',
+  kr: 'Tò He Craft에서 직접 빚은 나만의 또헤!',
+  jp: 'Tò He Craftで手作りしたトーヘ！',
   fr: 'Mon Tò He fait main avec Tò He Craft !',
   cn: '我在 Tò He Craft 亲手捏的面人！',
   ru: 'Мой Tò He ручной работы в Tò He Craft!',
   vi: 'Tò He mình tự tay nặn tại Tò He Craft!',
 };
+
+/** QR version 10 has 57×57 modules; with border: 1 that is 59×59. */
+export const MAX_POSTCARD_QR_SIZE = 59;
+
+/**
+ * Build a scan-friendly `uqr` QR matrix for a figurine deep link.
+ * Automatically trims optional `grooves` if the full URL exceeds the QR version 10 module budget.
+ */
+export function buildPostcardQrData(
+  dna: FigurineDNA,
+  lang: GameLangId,
+  origin: string = SITE_CONFIG.url,
+): { url: string; size: number; data: boolean[][]; trimmedGrooves: boolean } {
+  const fullUrl = buildFigurineShareUrl(origin, dna, lang);
+  const fullQr = encode(fullUrl, { border: 1, ecc: 'M' });
+  if (fullQr.size <= MAX_POSTCARD_QR_SIZE) {
+    return { url: fullUrl, size: fullQr.size, data: fullQr.data, trimmedGrooves: false };
+  }
+
+  const trimmedUrl = buildFigurineShareUrl(origin, dna, lang, { trimGrooves: true });
+  const trimmedQrM = encode(trimmedUrl, { border: 1, ecc: 'M' });
+  if (trimmedQrM.size <= MAX_POSTCARD_QR_SIZE) {
+    return { url: trimmedUrl, size: trimmedQrM.size, data: trimmedQrM.data, trimmedGrooves: true };
+  }
+
+  const trimmedQrL = encode(trimmedUrl, { border: 1, ecc: 'L' });
+  return { url: trimmedUrl, size: trimmedQrL.size, data: trimmedQrL.data, trimmedGrooves: true };
+}
 
 interface PostcardLabels {
   eyebrow: string;
@@ -289,9 +322,13 @@ export async function renderPostcardImage(
   ctx.textAlign = 'left';
   ctx.fillText(labels.eyebrow, 78, 98, CARD_W - 360);
 
+  const activeLang: GameLangId = payload.lang ?? (payload.locale === 'vi' ? 'vi' : payload.dna.lang);
+  const activeProfile = GAME_LANG_PROFILES[activeLang] ?? GAME_LANG_PROFILES.en;
+  const ui6 = getUiStringsV6(activeLang);
+
   ctx.fillStyle = '#5B4A3A';
   ctx.textAlign = 'right';
-  ctx.fillText(`LANG · ${(payload.lang ?? payload.dna.lang).toUpperCase()}`, CARD_W - 78, 98);
+  ctx.fillText(`${activeProfile.nameNative.toLocaleUpperCase()} · ${activeProfile.code}`, CARD_W - 78, 98);
 
   // 2. Woven bamboo showcase window
   const stageX = 76;
@@ -395,11 +432,14 @@ export async function renderPostcardImage(
     }
   }
 
-  // 4. Bilingual greeting keepsake panel (generous, vertically balanced mobile-legible typography)
+  // 4. Bilingual greeting keepsake panel + scannable QR remix badge
   const quoteY = 1008;
   const quoteH = 248;
   const textX = 118;
-  const textMaxW = CARD_W - 226;
+  const qrBoxSize = 166;
+  const qrBoxX = CARD_W - 76 - 24 - qrBoxSize;
+  const qrBoxY = quoteY + 24;
+  const textMaxW = qrBoxX - textX - 24;
 
   ctx.fillStyle = '#FFFDF8';
   ctx.beginPath();
@@ -493,6 +533,45 @@ export async function renderPostcardImage(
     ctx.fillText(line, textX, cursorY + idx * glossLineH);
   });
 
+  // Draw scannable uqr QR code on right side of keepsake panel
+  const shareOrigin =
+    payload.shareOrigin ||
+    (typeof window !== 'undefined' && window.location?.origin
+      ? window.location.origin
+      : SITE_CONFIG.url);
+  const qrMatrix = buildPostcardQrData(payload.dna, activeLang, shareOrigin);
+  ctx.save();
+  ctx.fillStyle = '#FFFFFF';
+  ctx.strokeStyle = '#DFD2B8';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.roundRect(qrBoxX, qrBoxY, qrBoxSize, qrBoxSize, 14);
+  ctx.fill();
+  ctx.stroke();
+
+  const qrPad = 10;
+  const qrInner = qrBoxSize - qrPad * 2;
+  const cell = qrInner / qrMatrix.size;
+  ctx.fillStyle = '#1C140D';
+  for (let row = 0; row < qrMatrix.size; row += 1) {
+    for (let col = 0; col < qrMatrix.size; col += 1) {
+      if (qrMatrix.data[row][col]) {
+        ctx.fillRect(
+          qrBoxX + qrPad + col * cell,
+          qrBoxY + qrPad + row * cell,
+          Math.ceil(cell),
+          Math.ceil(cell),
+        );
+      }
+    }
+  }
+  ctx.fillStyle = '#7A5428';
+  ctx.font = '700 15px "Plus Jakarta Sans", system-ui, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'top';
+  ctx.fillText(ui6.postcardScanToRemix, qrBoxX + qrBoxSize * 0.5, qrBoxY + qrBoxSize + 10, qrBoxSize + 16);
+  ctx.restore();
+
   // Reset baseline before footer colophon
   ctx.textBaseline = 'alphabetic';
 
@@ -537,24 +616,39 @@ export async function shareOrDownloadPostcard(
   dataUrl: string,
   filename: string,
   lang: GameLangId = 'en',
+  shareUrl?: string,
 ): Promise<'shared' | 'downloaded' | 'fallback'> {
   if (typeof navigator !== 'undefined' && blob && typeof File !== 'undefined') {
     const file = new File([blob], filename, { type: 'image/png' });
     const nav = navigator as Navigator & {
-      canShare?: (data: { files?: File[] }) => boolean;
+      canShare?: (data: ShareData) => boolean;
     };
-    if (typeof nav.share === 'function' && (!nav.canShare || nav.canShare({ files: [file] }))) {
-      try {
-        await nav.share({
-          files: [file],
-          title: 'Tò He Craft',
-          text: SHARE_TEXT[lang] ?? SHARE_TEXT.en,
-        });
-        return 'shared';
-      } catch (err) {
-        // User cancel or unsupported share target falls through to download
-        if (err instanceof DOMException && err.name === 'AbortError') {
-          return 'fallback';
+    const baseText = SHARE_TEXT[lang] ?? SHARE_TEXT.en;
+    const textWithUrl = shareUrl ? `${baseText}\n${shareUrl}` : baseText;
+    if (typeof nav.share === 'function') {
+      const payloadWithUrl: ShareData = shareUrl
+        ? { files: [file], title: 'Tò He Craft', text: textWithUrl, url: shareUrl }
+        : { files: [file], title: 'Tò He Craft', text: baseText };
+      const payloadFilesOnly: ShareData = {
+        files: [file],
+        title: 'Tò He Craft',
+        text: textWithUrl,
+      };
+      const chosenPayload =
+        !nav.canShare || nav.canShare(payloadWithUrl)
+          ? payloadWithUrl
+          : nav.canShare(payloadFilesOnly)
+            ? payloadFilesOnly
+            : null;
+      if (chosenPayload) {
+        try {
+          await nav.share(chosenPayload);
+          return 'shared';
+        } catch (err) {
+          // User cancel or unsupported share target falls through to download
+          if (err instanceof DOMException && err.name === 'AbortError') {
+            return 'fallback';
+          }
         }
       }
     }

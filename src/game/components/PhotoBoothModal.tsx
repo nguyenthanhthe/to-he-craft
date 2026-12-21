@@ -40,6 +40,8 @@ import { playGameSfx } from '@/game/audio/soundEngine';
 import type { GameLangId } from '@/game/data/lexicon';
 import { getUiStrings } from '@/game/data/uiStrings';
 import type { GlossLang } from '@/game/store/game-ui-store';
+import { buildFigurineShareUrl } from '@/lib/routes';
+import { SITE_CONFIG } from '@/lib/siteConfig';
 import { cn } from '@/lib/utils';
 
 export interface PhotoBoothModalProps {
@@ -514,11 +516,17 @@ export function PhotoBoothModal({
   const handleSaveSnapshot = async () => {
     if (!snapshotUrl) return;
     playGameSfx('sfx-bamboo-tap', 0.6);
+    const origin =
+      typeof window !== 'undefined' && window.location?.origin
+        ? window.location.origin
+        : SITE_CONFIG.url;
+    const shareUrl = buildFigurineShareUrl(origin, dna, lang);
     const res = await shareOrDownloadPostcard(
       snapshotBlob,
       snapshotUrl,
       `to-he-ar-photo-${dna.baseId}-${dna.lang}.png`,
       lang,
+      shareUrl,
     );
     if (res === 'shared' || res === 'downloaded') setShareStatus(res);
   };

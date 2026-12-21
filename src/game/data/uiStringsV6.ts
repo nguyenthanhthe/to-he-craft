@@ -134,6 +134,25 @@ export interface GameUiStringsV6 {
   feedbackSuccessSaved: (refId: string) => string;
   feedbackOpenGithubBtn: string;
   feedbackDoneBtn: string;
+  // Deep-link Friend Showcase, Postcard QR, Rush Challenge & Daily Share
+  postcardScanToRemix: string;
+  showcaseBadge: string;
+  showcaseTitle: string;
+  showcaseSubtitle: string;
+  showcaseRemixBtn: string;
+  showcasePlayBtn: string;
+  showcaseCloseAria: string;
+  rushTargetBadge: (score: number) => string;
+  rushTargetBeatenBadge: string;
+  rushBeatWonTitle: string;
+  rushBeatWonSub: (score: number) => string;
+  rushBeatTryAgain: (score: number) => string;
+  rushChallengeFriendBtn: string;
+  rushShareHeadline: (score: number) => string;
+  dailyShareBtn: string;
+  dailyShareInvite: string;
+  shareLinkCopiedToast: string;
+  shareLinkFailedToast: string;
 }
 
 export const UI_STRINGS_V6: Record<GameLangId, GameUiStringsV6> = {
@@ -274,6 +293,24 @@ export const UI_STRINGS_V6: Record<GameLangId, GameUiStringsV6> = {
     feedbackSuccessSaved: (id) => `Saved safely (Ref: ${id})`,
     feedbackOpenGithubBtn: 'Open on GitHub Issues',
     feedbackDoneBtn: 'Back to Game',
+    postcardScanToRemix: 'Scan to Remix',
+    showcaseBadge: 'Friend’s Tò He',
+    showcaseTitle: 'Handcrafted by a Friend!',
+    showcaseSubtitle: 'Admire this folk clay figurine or remix your own variation in Free Craft.',
+    showcaseRemixBtn: 'Remix This Figurine',
+    showcasePlayBtn: 'Start Playing',
+    showcaseCloseAria: 'Close friend figurine showcase',
+    rushTargetBadge: (score) => `Target: ${score}`,
+    rushTargetBeatenBadge: 'Target Beaten!',
+    rushBeatWonTitle: 'Challenge Beaten!',
+    rushBeatWonSub: (score) => `You beat your friend’s ${score}-point score!`,
+    rushBeatTryAgain: (score) => `Target was ${score} — give it another rush!`,
+    rushChallengeFriendBtn: 'Challenge a Friend',
+    rushShareHeadline: (score) => `I scored ${score} in 60s Festival Rush on Tò He Craft! Can you beat it?`,
+    dailyShareBtn: 'Share Daily',
+    dailyShareInvite: 'Craft today’s mystery Tò He — no spoilers!',
+    shareLinkCopiedToast: 'Challenge link copied!',
+    shareLinkFailedToast: 'Could not copy link — please try again.',
   },
 
   kr: {
@@ -413,6 +450,24 @@ export const UI_STRINGS_V6: Record<GameLangId, GameUiStringsV6> = {
     feedbackSuccessSaved: (id) => `안전하게 저장되었습니다 (${id})`,
     feedbackOpenGithubBtn: 'GitHub Issues 열기',
     feedbackDoneBtn: '게임으로 돌아가기',
+    postcardScanToRemix: '스캔하여 리믹스',
+    showcaseBadge: '친구의 또헤',
+    showcaseTitle: '친구가 직접 빚은 또헤!',
+    showcaseSubtitle: '친구의 쌀점토 작품을 감상하거나 자유 공방에서 나만의 스타일로 리믹스해 보세요.',
+    showcaseRemixBtn: '이 작품 리믹스하기',
+    showcasePlayBtn: '공방 시작하기',
+    showcaseCloseAria: '친구 작품 보기 닫기',
+    rushTargetBadge: (score) => `목표: ${score}점`,
+    rushTargetBeatenBadge: '목표 돌파!',
+    rushBeatWonTitle: '도전 성공!',
+    rushBeatWonSub: (score) => `친구의 ${score}점 기록을 넘어섰어요!`,
+    rushBeatTryAgain: (score) => `목표는 ${score}점 — 한 번 더 도전해 보세요!`,
+    rushChallengeFriendBtn: '친구에게 도전장',
+    rushShareHeadline: (score) => `Tò He Craft 60초 러시에서 ${score}점을 기록했어요! 내 기록을 깨볼래요?`,
+    dailyShareBtn: '오늘의 기록 공유',
+    dailyShareInvite: '스포일러 없이 오늘의 미스터리 또헤에 도전해 보세요!',
+    shareLinkCopiedToast: '도전 링크가 복사되었어요!',
+    shareLinkFailedToast: '링크를 복사하지 못했어요. 다시 시도해 주세요.',
   },
 
   jp: {
@@ -552,6 +607,24 @@ export const UI_STRINGS_V6: Record<GameLangId, GameUiStringsV6> = {
     feedbackSuccessSaved: (id) => `安全に記録されました (${id})`,
     feedbackOpenGithubBtn: 'GitHub Issues で開く',
     feedbackDoneBtn: 'ゲームへ戻る',
+    postcardScanToRemix: 'スキャンでリミックス',
+    showcaseBadge: '友だちのトーヘ',
+    showcaseTitle: '友だちが手づくりしたトーヘ！',
+    showcaseSubtitle: 'この作品をじっくり眺めるか、フリー工房で自分流にリミックスしよう。',
+    showcaseRemixBtn: 'この作品をリミックス',
+    showcasePlayBtn: '屋台で遊ぶ',
+    showcaseCloseAria: '友だちの作品プレビューを閉じる',
+    rushTargetBadge: (score) => `目標: ${score}`,
+    rushTargetBeatenBadge: '目標クリア！',
+    rushBeatWonTitle: 'チャレンジ達成！',
+    rushBeatWonSub: (score) => `友だちの ${score}点 を超えました！`,
+    rushBeatTryAgain: (score) => `目標は ${score}点 — もう一回チャレンジ！`,
+    rushChallengeFriendBtn: '友だちに挑戦状',
+    rushShareHeadline: (score) => `Tò He Craft の60秒ラッシュで ${score}点 を達成！超えられるかな？`,
+    dailyShareBtn: 'デイリーを共有',
+    dailyShareInvite: 'ネタバレなしで今日のミステリートーヘに挑戦しよう！',
+    shareLinkCopiedToast: 'チャレンジリンクをコピーしました！',
+    shareLinkFailedToast: 'リンクをコピーできませんでした。',
   },
 
   fr: {
@@ -691,6 +764,24 @@ export const UI_STRINGS_V6: Record<GameLangId, GameUiStringsV6> = {
     feedbackSuccessSaved: (id) => `Bien enregistré (Réf : ${id})`,
     feedbackOpenGithubBtn: 'Ouvrir sur GitHub Issues',
     feedbackDoneBtn: 'Retour au jeu',
+    postcardScanToRemix: 'Scanner pour remixer',
+    showcaseBadge: 'Tò He d’un ami',
+    showcaseTitle: 'Modelé par un ami !',
+    showcaseSubtitle: 'Admire cette figurine en pâte de riz ou remixe ta propre version en Mode Libre.',
+    showcaseRemixBtn: 'Remixer cette figurine',
+    showcasePlayBtn: 'Jouer au stand',
+    showcaseCloseAria: 'Fermer l’aperçu de la figurine',
+    rushTargetBadge: (score) => `Objectif : ${score}`,
+    rushTargetBeatenBadge: 'Objectif battu !',
+    rushBeatWonTitle: 'Défi remporté !',
+    rushBeatWonSub: (score) => `Tu as battu le score de ${score} points !`,
+    rushBeatTryAgain: (score) => `L’objectif était ${score} — tente encore ta chance !`,
+    rushChallengeFriendBtn: 'Défier un ami',
+    rushShareHeadline: (score) => `J’ai fait ${score} pts au Rush 60s sur Tò He Craft ! Tu peux faire mieux ?`,
+    dailyShareBtn: 'Partager le défi',
+    dailyShareInvite: 'Relève le défi mystère du jour sans spoiler !',
+    shareLinkCopiedToast: 'Lien du défi copié !',
+    shareLinkFailedToast: 'Impossible de copier le lien.',
   },
 
   cn: {
@@ -830,6 +921,24 @@ export const UI_STRINGS_V6: Record<GameLangId, GameUiStringsV6> = {
     feedbackSuccessSaved: (id) => `已安全保存 (${id})`,
     feedbackOpenGithubBtn: '在 GitHub Issues 查看',
     feedbackDoneBtn: '返回游戏',
+    postcardScanToRemix: '扫码二创面人',
+    showcaseBadge: '好友的面人',
+    showcaseTitle: '好友亲手捏制的 Tò He！',
+    showcaseSubtitle: '欣赏这款传统米粉面人，或在自由工坊一键改创属于你的版本。',
+    showcaseRemixBtn: '二创这款面人',
+    showcasePlayBtn: '开始游玩',
+    showcaseCloseAria: '关闭好友面人展示',
+    rushTargetBadge: (score) => `目标：${score}`,
+    rushTargetBeatenBadge: '已超越目标！',
+    rushBeatWonTitle: '挑战成功！',
+    rushBeatWonSub: (score) => `你成功超越了好友的 ${score} 分纪录！`,
+    rushBeatTryAgain: (score) => `目标为 ${score} 分 — 再冲刺一局吧！`,
+    rushChallengeFriendBtn: '向好友下战书',
+    rushShareHeadline: (score) => `我在 Tò He Craft 60秒冲刺拿到 ${score} 分！敢来挑战吗？`,
+    dailyShareBtn: '分享每日挑战',
+    dailyShareInvite: '不剧透！快来捏出今天的神秘面人吧！',
+    shareLinkCopiedToast: '挑战链接已复制！',
+    shareLinkFailedToast: '复制链接失败，请重试。',
   },
 
   ru: {
@@ -969,6 +1078,24 @@ export const UI_STRINGS_V6: Record<GameLangId, GameUiStringsV6> = {
     feedbackSuccessSaved: (id) => `Сохранено (код: ${id})`,
     feedbackOpenGithubBtn: 'Открыть GitHub Issues',
     feedbackDoneBtn: 'Вернуться в игру',
+    postcardScanToRemix: 'Сканируй для ремикса',
+    showcaseBadge: 'Фигурка друга',
+    showcaseTitle: 'Вылеплено другом!',
+    showcaseSubtitle: 'Полюбуйтесь этой фигуркой Tò He или создайте свой вариант в Свободной лепке.',
+    showcaseRemixBtn: 'Сделать ремикс',
+    showcasePlayBtn: 'Играть на ярмарке',
+    showcaseCloseAria: 'Закрыть просмотр фигурки друга',
+    rushTargetBadge: (score) => `Цель: ${score}`,
+    rushTargetBeatenBadge: 'Цель побита!',
+    rushBeatWonTitle: 'Вызов принят и побит!',
+    rushBeatWonSub: (score) => `Вы превзошли результат друга в ${score} очков!`,
+    rushBeatTryAgain: (score) => `Цель была ${score} — попробуйте ещё раз!`,
+    rushChallengeFriendBtn: 'Бросить вызов другу',
+    rushShareHeadline: (score) => `Я набрал ${score} очков в Раш 60с в Tò He Craft! Сможешь побить?`,
+    dailyShareBtn: 'Поделиться днём',
+    dailyShareInvite: 'Слепи сегодняшнюю загадку без спойлеров!',
+    shareLinkCopiedToast: 'Ссылка вызова скопирована!',
+    shareLinkFailedToast: 'Не удалось скопировать ссылку.',
   },
 
   vi: {
@@ -1108,6 +1235,24 @@ export const UI_STRINGS_V6: Record<GameLangId, GameUiStringsV6> = {
     feedbackSuccessSaved: (id) => `Đã lưu an toàn (Mã: ${id})`,
     feedbackOpenGithubBtn: 'Mở trên GitHub Issues',
     feedbackDoneBtn: 'Quay lại chơi',
+    postcardScanToRemix: 'Quét để phối lại',
+    showcaseBadge: 'Tò He của bạn bè',
+    showcaseTitle: 'Tác phẩm Tò He bạn bè gửi tặng!',
+    showcaseSubtitle: 'Ngắm nhìn tác phẩm nặn tay này hoặc phối lại phiên bản riêng của bạn trong chế độ Tự Do.',
+    showcaseRemixBtn: 'Phối lại Tò He này',
+    showcasePlayBtn: 'Vào quầy chơi ngay',
+    showcaseCloseAria: 'Đóng khung xem Tò He của bạn bè',
+    rushTargetBadge: (score) => `Mục tiêu: ${score}`,
+    rushTargetBeatenBadge: 'Đã vượt mục tiêu!',
+    rushBeatWonTitle: 'Vượt thử thách ngoạn mục!',
+    rushBeatWonSub: (score) => `Bạn đã phá kỷ lục ${score} điểm của bạn bè!`,
+    rushBeatTryAgain: (score) => `Mục tiêu là ${score} điểm — thử đua lại nhé!`,
+    rushChallengeFriendBtn: 'Thách đấu bạn bè',
+    rushShareHeadline: (score) => `Mình vừa đạt ${score} điểm Đua 60s tại Tò He Craft! Bạn vượt nổi không?`,
+    dailyShareBtn: 'Chia sẻ thử thách',
+    dailyShareInvite: 'Thử nặn Tò He bí ẩn hôm nay — không lộ đáp án!',
+    shareLinkCopiedToast: 'Đã sao chép liên kết thách đấu!',
+    shareLinkFailedToast: 'Chưa sao chép được liên kết, thử lại nhé.',
   },
 };
 

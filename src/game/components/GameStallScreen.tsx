@@ -43,12 +43,14 @@ import {
   Scissors,
   Send,
   Shapes,
+  Share2,
   Smile,
   Sparkles,
   Star,
   Sun,
   Sunset,
   Timer,
+  Trophy,
   Undo2,
   Volume2,
   VolumeX,
@@ -132,6 +134,12 @@ import type {
 import { GameBenchCanvas, type AccDragState, type FloatingWordCue } from './GameBenchCanvas';
 import { PhotoBoothModal } from './PhotoBoothModal';
 import { InlineStarRatingBar } from './FeedbackModal';
+import {
+  buildDailyChallengeUrl,
+  buildRushChallengeUrl,
+  type RushBeatTarget,
+} from '@/lib/routes';
+import { SITE_CONFIG } from '@/lib/siteConfig';
 import { cn } from '@/lib/utils';
 
 export type PlayMode = 'orders' | 'rush' | 'daily' | 'free' | 'stage-express';
@@ -202,6 +210,8 @@ interface ToastItem {
 interface GameStallScreenProps {
   playMode: PlayMode;
   wallCode?: string;
+  initialFreeDna?: FigurineDNA | null;
+  rushBeatTarget?: RushBeatTarget | null;
   lang: GameLangId;
   glossLang: GlossLang;
   atmosphereOverride: AtmosphereOverride;
@@ -294,6 +304,8 @@ function CoinCountUp({ target }: { target: number }) {
 export function GameStallScreen({
   playMode,
   wallCode = '',
+  initialFreeDna = null,
+  rushBeatTarget = null,
   lang,
   glossLang,
   atmosphereOverride,
@@ -362,29 +374,36 @@ export function GameStallScreen({
   };
 
   /* ───────────── Core craft state ───────────── */
+  const hasRemixDna = playMode === 'free' && Boolean(initialFreeDna);
   const [phase, setPhase] = useState<CraftPhase>(() =>
-    playMode === 'stage-express' ? 'style' : 'dye',
+    playMode === 'stage-express' || hasRemixDna ? 'style' : 'dye',
   );
   const [styleTab, setStyleTab] = useState<StyleTab>('acc');
-  const [dyeA, setDyeA] = useState<PigmentId | null>(() => (isFree ? 'gac' : null));
-  const [dyeB, setDyeB] = useState<PigmentId | null>(() => (isFree ? 'hoe' : null));
+  const [dyeA, setDyeA] = useState<PigmentId | null>(() =>
+    hasRemixDna && initialFreeDna ? initialFreeDna.p1 : isFree ? 'gac' : null,
+  );
+  const [dyeB, setDyeB] = useState<PigmentId | null>(() =>
+    hasRemixDna && initialFreeDna ? initialFreeDna.p2 : isFree ? 'hoe' : null,
+  );
   const [activeSlot, setActiveSlot] = useState<'A' | 'B'>('A');
   const [kneadMetrics, setKneadMetrics] = useState<KneadMetrics>(createInitialKneadMetrics);
   const [kneadResult, setKneadResult] = useState<KneadEvaluation | null>(null);
   const [mascotPicked, setMascotPicked] = useState<boolean>(isFree);
   const [sculpt, setSculpt] = useState<SculptChallengeState | null>(null);
   const [dna, setDna] = useState<FigurineDNA>(() =>
-    isFree
-      ? createDefaultDna({
-          baseId: 'carp',
-          p1: 'gac',
-          p2: 'hoe',
-          mix: playMode === 'stage-express' ? 100 : 0,
-          accId: playMode === 'stage-express' ? 'nonla' : 'none',
-          lang: toStageLang(lang),
-          seed: 20260831,
-        })
-      : createOrderDna(lang, 20260831),
+    hasRemixDna && initialFreeDna
+      ? { ...initialFreeDna }
+      : isFree
+        ? createDefaultDna({
+            baseId: 'carp',
+            p1: 'gac',
+            p2: 'hoe',
+            mix: playMode === 'stage-express' ? 100 : 0,
+            accId: playMode === 'stage-express' ? 'nonla' : 'none',
+            lang: toStageLang(lang),
+            seed: 20260831,
+          })
+        : createOrderDna(lang, 20260831),
   );
   const [clueRevealed, setClueRevealed] = useState(false);
 
@@ -437,6 +456,35 @@ export function GameStallScreen({
     setToasts((prev) => [...prev.slice(-2), { id, text, tone }]);
     window.setTimeout(() => setToasts((prev) => prev.filter((t) => t.id !== id)), 2800);
   }, []);
+
+  const shareChallengeLink = useCallback(
+    async (text: string, url: string) => {
+      playGameSfx('sfx-bamboo-tap', 0.6);
+      if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+        try {
+          await navigator.share({
+            title: 'Tò He Craft',
+            text: `${text}\n${url}`,
+            url,
+          });
+          return;
+        } catch (err) {
+          if (err instanceof DOMException && err.name === 'AbortError') return;
+        }
+      }
+      if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+        try {
+          await navigator.clipboard.writeText(`${text}\n${url}`);
+          pushToast(ui6.shareLinkCopiedToast, 'green');
+          return;
+        } catch {
+          // Fall through to error toast
+        }
+      }
+      pushToast(ui6.shareLinkFailedToast, 'red');
+    },
+    [pushToast, ui6.shareLinkCopiedToast, ui6.shareLinkFailedToast],
+  );
 
   /* ───────────── Festival Rush 60s state ───────────── */
   const [rushDeadline, setRushDeadline] = useState<number>(() =>
@@ -528,11 +576,12 @@ export function GameStallScreen({
         if (finalScore > bestRushScore && finalScore > 0) setRushNewRecord(true);
         onRecordRushScore(finalScore);
         playGameSfx('sfx-celebrate', 0.72);
-        fireHeritageConfetti(finalScore >= 600 ? 'grand' : 'normal');
+        const beatTargetWon = Boolean(rushBeatTarget && finalScore > rushBeatTarget.score);
+        fireHeritageConfetti(finalScore >= 600 || beatTargetWon ? 'grand' : 'normal');
       }
     }, 250);
     return () => window.clearInterval(id);
-  }, [bestRushScore, isRush, onRecordRushScore, rushDeadline, rushFinished]);
+  }, [bestRushScore, isRush, onRecordRushScore, rushBeatTarget, rushDeadline, rushFinished]);
 
   // Guest walks away when patience runs out (combo breaks, next guest arrives)
   const patienceExpired = isRush && !rushFinished && patiencePct <= 0;
@@ -1443,6 +1492,29 @@ export function GameStallScreen({
                       </span>
                     </span>
                   </div>
+                  {rushBeatTarget && (
+                    <div
+                      data-testid="rush-target-badge"
+                      className={cn(
+                        'flex items-center justify-between gap-2 rounded-xl border px-2.5 py-1 font-mono text-[10px] font-extrabold',
+                        rushScore > rushBeatTarget.score
+                          ? 'border-[#86EFAC] bg-[#E3F6E8] text-[#14532D]'
+                          : 'border-[#E5C687] bg-[#FFF4DC] text-[#7A4B12]',
+                      )}
+                    >
+                      <span className="inline-flex items-center gap-1">
+                        <Trophy className="size-3.5 shrink-0" aria-hidden="true" />
+                        <span>
+                          {rushScore > rushBeatTarget.score
+                            ? ui6.rushTargetBeatenBadge
+                            : ui6.rushTargetBadge(rushBeatTarget.score)}
+                        </span>
+                      </span>
+                      <span className="tabular-nums">
+                        {rushScore}/{rushBeatTarget.score}
+                      </span>
+                    </div>
+                  )}
                   <div className="flex items-center gap-2 text-[10px] font-bold text-[#5C4A38]">
                     <Hourglass className="size-3 shrink-0" aria-hidden="true" />
                     <span className="shrink-0">{ui6.rushPatienceLabel}</span>
@@ -1708,7 +1780,48 @@ export function GameStallScreen({
                       <span className="rounded-full bg-[#C93B2B] px-2 py-0.5 text-[10px] text-white">{ui6.rushNewRecordBadge}</span>
                     )}
                   </div>
+                  {rushBeatTarget && (
+                    <div
+                      data-testid={rushScore > rushBeatTarget.score ? 'rush-beat-won' : 'rush-beat-miss'}
+                      className={cn(
+                        'mt-2 rounded-xl border px-3 py-1.5 text-xs font-bold',
+                        rushScore > rushBeatTarget.score
+                          ? 'border-[#86EFAC] bg-[#E3F6E8] text-[#14532D]'
+                          : 'border-[#E5C687] bg-[#FFF4DC] text-[#7A4B12]',
+                      )}
+                    >
+                      {rushScore > rushBeatTarget.score ? (
+                        <div className="flex flex-col items-center gap-0.5">
+                          <span className="inline-flex items-center gap-1 font-serif text-sm font-extrabold">
+                            <Trophy className="size-4 text-[#15803D]" aria-hidden="true" />
+                            <span>{ui6.rushBeatWonTitle}</span>
+                          </span>
+                          <span className="text-[11px] font-semibold">
+                            {ui6.rushBeatWonSub(rushBeatTarget.score)}
+                          </span>
+                        </div>
+                      ) : (
+                        <span>{ui6.rushBeatTryAgain(rushBeatTarget.score)}</span>
+                      )}
+                    </div>
+                  )}
                 </div>
+                <button
+                  type="button"
+                  data-testid="rush-challenge-btn"
+                  onClick={() => {
+                    const origin =
+                      typeof window !== 'undefined' && window.location?.origin
+                        ? window.location.origin
+                        : SITE_CONFIG.url;
+                    const challengeUrl = buildRushChallengeUrl(origin, Math.max(1, rushScore), rushServed, lang);
+                    void shareChallengeLink(ui6.rushShareHeadline(rushScore), challengeUrl);
+                  }}
+                  className="teak-btn inline-flex min-h-11 w-full items-center justify-center gap-1.5 rounded-xl px-3 text-xs font-extrabold"
+                >
+                  <Share2 className="size-4 shrink-0 text-[#C93B2B]" aria-hidden="true" />
+                  <span>{ui6.rushChallengeFriendBtn}</span>
+                </button>
                 <InlineStarRatingBar lang={lang} onPickStar={(s) => onOpenFeedback(s)} />
                 <div className="grid grid-cols-2 gap-2">
                   <button
@@ -2320,6 +2433,29 @@ export function GameStallScreen({
 
                     <InlineStarRatingBar lang={lang} onPickStar={(s) => onOpenFeedback(s)} />
                     </div>
+
+                    {playMode === 'daily' && (
+                      <button
+                        type="button"
+                        data-testid="daily-share-btn"
+                        onClick={() => {
+                          const origin =
+                            typeof window !== 'undefined' && window.location?.origin
+                              ? window.location.origin
+                              : SITE_CONFIG.url;
+                          const dailyUrl = buildDailyChallengeUrl(origin, lang);
+                          const starsEmoji = '⭐'.repeat(delivery.stars);
+                          const streakPart =
+                            dailyStreak > 0 ? ` · 🔥 ${ui6.dailyStreakLabel(dailyStreak)}` : '';
+                          const summary = `🏺 ${ui6.dailyTitle(dailyOrder.dateKey)} · ${starsEmoji}${streakPart}\n${ui6.dailyShareInvite}`;
+                          void shareChallengeLink(summary, dailyUrl);
+                        }}
+                        className="teak-btn inline-flex min-h-10 w-full shrink-0 items-center justify-center gap-1.5 rounded-xl px-3 text-xs font-extrabold"
+                      >
+                        <Share2 className="size-3.5 shrink-0 text-[#C93B2B]" aria-hidden="true" />
+                        <span>{ui6.dailyShareBtn}</span>
+                      </button>
+                    )}
 
                     <div className="mt-auto grid shrink-0 grid-cols-3 gap-1.5">
                       <button

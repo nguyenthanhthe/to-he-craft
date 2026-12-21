@@ -15,6 +15,8 @@ import type { GameLangId } from '@/game/data/lexicon';
 import { getUiStrings } from '@/game/data/uiStrings';
 import type { GlossLang } from '@/game/store/game-ui-store';
 import { playButtonPress } from '@/lib/audioFeedback';
+import { buildFigurineShareUrl } from '@/lib/routes';
+import { SITE_CONFIG } from '@/lib/siteConfig';
 
 interface PostcardModalProps {
   open: boolean;
@@ -139,7 +141,12 @@ export function PostcardModal({
 
   const handleShare = async () => {
     playButtonPress();
-    const res = await shareOrDownloadPostcard(blob, dataUrl, filename, uiLang);
+    const origin =
+      typeof window !== 'undefined' && window.location?.origin
+        ? window.location.origin
+        : SITE_CONFIG.url;
+    const shareUrl = buildFigurineShareUrl(origin, payload.dna, uiLang);
+    const res = await shareOrDownloadPostcard(blob, dataUrl, filename, uiLang, shareUrl);
     setStatus(res);
   };
 

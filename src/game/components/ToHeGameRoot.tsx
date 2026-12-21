@@ -26,12 +26,14 @@ import { getUiStrings } from '@/game/data/uiStrings';
 import { getUiStringsV6 } from '@/game/data/uiStringsV6';
 import { useToHeGameStore, type CollectedToHe } from '@/game/store/game-ui-store';
 import { CULTURAL_ACCESSORIES, FOLK_BASES } from '@/atelier/data/atelierCatalog';
+import type { FigurineDNA } from '@/atelier/engine/figurineDna';
 import { mixPigments } from '@/atelier/engine/pigmentRecipes';
 import type { PostcardPayload } from '@/atelier/engine/postcardExporter';
 import { PostcardModal } from '@/atelier/components/PostcardModal';
-import { buildStudyPinUrl, normalizeWallCode } from '@/lib/routes';
+import { buildStudyPinUrl, parseGameDeepLink, type RushBeatTarget } from '@/lib/routes';
 import { LandingScreen } from './LandingScreen';
 import { GameStallScreen, type PlayMode } from './GameStallScreen';
+import { FriendShowcaseModal } from './FriendShowcaseModal';
 import { PhotoBoothModal } from './PhotoBoothModal';
 import { PhrasebookModal } from './PhrasebookModal';
 import { FeedbackModal } from './FeedbackModal';
@@ -67,15 +69,8 @@ const CLAY_THUMB: Record<string, string> = {
 
 export function ToHeGameRoot() {
   const searchStr = useSyncExternalStore(emptySubscribe, readUrlSearch, () => '');
-  const { wallCode, legacyPin } = useMemo(() => {
-    const params = new URLSearchParams(searchStr);
-    const normWall = normalizeWallCode(params.get('wall') ?? '');
-    const rawPin = (params.get('pin') ?? '').replace(/\D/g, '');
-    return {
-      wallCode: normWall.length === 6 ? normWall : '',
-      legacyPin: rawPin.length === 6 ? rawPin : '',
-    };
-  }, [searchStr]);
+  const deepLink = useMemo(() => parseGameDeepLink(searchStr), [searchStr]);
+  const { wallCode, legacyPin } = deepLink;
 
   const lang = useToHeGameStore((s) => s.lang);
   const glossLang = useToHeGameStore((s) => s.glossLang);
@@ -103,9 +98,23 @@ export function ToHeGameRoot() {
   const toggleGlaze = useToHeGameStore((s) => s.toggleGlaze);
   const addCollectionItem = useToHeGameStore((s) => s.addCollectionItem);
 
-  const [view, setView] = useState<'landing' | 'play'>(() => (wallCode ? 'play' : 'landing'));
+  const [view, setView] = useState<'landing' | 'play'>(() =>
+    wallCode || deepLink.mode === 'rush' || deepLink.mode === 'daily' ? 'play' : 'landing',
+  );
   const [playMode, setPlayMode] = useState<PlayMode>(() =>
-    wallCode ? 'stage-express' : 'orders',
+    wallCode
+      ? 'stage-express'
+      : deepLink.mode === 'rush'
+        ? 'rush'
+        : deepLink.mode === 'daily'
+          ? 'daily'
+          : 'orders',
+  );
+  const [userNavigated, setUserNavigated] = useState(false);
+  const [showcaseDismissed, setShowcaseDismissed] = useState(false);
+  const [initialFreeDna, setInitialFreeDna] = useState<FigurineDNA | null>(null);
+  const [rushBeatTargetOverride, setRushBeatTargetOverride] = useState<RushBeatTarget | null | undefined>(
+    undefined,
   );
   const [albumOpen, setAlbumOpen] = useState(false);
   const [phrasebookOpen, setPhrasebookOpen] = useState(false);
@@ -146,15 +155,46 @@ export function ToHeGameRoot() {
     return unsub;
   }, [wallCode]);
 
+  const [deepLinkLangApplied, setDeepLinkLangApplied] = useState(false);
+
+  // Apply deep-link ?lang= once after Zustand store hydrates so persisted lang doesn't overwrite it.
+  useEffect(() => {
+    if (!hasHydrated || !deepLink.lang || deepLinkLangApplied) return;
+    setLang(deepLink.lang);
+    queueMicrotask(() => setDeepLinkLangApplied(true));
+  }, [hasHydrated, deepLink.lang, deepLinkLangApplied, setLang]);
+
+  const effectiveLang: GameLangId =
+    deepLink.lang && !deepLinkLangApplied ? deepLink.lang : lang;
+
   // Silent backward-compatibility forward for legacy classroom QR (`/?pin=XXXXXX`)
   useEffect(() => {
     if (!legacyPin || typeof window === 'undefined') return;
     window.location.replace(buildStudyPinUrl(window.location.origin, legacyPin));
   }, [legacyPin]);
 
-  const activeView = wallCode ? 'play' : view;
-  const activeMode: PlayMode = wallCode ? 'stage-express' : playMode;
-  const ui = getUiStrings(lang);
+  const activeView = wallCode
+    ? 'play'
+    : userNavigated
+      ? view
+      : deepLink.mode === 'rush' || deepLink.mode === 'daily'
+        ? 'play'
+        : view;
+  const activeMode: PlayMode = wallCode
+    ? 'stage-express'
+    : userNavigated
+      ? playMode
+      : deepLink.mode === 'rush'
+        ? 'rush'
+        : deepLink.mode === 'daily'
+          ? 'daily'
+          : playMode;
+  const activeRushTarget: RushBeatTarget | null =
+    rushBeatTargetOverride !== undefined ? rushBeatTargetOverride : deepLink.rushTarget;
+  const showFriendShowcase = Boolean(
+    !wallCode && !legacyPin && deepLink.dna && !showcaseDismissed,
+  );
+  const ui = getUiStrings(effectiveLang);
 
   // Sync <html lang> + browser tab title with the ONE active language on mount, hydration,
   // every language change, and if Next.js streaming metadata touches <title> post-mount.
@@ -182,6 +222,9 @@ export function ToHeGameRoot() {
 
   const toggleMute = () => setGameMuted(!audioState.muted);
   const startMode = (mode: PlayMode) => {
+    setUserNavigated(true);
+    if (mode !== 'free') setInitialFreeDna(null);
+    if (mode !== 'rush') setRushBeatTargetOverride(null);
     setPlayMode(mode);
     setView('play');
   };
@@ -219,7 +262,7 @@ export function ToHeGameRoot() {
     <>
       {activeView === 'landing' ? (
         <LandingScreen
-          lang={lang}
+          lang={effectiveLang}
           glossLang={glossLang}
           muted={audioState.muted}
           collectionCount={collection.length}
@@ -241,10 +284,12 @@ export function ToHeGameRoot() {
         />
       ) : (
         <GameStallScreen
-          key={`${activeMode}:${wallCode}`}
+          key={`${activeMode}:${wallCode}:${initialFreeDna ? `${initialFreeDna.baseId}-${initialFreeDna.seed}` : ''}:${activeRushTarget ? activeRushTarget.score : ''}`}
           playMode={activeMode}
           wallCode={wallCode}
-          lang={lang}
+          initialFreeDna={activeMode === 'free' ? initialFreeDna : null}
+          rushBeatTarget={activeMode === 'rush' ? activeRushTarget : null}
+          lang={effectiveLang}
           glossLang={glossLang}
           atmosphereOverride={atmosphereOverride}
           coins={coins}
@@ -259,8 +304,18 @@ export function ToHeGameRoot() {
           dailyStreak={dailyCompletedDates.length}
           showInitialCoach={hasHydrated && !coachSeen}
           collectionCount={collection.length}
-          onGoHome={() => setView('landing')}
-          onSwitchPlayMode={(nextMode) => setPlayMode(nextMode)}
+          onGoHome={() => {
+            setUserNavigated(true);
+            setInitialFreeDna(null);
+            setRushBeatTargetOverride(null);
+            setView('landing');
+          }}
+          onSwitchPlayMode={(nextMode) => {
+            setUserNavigated(true);
+            if (nextMode !== 'free') setInitialFreeDna(null);
+            if (nextMode !== 'rush') setRushBeatTargetOverride(null);
+            setPlayMode(nextMode);
+          }}
           onSelectLang={setLang}
           onCycleGloss={cycleGlossLang}
           onSetAtmosphere={setAtmosphereOverride}
@@ -483,6 +538,30 @@ export function ToHeGameRoot() {
         discoveredWordKeys={discoveredWordKeys}
         onDiscoverWord={markWordDiscovered}
         onClose={() => setPhrasebookOpen(false)}
+      />
+
+      {/* Friend Figurine Showcase sheet for valid ?dna= deep links */}
+      <FriendShowcaseModal
+        open={showFriendShowcase}
+        dna={deepLink.dna}
+        lang={effectiveLang}
+        onRemix={(sharedDna) => {
+          setShowcaseDismissed(true);
+          setInitialFreeDna(sharedDna);
+          setRushBeatTargetOverride(null);
+          setUserNavigated(true);
+          setPlayMode('free');
+          setView('play');
+        }}
+        onStartPlaying={() => {
+          setShowcaseDismissed(true);
+          setInitialFreeDna(null);
+          setRushBeatTargetOverride(null);
+          setUserNavigated(true);
+          setPlayMode('orders');
+          setView('play');
+        }}
+        onClose={() => setShowcaseDismissed(true)}
       />
 
       {/* 5-Star Community Review & Feedback -> GitHub Issues */}

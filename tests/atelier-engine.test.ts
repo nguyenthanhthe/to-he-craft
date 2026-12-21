@@ -73,12 +73,19 @@ import {
   shouldAutoOpenSpotlight,
 } from '@/atelier/lib/spotlightLayout';
 import { createSafeWebStorage } from '@/atelier/store/atelier-store';
-import { wrapTextByWidth } from '@/atelier/engine/postcardExporter';
+import {
+  MAX_POSTCARD_QR_SIZE,
+  SHARE_TEXT,
+  buildPostcardQrData,
+  wrapTextByWidth,
+} from '@/atelier/engine/postcardExporter';
 import {
   ACCESSORY_IDS,
   FOLK_BASE_IDS,
   MAX_DNA_BYTES,
   createDefaultDna,
+  decodeFigurineDnaUrl,
+  encodeFigurineDnaUrl,
   mulberry32,
   normalizeGrooveStroke,
   parseFigurineDna,
@@ -87,6 +94,15 @@ import {
   type AccessoryId,
   type GrooveStroke,
 } from '@/atelier/engine/figurineDna';
+import {
+  MAX_RUSH_BEAT,
+  MAX_RUSH_SERVED,
+  buildDailyChallengeUrl,
+  buildFigurineShareUrl,
+  buildRushChallengeUrl,
+  parseGameDeepLink,
+} from '@/lib/routes';
+import { buildDailyShareText, getDailyChallengeForDate } from '@/lib/dailyChallenge';
 import {
   CLAY_NODE_COUNT,
   PARTICLE_POOL_SIZE,
@@ -1738,4 +1754,169 @@ test('test_mascot_accessory_anchors_60_grid_and_hat_invariants', () => {
     }
   }
   assert.equal(totalChecked, 60);
+});
+
+test('test_figurine_dna_url_roundtrip_and_strict_rejection', () => {
+  const maxGrooves: GrooveStroke[] = [
+    [12, 34, 240, 210],
+    [25, 45, 220, 190],
+    [35, 55, 200, 175],
+    [45, 65, 185, 160],
+    [55, 75, 170, 145],
+    [100, 110, 255, 255],
+  ];
+  const full = createDefaultDna({
+    baseId: 'phoenix',
+    p1: 'gac',
+    p2: 'cham',
+    mix: 100,
+    squash: -15,
+    faceId: 'proud',
+    accId: 'hanbok',
+    grooves: maxGrooves,
+    lang: 'fr',
+    tier: 'respectful',
+    seed: 123456789,
+  });
+
+  // 1. Compact Base64url round-trip (URL-safe, no padding)
+  const encoded = encodeFigurineDnaUrl(full);
+  assert.match(encoded, /^[A-Za-z0-9_-]+$/);
+  const decoded = decodeFigurineDnaUrl(encoded);
+  assert.equal(decoded.ok, true);
+  if (decoded.ok) {
+    assert.deepEqual(decoded.dna, full);
+  }
+
+  // 2. Trimmed-grooves encoding for compact QR
+  const trimmedEncoded = encodeFigurineDnaUrl(full, { trimGrooves: true });
+  assert.ok(trimmedEncoded.length < encoded.length);
+  const trimmedDecoded = decodeFigurineDnaUrl(trimmedEncoded);
+  assert.equal(trimmedDecoded.ok, true);
+  if (trimmedDecoded.ok) {
+    assert.deepEqual(trimmedDecoded.dna, { ...full, grooves: [] });
+  }
+
+  // 3. Full-key JSON Base64url also decodes cleanly
+  const fullJsonToken = Buffer.from(serializeFigurineDna(full), 'utf8').toString('base64url');
+  const fullJsonDecoded = decodeFigurineDnaUrl(fullJsonToken);
+  assert.equal(fullJsonDecoded.ok, true);
+  if (fullJsonDecoded.ok) {
+    assert.deepEqual(fullJsonDecoded.dna, full);
+  }
+
+  // 4. Strict rejection: empty, bad chars, bad JSON, free-text injection, bad enum, bad version, >400B
+  assert.equal(decodeFigurineDnaUrl('').ok, false);
+  assert.equal(decodeFigurineDnaUrl('not+valid/base64==').ok, false);
+  assert.equal(decodeFigurineDnaUrl('!!!invalid!!!').ok, false);
+  assert.equal(decodeFigurineDnaUrl(Buffer.from('not-json', 'utf8').toString('base64url')).ok, false);
+
+  const injected = Buffer.from(
+    JSON.stringify({ v: 1, b: 'carp', p1: 'gac', p2: 'hoe', m: 100, q: 0, f: 'smile', a: 'nonla', l: 'en', t: 'friendly', s: 1, name: 'HACKER' }),
+    'utf8',
+  ).toString('base64url');
+  assert.equal(decodeFigurineDnaUrl(injected).ok, false);
+
+  const badEnum = Buffer.from(
+    JSON.stringify({ v: 1, b: 'spaceship', p1: 'gac', p2: 'hoe', m: 100, q: 0, f: 'smile', a: 'nonla', l: 'en', t: 'friendly', s: 1 }),
+    'utf8',
+  ).toString('base64url');
+  assert.equal(decodeFigurineDnaUrl(badEnum).ok, false);
+
+  const badVersion = Buffer.from(
+    JSON.stringify({ v: 2, b: 'carp', p1: 'gac', p2: 'hoe', m: 100, q: 0, f: 'smile', a: 'nonla', l: 'en', t: 'friendly', s: 1 }),
+    'utf8',
+  ).toString('base64url');
+  assert.equal(decodeFigurineDnaUrl(badVersion).ok, false);
+
+  const oversized = Buffer.from('a'.repeat(MAX_DNA_BYTES + 20), 'utf8').toString('base64url');
+  assert.equal(decodeFigurineDnaUrl(oversized).ok, false);
+});
+
+test('test_routes_deep_links_postcard_qr_and_localized_daily_share', () => {
+  const origin = 'https://tohe-ulis.pages.dev';
+  const sampleDna = createDefaultDna({
+    baseId: 'dragon',
+    p1: 'cham',
+    p2: 'hoe',
+    mix: 100,
+    squash: 12,
+    faceId: 'wink',
+    accId: 'lantern',
+    grooves: [
+      [10, 20, 200, 210],
+      [20, 30, 190, 200],
+      [30, 40, 180, 190],
+      [40, 50, 170, 180],
+      [50, 60, 160, 170],
+      [60, 70, 150, 160],
+    ],
+    lang: 'fr',
+    tier: 'friendly',
+    seed: 987654321,
+  });
+
+  // 1. Figurine DNA deep link round-trip
+  const dnaUrl = buildFigurineShareUrl(origin, sampleDna, 'fr');
+  const dnaParsed = parseGameDeepLink(new URL(dnaUrl).search);
+  assert.equal(dnaParsed.lang, 'fr');
+  assert.deepEqual(dnaParsed.dna, sampleDna);
+  assert.equal(dnaParsed.mode, null);
+
+  // Malformed ?dna= degrades silently to normal landing
+  const badDnaParsed = parseGameDeepLink('?dna=tampered_invalid_payload&lang=fr');
+  assert.equal(badDnaParsed.dna, null);
+  assert.equal(badDnaParsed.mode, null);
+  assert.equal(badDnaParsed.lang, 'fr');
+
+  // 2. Rush challenge deep link & bounds clamping
+  const rushUrl = buildRushChallengeUrl(origin, 450, 5, 'en');
+  assert.equal(rushUrl, `${origin}/?mode=rush&beat=450&served=5&lang=en`);
+  const rushParsed = parseGameDeepLink(new URL(rushUrl).search);
+  assert.equal(rushParsed.mode, 'rush');
+  assert.equal(rushParsed.lang, 'en');
+  assert.deepEqual(rushParsed.rushTarget, { score: 450, served: 5 });
+
+  // Builder clamps extreme values; parser rejects out-of-range / non-numeric beat silently
+  const clampedRush = buildRushChallengeUrl(origin, 9999999, 5000, 'jp');
+  assert.equal(clampedRush, `${origin}/?mode=rush&beat=${MAX_RUSH_BEAT}&served=${MAX_RUSH_SERVED}&lang=jp`);
+  assert.equal(parseGameDeepLink('?mode=rush&beat=-10&lang=en').rushTarget, null);
+  assert.equal(parseGameDeepLink('?mode=rush&beat=9999999&lang=en').rushTarget, null);
+  assert.equal(parseGameDeepLink('?mode=rush&beat=abc&lang=en').rushTarget, null);
+
+  // 3. Daily Craft deep link & legacy ?daily=1
+  const dailyUrl = buildDailyChallengeUrl(origin, 'kr');
+  assert.equal(dailyUrl, `${origin}/?mode=daily&lang=kr`);
+  assert.equal(parseGameDeepLink(new URL(dailyUrl).search).mode, 'daily');
+  assert.equal(parseGameDeepLink(new URL(dailyUrl).search).lang, 'kr');
+  assert.equal(parseGameDeepLink('?daily=1').mode, 'daily');
+
+  // 4. Precedence: ?wall= and ?pin= take precedence over ?dna= and ?mode=
+  const wallWins = parseGameDeepLink(`?wall=AB23CD&mode=rush&beat=450&dna=${encodeFigurineDnaUrl(sampleDna)}`);
+  assert.equal(wallWins.wallCode, 'AB23CD');
+  assert.equal(wallWins.dna, null);
+  assert.equal(wallWins.mode, null);
+
+  const pinWins = parseGameDeepLink('?pin=123456&daily=1');
+  assert.equal(pinWins.legacyPin, '123456');
+  assert.equal(pinWins.mode, null);
+
+  // 5. Postcard QR stays within QR version 10 budget (<= 59 modules incl. border: 1) & KR/JP SHARE_TEXT have no ULIS
+  const qr = buildPostcardQrData(sampleDna, 'fr', origin);
+  assert.ok(qr.size <= MAX_POSTCARD_QR_SIZE, `Expected QR size <= ${MAX_POSTCARD_QR_SIZE}, got ${qr.size}`);
+  const qrDecoded = parseGameDeepLink(new URL(qr.url).search);
+  assert.ok(qrDecoded.dna, 'QR URL must decode to a valid FigurineDNA');
+  assert.equal(qrDecoded.dna?.baseId, 'dragon');
+  assert.equal(qrDecoded.lang, 'fr');
+
+  for (const lang of GAME_LANG_ORDER) {
+    assert.equal(SHARE_TEXT[lang].includes('ULIS'), false, `SHARE_TEXT.${lang} must not contain ULIS`);
+  }
+
+  // 6. Localized 7-language buildDailyShareText
+  const dailySpec = getDailyChallengeForDate('2026-12-21');
+  for (const lang of GAME_LANG_ORDER) {
+    const share = buildDailyShareText(dailySpec, undefined, 3, lang, origin);
+    assert.ok(share.includes(`?mode=daily&lang=${lang}`), `Daily share for ${lang} must include ?mode=daily&lang=${lang}`);
+  }
 });

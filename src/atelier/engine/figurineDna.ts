@@ -254,6 +254,142 @@ export function validateStrictDnaPayload(
   return { ok: true, dna, json };
 }
 
+const COMPACT_KEY_TO_FULL: Readonly<Record<string, keyof FigurineDNA>> = {
+  v: 'v',
+  b: 'baseId',
+  p1: 'p1',
+  p2: 'p2',
+  m: 'mix',
+  q: 'squash',
+  f: 'faceId',
+  a: 'accId',
+  g: 'grooves',
+  l: 'lang',
+  t: 'tier',
+  s: 'seed',
+};
+
+const BASE64URL_RE = /^[A-Za-z0-9_-]+$/;
+const MAX_DNA_BASE64URL_LEN = Math.ceil((MAX_DNA_BYTES * 4) / 3) + 4;
+
+function encodeBytesToBase64Url(bytes: Uint8Array): string {
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += 1) {
+    binary += String.fromCharCode(bytes[i]);
+  }
+  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+function decodeBase64UrlToString(encoded: string): string | null {
+  if (!encoded || encoded.length > MAX_DNA_BASE64URL_LEN || !BASE64URL_RE.test(encoded)) {
+    return null;
+  }
+  const padLen = (4 - (encoded.length % 4)) % 4;
+  const padded = encoded.replace(/-/g, '+').replace(/_/g, '/') + '='.repeat(padLen);
+  try {
+    const binary = atob(padded);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i += 1) {
+      bytes[i] = binary.charCodeAt(i);
+    }
+    if (bytes.length > MAX_DNA_BYTES) return null;
+    return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Encode FigurineDNA into a compact URL-safe Base64url token (no padding).
+ * Uses short key aliases and omits empty grooves so QR codes stay scan-friendly (<= QR v10).
+ * Optionally trims grooves when encoding for space-constrained QR codes.
+ */
+export function encodeFigurineDnaUrl(
+  dna: FigurineDNA,
+  options?: { trimGrooves?: boolean },
+): string {
+  const safe = parseFigurineDna(dna);
+  const grooves = options?.trimGrooves ? [] : safe.grooves;
+  const compactObj: Record<string, unknown> = {
+    v: safe.v,
+    b: safe.baseId,
+    p1: safe.p1,
+    p2: safe.p2,
+    m: safe.mix,
+    q: safe.squash,
+    f: safe.faceId,
+    a: safe.accId,
+    l: safe.lang,
+    t: safe.tier,
+    s: safe.seed,
+  };
+  if (grooves.length > 0) {
+    compactObj.g = grooves;
+  }
+  let json = JSON.stringify(compactObj);
+  if (utf8ByteLength(json) > MAX_DNA_BYTES) {
+    delete compactObj.g;
+    json = JSON.stringify(compactObj);
+  }
+  return encodeBytesToBase64Url(new TextEncoder().encode(json));
+}
+
+/**
+ * Decode a URL-safe Base64url FigurineDNA token and validate strictly via `validateStrictDnaPayload`.
+ * Accepts both compact short-key tokens and full-key JSON Base64url tokens, while rejecting
+ * unknown keys, free-text injection, invalid enums, unsupported versions, and >400B payloads.
+ */
+export function decodeFigurineDnaUrl(
+  encoded: string,
+): { ok: true; dna: FigurineDNA; json: string } | { ok: false; error: string } {
+  const trimmed = typeof encoded === 'string' ? encoded.trim() : '';
+  if (!trimmed) {
+    return { ok: false, error: 'dna_empty' };
+  }
+  if (trimmed.length > MAX_DNA_BASE64URL_LEN) {
+    return { ok: false, error: 'dna_too_large' };
+  }
+  if (!BASE64URL_RE.test(trimmed)) {
+    return { ok: false, error: 'dna_invalid_encoding' };
+  }
+
+  const decodedText = decodeBase64UrlToString(trimmed);
+  if (decodedText === null) {
+    return { ok: false, error: 'dna_invalid_encoding' };
+  }
+  if (utf8ByteLength(decodedText) > MAX_DNA_BYTES) {
+    return { ok: false, error: 'dna_too_large' };
+  }
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(decodedText);
+  } catch {
+    return { ok: false, error: 'dna_invalid_json' };
+  }
+
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    return { ok: false, error: 'dna_schema_invalid' };
+  }
+
+  const record = parsed as Record<string, unknown>;
+  // Expand compact short-key format while preserving any unknown keys so strict Zod validation rejects them.
+  let candidate: Record<string, unknown> = record;
+  if ('b' in record && !('baseId' in record)) {
+    const expanded: Record<string, unknown> = {};
+    for (const [k, val] of Object.entries(record)) {
+      const mapped = COMPACT_KEY_TO_FULL[k];
+      expanded[mapped ?? k] = val;
+    }
+    if (!('grooves' in expanded)) {
+      expanded.grooves = [];
+    }
+    candidate = expanded;
+  }
+
+  return validateStrictDnaPayload(candidate);
+}
+
 /** Deterministic uint32 Mulberry32 PRNG for consistent organic clay speckle across Canvas, PNG & Stage. */
 export function mulberry32(seed: number): () => number {
   let state = seed >>> 0;
