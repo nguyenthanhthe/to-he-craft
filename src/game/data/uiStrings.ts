@@ -18,6 +18,11 @@ export interface GameUiStrings {
   pillVoices: string;
   pickLangPrompt: string;
   playNowCta: string;
+  openingPlayCta: string;
+  openingSkipCta: string;
+  openingAudioOnAria: string;
+  openingAudioOffAria: string;
+  stallCanvasAria: string;
   freeSculptCta: string;
   sculptedCountSuffix: string;
   // Header & accessibility
@@ -144,6 +149,11 @@ export const UI_STRINGS: Record<GameLangId, GameUiStrings> = {
     pillVoices: '7 Native Voices',
     pickLangPrompt: 'Choose your language:',
     playNowCta: 'PLAY NOW',
+    openingPlayCta: 'Play',
+    openingSkipCta: 'Skip',
+    openingAudioOnAria: 'Enable stall sound',
+    openingAudioOffAria: 'Mute stall sound',
+    stallCanvasAria: 'Interactive Vietnamese Tò He craft stall with glutinous rice dough, natural plant dye bowls, woven bamboo tray, bamboo comb, and skewer',
     freeSculptCta: 'Free Sculpt',
     sculptedCountSuffix: 'Sculpted',
     homeAria: 'Home title screen',
@@ -262,6 +272,11 @@ export const UI_STRINGS: Record<GameLangId, GameUiStrings> = {
     pillVoices: '7개국 원어민 음성',
     pickLangPrompt: '언어를 선택하세요:',
     playNowCta: '지금 시작',
+    openingPlayCta: '플레이',
+    openingSkipCta: '건너뛰기',
+    openingAudioOnAria: '공방 소리 켜기',
+    openingAudioOffAria: '공방 소리 끄기',
+    stallCanvasAria: '찹쌀 반죽, 천연 식물 염료 그릇, 대나무 쟁반, 대나무 빗, 꼬치가 놓인 베트남 Tò He 공방',
     freeSculptCta: '자유 빚기',
     sculptedCountSuffix: '작품',
     homeAria: '홈 화면으로',
@@ -380,6 +395,11 @@ export const UI_STRINGS: Record<GameLangId, GameUiStrings> = {
     pillVoices: '7言語ネイティブ音声',
     pickLangPrompt: '言語を選んでください:',
     playNowCta: '今すぐ遊ぶ',
+    openingPlayCta: 'プレイ',
+    openingSkipCta: 'スキップ',
+    openingAudioOnAria: '屋台の音をオンにする',
+    openingAudioOffAria: '屋台の音をミュートする',
+    stallCanvasAria: 'もち米の生地、天然植物染料の器、竹の盆、竹ぐし、くしが並ぶベトナムのTò He屋台',
     freeSculptCta: '自由につくる',
     sculptedCountSuffix: '作品',
     homeAria: 'タイトル画面へ',
@@ -498,6 +518,11 @@ export const UI_STRINGS: Record<GameLangId, GameUiStrings> = {
     pillVoices: '7 voix natives',
     pickLangPrompt: 'Choisissez une langue :',
     playNowCta: 'JOUER',
+    openingPlayCta: 'Jouer',
+    openingSkipCta: 'Passer',
+    openingAudioOnAria: 'Activer le son de l’atelier',
+    openingAudioOffAria: 'Couper le son de l’atelier',
+    stallCanvasAria: 'Étal artisanal vietnamien de Tò He avec pâte de riz gluant, bols de teintures végétales, plateau en bambou tressé, peigne et bâtonnet',
     freeSculptCta: 'Atelier Libre',
     sculptedCountSuffix: 'Créations',
     homeAria: 'Écran d’accueil',
@@ -616,6 +641,11 @@ export const UI_STRINGS: Record<GameLangId, GameUiStrings> = {
     pillVoices: '7语种母语配音',
     pickLangPrompt: '选择探索语言：',
     playNowCta: '立即开始',
+    openingPlayCta: '开始',
+    openingSkipCta: '跳过',
+    openingAudioOnAria: '开启工坊声音',
+    openingAudioOffAria: '静音工坊声音',
+    stallCanvasAria: '越南Tò He手工艺摊位，摆放糯米面团、天然植物颜料碗、编织竹盘、竹梳和竹签',
     freeSculptCta: '自由创作',
     sculptedCountSuffix: '件作品',
     homeAria: '返回主界面',
@@ -734,6 +764,11 @@ export const UI_STRINGS: Record<GameLangId, GameUiStrings> = {
     pillVoices: '7 живых голосов',
     pickLangPrompt: 'Выберите язык:',
     playNowCta: 'ИГРАТЬ',
+    openingPlayCta: 'Играть',
+    openingSkipCta: 'Пропустить',
+    openingAudioOnAria: 'Включить звук мастерской',
+    openingAudioOffAria: 'Выключить звук мастерской',
+    stallCanvasAria: 'Вьетнамская мастерская Tò He с рисовым тестом, чашами натуральных растительных красителей, плетеным бамбуковым подносом, гребнем и шпажкой',
     freeSculptCta: 'Свободная лепка',
     sculptedCountSuffix: 'фигурок',
     homeAria: 'Главный экран',
@@ -852,6 +887,11 @@ export const UI_STRINGS: Record<GameLangId, GameUiStrings> = {
     pillVoices: 'Chạm là nói 7 tiếng',
     pickLangPrompt: 'Chọn ngôn ngữ bạn muốn khám phá:',
     playNowCta: 'CHƠI NGAY',
+    openingPlayCta: 'Chơi',
+    openingSkipCta: 'Bỏ qua',
+    openingAudioOnAria: 'Bật âm thanh gian hàng',
+    openingAudioOffAria: 'Tắt âm thanh gian hàng',
+    stallCanvasAria: 'Gian hàng nặn Tò He Việt Nam với bột gạo nếp, chén màu tự nhiên, mẹt tre đan, lược tre và que tre',
     freeSculptCta: 'Nặn Tự Do',
     sculptedCountSuffix: 'Tò He đã nặn',
     homeAria: 'Về màn hình chính',

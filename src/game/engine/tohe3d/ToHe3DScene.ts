@@ -10,9 +10,10 @@
  *    physically attached 3D accessories + 3D carved comb grooves + interactive 360° turntable!
  */
 import * as THREE from 'three';
-import type { AccessoryId, FigurineDNA } from '@/atelier/engine/figurineDna';
+import { createDefaultDna, type AccessoryId, type FigurineDNA } from '@/atelier/engine/figurineDna';
 import { getPigmentMeta, mixPigments } from '@/atelier/engine/pigmentRecipes';
 import type { CraftPhase, FestivalTimeOfDay } from '@/game/engine/craftLoopEngine';
+import type { OpeningCameraPose, OpeningFrameState } from '@/game/engine/openingStoryboard';
 import {
   createClayMaterials,
   getBambooTexture,
@@ -63,6 +64,12 @@ export interface Scene3DState {
   /** Glowing magnetic socket halo */
   showSocketForAcc: Exclude<AccessoryId, 'none'> | null;
   dragPreviewAcc: DragPreview3D | null;
+  /** Optional active opening storyboard frame (takes over camera & staging during 0..7.2s). */
+  opening?: OpeningFrameState | null;
+  /** Optional camera override during 250ms Skip/Play handoff ease. */
+  cameraOverride?: OpeningCameraPose | null;
+  /** True when prefers-reduced-motion: reduce is active. */
+  reducedMotion?: boolean;
 }
 
 function disposeObjectTree(root: THREE.Object3D): void {
@@ -96,6 +103,8 @@ export class ToHe3DStudio {
   private doughTexture: THREE.CanvasTexture;
   private doughMat: THREE.MeshPhysicalMaterial;
   private doughWhistleRings: THREE.Mesh[];
+  private restStick: THREE.Mesh;
+  private readonly restStickBaseRotZ = 0.78;
   private figurinePivot: THREE.Group;
   private socketRing: THREE.Mesh;
   private particlePoints: THREE.Points;
@@ -110,16 +119,28 @@ export class ToHe3DStudio {
   private activePreviewKey = '';
   private lastModelKey = '';
   private lastDoughPaintKey = '';
+  private lastDoughDeformKey = '';
   private lastAtmo: FestivalTimeOfDay | null = null;
+  private baseRimIntensity = 0.55;
+  private lastCameraPose: OpeningCameraPose = { pos: [0, 1.35, 6.2], lookAt: [0, -0.05, 0] };
+  private readonly openingCarpDna: FigurineDNA = createDefaultDna({
+    baseId: 'carp',
+    p1: 'gac',
+    p2: 'hoe',
+    mix: 100,
+    faceId: 'smile',
+    accId: 'none',
+    seed: 20260831,
+  });
   private bgTextures: Partial<Record<FestivalTimeOfDay, THREE.CanvasTexture>> = {};
   private disposed = false;
 
-  constructor(canvas: HTMLCanvasElement) {
+  constructor(canvas: HTMLCanvasElement, options?: { preserveDrawingBuffer?: boolean }) {
     this.renderer = new THREE.WebGLRenderer({
       canvas,
       antialias: true,
       alpha: true,
-      preserveDrawingBuffer: true,
+      preserveDrawingBuffer: options?.preserveDrawingBuffer ?? false,
       powerPreference: 'high-performance',
     });
     this.renderer.shadowMap.enabled = true;
@@ -141,7 +162,7 @@ export class ToHe3DStudio {
     this.keyLight = new THREE.DirectionalLight('#FFF5E0', 2.0);
     this.keyLight.position.set(-3.2, 5.4, 4.4);
     this.keyLight.castShadow = true;
-    this.keyLight.shadow.mapSize.set(1024, 1024);
+    this.keyLight.shadow.mapSize.set(512, 512);
     this.keyLight.shadow.camera.near = 1;
     this.keyLight.shadow.camera.far = 16;
     this.keyLight.shadow.camera.left = -3.4;
@@ -208,9 +229,10 @@ export class ToHe3DStudio {
     this.doughMesh.castShadow = true;
     this.doughMesh.receiveShadow = true;
 
-    const { group: doughGroup, whistleRings } = this.buildDoughBenchGroup(this.doughMesh);
+    const { group: doughGroup, whistleRings, restStick } = this.buildDoughBenchGroup(this.doughMesh);
     this.doughGroup = doughGroup;
     this.doughWhistleRings = whistleRings;
+    this.restStick = restStick;
     this.stageRoot.add(this.doughGroup);
 
     // Phase 3/4 Figurine turntable pivot
@@ -360,6 +382,7 @@ export class ToHe3DStudio {
   private buildDoughBenchGroup(doughMesh: THREE.Mesh): {
     group: THREE.Group;
     whistleRings: THREE.Mesh[];
+    restStick: THREE.Mesh;
   } {
     const group = new THREE.Group();
     group.position.set(0, -1.32, 0.05);
@@ -435,7 +458,7 @@ export class ToHe3DStudio {
     }
     group.add(whistle);
 
-    return { group, whistleRings };
+    return { group, whistleRings, restStick };
   }
 
   private getBackdropTexture(timeOfDay: FestivalTimeOfDay): THREE.CanvasTexture {
@@ -531,6 +554,7 @@ export class ToHe3DStudio {
       this.fillLight.intensity = 0.78;
       this.rimLight.color.set('#FFF2D6');
       this.rimLight.intensity = 0.55;
+      this.baseRimIntensity = 0.55;
       this.lanternPropsGroup.visible = false;
       pMat.color.set('#FFF8DF');
       pMat.size = 0.075;
@@ -545,6 +569,7 @@ export class ToHe3DStudio {
       this.fillLight.intensity = 0.68;
       this.rimLight.color.set('#FFD482');
       this.rimLight.intensity = 0.92;
+      this.baseRimIntensity = 0.92;
       this.lanternPropsGroup.visible = false;
       pMat.color.set('#FFB6C1');
       pMat.size = 0.11;
@@ -560,6 +585,7 @@ export class ToHe3DStudio {
       this.fillLight.intensity = 0.65;
       this.rimLight.color.set('#96A8FF');
       this.rimLight.intensity = 0.78;
+      this.baseRimIntensity = 0.78;
       this.lanternPropsGroup.visible = true;
       pMat.color.set('#FFE175');
       pMat.size = 0.105;
@@ -677,43 +703,174 @@ export class ToHe3DStudio {
     return { nx: (wp.x + 1) * 0.5, ny: (1 - wp.y) * 0.5 };
   }
 
+  getCameraPose(): OpeningCameraPose {
+    return {
+      pos: [...this.lastCameraPose.pos],
+      lookAt: [...this.lastCameraPose.lookAt],
+    };
+  }
+
   resize(widthCss: number, heightCss: number, dpr: number): void {
     if (this.disposed) return;
     const w = Math.max(1, Math.round(widthCss));
     const h = Math.max(1, Math.round(heightCss));
-    this.renderer.setPixelRatio(Math.min(2, Math.max(1, dpr)));
+    const viewportW = typeof window !== 'undefined' ? window.innerWidth : w;
+    const maxDpr = viewportW <= 768 || w <= 768 ? 1.5 : 2;
+    this.renderer.setPixelRatio(Math.min(maxDpr, Math.max(1, dpr)));
     this.renderer.setSize(w, h, false);
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
   }
 
+  private updateDoughVerticesIfDirty(
+    dentX: number,
+    dentY: number,
+    dentStrength: number,
+    breathe: number,
+    kneadPulse: number,
+  ): void {
+    const key = `${Math.round(dentX * 50)}|${Math.round(dentY * 50)}|${Math.round(dentStrength * 100)}|${Math.round(breathe * 250)}|${Math.round(kneadPulse * 100)}`;
+    if (key === this.lastDoughDeformKey) return;
+    this.lastDoughDeformKey = key;
+
+    const posAttr = this.doughMesh.geometry.attributes.position as THREE.BufferAttribute;
+    const pulseSX = 1 + kneadPulse * 0.085;
+    const pulseSY = 1 - kneadPulse * 0.11;
+    for (let i = 0; i < posAttr.count; i += 1) {
+      const bx = this.doughBasePos[i * 3];
+      const by = this.doughBasePos[i * 3 + 1];
+      const bz = this.doughBasePos[i * 3 + 2];
+      let x = bx * breathe * pulseSX;
+      let y = by * breathe * pulseSY;
+      let z = bz * breathe * pulseSX;
+      if (dentStrength > 0.002) {
+        const dist = Math.hypot(bx - dentX * 0.85, bz - dentY * 0.85);
+        const dent = dentStrength * Math.exp(-dist * dist * 3.4);
+        const bulge = dentStrength * 0.24 * Math.exp(-Math.pow(dist - 0.65, 2) * 3.0);
+        const yOff = by > 0 ? -dent * 0.26 + bulge * 0.14 : 0;
+        x = bx * (breathe * pulseSX + bulge * 0.12);
+        y = by * breathe * pulseSY + yOff;
+        z = bz * (breathe * pulseSX + bulge * 0.12);
+      }
+      posAttr.setXYZ(i, x, y, z);
+    }
+    posAttr.needsUpdate = true;
+    this.doughMesh.geometry.computeVertexNormals();
+  }
+
   render(state: Scene3DState, timeSec: number): void {
     if (this.disposed) return;
-    this.applyAtmosphere(state.timeOfDay);
+    const reduced = Boolean(state.reducedMotion || state.opening?.reducedMotion);
+    this.applyAtmosphere(state.opening ? 'morning' : state.timeOfDay);
+
+    // Update ambient motes / petals / fireflies (disabled under reduced motion)
+    this.particlePoints.visible = !reduced;
+    if (!reduced) {
+      for (let i = 0; i < this.particleSeeds.length / 3; i += 1) {
+        const s0 = this.particleSeeds[i * 3];
+        const s1 = this.particleSeeds[i * 3 + 1];
+        const s2 = this.particleSeeds[i * 3 + 2];
+        const drift = state.timeOfDay === 'golden' ? -0.22 : 0.14;
+        this.particlePositions[i * 3] = (s0 - 0.5) * 4.8 + Math.sin(timeSec * 0.7 + i) * 0.25;
+        const rawY = (s1 + timeSec * drift * 0.12) % 1;
+        this.particlePositions[i * 3 + 1] = ((rawY < 0 ? rawY + 1 : rawY) - 0.3) * 3.4;
+        this.particlePositions[i * 3 + 2] = (s2 - 0.5) * 2.2 + Math.cos(timeSec * 0.6 + i) * 0.18;
+      }
+      (this.particlePoints.geometry.attributes.position as THREE.BufferAttribute).needsUpdate = true;
+    }
+
+    // Real-time 7.2s opening storyboard staging inside the same persistent WebGL scene
+    if (state.opening) {
+      const op = state.opening;
+      this.camera.position.set(op.camera.pos[0], op.camera.pos[1], op.camera.pos[2]);
+      this.camera.lookAt(op.camera.lookAt[0], op.camera.lookAt[1], op.camera.lookAt[2]);
+      this.lastCameraPose = {
+        pos: [...op.camera.pos],
+        lookAt: [...op.camera.lookAt],
+      };
+
+      this.rimLight.intensity = this.baseRimIntensity + op.rimBoost * 1.45;
+      this.doughGroup.visible = op.showDoughBench;
+      this.figurinePivot.visible = op.showCarpSilhouette;
+      this.socketRing.visible = false;
+
+      if (op.showDoughBench) {
+        const useMarble = op.doughMarbleMix > 0.5;
+        const p1Hex = useMarble ? '#D63228' : getPigmentMeta('rice').hex;
+        const p2Hex = useMarble ? '#EAB308' : getPigmentMeta('rice').hex;
+        const blendHex = useMarble ? '#FAF2E1' : mixPigments('rice', 'rice', 1).hex;
+        const mixVal = useMarble ? Math.round(op.doughMarbleMix) : 0;
+        const paintKey = `op|${p1Hex}|${p2Hex}|${Math.round(mixVal / 2)}|${Math.round(op.doughSwirlAngle * 10)}`;
+        if (paintKey !== this.lastDoughPaintKey) {
+          this.lastDoughPaintKey = paintKey;
+          paintMarbledDoughCanvas(this.doughCanvas, p1Hex, p2Hex, blendHex, mixVal, op.doughSwirlAngle);
+          this.doughTexture.needsUpdate = true;
+        }
+
+        const breathe = reduced ? 1 : 1 + Math.sin(timeSec * 2.0) * 0.012;
+        this.updateDoughVerticesIfDirty(0, 0, 0, breathe, op.doughKneadPulse);
+        this.doughMesh.rotation.y = op.doughSwirlAngle * 0.25;
+        this.restStick.rotation.z = this.restStickBaseRotZ + op.skewerTiltRad;
+        for (const ring of this.doughWhistleRings) {
+          (ring.material as THREE.MeshBasicMaterial).opacity = 0;
+        }
+      }
+
+      if (op.showCarpSilhouette) {
+        this.syncFigurineModel(this.openingCarpDna, false);
+        this.syncDragPreview(null);
+        const s = op.reducedMotion ? 0.84 : Math.max(0.01, 0.72 + 0.28 * op.carpOpacity);
+        this.figurinePivot.scale.setScalar(s);
+        if (op.reducedMotion) {
+          this.figurinePivot.position.set(0.38, 0.14, -0.32);
+        } else {
+          this.figurinePivot.position.set(0, 0.34 + op.carpLiftY, 0.15);
+        }
+        this.figurinePivot.rotation.set(0, 0.14 + op.carpYawRad, 0);
+        if (this.activeSkewer) {
+          this.activeSkewer.whistleGroup.scale.setScalar(1);
+          for (const ring of this.activeSkewer.waveRings) {
+            (ring.material as THREE.MeshBasicMaterial).opacity = 0;
+          }
+        }
+      }
+
+      this.renderer.render(this.scene, this.camera);
+      return;
+    }
+
+    // Restore neutral opening overrides during interactive gameplay
+    this.rimLight.intensity = this.baseRimIntensity;
+    this.restStick.rotation.z = this.restStickBaseRotZ;
+    this.figurinePivot.position.x = 0;
+    this.figurinePivot.position.z = 0.15;
 
     const isDoughView = state.phase === 'dye';
     const isMorphingSculpt = state.phase === 'sculpt' && state.sculptStep < 2;
 
-    // Smooth camera framing per phase
-    const targetCamY = isDoughView ? 3.25 : 1.15;
-    const targetCamZ = isDoughView ? 4.45 : 5.75;
-    const targetLookY = isDoughView ? -1.18 : 0.05;
-    this.camera.position.y += (targetCamY - this.camera.position.y) * 0.14;
-    this.camera.position.z += (targetCamZ - this.camera.position.z) * 0.14;
-    this.camera.lookAt(0, targetLookY, 0);
-
-    // Update ambient motes / petals / fireflies
-    for (let i = 0; i < this.particleSeeds.length / 3; i += 1) {
-      const s0 = this.particleSeeds[i * 3];
-      const s1 = this.particleSeeds[i * 3 + 1];
-      const s2 = this.particleSeeds[i * 3 + 2];
-      const drift = state.timeOfDay === 'golden' ? -0.22 : 0.14;
-      this.particlePositions[i * 3] = (s0 - 0.5) * 4.8 + Math.sin(timeSec * 0.7 + i) * 0.25;
-      const rawY = (s1 + timeSec * drift * 0.12) % 1;
-      this.particlePositions[i * 3 + 1] = ((rawY < 0 ? rawY + 1 : rawY) - 0.3) * 3.4;
-      this.particlePositions[i * 3 + 2] = (s2 - 0.5) * 2.2 + Math.cos(timeSec * 0.6 + i) * 0.18;
+    if (state.cameraOverride) {
+      const ov = state.cameraOverride;
+      this.camera.position.set(ov.pos[0], ov.pos[1], ov.pos[2]);
+      this.camera.lookAt(ov.lookAt[0], ov.lookAt[1], ov.lookAt[2]);
+      this.lastCameraPose = { pos: [...ov.pos], lookAt: [...ov.lookAt] };
+    } else {
+      // Smooth camera framing per phase
+      const targetCamY = isDoughView ? 3.25 : 1.15;
+      const targetCamZ = isDoughView ? 4.45 : 5.75;
+      const targetLookY = isDoughView ? -1.18 : 0.05;
+      if (reduced) {
+        this.camera.position.set(0, targetCamY, targetCamZ);
+      } else {
+        this.camera.position.x += (0 - this.camera.position.x) * 0.18;
+        this.camera.position.y += (targetCamY - this.camera.position.y) * 0.14;
+        this.camera.position.z += (targetCamZ - this.camera.position.z) * 0.14;
+      }
+      this.camera.lookAt(0, targetLookY, 0);
+      this.lastCameraPose = {
+        pos: [this.camera.position.x, this.camera.position.y, this.camera.position.z],
+        lookAt: [0, targetLookY, 0],
+      };
     }
-    (this.particlePoints.geometry.attributes.position as THREE.BufferAttribute).needsUpdate = true;
 
     if (isDoughView) {
       this.doughGroup.visible = true;
@@ -730,21 +887,9 @@ export class ToHe3DStudio {
         this.doughTexture.needsUpdate = true;
       }
 
-      // Organic soft-body vertex deformation under kneading fingertip!
-      const posAttr = this.doughMesh.geometry.attributes.position as THREE.BufferAttribute;
-      const breathe = 1 + Math.sin(timeSec * 2.4) * 0.018;
-      for (let i = 0; i < posAttr.count; i += 1) {
-        const bx = this.doughBasePos[i * 3];
-        const by = this.doughBasePos[i * 3 + 1];
-        const bz = this.doughBasePos[i * 3 + 2];
-        const dist = Math.hypot(bx - state.dentX * 0.85, bz - state.dentY * 0.85);
-        const dent = state.dentStrength * Math.exp(-dist * dist * 3.4);
-        const bulge = state.dentStrength * 0.24 * Math.exp(-Math.pow(dist - 0.65, 2) * 3.0);
-        const yOff = by > 0 ? -dent * 0.26 + bulge * 0.14 : 0;
-        posAttr.setXYZ(i, bx * (breathe + bulge * 0.12), by * breathe + yOff, bz * (breathe + bulge * 0.12));
-      }
-      posAttr.needsUpdate = true;
-      this.doughMesh.geometry.computeVertexNormals();
+      // Organic soft-body vertex deformation under kneading fingertip (dirty-flagged)
+      const breathe = reduced ? 1 : 1 + Math.sin(timeSec * 2.4) * 0.018;
+      this.updateDoughVerticesIfDirty(state.dentX, state.dentY, state.dentStrength, breathe, 0);
       this.doughMesh.rotation.y = state.swirlAngle * 0.35;
 
       // Animate Phase 1 whistle soundwave rings
@@ -870,7 +1015,7 @@ export function renderToHe3DSnapshot(
   try {
     if (!sharedOffscreenCanvas || !sharedOffscreenStudio) {
       sharedOffscreenCanvas = document.createElement('canvas');
-      sharedOffscreenStudio = new ToHe3DStudio(sharedOffscreenCanvas);
+      sharedOffscreenStudio = new ToHe3DStudio(sharedOffscreenCanvas, { preserveDrawingBuffer: true });
     }
     sharedOffscreenStudio.resize(size, size, 1);
 

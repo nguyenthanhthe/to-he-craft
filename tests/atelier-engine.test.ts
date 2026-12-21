@@ -41,6 +41,16 @@ import { scoreSpokenMatch } from '@/game/audio/voiceCoach';
 import { getCulturalBridge } from '@/game/data/culturalBridges';
 import { getUiStrings, UI_STRINGS } from '@/game/data/uiStrings';
 import { getUiStringsV6, UI_STRINGS_V6 } from '@/game/data/uiStringsV6';
+import {
+  HERO_CARP_CAMERA_POSE,
+  OPENING_DURATION_SEC,
+  OPENING_HUD_REVEAL_SEC,
+  OPENING_SKIP_EASE_SEC,
+  ORDER1_DYE_CAMERA_POSE,
+  REDUCED_MOTION_HERO_POSE,
+  evaluateOpeningFrame,
+  evaluateSkipEase,
+} from '@/game/engine/openingStoryboard';
 
 import {
   FOLK_PIGMENTS,
@@ -1738,4 +1748,76 @@ test('test_mascot_accessory_anchors_60_grid_and_hat_invariants', () => {
     }
   }
   assert.equal(totalChecked, 60);
+});
+
+test('test_opening_storyboard_7_2s_four_shots_reduced_motion_and_skip_ease', () => {
+  assert.equal(OPENING_DURATION_SEC, 7.2);
+  assert.equal(OPENING_HUD_REVEAL_SEC, 6.2);
+  assert.equal(OPENING_SKIP_EASE_SEC, 0.25);
+
+  // Shot 1 (0.0s .. 1.8s): Color and rice dough
+  const s1Start = evaluateOpeningFrame(0.0, false);
+  const s1Mid = evaluateOpeningFrame(0.5, false);
+  assert.equal(s1Start.shot, 1);
+  assert.deepEqual(s1Start.camera.pos, [-1.4, 1.55, 3.6]);
+  assert.deepEqual(s1Start.camera.lookAt, [0.0, -0.85, 0.2]);
+  assert.equal(s1Start.showDoughBench, true);
+  assert.equal(s1Start.showCarpSilhouette, false);
+  assert.equal(s1Mid.shot, 1);
+  assert.ok(s1Mid.doughSwirlAngle > 0 && s1Mid.doughMarbleMix > 18);
+  assert.equal(s1Mid.hudOpacity, 0);
+
+  // Shot 2 (1.8s .. 3.6s): Bamboo tray, comb, and stick
+  const s2Mid = evaluateOpeningFrame(2.5, false);
+  assert.equal(s2Mid.shot, 2);
+  assert.equal(s2Mid.showDoughBench, true);
+  assert.equal(s2Mid.showCarpSilhouette, false);
+  assert.ok(s2Mid.doughKneadPulse > 0.5, 'Shot 2 should pulse dough knead');
+  assert.ok(s2Mid.skewerTiltRad > 0.05, 'Shot 2 should tilt resting bamboo skewer');
+
+  // Shot 3 (3.6s .. 5.4s): Rim-lit carp silhouette
+  const s3Mid = evaluateOpeningFrame(4.5, false);
+  assert.equal(s3Mid.shot, 3);
+  assert.equal(s3Mid.showCarpSilhouette, true);
+  assert.ok(s3Mid.carpOpacity > 0.9);
+  assert.ok(s3Mid.carpLiftY > 0.2 && s3Mid.carpLiftY <= 0.351);
+  assert.ok(s3Mid.carpYawRad > 0 && s3Mid.carpYawRad <= (25 * Math.PI) / 180 + 0.001);
+  assert.ok(s3Mid.rimBoost > 0.5);
+  assert.deepEqual(s3Mid.camera.pos, HERO_CARP_CAMERA_POSE.pos);
+  assert.deepEqual(s3Mid.camera.lookAt, HERO_CARP_CAMERA_POSE.lookAt);
+
+  // Shot 4 (5.4s .. 7.2s): Direct handoff to Order 1 dye preset
+  const s4BeforeHud = evaluateOpeningFrame(6.0, false);
+  const s4DuringHud = evaluateOpeningFrame(6.7, false);
+  const s4End = evaluateOpeningFrame(7.2, false);
+  assert.equal(s4BeforeHud.shot, 4);
+  assert.equal(s4BeforeHud.hudOpacity, 0);
+  assert.equal(s4DuringHud.shot, 4);
+  assert.ok(s4DuringHud.hudOpacity > 0.2 && s4DuringHud.hudOpacity < 1);
+  assert.equal(s4End.shot, 4);
+  assert.equal(s4End.hudOpacity, 1);
+  assert.equal(s4End.interactive, true);
+  assert.deepEqual(s4End.camera.pos, ORDER1_DYE_CAMERA_POSE.pos);
+  assert.deepEqual(s4End.camera.lookAt, ORDER1_DYE_CAMERA_POSE.lookAt);
+
+  // Reduced-motion static hero frame: identical across timestamps, zero motion
+  const rmA = evaluateOpeningFrame(0.2, true);
+  const rmB = evaluateOpeningFrame(2.0, true);
+  assert.deepEqual(rmA, rmB);
+  assert.deepEqual(rmA.camera, REDUCED_MOTION_HERO_POSE);
+  assert.equal(rmA.showDoughBench, true);
+  assert.equal(rmA.showCarpSilhouette, true);
+  assert.equal(rmA.doughKneadPulse, 0);
+  assert.equal(rmA.skewerTiltRad, 0);
+
+  // Skip/Play ease: 250ms cubic ease to Order 1 dye preset, 0ms under reduced motion
+  const skipMid = evaluateSkipEase(s1Start.camera, 0.125, false);
+  assert.equal(skipMid.done, false);
+  assert.ok(skipMid.camera.pos[1] > s1Start.camera.pos[1] && skipMid.camera.pos[1] < ORDER1_DYE_CAMERA_POSE.pos[1]);
+  const skipDone = evaluateSkipEase(s1Start.camera, 0.25, false);
+  assert.equal(skipDone.done, true);
+  assert.deepEqual(skipDone.camera, ORDER1_DYE_CAMERA_POSE);
+  const skipRm = evaluateSkipEase(rmA.camera, 0.0, true);
+  assert.equal(skipRm.done, true);
+  assert.deepEqual(skipRm.camera, ORDER1_DYE_CAMERA_POSE);
 });

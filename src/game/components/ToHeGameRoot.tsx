@@ -30,7 +30,6 @@ import { mixPigments } from '@/atelier/engine/pigmentRecipes';
 import type { PostcardPayload } from '@/atelier/engine/postcardExporter';
 import { PostcardModal } from '@/atelier/components/PostcardModal';
 import { buildStudyPinUrl, normalizeWallCode } from '@/lib/routes';
-import { LandingScreen } from './LandingScreen';
 import { GameStallScreen, type PlayMode } from './GameStallScreen';
 import { PhotoBoothModal } from './PhotoBoothModal';
 import { PhrasebookModal } from './PhrasebookModal';
@@ -67,12 +66,13 @@ const CLAY_THUMB: Record<string, string> = {
 
 export function ToHeGameRoot() {
   const searchStr = useSyncExternalStore(emptySubscribe, readUrlSearch, () => '');
-  const { wallCode, legacyPin } = useMemo(() => {
+  const { wallCode, hasWallParam, legacyPin } = useMemo(() => {
     const params = new URLSearchParams(searchStr);
     const normWall = normalizeWallCode(params.get('wall') ?? '');
     const rawPin = (params.get('pin') ?? '').replace(/\D/g, '');
     return {
       wallCode: normWall.length === 6 ? normWall : '',
+      hasWallParam: normWall.length > 0,
       legacyPin: rawPin.length === 6 ? rawPin : '',
     };
   }, [searchStr]);
@@ -85,7 +85,6 @@ export function ToHeGameRoot() {
   const unlockedMascots = useToHeGameStore((s) => s.unlockedMascots);
   const unlockedGlaze = useToHeGameStore((s) => s.unlockedGlaze);
   const completedOrderIds = useToHeGameStore((s) => s.completedOrderIds);
-  const coachSeen = useToHeGameStore((s) => s.coachSeen);
   const hasHydrated = useToHeGameStore((s) => s.hasHydrated);
   const collection = useToHeGameStore((s) => s.collection);
   const bestRushScore = useToHeGameStore((s) => s.bestRushScore);
@@ -103,7 +102,7 @@ export function ToHeGameRoot() {
   const toggleGlaze = useToHeGameStore((s) => s.toggleGlaze);
   const addCollectionItem = useToHeGameStore((s) => s.addCollectionItem);
 
-  const [view, setView] = useState<'landing' | 'play'>(() => (wallCode ? 'play' : 'landing'));
+  const [openingDone, setOpeningDone] = useState<boolean>(() => Boolean(hasWallParam || legacyPin));
   const [playMode, setPlayMode] = useState<PlayMode>(() =>
     wallCode ? 'stage-express' : 'orders',
   );
@@ -127,8 +126,6 @@ export function ToHeGameRoot() {
     }
     prevAlbumOpenRef.current = albumOpen;
   }, [albumOpen]);
-  const todayKey = new Date().toISOString().slice(0, 10);
-  const dailyCompletedToday = dailyCompletedDates.includes(todayKey);
   const [audioState, setAudioState] = useState<{ muted: boolean; bgm: boolean }>({
     muted: false,
     bgm: true,
@@ -152,7 +149,7 @@ export function ToHeGameRoot() {
     window.location.replace(buildStudyPinUrl(window.location.origin, legacyPin));
   }, [legacyPin]);
 
-  const activeView = wallCode ? 'play' : view;
+  const openingActive = !hasWallParam && !legacyPin && !openingDone;
   const activeMode: PlayMode = wallCode ? 'stage-express' : playMode;
   const ui = getUiStrings(lang);
 
@@ -178,13 +175,9 @@ export function ToHeGameRoot() {
       window.cancelAnimationFrame(rafId);
       observer.disconnect();
     };
-  }, [lang, hasHydrated, activeView]);
+  }, [lang, hasHydrated, openingActive]);
 
   const toggleMute = () => setGameMuted(!audioState.muted);
-  const startMode = (mode: PlayMode) => {
-    setPlayMode(mode);
-    setView('play');
-  };
 
   const openSavedPostcard = (item: CollectedToHe) => {
     playGameSfx('sfx-bamboo-tap', 0.6);
@@ -217,70 +210,47 @@ export function ToHeGameRoot() {
 
   return (
     <>
-      {activeView === 'landing' ? (
-        <LandingScreen
-          lang={lang}
-          glossLang={glossLang}
-          muted={audioState.muted}
-          collectionCount={collection.length}
-          bestRushScore={bestRushScore}
-          dailyCompletedToday={dailyCompletedToday}
-          coins={coins}
-          onSelectLang={setLang}
-          onCycleGloss={cycleGlossLang}
-          onToggleMute={toggleMute}
-          onStartPlay={() => startMode('orders')}
-          onStartRush={() => startMode('rush')}
-          onStartDaily={() => startMode('daily')}
-          onStartFree={() => startMode('free')}
-          onOpenPhrasebook={() => setPhrasebookOpen(true)}
-          onOpenFeedback={() => {
-            setFeedbackInitialStar(0);
-            setFeedbackOpen(true);
-          }}
-        />
-      ) : (
-        <GameStallScreen
-          key={`${activeMode}:${wallCode}`}
-          playMode={activeMode}
-          wallCode={wallCode}
-          lang={lang}
-          glossLang={glossLang}
-          atmosphereOverride={atmosphereOverride}
-          coins={coins}
-          streak={streak}
-          unlockedMascots={unlockedMascots}
-          unlockedGlaze={unlockedGlaze}
-          completedOrderCount={completedOrderIds.length}
-          muted={audioState.muted}
-          bgmOn={audioState.bgm}
-          glazeEnabled={glazeEnabled}
-          bestRushScore={bestRushScore}
-          dailyStreak={dailyCompletedDates.length}
-          showInitialCoach={hasHydrated && !coachSeen}
-          collectionCount={collection.length}
-          onGoHome={() => setView('landing')}
-          onSwitchPlayMode={(nextMode) => setPlayMode(nextMode)}
-          onSelectLang={setLang}
-          onCycleGloss={cycleGlossLang}
-          onSetAtmosphere={setAtmosphereOverride}
-          onToggleMute={toggleMute}
-          onToggleBgm={() => setGameBgmEnabled(!audioState.bgm)}
-          onToggleGlaze={toggleGlaze}
-          onDismissCoach={markCoachSeen}
-          onOpenAlbum={() => setAlbumOpen(true)}
-          onOpenPhrasebook={() => setPhrasebookOpen(true)}
-          onOpenFeedback={(initialStar = 0) => {
-            setFeedbackInitialStar(initialStar);
-            setFeedbackOpen(true);
-          }}
-          onDiscoverWord={markWordDiscovered}
-          onRecordRushScore={recordRushScore}
-          onCompleteDaily={markDailyCompleted}
-          onSaveResult={(item) => addCollectionItem(item)}
-          onApplyReward={applyCraftReward}
-        />
-      )}
+      <GameStallScreen
+        playMode={activeMode}
+        wallCode={wallCode}
+        lang={lang}
+        glossLang={glossLang}
+        atmosphereOverride={atmosphereOverride}
+        coins={coins}
+        streak={streak}
+        unlockedMascots={unlockedMascots}
+        unlockedGlaze={unlockedGlaze}
+        completedOrderCount={completedOrderIds.length}
+        muted={audioState.muted}
+        bgmOn={audioState.bgm}
+        glazeEnabled={glazeEnabled}
+        bestRushScore={bestRushScore}
+        dailyStreak={dailyCompletedDates.length}
+        showInitialCoach={false}
+        collectionCount={collection.length}
+        openingActive={openingActive}
+        onFinishOpening={() => setOpeningDone(true)}
+        onGoHome={() => setOpeningDone(false)}
+        onSwitchPlayMode={(nextMode) => setPlayMode(nextMode)}
+        onSelectLang={setLang}
+        onCycleGloss={cycleGlossLang}
+        onSetAtmosphere={setAtmosphereOverride}
+        onToggleMute={toggleMute}
+        onToggleBgm={() => setGameBgmEnabled(!audioState.bgm)}
+        onToggleGlaze={toggleGlaze}
+        onDismissCoach={markCoachSeen}
+        onOpenAlbum={() => setAlbumOpen(true)}
+        onOpenPhrasebook={() => setPhrasebookOpen(true)}
+        onOpenFeedback={(initialStar = 0) => {
+          setFeedbackInitialStar(initialStar);
+          setFeedbackOpen(true);
+        }}
+        onDiscoverWord={markWordDiscovered}
+        onRecordRushScore={recordRushScore}
+        onCompleteDaily={markDailyCompleted}
+        onSaveResult={(item) => addCollectionItem(item)}
+        onApplyReward={applyCraftReward}
+      />
 
       {/* Collection album (light Dó paper shelf + saved postcard / AR recall) */}
       {albumOpen && (

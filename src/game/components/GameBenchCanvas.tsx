@@ -30,6 +30,7 @@ import {
   type FlickLaunchState,
 } from '@/atelier/engine/clayPhysics';
 import {
+  createDefaultDna,
   normalizeGrooveStroke,
   type AccessoryId,
   type FigurineDNA,
@@ -52,6 +53,11 @@ import {
   getSculptStrokeCanvasPoints,
 } from '@/game/engine/accessoryAnchors';
 import { ToHe3DStudio, type DragPreview3D } from '@/game/engine/tohe3d/ToHe3DScene';
+import {
+  evaluateOpeningFrame,
+  evaluateSkipEase,
+  type OpeningCameraPose,
+} from '@/game/engine/openingStoryboard';
 import type {
   CraftPhase,
   FestivalTimeOfDay,
@@ -106,8 +112,34 @@ interface GameBenchCanvasProps {
   onKneadMetrics?: (metrics: KneadMetrics) => void;
   onAddGroove: (stroke: GrooveStroke) => void;
   onFlickPlant?: () => void;
+  /** Shared wall-clock elapsed seconds ref during the 7.2s opening. */
+  openingElapsedRef?: React.RefObject<number>;
+  /** Shared ref holding an active 250ms Skip/Play camera handoff transition. */
+  skipTransitionRef?: React.RefObject<{ from: OpeningCameraPose; startMs: number } | null>;
+  /** True while the opening overlay is active and canvas input should remain gated. */
+  openingActive?: boolean;
   className?: string;
 }
+
+const OPENING_CARP_DNA: FigurineDNA = createDefaultDna({
+  baseId: 'carp',
+  p1: 'gac',
+  p2: 'hoe',
+  mix: 100,
+  faceId: 'smile',
+  accId: 'none',
+  seed: 20260831,
+});
+
+const OPENING_MARBLE_DNA: FigurineDNA = createDefaultDna({
+  baseId: 'carp',
+  p1: 'gac',
+  p2: 'hoe',
+  mix: 28,
+  faceId: 'smile',
+  accId: 'none',
+  seed: 20260831,
+});
 
 const KNEAD_GAIN = 0.4;
 const KNEAD_SAMPLE_PX = 6;
@@ -137,6 +169,9 @@ export function GameBenchCanvas({
   onKneadMetrics,
   onAddGroove,
   onFlickPlant,
+  openingElapsedRef,
+  skipTransitionRef,
+  openingActive = false,
   className,
 }: GameBenchCanvasProps) {
   const ui = getUiStrings(lang);
@@ -162,6 +197,9 @@ export function GameBenchCanvas({
   const dragReleasedRef = useRef<AccDragState | null>(null);
   const onAccDropRef = useRef(onAccDrop);
   const onKneadMetricsRef = useRef(onKneadMetrics);
+  const openingActiveRef = useRef<boolean>(openingActive);
+  const openingElapsedPropRef = useRef(openingElapsedRef);
+  const skipTransitionPropRef = useRef(skipTransitionRef);
 
   const lastReportedMixRef = useRef<number>(dna.mix);
   const whistlePulseRef = useRef<number>(0);
@@ -244,7 +282,8 @@ export function GameBenchCanvas({
       webglFailedRef.current = false;
       const box = containerRef.current?.getBoundingClientRect();
       if (box && box.width > 0 && box.height > 0) {
-        studio.resize(box.width, box.height, Math.min(window.devicePixelRatio || 1, 2));
+        const cap = (typeof window !== 'undefined' && window.innerWidth <= 768) || box.width <= 768 ? 1.5 : 2;
+        studio.resize(box.width, box.height, Math.min(window.devicePixelRatio || 1, cap));
       }
     } catch {
       studioRef.current = null;
@@ -293,8 +332,22 @@ export function GameBenchCanvas({
     mascotPickedRef.current = mascotPicked;
     sculptRef.current = sculptChallenge;
     showSocketRef.current = showSocketForAcc;
+    openingActiveRef.current = openingActive;
+    openingElapsedPropRef.current = openingElapsedRef;
+    skipTransitionPropRef.current = skipTransitionRef;
     wakeRef.current?.();
-  }, [combActive, dyeReady, glaze, mascotPicked, sculptChallenge, showSocketForAcc, timeOfDay]);
+  }, [
+    combActive,
+    dyeReady,
+    glaze,
+    mascotPicked,
+    sculptChallenge,
+    showSocketForAcc,
+    timeOfDay,
+    openingActive,
+    openingElapsedRef,
+    skipTransitionRef,
+  ]);
 
   useEffect(() => {
     if (resetSimTick === 0) return;
@@ -399,7 +452,8 @@ export function GameBenchCanvas({
       const box = container.getBoundingClientRect();
       width = Math.max(220, Math.round(box.width));
       height = Math.max(220, Math.round(box.height));
-      dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const dprCap = (typeof window !== 'undefined' && window.innerWidth <= 768) || width <= 768 ? 1.5 : 2;
+      dpr = Math.min(window.devicePixelRatio || 1, dprCap);
       overlay.width = Math.round(width * dpr);
       overlay.height = Math.round(height * dpr);
       overlay.style.width = `${width}px`;
@@ -512,6 +566,20 @@ export function GameBenchCanvas({
       const curDna = dnaRef.current;
       const atmo = timeOfDayRef.current;
       const sc = sculptRef.current;
+      const opFrame = openingActiveRef.current
+        ? evaluateOpeningFrame(openingElapsedPropRef.current?.current ?? 0, reducedMotion)
+        : null;
+      let camOv: OpeningCameraPose | null = null;
+      const skipRef = skipTransitionPropRef.current;
+      if (!opFrame && skipRef?.current) {
+        const elapsedSec = Math.max(0, (performance.now() - skipRef.current.startMs) / 1000);
+        const eased = evaluateSkipEase(skipRef.current.from, elapsedSec, reducedMotion);
+        if (eased.done) {
+          skipRef.current = null;
+        } else {
+          camOv = eased.camera;
+        }
+      }
 
       // 1. Render real-time 3D WebGL scene
       if (studioRef.current && !webglFailedRef.current) {
@@ -534,9 +602,16 @@ export function GameBenchCanvas({
             flickOffset: launchRef.current.offset / Math.max(1, height),
             showSocketForAcc: curPhase === 'style' ? showSocketRef.current : null,
             dragPreviewAcc: curPhase === 'style' ? dragPreviewRef.current : null,
+            opening: opFrame,
+            cameraOverride: camOv,
+            reducedMotion,
           },
           timeSec,
         );
+        const pose = studioRef.current.getCameraPose();
+        container.dataset.cameraPose = `${pose.pos.map((n) => n.toFixed(2)).join(',')}|${pose.lookAt.map((n) => n.toFixed(2)).join(',')}`;
+      } else if (opFrame) {
+        container.dataset.cameraPose = `${opFrame.camera.pos.map((n) => n.toFixed(2)).join(',')}|${opFrame.camera.lookAt.map((n) => n.toFixed(2)).join(',')}`;
       }
 
       // 2. Render transparent 2D HUD overlay (or full 2D fallback if WebGL unavailable)
@@ -549,30 +624,84 @@ export function GameBenchCanvas({
       };
 
       if (webglFailedRef.current) {
-        renderIllustratedWorkbench(ctx, width, height, timeSec, atmo);
-        if (curPhase === 'dye') {
-          renderTactileRawDoughBench(ctx, rectRef.current, timeSec, simRef.current, curDna, whistlePulseRef.current, atmo);
-        } else if (curPhase === 'sculpt' && (!mascotPickedRef.current || (sc && !sc.completed))) {
-          renderSculptGuideOverlay(
-            ctx,
-            rectRef.current,
-            curDna.baseId,
-            curDna,
-            mascotPickedRef.current ? (sc?.stepIndex ?? 0) : 0,
-            sculptDragRef.current.progress,
-            sculptDragRef.current.pointer,
-            timeSec,
-          );
+        if (opFrame) {
+          renderIllustratedWorkbench(ctx, width, height, reducedMotion ? 0 : timeSec, 'morning');
+          if (opFrame.showDoughBench) {
+            const doughDna =
+              opFrame.doughMarbleMix > 0.5
+                ? { ...OPENING_MARBLE_DNA, mix: Math.round(opFrame.doughMarbleMix) }
+                : curDna;
+            renderTactileRawDoughBench(
+              ctx,
+              rectRef.current,
+              reducedMotion ? 0 : timeSec,
+              simRef.current,
+              doughDna,
+              0,
+              'morning',
+            );
+          }
+          if (opFrame.showCarpSilhouette) {
+            ctx.save();
+            ctx.globalAlpha = opFrame.carpOpacity;
+            const liftPx = opFrame.carpLiftY * Math.min(width, height) * 0.14;
+            const carpRect: CanvasRect = {
+              ...rectRef.current,
+              y: rectRef.current.y - liftPx,
+            };
+            // Warm rim-lit glow halo behind the 2D carp silhouette
+            const cx = carpRect.x + carpRect.w * 0.5;
+            const cy = carpRect.y + carpRect.h * 0.48;
+            const glow = ctx.createRadialGradient(cx, cy, 12, cx, cy, Math.min(carpRect.w, carpRect.h) * 0.42);
+            glow.addColorStop(0, 'rgba(255, 224, 150, 0.55)');
+            glow.addColorStop(1, 'rgba(255, 224, 150, 0)');
+            ctx.fillStyle = glow;
+            ctx.beginPath();
+            ctx.arc(cx, cy, Math.min(carpRect.w, carpRect.h) * 0.42, 0, Math.PI * 2);
+            ctx.fill();
+            renderIllustratedFigurine(ctx, OPENING_CARP_DNA, carpRect, {
+              timeSec: reducedMotion ? 0 : timeSec,
+              bounce: 0,
+              whistlePulse: 0,
+              glaze: false,
+              timeOfDay: 'morning',
+            });
+            ctx.restore();
+          }
         } else {
-          renderIllustratedFigurine(ctx, curDna, figRect, {
-            timeSec,
-            bounce: simRef.current.snapScale,
-            whistlePulse: whistlePulseRef.current,
-            glaze: glazeRef.current,
-            timeOfDay: atmo,
-          });
+          renderIllustratedWorkbench(ctx, width, height, reducedMotion ? 0 : timeSec, atmo);
+          if (curPhase === 'dye') {
+            renderTactileRawDoughBench(
+              ctx,
+              rectRef.current,
+              reducedMotion ? 0 : timeSec,
+              simRef.current,
+              curDna,
+              whistlePulseRef.current,
+              atmo,
+            );
+          } else if (curPhase === 'sculpt' && (!mascotPickedRef.current || (sc && !sc.completed))) {
+            renderSculptGuideOverlay(
+              ctx,
+              rectRef.current,
+              curDna.baseId,
+              curDna,
+              mascotPickedRef.current ? (sc?.stepIndex ?? 0) : 0,
+              sculptDragRef.current.progress,
+              sculptDragRef.current.pointer,
+              reducedMotion ? 0 : timeSec,
+            );
+          } else {
+            renderIllustratedFigurine(ctx, curDna, figRect, {
+              timeSec: reducedMotion ? 0 : timeSec,
+              bounce: simRef.current.snapScale,
+              whistlePulse: whistlePulseRef.current,
+              glaze: glazeRef.current,
+              timeOfDay: atmo,
+            });
+          }
         }
-      } else if (curPhase === 'sculpt') {
+      } else if (!opFrame && curPhase === 'sculpt') {
         drawSculptGuidesOverlay(timeSec);
       }
 
@@ -621,6 +750,9 @@ export function GameBenchCanvas({
 
     const ro = new ResizeObserver(() => {
       resize();
+      if (typeof document === 'undefined' || !document.hidden) {
+        drawFrame(performance.now());
+      }
       wake();
     });
     ro.observe(container);
@@ -646,6 +778,7 @@ export function GameBenchCanvas({
   };
 
   const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (openingActiveRef.current) return;
     if (e.pointerType === 'mouse' && e.button !== 0) return;
     unlockAndStartBgm();
     const { x, y, w, h } = toLocal(e);
@@ -906,8 +1039,12 @@ export function GameBenchCanvas({
   return (
     <div
       ref={containerRef}
+      role="img"
+      aria-label={ui.stallCanvasAria}
+      data-renderer-mode={is3DActive ? '3d' : '2d'}
       className={cn(
-        'relative flex h-full w-full items-center justify-center overflow-hidden rounded-2xl border border-[#DFD2B8] bg-[#E9D9BC] shadow-[0_3px_0_#CBB896]',
+        'relative flex h-full w-full items-center justify-center overflow-hidden bg-[#E9D9BC]',
+        openingActive ? 'rounded-none border-0 shadow-none' : 'rounded-2xl border border-[#DFD2B8] shadow-[0_3px_0_#CBB896]',
         className,
       )}
     >
@@ -933,7 +1070,7 @@ export function GameBenchCanvas({
       />
 
       {/* Interactive 360° Spin pill in Style & Serve phases */}
-      {is3DActive && (phase === 'style' || phase === 'serve') && (
+      {!openingActive && is3DActive && (phase === 'style' || phase === 'serve') && (
         <button
           type="button"
           onClick={handleSpin360}
@@ -946,7 +1083,7 @@ export function GameBenchCanvas({
       )}
 
       {/* Floating word bubble: target word + phonetic; meaning only per gloss setting */}
-      {floatingWord &&
+      {!openingActive && floatingWord &&
         (() => {
           const gloss =
             glossLang === 'vi' && floatingWord.lang !== 'vi'
@@ -985,7 +1122,7 @@ export function GameBenchCanvas({
         })()}
 
       {/* Dye: kneading bar + Quick Knead assist */}
-      {phase === 'dye' &&
+      {!openingActive && phase === 'dye' &&
         (dyeReady ? (
           <div className="absolute inset-x-2.5 bottom-2.5 z-20 flex items-center justify-between gap-2">
             <span className={pill}>
@@ -1012,7 +1149,7 @@ export function GameBenchCanvas({
         ))}
 
       {/* Sculpt: pick-first hint or live gesture hint */}
-      {phase === 'sculpt' && (!mascotPicked || sculptActive) && (
+      {!openingActive && phase === 'sculpt' && (!mascotPicked || sculptActive) && (
         <div className={cn(pill, 'absolute bottom-2.5 left-1/2 z-20 max-w-[92%] -translate-x-1/2')}>
           <Hand className="size-3.5 shrink-0 text-[#916033]" aria-hidden="true" />
           <span className="truncate">

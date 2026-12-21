@@ -259,7 +259,9 @@ export function hydrateGameAudioPrefs(): { muted: boolean; bgm: boolean } {
       muted = false;
       bgmWanted = true;
     }
-    Howler.mute(muted);
+    if (bgmHowlFallback) {
+      Howler.mute(muted);
+    }
 
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState === 'hidden') {
@@ -294,6 +296,22 @@ export function subscribeGameAudio(fn: () => void): () => void {
 
 export function getGameAudioState(): { muted: boolean; bgm: boolean } {
   return { muted, bgm: bgmWanted };
+}
+
+/** Returns true strictly when Web Audio has already been unlocked and is running. */
+export function isAudioContextRunning(): boolean {
+  return Boolean(audioCtx && audioCtx.state === 'running');
+}
+
+/**
+ * Play a subtle folk earcon during the opening sequence ONLY if Web Audio is
+ * already running and unmuted. Never creates or resumes an AudioContext prior
+ * to a user gesture.
+ */
+export function playOpeningEarconIfUnlocked(id: GameSfxId, volume = 0.45): void {
+  if (typeof window === 'undefined' || muted) return;
+  if (!audioCtx || audioCtx.state !== 'running') return;
+  playGameSfx(id, volume, 120);
 }
 
 /** Call inside any user gesture to unlock Web Audio & smoothly start cozy Đàn Tranh village BGM. */

@@ -91,7 +91,19 @@ import {
 } from '@/game/data/lexicon';
 import { getUiStrings } from '@/game/data/uiStrings';
 import { getUiStringsV6 } from '@/game/data/uiStringsV6';
-import { playGameSfx, playNativeVoice, unlockAndStartBgm } from '@/game/audio/soundEngine';
+import {
+  isAudioContextRunning,
+  playGameSfx,
+  playNativeVoice,
+  playOpeningEarconIfUnlocked,
+  unlockAndStartBgm,
+} from '@/game/audio/soundEngine';
+import {
+  OPENING_DURATION_SEC,
+  evaluateOpeningFrame,
+  type OpeningCameraPose,
+  type OpeningShotId,
+} from '@/game/engine/openingStoryboard';
 import {
   isVoiceRecognitionSupported,
   scoreSpokenMatch,
@@ -130,6 +142,7 @@ import type {
   GlossLang,
 } from '@/game/store/game-ui-store';
 import { GameBenchCanvas, type AccDragState, type FloatingWordCue } from './GameBenchCanvas';
+import { OpeningOverlay } from './OpeningOverlay';
 import { PhotoBoothModal } from './PhotoBoothModal';
 import { InlineStarRatingBar } from './FeedbackModal';
 import { cn } from '@/lib/utils';
@@ -217,6 +230,8 @@ interface GameStallScreenProps {
   dailyStreak: number;
   showInitialCoach: boolean;
   collectionCount: number;
+  openingActive?: boolean;
+  onFinishOpening?: () => void;
   onGoHome: () => void;
   onSwitchPlayMode: (nextMode: PlayMode) => void;
   onSelectLang: (lang: GameLangId) => void;
@@ -309,6 +324,8 @@ export function GameStallScreen({
   dailyStreak,
   showInitialCoach,
   collectionCount,
+  openingActive = false,
+  onFinishOpening,
   onGoHome,
   onSwitchPlayMode,
   onSelectLang,
@@ -337,6 +354,145 @@ export function GameStallScreen({
   const dailyOrder = useMemo(() => getDailyFestivalOrder(), []);
 
   const [orderIdx, setOrderIdx] = useState(0);
+  const [prefersReducedMotion, setPrefersReducedMotion] = useState(false);
+  const [openingUi, setOpeningUi] = useState<{
+    shot: OpeningShotId;
+    elapsedSec: number;
+    hudOpacity: number;
+  }>({ shot: 1, elapsedSec: 0, hudOpacity: 0 });
+  const [openingSoundActive, setOpeningSoundActive] = useState(false);
+  const openingElapsedRef = useRef<number>(0);
+  const skipTransitionRef = useRef<{ from: OpeningCameraPose; startMs: number } | null>(null);
+  const lastOpeningShotRef = useRef<number>(1);
+  const prevPlayModeRef = useRef<PlayMode>(playMode);
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+    const mq = window.matchMedia('(prefers-reduced-motion: reduce)');
+    const sync = () => setPrefersReducedMotion(mq.matches);
+    sync();
+    mq.addEventListener?.('change', sync);
+    return () => mq.removeEventListener?.('change', sync);
+  }, []);
+
+  // Wall-clock 7.2s opening timeline (pauses cleanly when document.hidden is true)
+  useEffect(() => {
+    if (!openingActive) return;
+    lastOpeningShotRef.current = 1;
+    openingElapsedRef.current = 0;
+
+    if (prefersReducedMotion) {
+      queueMicrotask(() => setOpeningUi({ shot: 3, elapsedSec: 0, hudOpacity: 0 }));
+      return;
+    }
+
+    let rafId = 0;
+    const startMs = performance.now();
+    let pausedTotalMs = 0;
+    let hiddenAtMs: number | null = typeof document !== 'undefined' && document.hidden ? startMs : null;
+    let lastUiCommitMs = 0;
+
+    const onVisibility = () => {
+      if (document.hidden) {
+        if (hiddenAtMs === null) hiddenAtMs = performance.now();
+      } else if (hiddenAtMs !== null) {
+        pausedTotalMs += performance.now() - hiddenAtMs;
+        hiddenAtMs = null;
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+
+    const tick = () => {
+      if (typeof document !== 'undefined' && document.hidden) {
+        rafId = window.requestAnimationFrame(tick);
+        return;
+      }
+      const nowMs = performance.now();
+      const elapsed = Math.min(OPENING_DURATION_SEC, Math.max(0, (nowMs - startMs - pausedTotalMs) / 1000));
+      openingElapsedRef.current = elapsed;
+
+      const frame = evaluateOpeningFrame(elapsed, false);
+      const shotChanged = frame.shot !== lastOpeningShotRef.current;
+      if (shotChanged) {
+        lastOpeningShotRef.current = frame.shot;
+        if (frame.shot === 2) {
+          playOpeningEarconIfUnlocked('sfx-bamboo-tap', 0.45);
+        } else if (frame.shot === 3) {
+          playOpeningEarconIfUnlocked('sfx-whistle-tote', 0.52);
+        }
+      }
+
+      if (elapsed >= OPENING_DURATION_SEC) {
+        setOpeningUi({ shot: 4, elapsedSec: OPENING_DURATION_SEC, hudOpacity: 1 });
+        onFinishOpening?.();
+        return;
+      }
+
+      // Throttle React overlay updates to ~8Hz (or immediately on shot/HUD reveal change)
+      if (shotChanged || frame.hudOpacity > 0 || nowMs - lastUiCommitMs >= 120) {
+        lastUiCommitMs = nowMs;
+        setOpeningUi({ shot: frame.shot, elapsedSec: elapsed, hudOpacity: frame.hudOpacity });
+      }
+      rafId = window.requestAnimationFrame(tick);
+    };
+
+    rafId = window.requestAnimationFrame(tick);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.cancelAnimationFrame(rafId);
+    };
+  }, [openingActive, prefersReducedMotion, onFinishOpening]);
+
+  const queueSkipEase = useCallback(() => {
+    if (prefersReducedMotion) {
+      skipTransitionRef.current = null;
+      return;
+    }
+    const curFrame = evaluateOpeningFrame(openingElapsedRef.current, false);
+    skipTransitionRef.current = { from: curFrame.camera, startMs: performance.now() };
+  }, [prefersReducedMotion]);
+
+  const handleOpeningPlay = useCallback(() => {
+    unlockAndStartBgm();
+    setOpeningSoundActive(!muted);
+    playGameSfx('sfx-whistle-tote', 0.7);
+    queueSkipEase();
+    onFinishOpening?.();
+  }, [muted, onFinishOpening, queueSkipEase]);
+
+  const handleOpeningSkip = useCallback(() => {
+    unlockAndStartBgm();
+    setOpeningSoundActive(!muted);
+    playGameSfx('sfx-bamboo-tap', 0.55);
+    queueSkipEase();
+    onFinishOpening?.();
+  }, [muted, onFinishOpening, queueSkipEase]);
+
+  const handleOpeningStartFree = useCallback(() => {
+    unlockAndStartBgm();
+    setOpeningSoundActive(!muted);
+    playGameSfx('sfx-clay-pop', 0.68);
+    queueSkipEase();
+    onSwitchPlayMode('free');
+    onFinishOpening?.();
+  }, [muted, onFinishOpening, onSwitchPlayMode, queueSkipEase]);
+
+  const handleOpeningToggleAudio = useCallback(() => {
+    if (!muted && !isAudioContextRunning()) {
+      unlockAndStartBgm();
+      setOpeningSoundActive(true);
+      return;
+    }
+    const nextMuted = !muted;
+    onToggleMute();
+    if (!nextMuted) {
+      unlockAndStartBgm();
+      setOpeningSoundActive(true);
+    } else {
+      setOpeningSoundActive(false);
+    }
+  }, [muted, onToggleMute]);
+
   const currentOrder: FestivalOrderSpec =
     playMode === 'daily' ? dailyOrder : FESTIVAL_ORDERS[orderIdx % FESTIVAL_ORDERS.length];
   const clueTier = playMode === 'daily' ? 'clear' : currentOrder.clueTier;
@@ -430,6 +586,35 @@ export function GameStallScreen({
   useEffect(() => {
     orderStartRef.current = Date.now();
   }, []);
+
+  // Reset bench cleanly when playMode changes without unmounting GameBenchCanvas
+  useEffect(() => {
+    if (prevPlayModeRef.current === playMode) return;
+    prevPlayModeRef.current = playMode;
+    const nextFree = playMode === 'free' || playMode === 'stage-express';
+    queueMicrotask(() => {
+      setPhase(playMode === 'stage-express' ? 'style' : 'dye');
+      setDyeA(nextFree ? 'gac' : null);
+      setDyeB(nextFree ? 'hoe' : null);
+      setActiveSlot('A');
+      setMascotPicked(nextFree);
+      setSculpt(null);
+      setDna(
+        nextFree
+          ? createDefaultDna({
+              baseId: 'carp',
+              p1: 'gac',
+              p2: 'hoe',
+              mix: playMode === 'stage-express' ? 100 : 0,
+              accId: playMode === 'stage-express' ? 'nonla' : 'none',
+              lang: toStageLang(lang),
+              seed: 20260831,
+            })
+          : createOrderDna(lang, 20260831),
+      );
+      setResetSimTick((t) => t + 1);
+    });
+  }, [playMode, lang]);
 
   const pushToast = useCallback((text: string, tone: ToastItem['tone'] = 'gold') => {
     toastSeqRef.current += 1;
@@ -1155,6 +1340,9 @@ export function GameStallScreen({
   const ctaCls =
     'lacquer-btn mt-auto inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-xl px-4 text-sm font-extrabold disabled:cursor-not-allowed disabled:opacity-45 lg:min-h-12';
 
+  const isFullBleedOpening = Boolean(openingActive && openingUi.hudOpacity < 0.05);
+  const hudRevealOpacity = openingActive ? openingUi.hudOpacity : 1;
+
   return (
     <div
       className={cn(
@@ -1169,9 +1357,34 @@ export function GameStallScreen({
       data-testid="stall-root"
       data-time-of-day={timeOfDay}
       data-phase={phase}
+      data-order-id={currentOrder.id}
+      data-opening-active={openingActive ? 'true' : 'false'}
     >
+      {/* Real-time 3D/2D Opening Overlay (mounted over the persistent live canvas) */}
+      {openingActive && (
+        <OpeningOverlay
+          lang={lang}
+          shot={openingUi.shot}
+          elapsedSec={openingUi.elapsedSec}
+          hudOpacity={openingUi.hudOpacity}
+          reducedMotion={prefersReducedMotion}
+          soundActive={!muted && openingSoundActive}
+          onPlay={handleOpeningPlay}
+          onSkip={handleOpeningSkip}
+          onSelectLang={handleSwitchLang}
+          onStartFree={handleOpeningStartFree}
+          onToggleAudio={handleOpeningToggleAudio}
+        />
+      )}
+
       {/* 1. HUD */}
-      <header className="stall-hud relative z-30 flex shrink-0 flex-wrap items-center gap-1 px-1.5 py-1.5 sm:gap-1.5 sm:px-3 lg:flex-nowrap lg:px-4">
+      <header
+        style={{ opacity: hudRevealOpacity }}
+        className={cn(
+          'stall-hud relative z-30 flex shrink-0 flex-wrap items-center gap-1 px-1.5 py-1.5 transition-opacity duration-200 sm:gap-1.5 sm:px-3 lg:flex-nowrap lg:px-4',
+          openingActive && 'pointer-events-none',
+        )}
+      >
         <div className="flex shrink-0 items-center gap-1">
           <button
             type="button"
@@ -1359,8 +1572,15 @@ export function GameStallScreen({
 
       {/* 2. MAIN WORKSPACE */}
       <main className="mx-auto flex min-h-0 w-full max-w-7xl flex-1 flex-col gap-2 p-2 sm:p-3 lg:grid lg:grid-cols-12 lg:gap-3 lg:p-4">
-        {/* Canvas hero */}
-        <section ref={benchWrapRef} className="relative order-2 flex min-h-[28dvh] flex-1 flex-col lg:order-1 lg:col-span-7 lg:min-h-0">
+        {/* Canvas hero — stays in the exact same React/DOM node from opening t=0.0s into Order 1 */}
+        <section
+          ref={benchWrapRef}
+          className={cn(
+            isFullBleedOpening
+              ? 'fixed inset-0 z-20 flex flex-col'
+              : 'relative order-2 flex min-h-[28dvh] flex-1 flex-col lg:order-1 lg:col-span-7 lg:min-h-0',
+          )}
+        >
           {/* Toasts float at bottom-right of the bench so they never overlap hats, faces or the word bubble */}
           <div
             aria-live="polite"
@@ -1406,10 +1626,19 @@ export function GameStallScreen({
             onKneadMetrics={setKneadMetrics}
             onAddGroove={addGroove}
             onFlickPlant={handlePlantToStage}
+            openingElapsedRef={openingElapsedRef}
+            skipTransitionRef={skipTransitionRef}
+            openingActive={openingActive}
           />
         </section>
 
-        <div className="contents lg:order-2 lg:col-span-5 lg:flex lg:min-h-0 lg:flex-col lg:gap-3">
+        <div
+          style={{ opacity: hudRevealOpacity }}
+          className={cn(
+            'contents transition-opacity duration-200 lg:order-2 lg:col-span-5 lg:flex lg:min-h-0 lg:flex-col lg:gap-3',
+            openingActive && 'pointer-events-none',
+          )}
+        >
           {/* GUEST TICKET */}
           {isOrderDriven ? (
             <section className="paper-card order-1 flex shrink-0 flex-col gap-1.5 rounded-2xl p-2 text-[#1C140D] sm:p-2.5 lg:order-none">
