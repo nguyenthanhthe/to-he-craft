@@ -12,7 +12,7 @@
  *  - Serve: pick the right politeness register (or say it), then stars + coin tips + unlocks.
  * ONE language (`lang`) drives all UI and guest speech; `glossLang` is the only meaning layer.
  */
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import {
   ArrowRight,
   Award,
@@ -156,6 +156,21 @@ type GuestMood = 'happy' | 'neutral' | 'waiting';
 
 const RUSH_GUEST_PATIENCE_SEC = 32;
 const ATMO_CYCLE: readonly AtmosphereOverride[] = ['auto', 'morning', 'golden', 'lantern'];
+const DESKTOP_LG_QUERY = '(min-width: 1024px)';
+
+function subscribeDesktopLg(onStoreChange: () => void): () => void {
+  const mql = window.matchMedia(DESKTOP_LG_QUERY);
+  mql.addEventListener('change', onStoreChange);
+  return () => mql.removeEventListener('change', onStoreChange);
+}
+
+function getDesktopLgSnapshot(): boolean {
+  return window.matchMedia(DESKTOP_LG_QUERY).matches;
+}
+
+function getDesktopLgServerSnapshot(): boolean {
+  return false;
+}
 
 const PRESET_CARVES: readonly GrooveStroke[] = [
   [54, 130, 112, 154],
@@ -377,7 +392,39 @@ export function GameStallScreen({
   const [volBrushSize, setVolBrushSize] = useState(48);
   const [volSmoothness, setVolSmoothness] = useState(75);
   const [volActiveDye, setVolActiveDye] = useState<PigmentId>('gac');
-  const [volDrawerOpen, setVolDrawerOpen] = useState(true);
+  const isDesktopLg = useSyncExternalStore(
+    subscribeDesktopLg,
+    getDesktopLgSnapshot,
+    getDesktopLgServerSnapshot,
+  );
+  const [volDrawerOverride, setVolDrawerOverride] = useState<{
+    forDesktop: boolean;
+    open: boolean;
+  } | null>(null);
+  const volDrawerOpen =
+    volDrawerOverride && volDrawerOverride.forDesktop === isDesktopLg
+      ? volDrawerOverride.open
+      : isDesktopLg;
+  const setVolDrawerOpen = useCallback(
+    (next: boolean | ((prev: boolean) => boolean)) => {
+      setVolDrawerOverride((prev) => {
+        const current = prev && prev.forDesktop === isDesktopLg ? prev.open : isDesktopLg;
+        const resolved = typeof next === 'function' ? next(current) : next;
+        return { forDesktop: isDesktopLg, open: resolved };
+      });
+    },
+    [isDesktopLg],
+  );
+  useEffect(() => {
+    if (!isVolumetricFree || isDesktopLg || !volDrawerOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setVolDrawerOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isVolumetricFree, isDesktopLg, volDrawerOpen, setVolDrawerOpen]);
   const [volStrokeCount, setVolStrokeCount] = useState(() => volVolume.getStrokeCount());
   const [volRevision, setVolRevision] = useState(0);
   const [volAutoDowngraded, setVolAutoDowngraded] = useState(false);
@@ -1303,7 +1350,7 @@ export function GameStallScreen({
     <div
       className={cn(
         `stall-atmo-${timeOfDay}`,
-        'flex h-[100dvh] w-full flex-col overflow-hidden select-none transition-[background] duration-700',
+        'flex h-[100dvh] w-full flex-col overflow-hidden pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] select-none transition-[background] duration-700',
       )}
       style={{
         backgroundColor: 'var(--stall-bg, #F6EEDF)',
@@ -1508,7 +1555,7 @@ export function GameStallScreen({
           <section
             ref={benchWrapRef}
             className={cn(
-              'relative flex min-h-[48dvh] flex-1 flex-col gap-3 lg:min-h-0',
+              'relative flex min-h-0 flex-1 flex-col gap-2.5 sm:gap-3 lg:min-h-0',
               volDrawerOpen ? 'lg:col-span-8' : 'lg:col-span-12',
             )}
           >
@@ -1532,10 +1579,10 @@ export function GameStallScreen({
               }}
             />
 
-            <div className="relative flex min-h-[38dvh] flex-1 flex-col lg:min-h-0">
+            <div className="relative flex min-h-0 flex-1 flex-col lg:min-h-0">
               <div
                 aria-live="polite"
-                className="pointer-events-none absolute bottom-3 right-3 z-30 flex max-w-[78%] flex-col items-end gap-1.5"
+                className="pointer-events-none absolute bottom-14 right-3 z-30 flex max-w-[78%] flex-col items-end gap-1.5"
               >
                 {toasts.map((t) => (
                   <div
@@ -1581,35 +1628,50 @@ export function GameStallScreen({
             </div>
           </section>
 
-          {/* Right column: Collapsible Volumetric Clay Studio Drawer */}
+          {/* Right column (lg+) / Fixed Bottom Sheet (< lg): Collapsible Volumetric Clay Studio Drawer */}
           {volDrawerOpen && (
-            <div className="shrink-0 lg:col-span-4 lg:flex lg:min-h-0 lg:flex-col">
-              <VolumetricStudioDrawer
-                quality={volQuality}
-                brushSize={volBrushSize}
-                blendSmoothness={volSmoothness}
-                activeDye={volActiveDye}
-                dyeLabels={volDyeLabels}
-                glazeEnabled={glazeEnabled}
-                strokeCount={volStrokeCount}
-                autoDowngraded={volAutoDowngraded}
-                onChangeQuality={handleVolumetricQuality}
-                onChangeBrushSize={setVolBrushSize}
-                onChangeBlendSmoothness={setVolSmoothness}
-                onSelectDye={(id) => {
-                  playGameSfx('sfx-bamboo-tap', 0.48);
-                  setVolActiveDye(id);
-                  announceWord(langProfile.dyes[id], lang, getPigmentMeta(id).hex, true);
+            <>
+              <div
+                data-testid="volumetric-drawer-backdrop"
+                aria-hidden="true"
+                onClick={() => {
+                  playGameSfx('sfx-bamboo-tap', 0.4);
+                  setVolDrawerOpen(false);
                 }}
-                onToggleGlaze={() => {
-                  playGameSfx('sfx-clay-pop', 0.55);
-                  onToggleGlaze();
-                }}
-                onResetMound={handleVolumetricReset}
-                onSaveToShelf={handleSaveVolumetricToShelf}
-                onOpenPostcard={handleOpenPostcard}
+                className="fixed inset-0 z-40 bg-[#1E1008]/40 backdrop-blur-[1px] lg:hidden"
               />
-            </div>
+              <div className="fixed inset-x-0 bottom-0 z-50 flex max-h-[70dvh] flex-col lg:static lg:inset-auto lg:z-auto lg:col-span-4 lg:flex lg:max-h-none lg:min-h-0 lg:flex-col">
+                <VolumetricStudioDrawer
+                  quality={volQuality}
+                  brushSize={volBrushSize}
+                  blendSmoothness={volSmoothness}
+                  activeDye={volActiveDye}
+                  dyeLabels={volDyeLabels}
+                  glazeEnabled={glazeEnabled}
+                  strokeCount={volStrokeCount}
+                  autoDowngraded={volAutoDowngraded}
+                  onChangeQuality={handleVolumetricQuality}
+                  onChangeBrushSize={setVolBrushSize}
+                  onChangeBlendSmoothness={setVolSmoothness}
+                  onSelectDye={(id) => {
+                    playGameSfx('sfx-bamboo-tap', 0.48);
+                    setVolActiveDye(id);
+                    announceWord(langProfile.dyes[id], lang, getPigmentMeta(id).hex, true);
+                  }}
+                  onToggleGlaze={() => {
+                    playGameSfx('sfx-clay-pop', 0.55);
+                    onToggleGlaze();
+                  }}
+                  onResetMound={handleVolumetricReset}
+                  onSaveToShelf={handleSaveVolumetricToShelf}
+                  onOpenPostcard={handleOpenPostcard}
+                  onClose={() => {
+                    playGameSfx('sfx-bamboo-tap', 0.4);
+                    setVolDrawerOpen(false);
+                  }}
+                />
+              </div>
+            </>
           )}
         </main>
       ) : (

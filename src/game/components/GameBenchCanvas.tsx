@@ -1197,7 +1197,7 @@ export function GameBenchCanvas({
       {volumetricMode && (
         <div
           data-testid="volumetric-hint-pill"
-          className="pointer-events-none absolute bottom-3 left-3 z-20 inline-flex max-w-[90%] items-center gap-1.5 rounded-full border border-[#E1BFB9] bg-[#FFFDF8]/92 px-3.5 py-1.5 text-[11px] font-semibold text-[#59413D] shadow-sm backdrop-blur-sm"
+          className="pointer-events-none absolute bottom-3 left-3 z-20 inline-flex max-w-[calc(100%-1.5rem)] items-center gap-1.5 rounded-full border border-[#E1BFB9] bg-[#FFFDF8]/92 px-3.5 py-1.5 text-[11px] font-semibold text-[#59413D] shadow-sm backdrop-blur-sm"
         >
           <Hand className="size-3.5 shrink-0 text-[#A62515]" aria-hidden="true" />
           <span className="truncate">Drag to orbit · Scroll to zoom · Click clay to sculpt</span>

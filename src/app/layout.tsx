@@ -26,6 +26,7 @@ export const viewport: Viewport = {
   themeColor: "#1E1008",
   // Lock light UI on Safari iOS (prevents Safari auto-dark per-site).
   colorScheme: "light",
+  viewportFit: "cover",
 };
 
 const pageTitle = "Tò He Craft — Vietnamese Folk Clay & 7-Language Studio";
