@@ -10,7 +10,7 @@
  * - ONE authoritative `lang` (store v4) drives 100% of UI, guest dialogue, `<html lang>`,
  *   `document.title` and audio. `glossLang` (off | vi | en) is the only extra meaning layer.
  */
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { BookOpen, Camera, Download, Mic, Sparkles, Star, X } from 'lucide-react';
 import {
   getGameAudioState,
@@ -30,6 +30,13 @@ import { mixPigments } from '@/atelier/engine/pigmentRecipes';
 import type { PostcardPayload } from '@/atelier/engine/postcardExporter';
 import { PostcardModal } from '@/atelier/components/PostcardModal';
 import { buildStudyPinUrl, normalizeWallCode } from '@/lib/routes';
+import {
+  getBcp47Lang,
+  getLocalePath,
+  parseGameLangInput,
+  type LocaleSlug,
+} from '@/lib/locale';
+import { useAtelierStore } from '@/atelier/store/atelier-store';
 import { LandingScreen } from './LandingScreen';
 import { GameStallScreen, type PlayMode } from './GameStallScreen';
 import { PhotoBoothModal } from './PhotoBoothModal';
@@ -41,16 +48,6 @@ function readUrlSearch(): string {
   if (typeof window === 'undefined') return '';
   return window.location.search;
 }
-
-const HTML_LANG: Record<GameLangId, string> = {
-  en: 'en',
-  kr: 'ko',
-  jp: 'ja',
-  fr: 'fr',
-  cn: 'zh-CN',
-  ru: 'ru',
-  vi: 'vi',
-};
 
 const CLAY_THUMB: Record<string, string> = {
   carp: '/game-art/clay-carp.webp',
@@ -65,19 +62,28 @@ const CLAY_THUMB: Record<string, string> = {
   monkey: '/game-art/clay-monkey.webp',
 };
 
-export function ToHeGameRoot() {
+export interface ToHeGameRootProps {
+  /** Canonical URL locale prefix when rendered under `/[locale]/`. */
+  routeLocale?: LocaleSlug;
+  /** Pre-resolved GameLangId matching `routeLocale` for zero-flash first paint. */
+  initialLang?: GameLangId;
+}
+
+export function ToHeGameRoot({ initialLang }: ToHeGameRootProps = {}) {
   const searchStr = useSyncExternalStore(emptySubscribe, readUrlSearch, () => '');
-  const { wallCode, legacyPin } = useMemo(() => {
+  const { wallCode, legacyPin, queryLang } = useMemo(() => {
     const params = new URLSearchParams(searchStr);
     const normWall = normalizeWallCode(params.get('wall') ?? '');
     const rawPin = (params.get('pin') ?? '').replace(/\D/g, '');
+    const parsedLang = parseGameLangInput(params.get('lang'));
     return {
       wallCode: normWall.length === 6 ? normWall : '',
       legacyPin: rawPin.length === 6 ? rawPin : '',
+      queryLang: parsedLang,
     };
   }, [searchStr]);
 
-  const lang = useToHeGameStore((s) => s.lang);
+  const storeLang = useToHeGameStore((s) => s.lang);
   const glossLang = useToHeGameStore((s) => s.glossLang);
   const atmosphereOverride = useToHeGameStore((s) => s.atmosphereOverride);
   const coins = useToHeGameStore((s) => s.coins);
@@ -102,6 +108,46 @@ export function ToHeGameRoot() {
   const markWordDiscovered = useToHeGameStore((s) => s.markWordDiscovered);
   const toggleGlaze = useToHeGameStore((s) => s.toggleGlaze);
   const addCollectionItem = useToHeGameStore((s) => s.addCollectionItem);
+
+  const routeSyncedRef = useRef(false);
+  // Before client hydration completes, render with the route's initialLang (if any)
+  // so pre-rendered `/ko/`, `/ja/`, `/zh/` HTML has zero first-paint language flash.
+  const lang: GameLangId = !hasHydrated && initialLang ? initialLang : storeLang;
+
+  // Apply explicit `?lang=` query parameter or localized route prefix once hydrated.
+  useEffect(() => {
+    if (!hasHydrated) return;
+    if (queryLang) {
+      routeSyncedRef.current = true;
+      setLang(queryLang, { persistCookie: true });
+      useAtelierStore.setState({ locale: queryLang === 'vi' ? 'vi' : 'en' });
+      return;
+    }
+    if (initialLang && !routeSyncedRef.current) {
+      routeSyncedRef.current = true;
+      setLang(initialLang, { persistCookie: false });
+      useAtelierStore.setState({ locale: initialLang === 'vi' ? 'vi' : 'en' });
+    }
+  }, [hasHydrated, queryLang, initialLang, setLang]);
+
+  const handleSelectLang = useCallback(
+    (nextLang: GameLangId) => {
+      routeSyncedRef.current = true;
+      setLang(nextLang, { persistCookie: true });
+      useAtelierStore.setState({ locale: nextLang === 'vi' ? 'vi' : 'en' });
+      if (typeof window !== 'undefined') {
+        try {
+          const nextUrl = new URL(window.location.href);
+          nextUrl.pathname = getLocalePath(nextLang);
+          nextUrl.searchParams.delete('lang');
+          window.history.replaceState(null, '', `${nextUrl.pathname}${nextUrl.search}${nextUrl.hash}`);
+        } catch {
+          // Ignore history API restrictions in sandboxed environments
+        }
+      }
+    },
+    [setLang],
+  );
 
   const [view, setView] = useState<'landing' | 'play'>(() => (wallCode ? 'play' : 'landing'));
   const [playMode, setPlayMode] = useState<PlayMode>(() =>
@@ -160,7 +206,7 @@ export function ToHeGameRoot() {
   // every language change, and if Next.js streaming metadata touches <title> post-mount.
   useEffect(() => {
     if (typeof document === 'undefined') return;
-    const expectedLang = HTML_LANG[lang] ?? 'en';
+    const expectedLang = getBcp47Lang(lang);
     const expectedTitle = getUiStringsV6(lang).docTitle;
     const apply = () => {
       if (document.documentElement.lang !== expectedLang) {
@@ -226,7 +272,7 @@ export function ToHeGameRoot() {
           bestRushScore={bestRushScore}
           dailyCompletedToday={dailyCompletedToday}
           coins={coins}
-          onSelectLang={setLang}
+          onSelectLang={handleSelectLang}
           onCycleGloss={cycleGlossLang}
           onToggleMute={toggleMute}
           onStartPlay={() => startMode('orders')}
@@ -261,7 +307,7 @@ export function ToHeGameRoot() {
           collectionCount={collection.length}
           onGoHome={() => setView('landing')}
           onSwitchPlayMode={(nextMode) => setPlayMode(nextMode)}
-          onSelectLang={setLang}
+          onSelectLang={handleSelectLang}
           onCycleGloss={cycleGlossLang}
           onSetAtmosphere={setAtmosphereOverride}
           onToggleMute={toggleMute}

@@ -1739,3 +1739,189 @@ test('test_mascot_accessory_anchors_60_grid_and_hat_invariants', () => {
   }
   assert.equal(totalChecked, 60);
 });
+
+test('test_locale_bcp47_accept_language_and_query_parsing', async () => {
+  const localeMod = await import('@/lib/locale');
+  assert.deepEqual(
+    [...localeMod.SUPPORTED_LOCALES],
+    ['en', 'ko', 'ja', 'fr', 'zh', 'ru', 'vi'],
+  );
+
+  // Bidirectional slug <-> GameLangId and canonical BCP 47 alignment
+  assert.equal(localeMod.LOCALE_TO_GAME_LANG.ko, 'kr');
+  assert.equal(localeMod.LOCALE_TO_GAME_LANG.ja, 'jp');
+  assert.equal(localeMod.LOCALE_TO_GAME_LANG.zh, 'cn');
+  assert.equal(localeMod.GAME_LANG_TO_LOCALE.kr, 'ko');
+  assert.equal(localeMod.GAME_LANG_TO_LOCALE.jp, 'ja');
+  assert.equal(localeMod.GAME_LANG_TO_LOCALE.cn, 'zh');
+  assert.equal(localeMod.getBcp47Lang('cn'), 'zh-CN');
+  assert.equal(localeMod.getBcp47Lang('zh'), 'zh-CN');
+  assert.equal(localeMod.getBcp47Lang('kr'), 'ko');
+  assert.equal(localeMod.getBcp47Lang('jp'), 'ja');
+  assert.equal(localeMod.getLocalePath('kr'), '/ko/');
+  assert.equal(localeMod.getLocalePath('cn'), '/zh/');
+
+  // Hreflang alternates cover all 7 canonical BCP 47 codes + x-default
+  const hreflangs = localeMod.buildHreflangAlternates();
+  assert.equal(hreflangs['en'], '/en/');
+  assert.equal(hreflangs['ko'], '/ko/');
+  assert.equal(hreflangs['ja'], '/ja/');
+  assert.equal(hreflangs['fr'], '/fr/');
+  assert.equal(hreflangs['zh-CN'], '/zh/');
+  assert.equal(hreflangs['ru'], '/ru/');
+  assert.equal(hreflangs['vi'], '/vi/');
+  assert.equal(hreflangs['x-default'], '/');
+
+  // Accept-Language header parsing
+  assert.equal(localeMod.parseAcceptLanguage('ko-KR,ko;q=0.9,en-US;q=0.8'), 'ko');
+  assert.equal(localeMod.parseAcceptLanguage('de-DE,ja-JP;q=0.8,fr-CA;q=0.9'), 'fr');
+  assert.equal(localeMod.parseAcceptLanguage('zh-Hans-CN,zh;q=0.9'), 'zh');
+  assert.equal(localeMod.parseAcceptLanguage('ko;q=0,vi-VN;q=0.5'), 'vi');
+  assert.equal(localeMod.parseAcceptLanguage('de-DE,es;q=0.9'), null);
+  assert.equal(localeMod.parseAcceptLanguage(''), null);
+  assert.equal(localeMod.parseAcceptLanguage(null), null);
+
+  // Client-side `?lang=` parsing accepts ISO/BCP-47 and internal GameLangId aliases
+  assert.equal(localeMod.parseGameLangInput('ko'), 'kr');
+  assert.equal(localeMod.parseGameLangInput('kr'), 'kr');
+  assert.equal(localeMod.parseGameLangInput('ja-JP'), 'jp');
+  assert.equal(localeMod.parseGameLangInput('jp'), 'jp');
+  assert.equal(localeMod.parseGameLangInput('zh-CN'), 'cn');
+  assert.equal(localeMod.parseGameLangInput('cn'), 'cn');
+  assert.equal(localeMod.parseGameLangInput('unknown'), null);
+
+  // Browser fallback detection
+  assert.equal(localeMod.detectBrowserGameLang(['ko-KR', 'en-US'], 'en-US'), 'kr');
+  assert.equal(localeMod.detectBrowserGameLang(['de-DE'], 'ja-JP'), 'jp');
+  assert.equal(localeMod.detectBrowserGameLang(['de-DE'], 'es-ES'), 'en');
+});
+
+test('test_edge_middleware_locale_negotiation_and_bypasses', async () => {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const middleware = require('../functions/_middleware') as {
+    handleLocaleMiddleware: (
+      request: Request,
+      next: () => Promise<Response>,
+    ) => Promise<Response>;
+  };
+
+  let nextCalls = 0;
+  const mockNext = async () => {
+    nextCalls += 1;
+    return new Response('ok', { status: 200, headers: { 'Content-Type': 'text/html' } });
+  };
+
+  // 1. HEAD / with Accept-Language: ko-KR -> 302 to /ko/ with Vary: Accept-Language
+  nextCalls = 0;
+  const koHeadRes = await middleware.handleLocaleMiddleware(
+    new Request('https://tohe-ulis.pages.dev/', {
+      method: 'HEAD',
+      headers: { 'Accept-Language': 'ko-KR,ko;q=0.9' },
+    }),
+    mockNext,
+  );
+  assert.equal(koHeadRes.status, 302);
+  assert.equal(koHeadRes.headers.get('Location'), '/ko/');
+  assert.ok((koHeadRes.headers.get('Vary') ?? '').includes('Accept-Language'));
+  assert.equal(nextCalls, 0);
+
+  // 2. Explicit user cookie overrides Accept-Language
+  nextCalls = 0;
+  const cookieRes = await middleware.handleLocaleMiddleware(
+    new Request('https://tohe-ulis.pages.dev/', {
+      headers: {
+        'Accept-Language': 'ko-KR,ko;q=0.9',
+        Cookie: 'session=abc; tohe_locale=ja',
+      },
+    }),
+    mockNext,
+  );
+  assert.equal(cookieRes.status, 302);
+  assert.equal(cookieRes.headers.get('Location'), '/ja/');
+  assert.equal(nextCalls, 0);
+
+  // 3. Preserves non-handoff query params on redirect
+  nextCalls = 0;
+  const utmRes = await middleware.handleLocaleMiddleware(
+    new Request('https://tohe-ulis.pages.dev/?utm_source=social', {
+      headers: { 'Accept-Language': 'fr-FR,fr;q=0.9' },
+    }),
+    mockNext,
+  );
+  assert.equal(utmRes.status, 302);
+  assert.equal(utmRes.headers.get('Location'), '/fr/?utm_source=social');
+
+  // 4. Bypass rules: ?wall=, ?pin=, already-prefixed routes, /api/*, /manifest.webmanifest,
+  //    static assets, bypass cookie, and POST requests must call next() without redirecting.
+  const bypassRequests = [
+    new Request('https://tohe-ulis.pages.dev/?wall=ULIS26', {
+      headers: { 'Accept-Language': 'ko-KR' },
+    }),
+    new Request('https://tohe-ulis.pages.dev/?pin=123456', {
+      headers: { 'Accept-Language': 'ko-KR' },
+    }),
+    new Request('https://tohe-ulis.pages.dev/ko/', {
+      headers: { 'Accept-Language': 'ja-JP' },
+    }),
+    new Request('https://tohe-ulis.pages.dev/stage', {
+      headers: { 'Accept-Language': 'ko-KR' },
+    }),
+    new Request('https://tohe-ulis.pages.dev/api/wall?code=ULIS26', {
+      headers: { 'Accept-Language': 'ko-KR' },
+    }),
+    new Request('https://tohe-ulis.pages.dev/manifest.webmanifest', {
+      headers: { 'Accept-Language': 'ko-KR' },
+    }),
+    new Request('https://tohe-ulis.pages.dev/_next/static/chunks/main.js', {
+      headers: { 'Accept-Language': 'ko-KR' },
+    }),
+    new Request('https://tohe-ulis.pages.dev/', {
+      headers: { 'Accept-Language': 'ko-KR', Cookie: 'tohe_no_redirect=1' },
+    }),
+    new Request('https://tohe-ulis.pages.dev/', {
+      method: 'POST',
+      headers: { 'Accept-Language': 'ko-KR' },
+    }),
+  ];
+
+  for (const req of bypassRequests) {
+    nextCalls = 0;
+    const res = await middleware.handleLocaleMiddleware(req, mockNext);
+    assert.equal(res.status, 200, `expected bypass for ${req.method} ${req.url}`);
+    assert.equal(nextCalls, 1, `expected next() call for ${req.method} ${req.url}`);
+  }
+
+  // 5. Unsupported Accept-Language passes through with Vary: Accept-Language
+  nextCalls = 0;
+  const unsupportedRes = await middleware.handleLocaleMiddleware(
+    new Request('https://tohe-ulis.pages.dev/', {
+      headers: { 'Accept-Language': 'de-DE,es;q=0.9' },
+    }),
+    mockNext,
+  );
+  assert.equal(unsupportedRes.status, 200);
+  assert.equal(nextCalls, 1);
+  assert.ok((unsupportedRes.headers.get('Vary') ?? '').includes('Accept-Language'));
+});
+
+test('test_manifest_alignment_and_canonical_lang_usage', () => {
+  const manifestSrc = fs.readFileSync(
+    path.join(process.cwd(), 'src', 'app', 'manifest.ts'),
+    'utf8',
+  );
+  assert.match(manifestSrc, /theme_color:\s*['"]#1E1008['"]/);
+  assert.match(manifestSrc, /lang:\s*['"]en['"]/);
+
+  const landingSrc = fs.readFileSync(
+    path.join(process.cwd(), 'src', 'game', 'components', 'LandingScreen.tsx'),
+    'utf8',
+  );
+  const rootSrc = fs.readFileSync(
+    path.join(process.cwd(), 'src', 'game', 'components', 'ToHeGameRoot.tsx'),
+    'utf8',
+  );
+  assert.ok(landingSrc.includes('getBcp47Lang(lang)'), 'LandingScreen must use canonical getBcp47Lang');
+  assert.ok(rootSrc.includes('getBcp47Lang(lang)'), 'ToHeGameRoot must use canonical getBcp47Lang');
+  assert.ok(!landingSrc.includes("lang === 'cn' ? 'zh'"), 'LandingScreen must not emit legacy lang="zh"');
+});
+

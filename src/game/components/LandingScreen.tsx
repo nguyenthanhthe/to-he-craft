@@ -39,6 +39,7 @@ import {
   playNativeVoice,
   unlockAndStartBgm,
 } from '@/game/audio/soundEngine';
+import { getBcp47Lang } from '@/lib/locale';
 import { cn } from '@/lib/utils';
 
 export interface LandingScreenProps {
@@ -126,7 +127,7 @@ export function LandingScreen({
 
   return (
     <div
-      lang={lang === 'kr' ? 'ko' : lang === 'jp' ? 'ja' : lang === 'cn' ? 'zh' : lang}
+      lang={getBcp47Lang(lang)}
       className="relative h-[100dvh] w-full overflow-x-hidden overflow-y-auto bg-[#F6EEDD] text-[#1C140D] select-none"
     >
       {/* 1. Illustrated village stall artwork (hero) */}

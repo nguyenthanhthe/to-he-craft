@@ -3,6 +3,7 @@ import type { NextConfig } from "next";
 const nextConfig: NextConfig = {
   // ponytail: static HTML/JS export into out/ for Cloudflare Pages (tohe-ulis.pages.dev)
   output: "export",
+  trailingSlash: true,
   // drei <Html> unmounts its private React root during the dev StrictMode
   // double-invoke, which React 19.3 flags as "synchronously unmount a root
   // while React was already rendering" (6x per Canvas). Dev-only check; off.

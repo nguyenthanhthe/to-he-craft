@@ -9,6 +9,13 @@ import { createJSONStorage, persist, type StateStorage } from 'zustand/middlewar
 import type { AtelierLangId, FigurineDNA } from '@/atelier/engine/figurineDna';
 import { parseFigurineDna } from '@/atelier/engine/figurineDna';
 import type { Locale } from '@/atelier/data/i18n';
+import {
+  detectBrowserGameLang,
+  readClientLocaleCookie,
+  readPersistedGameLangFromStorage,
+  syncGameStorageLang,
+  writeLocaleCookie,
+} from '@/lib/locale';
 
 export interface UnlockedPhraseEntry {
   orderId: string;
@@ -54,13 +61,33 @@ const MAX_SAVED_FIGURINES = 24;
  * Storage adapter resilient to blocked `localStorage` (Safari Private Mode / sandboxed classroom iframes).
  * Always provides a valid `StateStorage` so Zustand `persist` completes hydration cleanly without throwing.
  */
+const ATELIER_STORAGE_KEY = 'tohe-atelier-v1';
+
+function resolveFallbackAtelierLocale(): Locale {
+  const fromGame = readPersistedGameLangFromStorage();
+  if (fromGame) return fromGame === 'vi' ? 'vi' : 'en';
+  const fromCookie = readClientLocaleCookie();
+  if (fromCookie) return fromCookie === 'vi' ? 'vi' : 'en';
+  if (typeof navigator !== 'undefined') {
+    const detected = detectBrowserGameLang(navigator.languages, navigator.language);
+    return detected === 'vi' ? 'vi' : 'en';
+  }
+  return 'en';
+}
+
+let hadPersistedAtelierOnBoot = false;
+
 export function createSafeWebStorage(): StateStorage {
   const memoryFallback = new Map<string, string>();
   return {
     getItem: (name) => {
       try {
         if (typeof window !== 'undefined' && window.localStorage) {
-          return window.localStorage.getItem(name);
+          const val = window.localStorage.getItem(name);
+          if (name === ATELIER_STORAGE_KEY && val !== null) {
+            hadPersistedAtelierOnBoot = true;
+          }
+          return val;
         }
       } catch {
         // Fallback to session memory when browser blocks storage access
@@ -104,9 +131,18 @@ export const useAtelierStore = create<AtelierState>()(
       hasHydrated: false,
       totalSculpted: 0,
 
-      setLocale: (locale) => set({ locale }),
+      setLocale: (locale) => {
+        writeLocaleCookie(locale);
+        syncGameStorageLang(locale);
+        set({ locale });
+      },
       toggleLocale: () =>
-        set((s) => ({ locale: s.locale === 'vi' ? 'en' : 'vi' })),
+        set((s) => {
+          const next: Locale = s.locale === 'vi' ? 'en' : 'vi';
+          writeLocaleCookie(next);
+          syncGameStorageLang(next);
+          return { locale: next };
+        }),
       setMusicEnabled: (musicEnabled) => set({ musicEnabled }),
       markOnboardingSeen: () => set({ onboardingSeen: true }),
       setHasHydrated: (hasHydrated) => set({ hasHydrated }),
@@ -165,7 +201,7 @@ export const useAtelierStore = create<AtelierState>()(
         }),
     }),
     {
-      name: 'tohe-atelier-v1',
+      name: ATELIER_STORAGE_KEY,
       storage: createJSONStorage(createSafeWebStorage),
       version: 1,
       partialize: (state) => ({
@@ -179,6 +215,12 @@ export const useAtelierStore = create<AtelierState>()(
       }),
       onRehydrateStorage: () => (state) => {
         if (state) {
+          if (!hadPersistedAtelierOnBoot) {
+            const fallback = resolveFallbackAtelierLocale();
+            if (fallback !== state.locale) {
+              useAtelierStore.setState({ locale: fallback });
+            }
+          }
           state.setHasHydrated(true);
         } else {
           // Ensure hydration gate unblocks even if localStorage is blocked or corrupted.

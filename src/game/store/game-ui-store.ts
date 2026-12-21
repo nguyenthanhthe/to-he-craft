@@ -22,6 +22,12 @@ import {
 } from '@/atelier/engine/figurineDna';
 import { GAME_LANG_ORDER, type GameLangId } from '@/game/data/lexicon';
 import {
+  detectBrowserGameLang,
+  readClientLocaleCookie,
+  syncAtelierStorageLocale,
+  writeLocaleCookie,
+} from '@/lib/locale';
+import {
   STARTER_MASCOTS,
   getUnlockedMascotsForProgress,
   type FestivalTimeOfDay,
@@ -79,7 +85,7 @@ export interface PersistedToHeGameState {
 
 export interface ToHeGameStore extends PersistedToHeGameState {
   hasHydrated: boolean;
-  setLang: (lang: GameLangId) => void;
+  setLang: (lang: GameLangId, options?: { persistCookie?: boolean }) => void;
   setGlossLang: (glossLang: GlossLang) => void;
   cycleGlossLang: () => void;
   setAtmosphereOverride: (override: AtmosphereOverride) => void;
@@ -181,6 +187,20 @@ function sanitizeCollection(raw: unknown): CollectedToHe[] {
     if (out.length >= 30) break;
   }
   return out;
+}
+
+/**
+ * Resolve a fallback language for first-time visitors when no persisted `tohe-game-v4`
+ * state exists yet: checks `tohe_locale` cookie first, then browser `navigator.languages`
+ * / `navigator.language`, falling back to `'en'` (deterministic on SSR/Node).
+ */
+export function resolveBrowserOrCookieGameLang(): GameLangId {
+  const cookieLang = readClientLocaleCookie();
+  if (cookieLang) return cookieLang;
+  if (typeof navigator !== 'undefined') {
+    return detectBrowserGameLang(navigator.languages, navigator.language);
+  }
+  return 'en';
 }
 
 const DEFAULT_PERSISTED_STATE: PersistedToHeGameState = {
@@ -287,7 +307,7 @@ export function migrateLegacyV3(
 
     const nextV4State: PersistedToHeGameState = {
       ...DEFAULT_PERSISTED_STATE,
-      lang: 'en',
+      lang: resolveBrowserOrCookieGameLang(),
       glossLang: 'off',
       collection,
       bestRushScore,
@@ -315,13 +335,20 @@ export function migrateLegacyV3(
   }
 }
 
+let hadPersistedV4OnBoot = false;
+
 const migratingV4Storage: StateStorage = {
   getItem: (key) => {
     const existing = safeStorage.getItem(key);
-    if (existing !== null) return existing;
+    if (existing !== null) {
+      if (key === STORE_STORAGE_KEY) hadPersistedV4OnBoot = true;
+      return existing;
+    }
     if (key === STORE_STORAGE_KEY) {
       migrateLegacyV3(safeStorage);
-      return safeStorage.getItem(key);
+      const migrated = safeStorage.getItem(key);
+      if (migrated !== null) hadPersistedV4OnBoot = true;
+      return migrated;
     }
     return null;
   },
@@ -351,8 +378,15 @@ export const useToHeGameStore = create<ToHeGameStore>()(
       ...DEFAULT_PERSISTED_STATE,
       hasHydrated: false,
 
-      setLang: (lang) =>
-        set((s) => (isValidLang(lang) && s.lang !== lang ? { lang } : s)),
+      setLang: (lang, options) => {
+        if (!isValidLang(lang)) return;
+        const persistCookie = options?.persistCookie !== false;
+        if (persistCookie) {
+          writeLocaleCookie(lang);
+        }
+        syncAtelierStorageLocale(lang);
+        set((s) => (s.lang !== lang ? { lang } : s));
+      },
 
       setGlossLang: (glossLang) =>
         set((s) => (isValidGlossLang(glossLang) ? { glossLang } : s)),
@@ -518,6 +552,14 @@ export const useToHeGameStore = create<ToHeGameStore>()(
         };
       },
       onRehydrateStorage: () => (state) => {
+        if (state && !hadPersistedV4OnBoot) {
+          const detected = resolveBrowserOrCookieGameLang();
+          if (detected !== state.lang) {
+            state.setLang(detected, { persistCookie: false });
+          } else {
+            syncAtelierStorageLocale(detected);
+          }
+        }
         state?.setHasHydrated(true);
       },
     },
