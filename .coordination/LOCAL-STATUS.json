@@ -1,8 +1,15 @@
 {
     "schema":  1,
     "track":  "tohe-v2",
-    "localMain":  "14b8ffecc206eddd856f6334cb58717638ccf04f",
+    "localMain":  "d4ac33fc36fca22c6a7974db14d8f8d34e57b69a",
     "workers":  [
+                    {
+                        "role":  "ci",
+                        "state":  "ready",
+                        "outcome":  "in_progress",
+                        "liveness":  "live",
+                        "sha":  "14b8ffecc206eddd856f6334cb58717638ccf04f"
+                    },
                     {
                         "role":  "engine-rd",
                         "state":  "succeeded",
