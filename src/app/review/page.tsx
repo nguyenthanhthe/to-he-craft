@@ -568,7 +568,7 @@ export default function ReviewPage() {
               </h1>
               <p className="mt-1 text-sm text-[#475569]">
                 Giảng viên và Mentor Festival rà soát trực tiếp từng mục nội dung, đóng dấu{' '}
-                <strong className="text-[#059669]">Đã thẩm định chuẩn</strong> hoặc gửi{' '}
+                <strong className="text-[var(--accent-emerald)]">Đã thẩm định chuẩn</strong> hoặc gửi{' '}
                 <strong className="text-[#92400E]">Góp ý chỉnh sửa</strong> lưu trực tiếp lên Cloudflare D1.
               </p>
             </div>
@@ -589,7 +589,7 @@ export default function ReviewPage() {
               </Link>
               <Link
                 href="/"
-                className="tactile-btn min-h-10 rounded-xl border border-[#E11D48]/40 border-b-[#9F1239] bg-[#FFF1F2] px-3 py-2 text-xs font-semibold text-[#E11D48] hover:bg-[#FFE4E6]"
+                className="tactile-btn min-h-10 rounded-xl border border-[#E11D48]/40 border-b-[#9F1239] bg-[#FFF1F2] px-3 py-2 text-xs font-semibold text-[var(--accent-tohe)] hover:bg-[#FFE4E6]"
               >
                 Tiệm Tò He
               </Link>
