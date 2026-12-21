@@ -29,6 +29,10 @@ import {
   recordSculptStroke,
 } from '@/game/engine/craftLoopEngine';
 import {
+  collectFigurineSpriteKeys,
+  preloadSpriteKeys,
+} from '@/game/engine/claySpriteRenderer';
+import {
   ACCESSORY_SPRITE_BOUNDS,
   ANCHORED_ACCESSORY_IDS,
   MASCOT_ACCESSORY_ANCHORS,
@@ -2276,4 +2280,117 @@ test('test_telemetry_server_ids_and_append_only_inserts', async () => {
     ),
   );
   assert.ok(executedSql.length > 0);
+});
+
+test('test_stage_sprite_key_collection_and_scoped_preload', () => {
+  const carpNonla = createDefaultDna({ baseId: 'carp', accId: 'nonla' });
+  const carpPlain = createDefaultDna({ baseId: 'carp', accId: 'none' });
+  const dragonNonla = createDefaultDna({ baseId: 'dragon', accId: 'nonla' });
+  const lotusLantern = createDefaultDna({ baseId: 'lotus', accId: 'lantern' });
+
+  // Single DNA with accessory resolves mascot + accessory only (no workbench or raw-dough)
+  assert.deepEqual(collectFigurineSpriteKeys(carpNonla), ['carp', 'acc-nonla']);
+  assert.deepEqual(collectFigurineSpriteKeys(carpPlain), ['carp']);
+
+  // Multiple DNAs deduplicate repeated mascot & accessory keys and exclude workbench / raw-dough
+  const multiKeys = collectFigurineSpriteKeys([carpNonla, carpPlain, dragonNonla, lotusLantern]);
+  assert.deepEqual(multiKeys, ['carp', 'acc-nonla', 'dragon', 'lotus', 'acc-lantern']);
+  assert.equal(multiKeys.includes('workbench'), false);
+  assert.equal(multiKeys.includes('raw-dough'), false);
+  assert.deepEqual(collectFigurineSpriteKeys([]), []);
+
+  // Key-scoped preload creates only requested images, skips loaded ones, and notifies on in-flight load
+  class MockImage {
+    src = '';
+    decoding = '';
+    complete = false;
+    naturalWidth = 0;
+    private listeners = new Map<string, Array<{ fn: () => void; once: boolean }>>();
+
+    addEventListener(type: string, fn: () => void, opts?: { once?: boolean }) {
+      const list = this.listeners.get(type) ?? [];
+      list.push({ fn, once: Boolean(opts?.once) });
+      this.listeners.set(type, list);
+    }
+
+    emitLoad() {
+      this.complete = true;
+      this.naturalWidth = 512;
+      const list = this.listeners.get('load') ?? [];
+      this.listeners.set(
+        'load',
+        list.filter((entry) => !entry.once),
+      );
+      for (const entry of list) {
+        entry.fn();
+      }
+    }
+  }
+
+  const created: MockImage[] = [];
+  const TrackingImage = class extends MockImage {
+    constructor() {
+      super();
+      created.push(this);
+    }
+  };
+
+  const g = globalThis as unknown as { window?: unknown; Image?: unknown };
+  const prevWindow = g.window;
+  const prevImage = g.Image;
+  g.window = {};
+  g.Image = TrackingImage;
+
+  try {
+    let firstCallbackCount = 0;
+    let secondCallbackCount = 0;
+
+    preloadSpriteKeys(['carp', 'acc-nonla', 'carp'], () => {
+      firstCallbackCount += 1;
+    });
+
+    assert.deepEqual(
+      created.map((img) => img.src),
+      ['/game-art/clay-carp.webp', '/game-art/acc-nonla.webp'],
+    );
+    assert.equal(
+      created.some((img) => img.src.includes('stall-workbench.webp')),
+      false,
+    );
+
+    // Second caller requesting an already in-flight image must NOT create a duplicate Image
+    // and must receive a one-time load callback when the in-flight image resolves
+    preloadSpriteKeys(['carp'], () => {
+      secondCallbackCount += 1;
+    });
+    assert.equal(created.length, 2);
+
+    created[0].emitLoad();
+    assert.equal(firstCallbackCount, 1);
+    assert.equal(secondCallbackCount, 1);
+
+    // Already-loaded image is skipped without creating a new Image or firing callbacks
+    let loadedCallbackCount = 0;
+    preloadSpriteKeys(['carp'], () => {
+      loadedCallbackCount += 1;
+    });
+    assert.equal(created.length, 2);
+    assert.equal(loadedCallbackCount, 0);
+
+    // Completing the second in-flight sprite invokes only the first caller's callback
+    created[1].emitLoad();
+    assert.equal(firstCallbackCount, 2);
+    assert.equal(secondCallbackCount, 1);
+  } finally {
+    if (prevWindow === undefined) {
+      delete g.window;
+    } else {
+      g.window = prevWindow;
+    }
+    if (prevImage === undefined) {
+      delete g.Image;
+    } else {
+      g.Image = prevImage;
+    }
+  }
 });

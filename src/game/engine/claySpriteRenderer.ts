@@ -59,7 +59,7 @@ import type { FestivalTimeOfDay } from './craftLoopEngine';
 export type { FestivalTimeOfDay };
 export type { AnchoredAccessoryId };
 
-type ClaySpriteKey =
+export type ClaySpriteKey =
   | FolkBaseId
   | 'raw-dough'
   | 'workbench'
@@ -103,20 +103,56 @@ const ushankaFrontCache = new WeakMap<HTMLImageElement, HTMLCanvasElement>();
 const MAX_TINT_CACHE = 40;
 const MAX_CARVED_CACHE = 24;
 
-/** Preload all WebP game sprites so canvas swaps happen in 0ms. */
-export function preloadGameSprites(onAnyLoaded?: () => void): void {
+/** Derive unique mascot and accessory sprite keys needed for one or more figurines (excluding workbench & raw-dough). */
+export function collectFigurineSpriteKeys(
+  dnas: FigurineDNA | ReadonlyArray<FigurineDNA>,
+): ClaySpriteKey[] {
+  const list = Array.isArray(dnas) ? dnas : [dnas];
+  const keys = new Set<ClaySpriteKey>();
+  for (const dna of list) {
+    if (dna.baseId in SPRITE_PATHS) {
+      keys.add(dna.baseId);
+    }
+    if (dna.accId !== 'none') {
+      const accKey = `acc-${dna.accId}` as ClaySpriteKey;
+      if (accKey in SPRITE_PATHS) {
+        keys.add(accKey);
+      }
+    }
+  }
+  return Array.from(keys);
+}
+
+/** Preload only the requested sprite keys, attaching one-time load listeners for in-flight images. */
+export function preloadSpriteKeys(
+  keys: ReadonlyArray<ClaySpriteKey>,
+  onAnyLoaded?: () => void,
+): void {
   if (typeof window === 'undefined' || typeof Image === 'undefined') return;
-  for (const key of PRELOAD_KEYS) {
+  const uniqueKeys = new Set(keys);
+  for (const key of uniqueKeys) {
     const src = SPRITE_PATHS[key];
-    if (imageCache.has(src)) continue;
+    if (!src) continue;
+    const existing = imageCache.get(src);
+    if (existing) {
+      if (!existing.complete && onAnyLoaded) {
+        existing.addEventListener('load', () => onAnyLoaded(), { once: true });
+      }
+      continue;
+    }
     const img = new Image();
     img.decoding = 'async';
-    img.onload = () => {
-      onAnyLoaded?.();
-    };
-    img.src = src;
+    if (onAnyLoaded) {
+      img.addEventListener('load', () => onAnyLoaded(), { once: true });
+    }
     imageCache.set(src, img);
+    img.src = src;
   }
+}
+
+/** Preload all WebP game sprites so canvas swaps happen in 0ms. */
+export function preloadGameSprites(onAnyLoaded?: () => void): void {
+  preloadSpriteKeys(PRELOAD_KEYS, onAnyLoaded);
 }
 
 /** Await a set of sprites with bounded timeout (postcard / photo export). */
@@ -155,10 +191,11 @@ export async function ensureGameSpritesReady(
 export async function ensureFigurineSpritesReady(
   dna: FigurineDNA,
   timeoutMs = 1200,
+  includeWorkbench = true,
 ): Promise<void> {
-  const keys: ClaySpriteKey[] = [dna.baseId, 'workbench'];
-  if (dna.accId !== 'none') {
-    keys.push(`acc-${dna.accId}` as ClaySpriteKey);
+  const keys = collectFigurineSpriteKeys(dna);
+  if (includeWorkbench) {
+    keys.push('workbench');
   }
   await ensureGameSpritesReady(keys, timeoutMs);
 }
