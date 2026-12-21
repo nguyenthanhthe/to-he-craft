@@ -208,6 +208,10 @@ export function StageWallView() {
     burstTimersRef.current = [];
   }, []);
 
+  const wakeRenderOnSpriteLoad = useCallback(() => {
+    wakeRenderRef.current?.(true);
+  }, []);
+
   useEffect(() => {
     paSoundRef.current = paSoundEnabled;
     if (!paSoundEnabled) {
@@ -261,9 +265,7 @@ export function StageWallView() {
     entriesRef.current = merged;
     placedRef.current = nextPlaced;
     const spriteKeys = collectFigurineSpriteKeys(incoming.map((item) => item.dna));
-    preloadSpriteKeys(spriteKeys, () => {
-      wakeRenderRef.current?.(true);
-    });
+    preloadSpriteKeys(spriteKeys, wakeRenderOnSpriteLoad);
     wakeRenderRef.current?.();
     setEntries(merged);
 
@@ -302,7 +304,7 @@ export function StageWallView() {
         }
       }
     }
-  }, [cancelPendingVoice]);
+  }, [cancelPendingVoice, wakeRenderOnSpriteLoad]);
 
   // Poll `/api/wall` delta every 2.5s + instant local BroadcastChannel sync
   useEffect(() => {

@@ -97,6 +97,8 @@ const PRELOAD_KEYS: readonly ClaySpriteKey[] = (Object.keys(SPRITE_PATHS) as Cla
 );
 
 const imageCache = new Map<string, HTMLImageElement>();
+const pendingSpriteLoadCallbacks = new WeakMap<HTMLImageElement, Set<() => void>>();
+const errorTrackedSpriteImages = new WeakSet<HTMLImageElement>();
 const tintedSpriteCache = new Map<string, HTMLCanvasElement>();
 const carvedFigureCache = new Map<string, HTMLCanvasElement>();
 const ushankaFrontCache = new WeakMap<HTMLImageElement, HTMLCanvasElement>();
@@ -123,7 +125,41 @@ export function collectFigurineSpriteKeys(
   return Array.from(keys);
 }
 
-/** Preload only the requested sprite keys, attaching one-time load listeners for in-flight images. */
+/** Track one error listener per image and deduplicate load callbacks by reference. */
+function trackSpriteImage(img: HTMLImageElement, src: string, onLoaded?: () => void): void {
+  if (!errorTrackedSpriteImages.has(img)) {
+    errorTrackedSpriteImages.add(img);
+    img.addEventListener(
+      'error',
+      () => {
+        pendingSpriteLoadCallbacks.delete(img);
+        if (imageCache.get(src) === img) {
+          imageCache.delete(src);
+        }
+      },
+      { once: true },
+    );
+  }
+  if (!onLoaded) return;
+  let subscribers = pendingSpriteLoadCallbacks.get(img);
+  if (!subscribers) {
+    subscribers = new Set<() => void>();
+    pendingSpriteLoadCallbacks.set(img, subscribers);
+  }
+  if (subscribers.has(onLoaded)) return;
+  subscribers.add(onLoaded);
+  img.addEventListener(
+    'load',
+    () => {
+      if (pendingSpriteLoadCallbacks.get(img) !== subscribers) return;
+      subscribers.delete(onLoaded);
+      onLoaded();
+    },
+    { once: true },
+  );
+}
+
+/** Preload only the requested sprite keys, notifying each in-flight callback once. */
 export function preloadSpriteKeys(
   keys: ReadonlyArray<ClaySpriteKey>,
   onAnyLoaded?: () => void,
@@ -135,16 +171,19 @@ export function preloadSpriteKeys(
     if (!src) continue;
     const existing = imageCache.get(src);
     if (existing) {
-      if (!existing.complete && onAnyLoaded) {
-        existing.addEventListener('load', () => onAnyLoaded(), { once: true });
+      const failed = existing.complete && existing.naturalWidth === 0;
+      if (!failed) {
+        if (!existing.complete) {
+          trackSpriteImage(existing, src, onAnyLoaded);
+        }
+        continue;
       }
-      continue;
+      pendingSpriteLoadCallbacks.delete(existing);
+      imageCache.delete(src);
     }
     const img = new Image();
     img.decoding = 'async';
-    if (onAnyLoaded) {
-      img.addEventListener('load', () => onAnyLoaded(), { once: true });
-    }
+    trackSpriteImage(img, src, onAnyLoaded);
     imageCache.set(src, img);
     img.src = src;
   }

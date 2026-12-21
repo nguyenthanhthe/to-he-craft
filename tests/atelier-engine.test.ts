@@ -4,6 +4,8 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import './craft-session.test';
+import './studio-entry.test';
 
 import {
   FOLK_ORDER_PRESETS,
@@ -30,6 +32,7 @@ import {
 } from '@/game/engine/craftLoopEngine';
 import {
   collectFigurineSpriteKeys,
+  ensureGameSpritesReady,
   preloadSpriteKeys,
 } from '@/game/engine/claySpriteRenderer';
 import {
@@ -2393,4 +2396,180 @@ test('test_stage_sprite_key_collection_and_scoped_preload', () => {
       g.Image = prevImage;
     }
   }
+});
+
+test('clay sim preserves saved progress when re-seeded, but explicit reset still starts at zero', () => {
+  const sim = createClaySim(0.14);
+  assert.equal(sim.kneadProgress, 0.14, 'small saved mix must not be rounded away on bench mount');
+  sim.swirlVel = 2;
+  resetClaySim(sim, 0.64);
+  assert.equal(sim.kneadProgress, 0.64, 'restoring a nonzero generation keeps its saved mix');
+  assert.equal(sim.swirlVel, 0, 'transient gesture state still resets');
+  resetClaySim(sim);
+  assert.equal(sim.kneadProgress, 0, 'legacy zero reset remains the default');
+});
+
+class MockSpriteImage {
+  src = '';
+  decoding = '';
+  complete = false;
+  naturalWidth = 0;
+  private listeners = new Map<string, Array<{ fn: () => void; once: boolean }>>();
+
+  addEventListener(type: string, fn: () => void, opts?: { once?: boolean }) {
+    const list = this.listeners.get(type) ?? [];
+    list.push({ fn, once: Boolean(opts?.once) });
+    this.listeners.set(type, list);
+  }
+
+  emitLoad() {
+    this.complete = true;
+    this.naturalWidth = 512;
+    this.emit('load');
+  }
+
+  emitError() {
+    this.complete = true;
+    this.naturalWidth = 0;
+    this.emit('error');
+  }
+
+  private emit(type: string) {
+    const list = this.listeners.get(type) ?? [];
+    this.listeners.set(
+      type,
+      list.filter((entry) => !entry.once),
+    );
+    for (const entry of list) {
+      entry.fn();
+    }
+  }
+}
+
+function installMockSpriteImages() {
+  const created: MockSpriteImage[] = [];
+  class TrackingImage extends MockSpriteImage {
+    constructor() {
+      super();
+      created.push(this);
+    }
+  }
+
+  const g = globalThis as unknown as { window?: unknown; Image?: unknown };
+  const prevWindow = g.window;
+  const prevImage = g.Image;
+  g.window = { setTimeout: () => 0 };
+  g.Image = TrackingImage;
+
+  return {
+    created,
+    restore() {
+      if (prevWindow === undefined) {
+        delete g.window;
+      } else {
+        g.window = prevWindow;
+      }
+      if (prevImage === undefined) {
+        delete g.Image;
+      } else {
+        g.Image = prevImage;
+      }
+    },
+  };
+}
+
+test('stage sprite preload deduplicates repeated in-flight callback subscriptions', () => {
+  const mock = installMockSpriteImages();
+  try {
+    let repeatedCount = 0;
+    const repeatedSubscriber = () => {
+      repeatedCount += 1;
+    };
+
+    preloadSpriteKeys(['teu'], repeatedSubscriber);
+    assert.equal(mock.created.length, 1);
+
+    // Repeated polls while the same sprite is in flight must not stack callbacks.
+    preloadSpriteKeys(['teu'], repeatedSubscriber);
+    preloadSpriteKeys(['teu'], repeatedSubscriber);
+    assert.equal(mock.created.length, 1, 'in-flight sprite must stay cached');
+
+    mock.created[0].emitLoad();
+    assert.equal(repeatedCount, 1, 'same callback must be notified once per image load');
+
+    // Distinct subscribers for another in-flight sprite each keep one notification.
+    let sharedCount = 0;
+    let otherCount = 0;
+    const sharedSubscriber = () => {
+      sharedCount += 1;
+    };
+    const otherSubscriber = () => {
+      otherCount += 1;
+    };
+    preloadSpriteKeys(['buffalo'], sharedSubscriber);
+    preloadSpriteKeys(['buffalo'], sharedSubscriber);
+    preloadSpriteKeys(['buffalo'], otherSubscriber);
+    assert.equal(mock.created.length, 2, 'second in-flight sprite must stay cached');
+    mock.created[1].emitLoad();
+    assert.equal(sharedCount, 1);
+    assert.equal(otherCount, 1);
+  } finally {
+    mock.restore();
+  }
+});
+
+test('stage sprite preload evicts failed images and retries with a fresh image', async () => {
+  const mock = installMockSpriteImages();
+  try {
+    let loadCount = 0;
+    preloadSpriteKeys(['cat'], () => {
+      loadCount += 1;
+    });
+    assert.equal(mock.created.length, 1);
+    mock.created[0].emitError();
+    assert.equal(loadCount, 0, 'failed image must not fire the load callback');
+
+    // The next preload must retry instead of reusing the failed cache entry.
+    let retryCount = 0;
+    const retrySubscriber = () => {
+      retryCount += 1;
+    };
+    preloadSpriteKeys(['cat'], retrySubscriber);
+    assert.equal(mock.created.length, 2, 'failed image must be evicted and recreated');
+    assert.equal(mock.created[1].src, '/game-art/clay-cat.webp');
+    mock.created[1].emitError();
+    assert.equal(retryCount, 0);
+
+    // A failed retry is evicted again; a later retry can still succeed.
+    preloadSpriteKeys(['cat'], retrySubscriber);
+    assert.equal(mock.created.length, 3);
+    mock.created[2].emitLoad();
+    assert.equal(retryCount, 1, 'retry callback fires once when the fresh image loads');
+
+    // Failed images cached by another readiness path are also replaced on preload.
+    const pending = ensureGameSpritesReady(['lotus'], 1200);
+    assert.equal(mock.created.length, 4);
+    mock.created[3].emitError();
+    await pending;
+    assert.equal(mock.created[3].complete, true);
+    assert.equal(mock.created[3].naturalWidth, 0);
+    preloadSpriteKeys(['lotus']);
+    assert.equal(mock.created.length, 5, 'already-failed cache entry must be replaced');
+    assert.equal(mock.created[4].src, '/game-art/clay-lotus.webp');
+    mock.created[4].emitLoad();
+  } finally {
+    mock.restore();
+  }
+});
+
+test('stage wall reuses one stable sprite-load wake callback across ingests', () => {
+  const stageWall = fs.readFileSync(
+    path.join(process.cwd(), 'src', 'atelier', 'components', 'StageWallView.tsx'),
+    'utf8',
+  );
+  assert.match(
+    stageWall,
+    /const wakeRenderOnSpriteLoad = useCallback\(\(\) => \{\s*wakeRenderRef\.current\?\.\(true\);\s*\}, \[\]\);/,
+  );
+  assert.ok(stageWall.includes('preloadSpriteKeys(spriteKeys, wakeRenderOnSpriteLoad);'));
 });
