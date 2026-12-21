@@ -183,7 +183,7 @@ export function validateWallPostBody(body) {
   }
   const cleanGrooves = [];
   for (const stroke of dnaObj.grooves) {
-    if (!Array.isArray(stroke) || stroke.length !== 4) {
+    if (!Array.isArray(stroke) || (stroke.length !== 4 && stroke.length !== 6)) {
       return { ok: false, status: 400, error: 'dna_bad_groove_tuple' };
     }
     for (const c of stroke) {
@@ -191,7 +191,11 @@ export function validateWallPostBody(body) {
         return { ok: false, status: 400, error: 'dna_bad_groove_coord' };
       }
     }
-    cleanGrooves.push([stroke[0], stroke[1], stroke[2], stroke[3]]);
+    cleanGrooves.push(
+      stroke.length === 6
+        ? [stroke[0], stroke[1], stroke[2], stroke[3], stroke[4], stroke[5]]
+        : [stroke[0], stroke[1], stroke[2], stroke[3]],
+    );
   }
 
   const cleanDna = {

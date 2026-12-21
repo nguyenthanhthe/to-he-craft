@@ -26,6 +26,7 @@ import {
   buildAccessory3D,
   buildBambooSkewerAndWhistle,
   buildCarvedGrooves3D,
+  getCarveableClayMeshes,
   type MascotSockets,
   type SkewerAssembly,
 } from './accessories3d';
@@ -106,6 +107,8 @@ export class ToHe3DStudio {
   private activeClayMats: ClayMaterialSet | null = null;
   private activeSkewer: SkewerAssembly | null = null;
   private activeSockets: MascotSockets | null = null;
+  private activeMascotGroup: THREE.Group | null = null;
+  private raycaster = new THREE.Raycaster();
   private activePreviewGroup: THREE.Group | null = null;
   private activePreviewKey = '';
   private lastModelKey = '';
@@ -568,7 +571,8 @@ export class ToHe3DStudio {
 
   private syncFigurineModel(dna: FigurineDNA, glaze: boolean): void {
     const groovesKey = dna.grooves.map((g) => g.join(',')).join(';');
-    const key = `${dna.baseId}|${dna.p1}|${dna.p2}|${Math.round(dna.mix / 5)}|${dna.faceId}|${dna.accId}|${glaze ? 1 : 0}|${groovesKey}`;
+    const squashKey = dna.grooves.length > 0 ? dna.squash : 0;
+    const key = `${dna.baseId}|${dna.p1}|${dna.p2}|${Math.round(dna.mix / 5)}|${dna.faceId}|${dna.accId}|${glaze ? 1 : 0}|${squashKey}|${groovesKey}`;
     if (key === this.lastModelKey) return;
     this.lastModelKey = key;
 
@@ -579,6 +583,7 @@ export class ToHe3DStudio {
       disposeObjectTree(c);
     }
     this.activeClayMats?.dispose();
+    this.activeMascotGroup = null;
 
     const mats = createClayMaterials(dna, glaze);
     this.activeClayMats = mats;
@@ -589,13 +594,16 @@ export class ToHe3DStudio {
 
     const mascot = buildMascot3D(dna.baseId, dna.faceId, mats);
     this.activeSockets = mascot.sockets;
+    this.activeMascotGroup = mascot.group;
+
+    if (dna.grooves.length > 0) {
+      buildCarvedGrooves3D(dna.grooves, mascot.group, { squash: dna.squash });
+    }
+
     this.figurinePivot.add(mascot.group);
 
     const acc = buildAccessory3D(dna.accId, mascot.sockets, mats);
     if (acc) this.figurinePivot.add(acc);
-
-    const carved = buildCarvedGrooves3D(dna.grooves, mascot.sockets, mats);
-    this.figurinePivot.add(carved);
   }
 
   private syncDragPreview(preview: DragPreview3D | null): void {
@@ -666,6 +674,31 @@ export class ToHe3DStudio {
       nx: (worldPos.x + 1) * 0.5,
       ny: (1 - worldPos.y) * 0.5,
     };
+  }
+
+  /**
+   * Raycast a normalized [0..1] canvas drag segment against carveable clay meshes in `mascot.group`
+   * at the active turntable orientation so stray drags in empty air are ignored.
+   */
+  hitTestMascotStroke(nx0: number, ny0: number, nx1: number, ny1: number): boolean {
+    if (this.disposed || !this.activeMascotGroup) return false;
+    const clayMeshes = getCarveableClayMeshes(this.activeMascotGroup);
+    if (clayMeshes.length === 0) return false;
+
+    this.figurinePivot.updateMatrixWorld(true);
+    const ndc = new THREE.Vector2();
+    const samples = 5;
+    for (let i = 0; i <= samples; i += 1) {
+      const t = i / samples;
+      const nx = nx0 + (nx1 - nx0) * t;
+      const ny = ny0 + (ny1 - ny0) * t;
+      ndc.set(nx * 2 - 1, 1 - ny * 2);
+      this.raycaster.setFromCamera(ndc, this.camera);
+      if (this.raycaster.intersectObjects(clayMeshes, false).length > 0) {
+        return true;
+      }
+    }
+    return false;
   }
 
   /** Project whistle position to normalized [0..1] canvas coords for hit-testing whistle clicks. */

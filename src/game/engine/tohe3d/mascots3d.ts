@@ -30,6 +30,9 @@ interface FaceConfig {
 function addClayFace(parent: THREE.Group, faceId: FaceId, mats: ClayMaterialSet, cfg: FaceConfig): void {
   const { eyeY, eyeZ, eyeSpread, eyeR, cheekY, cheekSpread, mouthY } = cfg;
   const mouthZ = cfg.mouthZ ?? eyeZ + 0.01;
+  const faceGroup = new THREE.Group();
+  faceGroup.name = 'clay-face';
+  faceGroup.userData.nonCarveable = true;
 
   // Glossy black sesame eyes + live 3D expressions
   for (const side of [-1, 1]) {
@@ -40,13 +43,13 @@ function addClayFace(parent: THREE.Group, faceId: FaceId, mats: ClayMaterialSet,
         mats.eye,
       );
       wink.position.set(side * eyeSpread, eyeY - eyeR * 0.1, eyeZ + 0.01);
-      parent.add(wink);
+      faceGroup.add(wink);
     } else {
       const r = faceId === 'awe' ? eyeR * 1.24 : eyeR;
       const eye = new THREE.Mesh(new THREE.SphereGeometry(r, 16, 14), mats.eye);
       eye.scale.set(1, 1.06, 0.72);
       eye.position.set(side * eyeSpread, eyeY, eyeZ);
-      parent.add(eye);
+      faceGroup.add(eye);
 
       // Tiny bright white clay catchlight speck
       const glint = new THREE.Mesh(
@@ -54,28 +57,28 @@ function addClayFace(parent: THREE.Group, faceId: FaceId, mats: ClayMaterialSet,
         new THREE.MeshBasicMaterial({ color: '#FFFFFF' }),
       );
       glint.position.set(side * eyeSpread - r * 0.28, eyeY + r * 0.32, eyeZ + r * 0.64);
-      parent.add(glint);
+      faceGroup.add(glint);
     }
 
     if (faceId === 'proud') {
       const brow = new THREE.Mesh(new THREE.CapsuleGeometry(eyeR * 0.24, eyeR * 1.0, 6, 8), mats.charcoal);
       brow.rotation.z = Math.PI * 0.5 - side * 0.28;
       brow.position.set(side * eyeSpread, eyeY + eyeR * 1.45, eyeZ + 0.02);
-      parent.add(brow);
+      faceGroup.add(brow);
     }
 
     // Rosy hand-rolled clay cheek dots
     const cheek = new THREE.Mesh(new THREE.SphereGeometry(eyeR * 1.08, 12, 10), mats.blush);
     cheek.scale.set(1.25, 0.75, 0.42);
     cheek.position.set(side * cheekSpread, cheekY, eyeZ - 0.04);
-    parent.add(cheek);
+    faceGroup.add(cheek);
   }
 
   // Sculpted 3D mouth
   if (faceId === 'awe') {
     const oMouth = new THREE.Mesh(new THREE.TorusGeometry(eyeR * 0.62, eyeR * 0.24, 8, 16), mats.crimson);
     oMouth.position.set(0, mouthY, mouthZ);
-    parent.add(oMouth);
+    faceGroup.add(oMouth);
   } else {
     const smileR = faceId === 'proud' ? eyeR * 1.25 : eyeR * 1.05;
     const smile = new THREE.Mesh(
@@ -84,8 +87,13 @@ function addClayFace(parent: THREE.Group, faceId: FaceId, mats: ClayMaterialSet,
     );
     smile.rotation.z = Math.PI;
     smile.position.set(0, mouthY + smileR * 0.32, mouthZ);
-    parent.add(smile);
+    faceGroup.add(smile);
   }
+
+  faceGroup.traverse((child) => {
+    child.userData.nonCarveable = true;
+  });
+  parent.add(faceGroup);
 }
 
 function enableShadows(group: THREE.Group): void {
@@ -111,12 +119,13 @@ function buildCarp(faceId: FaceId, mats: ClayMaterialSet): BuiltMascot3D {
     new THREE.Vector2(0.20, 0.90),
     new THREE.Vector2(0.01, 0.95),
   ];
-  const body = new THREE.Mesh(new THREE.LatheGeometry(profile, 32), mats.primary);
+  const smoothProfile = new THREE.SplineCurve(profile).getPoints(44);
+  const body = new THREE.Mesh(new THREE.LatheGeometry(smoothProfile, 56), mats.primary);
   body.scale.set(1.0, 1.0, 0.88);
   g.add(body);
 
   // Soft warm cream belly apron nestled smoothly without harsh Z seams
-  const belly = new THREE.Mesh(new THREE.SphereGeometry(0.32, 24, 18), mats.cream);
+  const belly = new THREE.Mesh(new THREE.SphereGeometry(0.32, 40, 30), mats.cream);
   belly.scale.set(0.84, 1.08, 0.52);
   belly.position.set(0, 0.02, 0.27);
   g.add(belly);
@@ -143,20 +152,20 @@ function buildCarp(faceId: FaceId, mats: ClayMaterialSet): BuiltMascot3D {
 
   // Sculpted flared pectoral fins & graceful fan-shaped forked V-tail
   for (const side of [-1, 1]) {
-    const fin = new THREE.Mesh(new THREE.ConeGeometry(0.18, 0.38, 14), mats.accent);
+    const fin = new THREE.Mesh(new THREE.ConeGeometry(0.18, 0.38, 28, 12), mats.accent);
     fin.scale.set(0.95, 1.0, 0.34);
     fin.position.set(side * 0.52, 0.20, 0.02);
     fin.rotation.set(0.14, -side * 0.22, -side * 1.15);
     g.add(fin);
 
-    const pFin = new THREE.Mesh(new THREE.ConeGeometry(0.11, 0.24, 12), mats.accent);
+    const pFin = new THREE.Mesh(new THREE.ConeGeometry(0.11, 0.24, 22, 10), mats.accent);
     pFin.scale.set(0.9, 1.0, 0.32);
     pFin.position.set(side * 0.34, -0.24, 0.02);
     pFin.rotation.z = -side * 1.25;
     g.add(pFin);
 
     // Sweeping curved carp tail fin lobe (flared cone-fan instead of blunt oval)
-    const tailLobe = new THREE.Mesh(new THREE.ConeGeometry(0.24, 0.56, 16), mats.accent);
+    const tailLobe = new THREE.Mesh(new THREE.ConeGeometry(0.24, 0.56, 32, 16), mats.accent);
     tailLobe.scale.set(0.92, 1.0, 0.30);
     tailLobe.position.set(side * 0.26, -0.66, 0.01);
     tailLobe.rotation.z = side * 2.52;
@@ -215,7 +224,7 @@ function buildLotus(faceId: FaceId, mats: ClayMaterialSet): BuiltMascot3D {
   // Jade calyx leaves cupping the flower base
   for (let i = 0; i < 6; i += 1) {
     const ang = (i / 6) * Math.PI * 2 + 0.3;
-    const leaf = new THREE.Mesh(new THREE.SphereGeometry(0.24, 14, 12), mats.jade);
+    const leaf = new THREE.Mesh(new THREE.SphereGeometry(0.24, 28, 22), mats.jade);
     leaf.scale.set(0.75, 0.32, 1.38);
     leaf.position.set(Math.sin(ang) * 0.32, -0.34, Math.cos(ang) * 0.32);
     leaf.rotation.set(0.28, ang, 0);
@@ -227,7 +236,7 @@ function buildLotus(faceId: FaceId, mats: ClayMaterialSet): BuiltMascot3D {
     const ang = (i / 8) * Math.PI * 2;
     const pHolder = new THREE.Group();
     pHolder.rotation.y = ang;
-    const petal = new THREE.Mesh(new THREE.SphereGeometry(0.32, 16, 14), mats.primary);
+    const petal = new THREE.Mesh(new THREE.SphereGeometry(0.32, 36, 26), mats.primary);
     petal.scale.set(0.76, 1.38, 0.36);
     petal.position.set(0, 0.14, 0.46);
     petal.rotation.x = 0.46;
@@ -240,7 +249,7 @@ function buildLotus(faceId: FaceId, mats: ClayMaterialSet): BuiltMascot3D {
     const ang = (i / 6) * Math.PI * 2 + Math.PI / 6;
     const pHolder = new THREE.Group();
     pHolder.rotation.y = ang;
-    const petal = new THREE.Mesh(new THREE.SphereGeometry(0.26, 14, 12), mats.accent);
+    const petal = new THREE.Mesh(new THREE.SphereGeometry(0.26, 32, 24), mats.accent);
     petal.scale.set(0.72, 1.36, 0.32);
     petal.position.set(0, 0.34, 0.30);
     petal.rotation.x = 0.20;
@@ -249,7 +258,7 @@ function buildLotus(faceId: FaceId, mats: ClayMaterialSet): BuiltMascot3D {
   }
 
   // Warm plump golden-cream smiling lotus heart pod ("đài sen")
-  const pod = new THREE.Mesh(new THREE.SphereGeometry(0.42, 24, 20), mats.cream);
+  const pod = new THREE.Mesh(new THREE.SphereGeometry(0.42, 48, 36), mats.cream);
   pod.scale.set(1.0, 0.96, 0.92);
   pod.position.set(0, 0.24, 0.12);
   g.add(pod);
@@ -294,27 +303,27 @@ function buildDragon(faceId: FaceId, mats: ClayMaterialSet): BuiltMascot3D {
   const g = new THREE.Group();
 
   // Plump coiled dragon torso
-  const torso = new THREE.Mesh(new THREE.SphereGeometry(0.42, 24, 20), mats.primary);
+  const torso = new THREE.Mesh(new THREE.SphereGeometry(0.42, 52, 38), mats.primary);
   torso.scale.set(0.95, 1.15, 0.92);
   torso.position.set(0, -0.08, 0);
   g.add(torso);
 
   // Cream belly plates
   for (let i = 0; i < 4; i += 1) {
-    const plate = new THREE.Mesh(new THREE.CapsuleGeometry(0.065, 0.22, 8, 12), mats.cream);
+    const plate = new THREE.Mesh(new THREE.CapsuleGeometry(0.065, 0.22, 12, 20), mats.cream);
     plate.rotation.z = Math.PI * 0.5;
     plate.position.set(0, -0.30 + i * 0.14, 0.32 - Math.abs(i - 1.5) * 0.03);
     g.add(plate);
   }
 
   // Charming sculpted dragon head perched upright
-  const head = new THREE.Mesh(new THREE.SphereGeometry(0.39, 24, 20), mats.primary);
+  const head = new THREE.Mesh(new THREE.SphereGeometry(0.39, 48, 36), mats.primary);
   head.scale.set(1.06, 0.96, 1.02);
   head.position.set(0, 0.58, 0.06);
   g.add(head);
 
   // Cute rounded snout
-  const snout = new THREE.Mesh(new THREE.SphereGeometry(0.24, 18, 14), mats.accent);
+  const snout = new THREE.Mesh(new THREE.SphereGeometry(0.24, 36, 26), mats.accent);
   snout.scale.set(1.18, 0.72, 0.92);
   snout.position.set(0, 0.48, 0.34);
   g.add(snout);
@@ -337,7 +346,7 @@ function buildDragon(faceId: FaceId, mats: ClayMaterialSet): BuiltMascot3D {
     g.add(new THREE.Mesh(new THREE.TubeGeometry(wCurve, 10, 0.022, 8, false), mats.gold));
 
     // Chubby front paws
-    const paw = new THREE.Mesh(new THREE.CapsuleGeometry(0.10, 0.18, 8, 12), mats.primary);
+    const paw = new THREE.Mesh(new THREE.CapsuleGeometry(0.10, 0.18, 12, 20), mats.primary);
     paw.rotation.set(0.35, 0, side * 0.65);
     paw.position.set(side * 0.38, 0.06, 0.18);
     g.add(paw);
@@ -350,7 +359,7 @@ function buildDragon(faceId: FaceId, mats: ClayMaterialSet): BuiltMascot3D {
     new THREE.Vector3(0.56, -0.22, -0.22),
     new THREE.Vector3(0.52, 0.04, -0.14),
   ]);
-  g.add(new THREE.Mesh(new THREE.TubeGeometry(tailCurve, 16, 0.10, 10, false), mats.primary));
+  g.add(new THREE.Mesh(new THREE.TubeGeometry(tailCurve, 36, 0.10, 20, false), mats.primary));
   const tailTuft = new THREE.Mesh(new THREE.SphereGeometry(0.11, 12, 10), mats.gold);
   tailTuft.position.set(0.52, 0.08, -0.12);
   g.add(tailTuft);
@@ -394,13 +403,13 @@ function buildCat(faceId: FaceId, mats: ClayMaterialSet): BuiltMascot3D {
   const g = new THREE.Group();
 
   // Chubby lucky-cat body
-  const body = new THREE.Mesh(new THREE.SphereGeometry(0.45, 24, 20), mats.primary);
+  const body = new THREE.Mesh(new THREE.SphereGeometry(0.45, 52, 38), mats.primary);
   body.scale.set(1.02, 1.12, 0.94);
   body.position.set(0, -0.10, 0);
   g.add(body);
 
   // Warm cream bib / belly
-  const belly = new THREE.Mesh(new THREE.SphereGeometry(0.32, 18, 16), mats.cream);
+  const belly = new THREE.Mesh(new THREE.SphereGeometry(0.32, 38, 28), mats.cream);
   belly.scale.set(0.92, 0.96, 0.55);
   belly.position.set(0, -0.14, 0.26);
   g.add(belly);
@@ -415,14 +424,14 @@ function buildCat(faceId: FaceId, mats: ClayMaterialSet): BuiltMascot3D {
   g.add(bell);
 
   // Plump rounded cat head
-  const head = new THREE.Mesh(new THREE.SphereGeometry(0.43, 26, 22), mats.primary);
+  const head = new THREE.Mesh(new THREE.SphereGeometry(0.43, 52, 38), mats.primary);
   head.scale.set(1.08, 0.95, 0.98);
   head.position.set(0, 0.58, 0.02);
   g.add(head);
 
   // Twin triangular clay ears with rosy pink inner clay
   for (const side of [-1, 1]) {
-    const ear = new THREE.Mesh(new THREE.ConeGeometry(0.17, 0.30, 14), mats.primary);
+    const ear = new THREE.Mesh(new THREE.ConeGeometry(0.17, 0.30, 26, 12), mats.primary);
     ear.position.set(side * 0.28, 0.96, 0.0);
     ear.rotation.z = -side * 0.28;
     g.add(ear);
@@ -442,12 +451,12 @@ function buildCat(faceId: FaceId, mats: ClayMaterialSet): BuiltMascot3D {
   }
 
   // Raised beckoning left paw + tucked right paw
-  const raisedPaw = new THREE.Mesh(new THREE.CapsuleGeometry(0.11, 0.24, 8, 14), mats.cream);
+  const raisedPaw = new THREE.Mesh(new THREE.CapsuleGeometry(0.11, 0.24, 12, 20), mats.cream);
   raisedPaw.position.set(-0.44, 0.24, 0.18);
   raisedPaw.rotation.set(-0.25, 0, 0.32);
   g.add(raisedPaw);
 
-  const restPaw = new THREE.Mesh(new THREE.CapsuleGeometry(0.11, 0.18, 8, 14), mats.cream);
+  const restPaw = new THREE.Mesh(new THREE.CapsuleGeometry(0.11, 0.18, 12, 20), mats.cream);
   restPaw.position.set(0.36, -0.02, 0.26);
   restPaw.rotation.set(0.45, 0, -0.45);
   g.add(restPaw);
@@ -458,7 +467,7 @@ function buildCat(faceId: FaceId, mats: ClayMaterialSet): BuiltMascot3D {
     new THREE.Vector3(0.46, -0.34, -0.32),
     new THREE.Vector3(0.56, -0.02, -0.18),
   ]);
-  g.add(new THREE.Mesh(new THREE.TubeGeometry(tailCurve, 14, 0.075, 10, false), mats.accent));
+  g.add(new THREE.Mesh(new THREE.TubeGeometry(tailCurve, 32, 0.075, 18, false), mats.accent));
 
   // Tiny pink clay nose
   const nose = new THREE.Mesh(new THREE.SphereGeometry(0.048, 12, 10), mats.blush);
@@ -498,13 +507,13 @@ function buildDragonfly(faceId: FaceId, mats: ClayMaterialSet): BuiltMascot3D {
   const g = new THREE.Group();
 
   // Plump glossy-eyed head
-  const head = new THREE.Mesh(new THREE.SphereGeometry(0.36, 24, 20), mats.primary);
+  const head = new THREE.Mesh(new THREE.SphereGeometry(0.36, 48, 36), mats.primary);
   head.scale.set(1.12, 0.96, 0.98);
   head.position.set(0, 0.62, 0.04);
   g.add(head);
 
   // Thorax
-  const thorax = new THREE.Mesh(new THREE.SphereGeometry(0.32, 20, 18), mats.primary);
+  const thorax = new THREE.Mesh(new THREE.SphereGeometry(0.32, 48, 36), mats.primary);
   thorax.scale.set(0.95, 1.12, 0.92);
   thorax.position.set(0, 0.14, 0);
   g.add(thorax);
@@ -513,7 +522,7 @@ function buildDragonfly(faceId: FaceId, mats: ClayMaterialSet): BuiltMascot3D {
   for (let i = 0; i < 5; i += 1) {
     const r = 0.20 - i * 0.022;
     const seg = new THREE.Mesh(
-      new THREE.SphereGeometry(r, 16, 14),
+      new THREE.SphereGeometry(r, 28, 22),
       i % 2 === 0 ? mats.primary : mats.accent,
     );
     seg.scale.set(0.95, 1.05, 0.95);
@@ -524,14 +533,14 @@ function buildDragonfly(faceId: FaceId, mats: ClayMaterialSet): BuiltMascot3D {
   // 4 sculpted veined clay wings angled gracefully outward
   for (const side of [-1, 1]) {
     // Upper wide wings
-    const upWing = new THREE.Mesh(new THREE.SphereGeometry(0.46, 18, 14), mats.accent);
+    const upWing = new THREE.Mesh(new THREE.SphereGeometry(0.46, 42, 30), mats.accent);
     upWing.scale.set(1.55, 0.38, 0.14);
     upWing.position.set(side * 0.66, 0.28, -0.06);
     upWing.rotation.set(0.16, -side * 0.12, side * 0.22);
     g.add(upWing);
 
     // Lower wings
-    const loWing = new THREE.Mesh(new THREE.SphereGeometry(0.38, 16, 12), mats.cream);
+    const loWing = new THREE.Mesh(new THREE.SphereGeometry(0.38, 38, 28), mats.cream);
     loWing.scale.set(1.48, 0.34, 0.13);
     loWing.position.set(side * 0.56, 0.02, -0.08);
     loWing.rotation.set(0.12, -side * 0.10, -side * 0.18);
@@ -570,19 +579,19 @@ function buildRabbit(faceId: FaceId, mats: ClayMaterialSet): BuiltMascot3D {
   const g = new THREE.Group();
 
   // Seated chubby moon rabbit body
-  const body = new THREE.Mesh(new THREE.SphereGeometry(0.42, 24, 20), mats.primary);
+  const body = new THREE.Mesh(new THREE.SphereGeometry(0.42, 52, 38), mats.primary);
   body.scale.set(0.98, 1.15, 0.96);
   body.position.set(0, -0.12, 0);
   g.add(body);
 
-  const belly = new THREE.Mesh(new THREE.SphereGeometry(0.30, 18, 16), mats.cream);
+  const belly = new THREE.Mesh(new THREE.SphereGeometry(0.30, 38, 28), mats.cream);
   belly.scale.set(0.88, 1.0, 0.56);
   belly.position.set(0, -0.14, 0.25);
   g.add(belly);
 
   // Cute front paws clutching a golden moon pearl
   for (const side of [-1, 1]) {
-    const paw = new THREE.Mesh(new THREE.CapsuleGeometry(0.085, 0.16, 8, 12), mats.primary);
+    const paw = new THREE.Mesh(new THREE.CapsuleGeometry(0.085, 0.16, 12, 20), mats.primary);
     paw.position.set(side * 0.22, -0.02, 0.34);
     paw.rotation.set(0.55, 0, -side * 0.55);
     g.add(paw);
@@ -592,19 +601,19 @@ function buildRabbit(faceId: FaceId, mats: ClayMaterialSet): BuiltMascot3D {
   g.add(moonPearl);
 
   // Fluffy cream cotton tail puff
-  const tail = new THREE.Mesh(new THREE.SphereGeometry(0.16, 14, 12), mats.cream);
+  const tail = new THREE.Mesh(new THREE.SphereGeometry(0.16, 26, 20), mats.cream);
   tail.position.set(0, -0.32, -0.40);
   g.add(tail);
 
   // Plump rabbit head
-  const head = new THREE.Mesh(new THREE.SphereGeometry(0.40, 24, 20), mats.primary);
+  const head = new THREE.Mesh(new THREE.SphereGeometry(0.40, 48, 36), mats.primary);
   head.scale.set(1.06, 0.96, 0.98);
   head.position.set(0, 0.54, 0.02);
   g.add(head);
 
   // Tall twin clay ears angled slightly outward so hats nest snugly between them!
   for (const side of [-1, 1]) {
-    const ear = new THREE.Mesh(new THREE.CapsuleGeometry(0.115, 0.46, 10, 16), mats.primary);
+    const ear = new THREE.Mesh(new THREE.CapsuleGeometry(0.115, 0.46, 14, 28), mats.primary);
     ear.scale.set(0.96, 1.0, 0.62);
     ear.position.set(side * 0.24, 1.08, -0.04);
     ear.rotation.set(side === 1 ? 0.16 : -0.06, 0, -side * 0.26);
@@ -655,18 +664,18 @@ function buildPhoenix(faceId: FaceId, mats: ClayMaterialSet): BuiltMascot3D {
   const g = new THREE.Group();
 
   // Regal sculpted bird chest & torso
-  const body = new THREE.Mesh(new THREE.SphereGeometry(0.38, 24, 20), mats.primary);
+  const body = new THREE.Mesh(new THREE.SphereGeometry(0.38, 52, 38), mats.primary);
   body.scale.set(0.95, 1.24, 0.96);
   body.position.set(0, -0.02, 0);
   g.add(body);
 
-  const chest = new THREE.Mesh(new THREE.SphereGeometry(0.28, 18, 16), mats.gold);
+  const chest = new THREE.Mesh(new THREE.SphereGeometry(0.28, 36, 26), mats.gold);
   chest.scale.set(0.88, 1.05, 0.58);
   chest.position.set(0, -0.02, 0.22);
   g.add(chest);
 
   // Graceful head
-  const head = new THREE.Mesh(new THREE.SphereGeometry(0.34, 24, 20), mats.primary);
+  const head = new THREE.Mesh(new THREE.SphereGeometry(0.34, 48, 36), mats.primary);
   head.position.set(0, 0.62, 0.06);
   g.add(head);
 
@@ -686,13 +695,13 @@ function buildPhoenix(faceId: FaceId, mats: ClayMaterialSet): BuiltMascot3D {
 
   // Layered outstretched wings (primary + gold tips)
   for (const side of [-1, 1]) {
-    const wing = new THREE.Mesh(new THREE.SphereGeometry(0.38, 18, 14), mats.primary);
+    const wing = new THREE.Mesh(new THREE.SphereGeometry(0.38, 38, 28), mats.primary);
     wing.scale.set(1.42, 0.58, 0.24);
     wing.position.set(side * 0.56, 0.16, -0.04);
     wing.rotation.set(0.12, -side * 0.18, side * 0.46);
     g.add(wing);
 
-    const wingTip = new THREE.Mesh(new THREE.SphereGeometry(0.26, 14, 12), mats.gold);
+    const wingTip = new THREE.Mesh(new THREE.SphereGeometry(0.26, 32, 24), mats.gold);
     wingTip.scale.set(1.38, 0.42, 0.20);
     wingTip.position.set(side * 0.72, 0.34, -0.06);
     wingTip.rotation.set(0.12, -side * 0.18, side * 0.55);
@@ -701,7 +710,7 @@ function buildPhoenix(faceId: FaceId, mats: ClayMaterialSet): BuiltMascot3D {
 
   // Dramatic 3-plume sweeping phoenix tail feathers with golden medallions
   for (const side of [-1, 0, 1]) {
-    const plume = new THREE.Mesh(new THREE.SphereGeometry(0.22, 14, 12), side === 0 ? mats.accent : mats.primary);
+    const plume = new THREE.Mesh(new THREE.SphereGeometry(0.22, 32, 24), side === 0 ? mats.accent : mats.primary);
     plume.scale.set(0.62, 1.55, 0.24);
     plume.position.set(side * 0.24, -0.62, -0.14);
     plume.rotation.z = side * 0.34;
@@ -745,27 +754,27 @@ function buildBuffalo(faceId: FaceId, mats: ClayMaterialSet): BuiltMascot3D {
   const g = new THREE.Group();
 
   // Stout adorable folk buffalo body
-  const body = new THREE.Mesh(new THREE.SphereGeometry(0.46, 24, 20), mats.primary);
+  const body = new THREE.Mesh(new THREE.SphereGeometry(0.46, 52, 38), mats.primary);
   body.scale.set(1.06, 1.04, 0.98);
   body.position.set(0, -0.12, 0);
   g.add(body);
 
   // Cute tucked hooves
   for (const side of [-1, 1]) {
-    const leg = new THREE.Mesh(new THREE.CapsuleGeometry(0.11, 0.20, 8, 12), mats.primary);
+    const leg = new THREE.Mesh(new THREE.CapsuleGeometry(0.11, 0.20, 12, 20), mats.primary);
     leg.position.set(side * 0.26, -0.44, 0.22);
     leg.rotation.x = 0.42;
     g.add(leg);
   }
 
   // Broad friendly buffalo head
-  const head = new THREE.Mesh(new THREE.SphereGeometry(0.42, 24, 20), mats.primary);
+  const head = new THREE.Mesh(new THREE.SphereGeometry(0.42, 52, 38), mats.primary);
   head.scale.set(1.10, 0.96, 0.98);
   head.position.set(0, 0.54, 0.04);
   g.add(head);
 
   // Wide gentle cream snout + golden nose ring
-  const snout = new THREE.Mesh(new THREE.SphereGeometry(0.28, 20, 16), mats.cream);
+  const snout = new THREE.Mesh(new THREE.SphereGeometry(0.28, 38, 28), mats.cream);
   snout.scale.set(1.24, 0.78, 0.84);
   snout.position.set(0, 0.40, 0.36);
   g.add(snout);
@@ -822,13 +831,13 @@ function buildTeu(faceId: FaceId, mats: ClayMaterialSet): BuiltMascot3D {
   const g = new THREE.Group();
 
   // Iconic jolly plump Vietnamese Chú Tễu folk jester torso
-  const belly = new THREE.Mesh(new THREE.SphereGeometry(0.48, 24, 20), mats.cream);
+  const belly = new THREE.Mesh(new THREE.SphereGeometry(0.48, 52, 38), mats.cream);
   belly.scale.set(1.06, 1.08, 0.98);
   belly.position.set(0, -0.12, 0);
   g.add(belly);
 
   // Festive dyed traditional folk vest/tunic skirt & golden waist sash
-  const skirt = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.52, 0.44, 24), mats.primary);
+  const skirt = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.52, 0.44, 48, 16), mats.primary);
   skirt.position.set(0, -0.34, 0);
   g.add(skirt);
 
@@ -839,20 +848,20 @@ function buildTeu(faceId: FaceId, mats: ClayMaterialSet): BuiltMascot3D {
 
   // Open crimson vest lapels framing his cheerful belly
   for (const side of [-1, 1]) {
-    const lapel = new THREE.Mesh(new THREE.SphereGeometry(0.24, 14, 12), mats.crimson);
+    const lapel = new THREE.Mesh(new THREE.SphereGeometry(0.24, 30, 24), mats.crimson);
     lapel.scale.set(0.76, 1.25, 0.65);
     lapel.position.set(side * 0.28, 0.06, 0.18);
     g.add(lapel);
 
     // Outstretched welcoming arms
-    const arm = new THREE.Mesh(new THREE.CapsuleGeometry(0.11, 0.28, 8, 12), mats.cream);
+    const arm = new THREE.Mesh(new THREE.CapsuleGeometry(0.11, 0.28, 12, 20), mats.cream);
     arm.position.set(side * 0.52, 0.14, 0.08);
     arm.rotation.z = side * 0.92;
     g.add(arm);
   }
 
   // Round warm smiling head
-  const head = new THREE.Mesh(new THREE.SphereGeometry(0.41, 26, 22), mats.cream);
+  const head = new THREE.Mesh(new THREE.SphereGeometry(0.41, 52, 38), mats.cream);
   head.scale.set(1.06, 0.98, 0.98);
   head.position.set(0, 0.60, 0.02);
   g.add(head);
@@ -901,12 +910,12 @@ function buildMonkey(faceId: FaceId, mats: ClayMaterialSet): BuiltMascot3D {
   const g = new THREE.Group();
 
   // Heroic folk Monkey King tunic torso
-  const torso = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.42, 0.72, 22), mats.primary);
+  const torso = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.42, 0.72, 48, 24), mats.primary);
   torso.position.set(0, -0.10, 0);
   g.add(torso);
 
   // Golden armor breastplate & crimson sash
-  const armor = new THREE.Mesh(new THREE.SphereGeometry(0.26, 16, 14), mats.gold);
+  const armor = new THREE.Mesh(new THREE.SphereGeometry(0.26, 34, 26), mats.gold);
   armor.scale.set(1.05, 0.92, 0.56);
   armor.position.set(0, 0.04, 0.22);
   g.add(armor);
@@ -917,11 +926,11 @@ function buildMonkey(faceId: FaceId, mats: ClayMaterialSet): BuiltMascot3D {
   g.add(belt);
 
   // Sculpted monkey head + heart-shaped cream face mask
-  const head = new THREE.Mesh(new THREE.SphereGeometry(0.38, 24, 20), mats.primary);
+  const head = new THREE.Mesh(new THREE.SphereGeometry(0.38, 48, 36), mats.primary);
   head.position.set(0, 0.58, 0.02);
   g.add(head);
 
-  const mask = new THREE.Mesh(new THREE.SphereGeometry(0.31, 20, 16), mats.cream);
+  const mask = new THREE.Mesh(new THREE.SphereGeometry(0.31, 38, 28), mats.cream);
   mask.scale.set(1.05, 0.92, 0.58);
   mask.position.set(0, 0.55, 0.22);
   g.add(mask);
@@ -942,7 +951,7 @@ function buildMonkey(faceId: FaceId, mats: ClayMaterialSet): BuiltMascot3D {
 
   // Arms & Golden Staff ("gậy Như Ý") resting across left shoulder
   for (const side of [-1, 1]) {
-    const arm = new THREE.Mesh(new THREE.CapsuleGeometry(0.095, 0.26, 8, 12), mats.primary);
+    const arm = new THREE.Mesh(new THREE.CapsuleGeometry(0.095, 0.26, 12, 20), mats.primary);
     arm.position.set(side * 0.42, 0.08, 0.08);
     arm.rotation.z = side * 0.72;
     g.add(arm);

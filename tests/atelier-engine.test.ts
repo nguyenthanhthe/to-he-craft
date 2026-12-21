@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import * as THREE from 'three';
 
 import {
   FOLK_ORDER_PRESETS,
@@ -78,7 +79,12 @@ import {
   ACCESSORY_IDS,
   FOLK_BASE_IDS,
   MAX_DNA_BYTES,
+  MAX_GROOVE_PITCH,
   createDefaultDna,
+  decodeGroovePitch,
+  decodeGrooveYaw,
+  encodeGroovePitch,
+  encodeGrooveYaw,
   mulberry32,
   normalizeGrooveStroke,
   parseFigurineDna,
@@ -87,6 +93,12 @@ import {
   type AccessoryId,
   type GrooveStroke,
 } from '@/atelier/engine/figurineDna';
+import {
+  buildCarvedGrooves3D,
+  getCarveableClayMeshes,
+} from '@/game/engine/tohe3d/accessories3d';
+import type { ClayMaterialSet } from '@/game/engine/tohe3d/clayMaterials';
+import { buildMascot3D } from '@/game/engine/tohe3d/mascots3d';
 import {
   CLAY_NODE_COUNT,
   PARTICLE_POOL_SIZE,
@@ -1738,4 +1750,175 @@ test('test_mascot_accessory_anchors_60_grid_and_hat_invariants', () => {
     }
   }
   assert.equal(totalChecked, 60);
+});
+
+test('test_groove_stroke_6tuple_schema_angles_and_byte_budget', () => {
+  // 1. Yaw & pitch quantization round-trips accurately (with exact 0 pitch -> 128)
+  assert.equal(encodeGrooveYaw(0), 0);
+  assert.equal(decodeGrooveYaw(0), 0);
+  assert.ok(Math.abs(decodeGrooveYaw(encodeGrooveYaw(Math.PI)) - Math.PI) < 0.03);
+  assert.ok(Math.abs(decodeGrooveYaw(encodeGrooveYaw(-Math.PI / 2)) - 1.5 * Math.PI) < 0.03);
+  assert.equal(encodeGroovePitch(0), 128);
+  assert.equal(decodeGroovePitch(128), 0);
+  assert.ok(Math.abs(decodeGroovePitch(encodeGroovePitch(0.28)) - 0.28) < 0.01);
+  assert.ok(Math.abs(decodeGroovePitch(encodeGroovePitch(-0.28)) - -0.28) < 0.01);
+  assert.equal(decodeGroovePitch(encodeGroovePitch(5.0)), MAX_GROOVE_PITCH);
+  assert.equal(decodeGroovePitch(encodeGroovePitch(-5.0)), -MAX_GROOVE_PITCH);
+
+  // 2. normalizeGrooveStroke preserves 4-tuple legacy output and emits 6-tuple when yaw/pitch given
+  assert.deepEqual(normalizeGrooveStroke(0.2, 0.3, 0.8, 0.7), [51, 77, 204, 179]);
+  const stroke6 = normalizeGrooveStroke(0.2, 0.3, 0.8, 0.7, Math.PI, -0.2);
+  assert.equal(stroke6.length, 6);
+  assert.equal(stroke6[0], 51);
+  assert.equal(stroke6[4], 128);
+  assert.ok(stroke6[5] < 128 && stroke6[5] >= 0);
+
+  // 3. Worst-case 6 six-integer strokes stay strictly under MAX_DNA_BYTES (400B)
+  const worstCaseGrooves: GrooveStroke[] = Array.from({ length: 6 }, () => [
+    255, 255, 255, 255, 255, 255,
+  ]);
+  const full6 = createDefaultDna({
+    baseId: 'dragonfly',
+    p1: 'nhonoi',
+    p2: 'nhonoi',
+    mix: 100,
+    squash: -30,
+    faceId: 'proud',
+    accId: 'lantern',
+    grooves: worstCaseGrooves,
+    lang: 'ru',
+    tier: 'respectful',
+    seed: 4294967295,
+  });
+  const serialized = serializeFigurineDna(full6);
+  const byteLen = Buffer.byteLength(serialized, 'utf8');
+  assert.ok(
+    byteLen <= MAX_DNA_BYTES,
+    `Worst-case 6-tuple DNA must be <= ${MAX_DNA_BYTES}B, got ${byteLen}B`,
+  );
+
+  // 4. Schema, parser, strict validator, and wall API accept mixed 4-tuple & 6-tuple and reject invalid lengths
+  const mixedGrooves: GrooveStroke[] = [
+    [54, 130, 112, 154],
+    [100, 120, 180, 160, 128, 128],
+  ];
+  const mixedDna = createDefaultDna({ grooves: mixedGrooves });
+  assert.deepEqual(parseFigurineDna(mixedDna).grooves, mixedGrooves);
+  assert.equal(validateStrictDnaPayload(mixedDna).ok, true);
+  assert.equal(validateWallPostBody({ code: 'ULIS26', dna: mixedDna }).ok, true);
+
+  assert.equal(validateStrictDnaPayload({ ...mixedDna, grooves: [[1, 2, 3, 4, 5]] }).ok, false);
+  assert.equal(validateStrictDnaPayload({ ...mixedDna, grooves: [[1, 2, 3, 4, 5, 6, 7]] }).ok, false);
+  assert.equal(validateStrictDnaPayload({ ...mixedDna, grooves: [[1, 2, 3, 4, 256, 128]] }).ok, false);
+  assert.equal(validateWallPostBody({ code: 'ULIS26', dna: { ...mixedDna, grooves: [[1, 2, 3, 4, 5]] } }).ok, false);
+});
+
+test('test_3d_raycast_comb_indentation_rotated_and_thin_mesh_clamping', () => {
+  const makeMockMats = (): ClayMaterialSet => {
+    const mkPhys = (color: string) => new THREE.MeshPhysicalMaterial({ color });
+    const mkStd = (color: string) => new THREE.MeshStandardMaterial({ color });
+    const mats: ClayMaterialSet = {
+      primary: mkPhys('#E11D48'),
+      accent: mkPhys('#F97316'),
+      cream: mkPhys('#FFF5E2'),
+      blush: mkPhys('#F27885'),
+      gold: mkStd('#F3B63A'),
+      crimson: mkPhys('#D63228'),
+      jade: mkPhys('#2D9A61'),
+      navy: mkPhys('#243354'),
+      charcoal: mkPhys('#2B2626'),
+      eye: new THREE.MeshPhysicalMaterial({ color: '#171210', roughness: 0.06, clearcoat: 1.0 }),
+      bamboo: mkStd('#C89B5B'),
+      straw: mkStd('#DFBF7C'),
+      wood: mkStd('#B88450'),
+      fur: mkStd('#FAF0DC'),
+      paper: mkStd('#FFF9EC'),
+      dispose: () => {},
+    };
+    return mats;
+  };
+
+  // 1. Back-side carving on rotated carp (yaw = Math.PI) indents rear vertices & leaves eyes untouched
+  const mats = makeMockMats();
+  const carp = buildMascot3D('carp', 'smile', mats);
+  const eyeMeshes: THREE.Mesh[] = [];
+  carp.group.traverse((obj) => {
+    const m = obj as THREE.Mesh;
+    if (m.isMesh && obj.userData?.nonCarveable) eyeMeshes.push(m);
+  });
+  assert.ok(eyeMeshes.length > 0, 'carp must tag facial/eye meshes as nonCarveable');
+  const carveable = getCarveableClayMeshes(carp.group);
+  for (const em of eyeMeshes) {
+    assert.equal(carveable.includes(em), false, 'eye/face meshes must be excluded from carving');
+  }
+
+  const bodyMesh = carveable[0];
+  const beforePos = new Float32Array((bodyMesh.geometry.attributes.position as THREE.BufferAttribute).array);
+
+  const backStroke = normalizeGrooveStroke(0.42, 0.42, 0.58, 0.48, Math.PI, 0);
+  const backRes = buildCarvedGrooves3D([backStroke], carp.group);
+  assert.ok(backRes.totalHits > 0, 'rotated back-side stroke must raycast-hit the carp');
+  assert.ok(backRes.carvedVertices > 0, 'rotated back-side stroke must displace clay vertices');
+
+  const afterPos = bodyMesh.geometry.attributes.position as THREE.BufferAttribute;
+  const colorAttr = bodyMesh.geometry.attributes.color as THREE.BufferAttribute;
+  assert.ok(colorAttr, 'carved mesh must receive vertex color attribute for trough shading');
+  assert.equal((bodyMesh.material as THREE.MeshPhysicalMaterial).vertexColors, true);
+
+  let rearMovedInward = 0;
+  let darkenedVerts = 0;
+  for (let i = 0; i < afterPos.count; i += 1) {
+    const bx = beforePos[i * 3];
+    const by = beforePos[i * 3 + 1];
+    const bz = beforePos[i * 3 + 2];
+    const ax = afterPos.getX(i);
+    const ay = afterPos.getY(i);
+    const az = afterPos.getZ(i);
+    const moveDist = Math.hypot(ax - bx, ay - by, az - bz);
+    if (moveDist > 1e-4) {
+      // Back side of carp sits at negative local Z; inward move increases Z toward 0 (smaller |x,z| radius)
+      const rBefore = Math.hypot(bx, bz);
+      const rAfter = Math.hypot(ax, az);
+      assert.ok(bz < 0, `back-side stroke at yaw=PI should indent rear (z<0), got z=${bz.toFixed(3)}`);
+      assert.ok(rAfter < rBefore, 'carved clay vertex must move inward toward body interior');
+      rearMovedInward += 1;
+    }
+    if (colorAttr.getX(i) < 0.99) darkenedVerts += 1;
+  }
+  assert.ok(rearMovedInward > 10, `expected >10 rear vertices indented, got ${rearMovedInward}`);
+  assert.ok(darkenedVerts > 10, `expected >10 trough vertices darkened, got ${darkenedVerts}`);
+
+  // 2. Thin mesh clamping: ultra-thin clay sheet (half-thickness = 0.02) never self-intersects even under 6 overlapping strokes
+  const thinGroup = new THREE.Group();
+  const thinGeo = new THREE.SphereGeometry(0.45, 44, 32);
+  const thinMesh = new THREE.Mesh(thinGeo, new THREE.MeshPhysicalMaterial({ color: '#E11D48' }));
+  // Scale Z so half-thickness is exactly 0.45 * 0.04444 = 0.02 world units
+  thinMesh.scale.set(1.0, 1.0, 0.02 / 0.45);
+  thinGroup.add(thinMesh);
+
+  const thinBefore = new Float32Array((thinGeo.attributes.position as THREE.BufferAttribute).array);
+  const sixOverlapping: GrooveStroke[] = Array.from({ length: 6 }, () =>
+    normalizeGrooveStroke(0.42, 0.42, 0.58, 0.42, 0, 0),
+  );
+  const thinRes = buildCarvedGrooves3D(sixOverlapping, thinGroup);
+  assert.ok(thinRes.carvedVertices > 0, 'thin mesh must still receive visible indentation');
+  assert.ok(
+    thinRes.maxAppliedDepth <= 0.02 * 0.45 + 1e-5,
+    `thin mesh depth (${thinRes.maxAppliedDepth.toFixed(5)}) must stay strictly clamped <= 45% of half-thickness (0.009)`,
+  );
+
+  // Verify back-face vertices (local z < 0) were NOT displaced by front-side carving
+  const thinAfter = thinGeo.attributes.position as THREE.BufferAttribute;
+  for (let i = 0; i < thinAfter.count; i += 1) {
+    if (thinBefore[i * 3 + 2] < -0.05) {
+      const dz = Math.abs(thinAfter.getZ(i) - thinBefore[i * 3 + 2]);
+      assert.ok(dz < 1e-5, `back-face vertex on thin mesh must not be pulled by front carving (dz=${dz})`);
+    }
+  }
+
+  // 3. Dragonfly wing carving hits wing mesh directly (previously impossible with torso-only ellipsoid)
+  const dragonfly = buildMascot3D('dragonfly', 'smile', mats);
+  const wingStroke = normalizeGrooveStroke(0.62, 0.34, 0.78, 0.32, 0, 0);
+  const wingRes = buildCarvedGrooves3D([wingStroke], dragonfly.group);
+  assert.ok(wingRes.totalHits > 0 && wingRes.carvedVertices > 0, 'dragonfly wing stroke must raycast & indent wing mesh');
 });
