@@ -252,14 +252,14 @@ function parseLiveTelemetry(raw: unknown): LiveTelemetrySummary {
               : logs.length;
 
   const totalFeedbackCandidate =
-    Array.isArray(obj.recentFeedback)
-      ? obj.recentFeedback.length
-      : typeof obj.totalFeedback === 'number'
-        ? obj.totalFeedback
-        : typeof obj.totalResponses === 'number'
-          ? obj.totalResponses
-          : stats && typeof stats.totalSurveyResponses === 'number'
-            ? stats.totalSurveyResponses
+    typeof obj.totalFeedback === 'number'
+      ? obj.totalFeedback
+      : typeof obj.totalResponses === 'number'
+        ? obj.totalResponses
+        : stats && typeof stats.totalSurveyResponses === 'number'
+          ? stats.totalSurveyResponses
+          : Array.isArray(obj.recentFeedback)
+            ? obj.recentFeedback.length
             : feedbackRows.length;
 
   summary.totalSessions = Math.max(0, Math.round(totalMatchesCandidate || 0));
@@ -983,7 +983,7 @@ export function LobbyScreen({ onOpenRoom }: { onOpenRoom?: () => void } = {}) {
   ): NuanceProgress => updateStoredProgress(updater);
 
   const refreshLiveTelemetry = () => {
-    fetch('/api/telemetry')
+    fetch('/api/telemetry?view=summary')
       .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
         if (data) setLiveTelemetry(parseLiveTelemetry(data));
@@ -1020,7 +1020,7 @@ export function LobbyScreen({ onOpenRoom }: { onOpenRoom?: () => void } = {}) {
       })
       .catch(() => {});
 
-    fetch('/api/telemetry')
+    fetch('/api/telemetry?view=summary')
       .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
         if (data) setLiveTelemetry(parseLiveTelemetry(data));

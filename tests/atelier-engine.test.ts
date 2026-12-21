@@ -2277,3 +2277,306 @@ test('test_telemetry_server_ids_and_append_only_inserts', async () => {
   );
   assert.ok(executedSql.length > 0);
 });
+
+test('test_telemetry_summary_mode_covering_index_and_cache_headers', async () => {
+  type SessionRow = {
+    faculty: string;
+    score: number;
+    duration_sec: number;
+    completed: number;
+    created_at: number;
+  };
+  type FeedbackRow = {
+    anon_code: string;
+    faculty: string;
+    learned_new: number;
+    comment: string;
+    created_at: number;
+  };
+
+  const now = Date.now();
+  const sessionRows: SessionRow[] = [
+    { faculty: 'EN', score: 900, duration_sec: 90, completed: 1, created_at: now - 1000 },
+    { faculty: 'EN', score: 700, duration_sec: 110, completed: 0, created_at: now - 2000 },
+    { faculty: 'JP', score: 950, duration_sec: 80, completed: 1, created_at: now - 3000 },
+    // Older than 14 days — should be excluded from bounded dailyTrend
+    {
+      faculty: 'KR',
+      score: 850,
+      duration_sec: 100,
+      completed: 1,
+      created_at: now - 30 * 24 * 60 * 60 * 1000,
+    },
+  ];
+  // 40 feedback rows (>25) to prove totalFeedback is exact and not capped at 25
+  const feedbackRows: FeedbackRow[] = Array.from({ length: 40 }, (_, i) => ({
+    anon_code: `SV-${1000 + i}`,
+    faculty: i % 2 === 0 ? 'EN' : 'JP',
+    learned_new: 1,
+    comment: `feedback-${i}`,
+    created_at: now - i * 1000,
+  }));
+
+  const ddlSql: string[] = [];
+  const queryLog: Array<{ sql: string; args: unknown[] }> = [];
+
+  const mockDb = {
+    prepare(sql: string) {
+      const normalized = sql.trim();
+      const upper = normalized.toUpperCase();
+      return {
+        args: [] as unknown[],
+        bind(...args: unknown[]) {
+          this.args = args;
+          return this;
+        },
+        async run() {
+          ddlSql.push(normalized);
+          return { success: true };
+        },
+        async first() {
+          queryLog.push({ sql: normalized, args: this.args });
+          if (upper.includes('FROM STUDENT_FEEDBACK')) {
+            return { total: feedbackRows.length };
+          }
+          const total = sessionRows.length;
+          const completed_count = sessionRows.filter((r) => r.completed === 1).length;
+          const avg_duration =
+            total > 0
+              ? Math.round(sessionRows.reduce((acc, r) => acc + r.duration_sec, 0) / total)
+              : 0;
+          return {
+            total,
+            completed_count,
+            avg_duration,
+            avg_confidence: null,
+            avg_first_try: null,
+            avg_retry: null,
+          };
+        },
+        async all() {
+          queryLog.push({ sql: normalized, args: this.args });
+          if (upper.includes('FROM STUDENT_FEEDBACK')) {
+            return { results: feedbackRows.slice(0, 25) };
+          }
+          if (upper.includes('GROUP BY FACULTY')) {
+            const byFaculty = new Map<
+              string,
+              { sessions: number; scoreSum: number; figurines: number }
+            >();
+            for (const row of sessionRows) {
+              const cur = byFaculty.get(row.faculty) ?? {
+                sessions: 0,
+                scoreSum: 0,
+                figurines: 0,
+              };
+              cur.sessions += 1;
+              cur.scoreSum += row.score;
+              if (row.completed === 1) cur.figurines += 1;
+              byFaculty.set(row.faculty, cur);
+            }
+            return {
+              results: Array.from(byFaculty.entries())
+                .map(([faculty, agg]) => ({
+                  faculty,
+                  sessions: agg.sessions,
+                  avg_score: Math.round(agg.scoreSum / agg.sessions),
+                  figurines_sculpted: agg.figurines,
+                }))
+                .sort(
+                  (a, b) =>
+                    b.figurines_sculpted - a.figurines_sculpted ||
+                    b.avg_score - a.avg_score ||
+                    b.sessions - a.sessions,
+                ),
+            };
+          }
+          if (upper.includes('GROUP BY DATE')) {
+            const cutoff = typeof this.args[0] === 'number' ? this.args[0] : 0;
+            const filtered = sessionRows.filter((r) => r.created_at >= cutoff);
+            const byDate = new Map<string, number>();
+            for (const row of filtered) {
+              const day = new Date(row.created_at).toISOString().slice(0, 10);
+              byDate.set(day, (byDate.get(day) ?? 0) + 1);
+            }
+            return {
+              results: Array.from(byDate.entries())
+                .map(([date, sessions]) => ({ date, sessions }))
+                .sort((a, b) => b.date.localeCompare(a.date))
+                .slice(0, 14),
+            };
+          }
+          return { results: sessionRows.slice(0, 30) };
+        },
+      };
+    },
+  };
+
+  // 1. GET /api/telemetry?view=summary runs at most 2 queries, omits unused arrays, sets public Cache-Control
+  const summaryRes = await telemetryGet({
+    request: new Request('https://tohe-ulis.pages.dev/api/telemetry?view=summary'),
+    env: { ROOMS: mockDb },
+  });
+  assert.equal(summaryRes.status, 200);
+  assert.equal(
+    summaryRes.headers.get('Cache-Control'),
+    'public, max-age=15, s-maxage=30, stale-while-revalidate=60',
+  );
+  assert.ok(
+    ddlSql.some((s) =>
+      s.includes(
+        'CREATE INDEX IF NOT EXISTS idx_telemetry_sessions_faculty_summary ON telemetry_sessions(faculty, completed, score)',
+      ),
+    ),
+    'ensureSchema must create covering index idx_telemetry_sessions_faculty_summary',
+  );
+  assert.equal(
+    queryLog.length,
+    2,
+    `GET /api/telemetry?view=summary must execute exactly 2 queries, got ${queryLog.length}`,
+  );
+  assert.equal(
+    queryLog.some((q) => q.sql.toUpperCase().includes('GROUP BY DATE')),
+    false,
+    'Summary mode must not run dailyTrend query',
+  );
+  assert.equal(
+    queryLog.some((q) => q.sql.toUpperCase().includes('LIMIT 30')),
+    false,
+    'Summary mode must not fetch recentSessions rows',
+  );
+  assert.equal(
+    queryLog.some((q) => q.sql.toUpperCase().includes('LIMIT 25')),
+    false,
+    'Summary mode must not fetch recentFeedback rows',
+  );
+
+  const summaryJson = (await summaryRes.json()) as Record<string, unknown>;
+  assert.deepEqual(Object.keys(summaryJson).sort(), [
+    'facultyCup',
+    'ok',
+    'totalFeedback',
+    'totalLiveSessions',
+  ]);
+  assert.equal(summaryJson.ok, true);
+  assert.equal(summaryJson.totalLiveSessions, 4);
+  assert.equal(summaryJson.totalFeedback, 40);
+  assert.equal('recentSessions' in summaryJson, false);
+  assert.equal('recentFeedback' in summaryJson, false);
+  assert.equal('dailyTrend' in summaryJson, false);
+
+  // 2. Default GET /api/telemetry preserves all legacy fields, bounds dailyTrend with WHERE created_at >= ?, and returns exact totalFeedback
+  queryLog.length = 0;
+  const fullRes = await telemetryGet({
+    request: new Request('https://tohe-ulis.pages.dev/api/telemetry'),
+    env: { ROOMS: mockDb },
+  });
+  assert.equal(fullRes.status, 200);
+  assert.equal(
+    fullRes.headers.get('Cache-Control'),
+    'public, max-age=15, s-maxage=30, stale-while-revalidate=60',
+  );
+  const trendQuery = queryLog.find((q) => q.sql.toUpperCase().includes('GROUP BY DATE'));
+  assert.ok(trendQuery, 'Default GET /api/telemetry must run dailyTrend query');
+  assert.match(
+    trendQuery.sql,
+    /WHERE\s+created_at\s*>=\s*\?1?/i,
+    'dailyTrend query must bound rows with WHERE created_at >= ?',
+  );
+  const cutoffArg = trendQuery.args[0];
+  assert.equal(typeof cutoffArg, 'number');
+  assert.ok(
+    typeof cutoffArg === 'number' &&
+      cutoffArg > now - 15 * 24 * 60 * 60 * 1000 &&
+      cutoffArg < now - 13 * 24 * 60 * 60 * 1000,
+    'dailyTrend cutoff must be 14 days ago in ms',
+  );
+
+  const fullJson = (await fullRes.json()) as Record<string, unknown>;
+  assert.equal(fullJson.ok, true);
+  assert.equal(fullJson.totalLiveSessions, 4);
+  assert.equal(fullJson.totalFeedback, 40);
+  assert.ok(Array.isArray(fullJson.facultyCup));
+  assert.ok(Array.isArray(fullJson.dailyTrend));
+  assert.ok(Array.isArray(fullJson.recentFeedback));
+  assert.ok(Array.isArray(fullJson.recentSessions));
+  assert.equal((fullJson.recentFeedback as unknown[]).length, 25);
+  // Only the 3 sessions within the last 14 days should appear in dailyTrend
+  const trendTotal = (fullJson.dailyTrend as Array<{ sessions: number }>).reduce(
+    (sum, item) => sum + item.sessions,
+    0,
+  );
+  assert.equal(trendTotal, 3);
+
+  // 3. Error responses and POST responses must keep Cache-Control: no-store
+  const unconfiguredRes = await telemetryGet({
+    request: new Request('https://tohe-ulis.pages.dev/api/telemetry?view=summary'),
+    env: {},
+  });
+  assert.equal(unconfiguredRes.status, 503);
+  assert.equal(unconfiguredRes.headers.get('Cache-Control'), 'no-store');
+
+  const failingDb = {
+    prepare() {
+      return {
+        bind() {
+          return this;
+        },
+        async run() {
+          throw new Error('simulated db error');
+        },
+        async first() {
+          throw new Error('simulated db error');
+        },
+        async all() {
+          throw new Error('simulated db error');
+        },
+      };
+    },
+  };
+  const errorRes = await telemetryGet({
+    request: new Request('https://tohe-ulis.pages.dev/api/telemetry?view=summary'),
+    env: { ROOMS: failingDb },
+  });
+  assert.equal(errorRes.status, 500);
+  assert.equal(errorRes.headers.get('Cache-Control'), 'no-store');
+
+  const postRes = await telemetryPost({
+    request: new Request('https://tohe-ulis.pages.dev/api/telemetry', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'CF-Connecting-IP': '10.0.9.9' },
+      body: JSON.stringify({
+        kind: 'feedback',
+        faculty: 'EN',
+        learnedNew: true,
+        comment: 'cache-header-check',
+      }),
+    }),
+    env: { ROOMS: mockDb },
+  });
+  assert.equal(postRes.status, 200);
+  assert.equal(postRes.headers.get('Cache-Control'), 'no-store');
+
+  // 4. LobbyScreen.tsx must fetch /api/telemetry?view=summary and prefer numeric totalFeedback
+  const lobbySrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/components/lobby/LobbyScreen.tsx'),
+    'utf8',
+  );
+  const summaryFetchMatches = lobbySrc.match(/fetch\(['"]\/api\/telemetry\?view=summary['"]\)/g);
+  assert.equal(
+    summaryFetchMatches?.length,
+    2,
+    'LobbyScreen.tsx must fetch /api/telemetry?view=summary in refreshLiveTelemetry and mount useEffect',
+  );
+  assert.equal(
+    /fetch\(['"]\/api\/telemetry['"]\)/.test(lobbySrc),
+    false,
+    'LobbyScreen.tsx must not issue unparameterized GET /api/telemetry fetches',
+  );
+  const totalFeedbackIdx = lobbySrc.indexOf("typeof obj.totalFeedback === 'number'");
+  const recentFeedbackLenIdx = lobbySrc.indexOf('obj.recentFeedback.length');
+  assert.ok(
+    totalFeedbackIdx !== -1 && recentFeedbackLenIdx !== -1 && totalFeedbackIdx < recentFeedbackLenIdx,
+    'parseLiveTelemetry must prefer numeric totalFeedback over recentFeedback.length',
+  );
+});
