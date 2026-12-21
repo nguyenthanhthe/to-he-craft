@@ -242,7 +242,11 @@ export function LandingScreen({
         </header>
 
         {/* 5. Menu card — right column on desktop so the stall art stays visible */}
-        <main className="flex flex-1 items-end justify-center px-3 pb-4 sm:px-6 lg:items-center lg:justify-end lg:pb-8 lg:pr-[5vw]">
+        <main
+          id="main-content"
+          tabIndex={-1}
+          className="flex flex-1 items-end justify-center px-3 pb-4 focus:outline-none focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[#1D4ED8] sm:px-6 lg:items-center lg:justify-end lg:pb-8 lg:pr-[5vw]"
+        >
           <motion.div
             initial={prefersReduced ? false : { opacity: 0, y: 18 }}
             animate={{ opacity: 1, y: 0 }}

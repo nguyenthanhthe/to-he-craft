@@ -870,7 +870,11 @@ export function AtelierApp() {
       </header>
 
       {/* Main Responsive Atelier Workspace (generous vertical flow on mobile; locked 2-col studio on lg:) */}
-      <main className="mx-auto flex w-full max-w-7xl flex-1 flex-col gap-2.5 p-2.5 pb-[max(1.25rem,env(safe-area-inset-bottom))] sm:p-3 lg:min-h-0 lg:grid lg:grid-cols-12 lg:grid-rows-[auto_minmax(0,1fr)] lg:gap-3.5 lg:p-3.5">
+      <main
+        id="main-content"
+        tabIndex={-1}
+        className="mx-auto flex w-full max-w-7xl flex-1 scroll-mt-16 flex-col gap-2.5 p-2.5 pb-[max(1.25rem,env(safe-area-inset-bottom))] focus:outline-none focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[#1D4ED8] sm:p-3 lg:min-h-0 lg:grid lg:grid-cols-12 lg:grid-rows-[auto_minmax(0,1fr)] lg:gap-3.5 lg:p-3.5"
+      >
         {/* Stepper / Free Mode Top Ribbon (Left Top on lg:, Top on mobile) */}
         <div className="atelier-stepper order-1 shrink-0 space-y-1.5 lg:order-none lg:col-start-1 lg:col-span-7 lg:row-start-1 lg:space-y-0">
           {mode === 'orders' ? (

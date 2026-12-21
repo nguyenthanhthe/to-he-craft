@@ -170,7 +170,11 @@ function PlayCampaignContent({ campaignId }: { campaignId: string }) {
 
   if (isCustomRoute && customStatus === 'loading') {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-[#F7F5EE] px-4 text-[#0F172A]">
+      <main
+        id="main-content"
+        tabIndex={-1}
+        className="flex min-h-screen items-center justify-center bg-[#F7F5EE] px-4 text-[#0F172A] focus:outline-none focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[#1D4ED8]"
+      >
         <div className="bento-card flex max-w-md flex-col items-center gap-3 p-6 text-center">
           <Loader2
             className="size-7 animate-spin text-[#1D4ED8] motion-reduce:animate-none"
@@ -183,13 +187,17 @@ function PlayCampaignContent({ campaignId }: { campaignId: string }) {
             Đang nạp 4 lượt đối thoại, sắc thái văn hóa và bộ chấm Hybrid AI…
           </p>
         </div>
-      </div>
+      </main>
     );
   }
 
   if (!quest) {
     return (
-      <div className="flex min-h-screen flex-col items-center justify-center bg-[#F7F5EE] px-4 py-10 text-[#0F172A]">
+      <main
+        id="main-content"
+        tabIndex={-1}
+        className="flex min-h-screen flex-col items-center justify-center bg-[#F7F5EE] px-4 py-10 text-[#0F172A] focus:outline-none focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[#1D4ED8]"
+      >
         <div className="bento-card w-full max-w-3xl p-6 sm:p-8">
           <div className="inline-flex items-center gap-1.5 rounded-lg border border-[#E2DFD5] bg-[#F7F5EE] px-2.5 py-1 font-mono text-xs font-semibold text-[#1D4ED8]">
             <Compass className="h-3.5 w-3.5" aria-hidden="true" />
@@ -271,12 +279,16 @@ function PlayCampaignContent({ campaignId }: { campaignId: string }) {
             </Button>
           </div>
         </div>
-      </div>
+      </main>
     );
   }
 
   return (
-    <div className="min-h-screen bg-[#F7F5EE] text-[#0F172A]">
+    <main
+      id="main-content"
+      tabIndex={-1}
+      className="min-h-screen bg-[#F7F5EE] text-[#0F172A] focus:outline-none focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[#1D4ED8]"
+    >
       {screen === 'result' && activeLandmarkId === quest.id ? (
         <div>
           <div className="mx-auto flex max-w-3xl flex-wrap items-center justify-between gap-2 px-4 pt-4">
@@ -310,7 +322,7 @@ function PlayCampaignContent({ campaignId }: { campaignId: string }) {
           }}
         />
       )}
-    </div>
+    </main>
   );
 }
 

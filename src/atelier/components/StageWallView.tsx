@@ -980,7 +980,15 @@ export function StageWallView() {
   return (
     <div ref={containerRef} className="atelier-viewport relative select-none">
       {/* Full-bleed 60fps Bamboo Tray Canvas */}
-      <canvas ref={canvasRef} className="block h-full w-full" />
+      <div className="h-full w-full">
+        <main
+          id="main-content"
+          tabIndex={-1}
+          className="h-full w-full focus:outline-none focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[#1D4ED8]"
+        >
+          <canvas ref={canvasRef} className="block h-full w-full" />
+        </main>
+      </div>
 
       {/* Top HUD Row: Stitch Lacquer & Lantern Title Plaque + Live Voice Arrival Spotlight */}
       <div className="pointer-events-none absolute left-4 right-4 top-4 z-20 flex items-start justify-between gap-3 sm:left-6 sm:top-5 lg:right-[328px]">

@@ -182,7 +182,11 @@ export function GameShell({
         </div>
       </header>
 
-      <main>
+      <main
+        id="main-content"
+        tabIndex={-1}
+        className="scroll-mt-16 focus:outline-none focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[#1D4ED8]"
+      >
         {isHome && <LobbyScreen onOpenRoom={handleOpenRoom} />}
         {screen === 'battle' && <BattleScreen />}
         {screen === 'result' && <ResultScreen />}

@@ -62,7 +62,11 @@ export function ProfileFrame({
         </div>
       </header>
 
-      <main className="mx-auto w-full max-w-5xl space-y-4 px-4 py-5 sm:px-6">
+      <main
+        id="main-content"
+        tabIndex={-1}
+        className="mx-auto w-full max-w-5xl scroll-mt-16 space-y-4 px-4 py-5 focus:outline-none focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[#1D4ED8] sm:px-6"
+      >
         <div>
           <h1 className="font-serif text-2xl font-bold tracking-tight sm:text-3xl">{title}</h1>
           {subtitle && <p className="mt-1 text-sm text-[#475569]">{subtitle}</p>}

@@ -1,6 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import { Fraunces, JetBrains_Mono, Plus_Jakarta_Sans } from "next/font/google";
 import "./globals.css";
+import { SkipToContentLink } from "@/components/SkipToContentLink";
 import { SITE_CONFIG } from "@/lib/siteConfig";
 import { StoreHydrator } from "@/store/StoreHydrator";
 
@@ -34,7 +35,10 @@ const pageDescription =
 
 export const metadata: Metadata = {
   metadataBase: new URL(SITE_CONFIG.url),
-  title: pageTitle,
+  title: {
+    default: pageTitle,
+    template: `%s | ${SITE_CONFIG.name}`,
+  },
   description: pageDescription,
   authors: SITE_CONFIG.authors.map((author) => ({
     name: `${author.name} (${author.role})`,
@@ -56,6 +60,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
       className={`${jakarta.variable} ${fraunces.variable} ${jetbrainsMono.variable} h-full antialiased`}
     >
       <body className="min-h-full flex flex-col">
+        <SkipToContentLink />
         <StoreHydrator />
         {children}
       </body>

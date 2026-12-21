@@ -231,9 +231,9 @@ export function NuanceSculptorPanel({
         <div className="space-y-2.5">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
-              <h2 className="font-serif text-lg font-bold tracking-tight text-[#0F172A] sm:text-xl">
+              <h1 className="font-serif text-lg font-bold tracking-tight text-[#0F172A] sm:text-xl">
                 Nặn sắc thái câu nói đời thực của bạn
-              </h2>
+              </h1>
               <p className="text-xs text-[#475569]">
                 Gõ hoặc nói bất kỳ câu khó xử nào (tiếng Việt hoặc {figurine.code}) → kéo thanh 5 màu Tò He để đổi độ lịch sự &amp; tránh bẫy văn hóa.
               </p>

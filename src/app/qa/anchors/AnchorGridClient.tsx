@@ -134,7 +134,12 @@ export function AnchorGridClient() {
 
   return (
     <main
-      className={cn('min-h-[100dvh] p-4', `stall-atmo-${timeOfDay}`)}
+      id="main-content"
+      tabIndex={-1}
+      className={cn(
+        'min-h-[100dvh] p-4 focus:outline-none focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[#1D4ED8]',
+        `stall-atmo-${timeOfDay}`,
+      )}
       data-qa-ready={drawn.size >= total ? 'true' : 'false'}
       data-qa-time={timeOfDay}
     >

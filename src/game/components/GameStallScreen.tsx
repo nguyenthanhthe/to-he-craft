@@ -1358,7 +1358,11 @@ export function GameStallScreen({
       </header>
 
       {/* 2. MAIN WORKSPACE */}
-      <main className="mx-auto flex min-h-0 w-full max-w-7xl flex-1 flex-col gap-2 p-2 sm:p-3 lg:grid lg:grid-cols-12 lg:gap-3 lg:p-4">
+      <main
+        id="main-content"
+        tabIndex={-1}
+        className="mx-auto flex min-h-0 w-full max-w-7xl flex-1 scroll-mt-16 flex-col gap-2 p-2 focus:outline-none focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[#1D4ED8] sm:p-3 lg:grid lg:grid-cols-12 lg:gap-3 lg:p-4"
+      >
         {/* Canvas hero */}
         <section ref={benchWrapRef} className="relative order-2 flex min-h-[28dvh] flex-1 flex-col lg:order-1 lg:col-span-7 lg:min-h-0">
           {/* Toasts float at bottom-right of the bench so they never overlap hats, faces or the word bubble */}
