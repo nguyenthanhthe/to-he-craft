@@ -21,7 +21,7 @@ import {
   type FacultyTrackId,
 } from '@/data/ulisMultilangData';
 import { ToHeSealStamp } from '@/components/ToHeArtifact';
-import { Badge, Button, Input } from '@/components/ui';
+import { Badge, Button, Field, Input } from '@/components/ui';
 import { cn } from '@/lib/utils';
 
 type ReviewStatus = 'approved' | 'needs_edit';
@@ -213,12 +213,18 @@ function AuditToolbar({
 
       {isEditing && (
         <div className="flex flex-col gap-2 rounded-xl border border-[#CBD5E1] bg-[#F7F5EE] p-3 sm:flex-row sm:items-center">
-          <Input
-            value={draftNote}
-            onChange={(e) => onDraftNoteChange(e.target.value)}
-            placeholder="Ghi chú điểm cần chỉnh sửa (ngữ nghĩa, IPA, ví dụ câu)..."
-            className="min-h-10 flex-1 bg-white text-xs"
-          />
+          <Field
+            label="Ghi chú điểm cần chỉnh sửa"
+            srOnlyLabel
+            className="flex-1"
+          >
+            <Input
+              value={draftNote}
+              onChange={(e) => onDraftNoteChange(e.target.value)}
+              placeholder="Ghi chú điểm cần chỉnh sửa (ngữ nghĩa, IPA, ví dụ câu)..."
+              className="min-h-10 bg-white text-xs"
+            />
+          </Field>
           <div className="flex shrink-0 gap-1.5">
             <Button
               variant="amber"
@@ -568,7 +574,7 @@ export default function ReviewPage() {
               </h1>
               <p className="mt-1 text-sm text-[#475569]">
                 Giảng viên và Mentor Festival rà soát trực tiếp từng mục nội dung, đóng dấu{' '}
-                <strong className="text-[#059669]">Đã thẩm định chuẩn</strong> hoặc gửi{' '}
+                <strong className="text-[var(--accent-emerald)]">Đã thẩm định chuẩn</strong> hoặc gửi{' '}
                 <strong className="text-[#92400E]">Góp ý chỉnh sửa</strong> lưu trực tiếp lên Cloudflare D1.
               </p>
             </div>
@@ -589,7 +595,7 @@ export default function ReviewPage() {
               </Link>
               <Link
                 href="/"
-                className="tactile-btn min-h-10 rounded-xl border border-[#E11D48]/40 border-b-[#9F1239] bg-[#FFF1F2] px-3 py-2 text-xs font-semibold text-[#E11D48] hover:bg-[#FFE4E6]"
+                className="tactile-btn min-h-10 rounded-xl border border-[#E11D48]/40 border-b-[#9F1239] bg-[#FFF1F2] px-3 py-2 text-xs font-semibold text-[var(--accent-tohe)] hover:bg-[#FFE4E6]"
               >
                 Tiệm Tò He
               </Link>

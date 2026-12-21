@@ -1,7 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
+import './craft-session.test';
+import './studio-entry.test';
 
 import {
   FOLK_ORDER_PRESETS,
@@ -26,6 +30,11 @@ import {
   getTimeOfDayForOrder,
   recordSculptStroke,
 } from '@/game/engine/craftLoopEngine';
+import {
+  collectFigurineSpriteKeys,
+  ensureGameSpritesReady,
+  preloadSpriteKeys,
+} from '@/game/engine/claySpriteRenderer';
 import {
   ACCESSORY_SPRITE_BOUNDS,
   ANCHORED_ACCESSORY_IDS,
@@ -136,6 +145,19 @@ const wallApi = require('../functions/api/wall.js') as {
   }) => Promise<Response>;
 };
 const { validateWallPostBody, onRequestGet: wallGet, onRequestPost: wallPost } = wallApi;
+
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+const telemetryApi = require('../functions/api/telemetry.js') as {
+  onRequestGet: (ctx: {
+    request?: Request;
+    env: { ROOMS?: unknown };
+  }) => Promise<Response>;
+  onRequestPost: (ctx: {
+    request: Request;
+    env: { ROOMS?: unknown };
+  }) => Promise<Response>;
+};
+const { onRequestGet: telemetryGet, onRequestPost: telemetryPost } = telemetryApi;
 
 const HEX_RE = /^#[0-9A-Fa-f]{6}$/;
 
@@ -458,7 +480,7 @@ test('test_wall_http_handlers_atomic_and_readonly_get', async () => {
           if (upper.startsWith('CREATE TABLE')) {
             tableExists = true;
           }
-          if (upper.startsWith('INSERT OR REPLACE')) {
+          if (upper.startsWith('INSERT OR IGNORE')) {
             const [id, wall_code, dna, lang, created_at] = this.args as [
               string,
               string,
@@ -466,12 +488,14 @@ test('test_wall_http_handlers_atomic_and_readonly_get', async () => {
               string,
               number,
             ];
-            const idx = rows.findIndex((r) => r.id === id);
-            const rec = { id, wall_code, dna, lang, created_at };
-            if (idx >= 0) rows[idx] = rec;
-            else rows.push(rec);
+            const exists = rows.some((r) => r.id === id);
+            if (exists) {
+              return { success: true, meta: { changes: 0 } };
+            }
+            rows.push({ id, wall_code, dna, lang, created_at });
+            return { success: true, meta: { changes: 1 } };
           }
-          return { success: true };
+          return { success: true, meta: { changes: 0 } };
         },
         async all() {
           if (!tableExists) {
@@ -582,6 +606,168 @@ test('test_wall_http_handlers_atomic_and_readonly_get', async () => {
     lastStatus = r.status;
   }
   assert.equal(lastStatus, 429);
+});
+
+test('test_wall_post_append_only_blocks_id_overwrite_and_cross_wall_move', async () => {
+  let tableExists = false;
+  const rows: Array<{
+    id: string;
+    wall_code: string;
+    dna: string;
+    lang: string;
+    created_at: number;
+  }> = [];
+
+  const mockDb = {
+    prepare(sql: string) {
+      const upper = sql.trim().toUpperCase();
+      return {
+        args: [] as unknown[],
+        bind(...args: unknown[]) {
+          this.args = args;
+          return this;
+        },
+        async run() {
+          if (upper.startsWith('CREATE TABLE')) {
+            tableExists = true;
+            return { success: true, meta: { changes: 0 } };
+          }
+          if (upper.startsWith('INSERT OR IGNORE')) {
+            const [id, wall_code, dna, lang, created_at] = this.args as [
+              string,
+              string,
+              string,
+              string,
+              number,
+            ];
+            if (rows.some((r) => r.id === id)) {
+              return { success: true, meta: { changes: 0 } };
+            }
+            rows.push({ id, wall_code, dna, lang, created_at });
+            return { success: true, meta: { changes: 1 } };
+          }
+          if (upper.startsWith('DELETE FROM WALL_FIGURINES')) {
+            const [cutoff] = this.args as [number];
+            const before = rows.length;
+            for (let i = rows.length - 1; i >= 0; i -= 1) {
+              if (rows[i].created_at < cutoff) rows.splice(i, 1);
+            }
+            return { success: true, meta: { changes: before - rows.length } };
+          }
+          return { success: true, meta: { changes: 0 } };
+        },
+        async all() {
+          if (!tableExists) {
+            throw new Error('D1_ERROR: no such table: wall_figurines');
+          }
+          const [code, since, limit] = this.args as [string, number, number];
+          const filtered = rows
+            .filter((r) => r.wall_code === code && r.created_at >= since)
+            .sort((a, b) => b.created_at - a.created_at)
+            .slice(0, limit);
+          return { results: filtered };
+        },
+      };
+    },
+  };
+
+  const victimDna = createDefaultDna({
+    baseId: 'carp',
+    p1: 'gac',
+    p2: 'hoe',
+    mix: 100,
+    accId: 'nonla',
+    lang: 'en',
+  });
+  const attackerDna = createDefaultDna({
+    baseId: 'dragon',
+    p1: 'nhonoi',
+    p2: 'cham',
+    mix: 50,
+    accId: 'ushanka',
+    lang: 'ru',
+  });
+
+  // 1. Victim posts figurine to wall AAAAAA
+  const r1 = await wallPost({
+    request: new Request('https://tohe-ulis.pages.dev/api/wall', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'CF-Connecting-IP': '198.51.100.10' },
+      body: JSON.stringify({ code: 'AAAAAA', id: 'fig_victim_01', dna: victimDna }),
+    }),
+    env: { ROOMS: mockDb },
+  });
+  assert.equal(r1.status, 200);
+  const r1Json = (await r1.json()) as { ok: boolean; id: string; code: string };
+  assert.equal(r1Json.ok, true);
+  assert.equal(r1Json.id, 'fig_victim_01');
+  assert.equal(r1Json.code, 'AAAAAA');
+
+  // 2. Same-wall overwrite attempt with existing id returns 409 and preserves original DNA
+  const r2 = await wallPost({
+    request: new Request('https://tohe-ulis.pages.dev/api/wall', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'CF-Connecting-IP': '198.51.100.11' },
+      body: JSON.stringify({ code: 'AAAAAA', id: 'fig_victim_01', dna: attackerDna }),
+    }),
+    env: { ROOMS: mockDb },
+  });
+  assert.equal(r2.status, 409);
+  const r2Json = (await r2.json()) as { ok: boolean; error: string };
+  assert.deepEqual(r2Json, { ok: false, error: 'figurine_id_conflict' });
+
+  // 3. Cross-wall overwrite/move attempt with existing id under wall BBBBBB returns 409
+  const r3 = await wallPost({
+    request: new Request('https://tohe-ulis.pages.dev/api/wall', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'CF-Connecting-IP': '198.51.100.20' },
+      body: JSON.stringify({ code: 'BBBBBB', id: 'fig_victim_01', dna: attackerDna }),
+    }),
+    env: { ROOMS: mockDb },
+  });
+  assert.equal(r3.status, 409);
+  const r3Json = (await r3.json()) as { ok: boolean; error: string };
+  assert.deepEqual(r3Json, { ok: false, error: 'figurine_id_conflict' });
+
+  // 4. Verify wall AAAAAA still has intact victim figurine (baseId 'carp')
+  const getA = await wallGet({
+    request: new Request('https://tohe-ulis.pages.dev/api/wall?code=AAAAAA&since=0'),
+    env: { ROOMS: mockDb },
+  });
+  assert.equal(getA.status, 200);
+  const getAJson = (await getA.json()) as {
+    ok: boolean;
+    entries: Array<{ id: string; code: string; dna: { baseId: string } }>;
+  };
+  assert.equal(getAJson.ok, true);
+  assert.equal(getAJson.entries.length, 1);
+  assert.equal(getAJson.entries[0].id, 'fig_victim_01');
+  assert.equal(getAJson.entries[0].code, 'AAAAAA');
+  assert.equal(getAJson.entries[0].dna.baseId, 'carp');
+
+  // 5. Verify wall BBBBBB has no fig_victim_01
+  const getB = await wallGet({
+    request: new Request('https://tohe-ulis.pages.dev/api/wall?code=BBBBBB&since=0'),
+    env: { ROOMS: mockDb },
+  });
+  assert.equal(getB.status, 200);
+  const getBJson = (await getB.json()) as {
+    ok: boolean;
+    entries: Array<{ id: string }>;
+  };
+  assert.equal(getBJson.ok, true);
+  assert.equal(getBJson.entries.length, 0);
+
+  // 6. Fresh unique id on wall BBBBBB still succeeds with 200
+  const r4 = await wallPost({
+    request: new Request('https://tohe-ulis.pages.dev/api/wall', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'CF-Connecting-IP': '198.51.100.20' },
+      body: JSON.stringify({ code: 'BBBBBB', id: 'fig_fresh_02', dna: attackerDna }),
+    }),
+    env: { ROOMS: mockDb },
+  });
+  assert.equal(r4.status, 200);
 });
 
 test('test_postcard_text_wrapping_cjk_and_layout_whistle', () => {
@@ -1760,4 +1946,711 @@ test('test_mascot_accessory_anchors_60_grid_and_hat_invariants', () => {
     }
   }
   assert.equal(totalChecked, 60);
+});
+
+test('test_harden_out_secret_scan_and_no_obfuscation', () => {
+  const repoRoot = process.cwd();
+  const hardenScript = path.join(repoRoot, 'scripts', 'harden-out.mjs');
+  const pkg = JSON.parse(fs.readFileSync(path.join(repoRoot, 'package.json'), 'utf8')) as {
+    scripts?: Record<string, string>;
+    dependencies?: Record<string, string>;
+    devDependencies?: Record<string, string>;
+  };
+
+  assert.equal(pkg.dependencies?.['javascript-obfuscator'], undefined);
+  assert.equal(pkg.devDependencies?.['javascript-obfuscator'], undefined);
+  assert.equal(pkg.scripts?.build, 'next build && node scripts/harden-out.mjs');
+  assert.equal(pkg.scripts?.['build:plain'], 'next build');
+
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'tohe-harden-test-'));
+  try {
+    const chunksDir = path.join(tmpRoot, 'out', '_next', 'static', 'chunks');
+    fs.mkdirSync(chunksDir, { recursive: true });
+    const cleanFile = path.join(chunksDir, 'clean-chunk.js');
+    const cleanSource = 'export const greeting = "Xin chao To He";\n';
+    fs.writeFileSync(cleanFile, cleanSource, 'utf8');
+
+    const cleanRun = spawnSync(process.execPath, [hardenScript], {
+      cwd: tmpRoot,
+      encoding: 'utf8',
+    });
+    assert.equal(cleanRun.status, 0, `Expected clean harden-out to pass, stderr: ${cleanRun.stderr}`);
+    assert.match(cleanRun.stdout, /scanned 1 JS files/i);
+    assert.match(cleanRun.stdout, /secret scan clean/i);
+    assert.doesNotMatch(cleanRun.stdout, /obfuscated/i);
+    assert.equal(
+      fs.readFileSync(cleanFile, 'utf8'),
+      cleanSource,
+      'harden-out must not rewrite or obfuscate JS chunks',
+    );
+
+    const leakFile = path.join(chunksDir, 'leak-chunk.js');
+    const syntheticKey = ['AIza', 'SyDummyTestKey0123456789abcd'].join('');
+    fs.writeFileSync(leakFile, `export const key = "${syntheticKey}";\n`, 'utf8');
+
+    const leakRun = spawnSync(process.execPath, [hardenScript], {
+      cwd: tmpRoot,
+      encoding: 'utf8',
+    });
+    assert.notEqual(leakRun.status, 0, 'Expected harden-out to fail when a secret is present');
+    assert.match(leakRun.stderr, /SECRET VALUE FOUND/i);
+    assert.match(leakRun.stderr, /leak-chunk\.js/);
+  } finally {
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+});
+
+test('test_telemetry_server_ids_and_append_only_inserts', async () => {
+  type SessionRow = {
+    id: string;
+    anon_code: string;
+    faculty: string;
+    mode: string;
+    campaign_id: string | null;
+    score: number;
+    first_try_accuracy: number | null;
+    retry_accuracy: number | null;
+    duration_sec: number;
+    completed: number;
+    confidence: number | null;
+    failed_trap: string | null;
+    created_at: number;
+  };
+  type FeedbackRow = {
+    id: string;
+    anon_code: string;
+    faculty: string;
+    learned_new: number;
+    comment: string;
+    created_at: number;
+  };
+
+  const sessionRows: SessionRow[] = [];
+  const feedbackRows: FeedbackRow[] = [];
+  const executedSql: string[] = [];
+
+  const mockDb = {
+    prepare(sql: string) {
+      const normalized = sql.trim();
+      const upper = normalized.toUpperCase();
+      return {
+        args: [] as unknown[],
+        bind(...args: unknown[]) {
+          this.args = args;
+          return this;
+        },
+        async run() {
+          executedSql.push(normalized);
+          assert.equal(
+            upper.includes('ON CONFLICT') || upper.includes('DO UPDATE'),
+            false,
+            `Telemetry writes must be append-only, got SQL: ${normalized}`,
+          );
+          if (upper.startsWith('INSERT INTO TELEMETRY_SESSIONS')) {
+            const [
+              id,
+              anon_code,
+              faculty,
+              mode,
+              campaign_id,
+              score,
+              first_try_accuracy,
+              retry_accuracy,
+              duration_sec,
+              completed,
+              confidence,
+              failed_trap,
+              created_at,
+            ] = this.args as [
+              string,
+              string,
+              string,
+              string,
+              string | null,
+              number,
+              number | null,
+              number | null,
+              number,
+              number,
+              number | null,
+              string | null,
+              number,
+            ];
+            if (sessionRows.some((r) => r.id === id)) {
+              throw new Error(`UNIQUE constraint failed: telemetry_sessions.id (${id})`);
+            }
+            sessionRows.push({
+              id,
+              anon_code,
+              faculty,
+              mode,
+              campaign_id,
+              score,
+              first_try_accuracy,
+              retry_accuracy,
+              duration_sec,
+              completed,
+              confidence,
+              failed_trap,
+              created_at,
+            });
+          } else if (upper.startsWith('INSERT INTO STUDENT_FEEDBACK')) {
+            const [id, anon_code, faculty, learned_new, comment, created_at] = this.args as [
+              string,
+              string,
+              string,
+              number,
+              string,
+              number,
+            ];
+            if (feedbackRows.some((r) => r.id === id)) {
+              throw new Error(`UNIQUE constraint failed: student_feedback.id (${id})`);
+            }
+            feedbackRows.push({
+              id,
+              anon_code,
+              faculty,
+              learned_new,
+              comment,
+              created_at,
+            });
+          }
+          return { success: true };
+        },
+        async first() {
+          executedSql.push(normalized);
+          const total = sessionRows.length;
+          const completed_count = sessionRows.filter((r) => r.completed === 1).length;
+          const avg_duration =
+            total > 0
+              ? Math.round(sessionRows.reduce((acc, r) => acc + r.duration_sec, 0) / total)
+              : 0;
+          return {
+            total,
+            completed_count,
+            avg_duration,
+            avg_confidence: null,
+            avg_first_try: null,
+            avg_retry: null,
+          };
+        },
+        async all() {
+          executedSql.push(normalized);
+          if (upper.includes('FROM STUDENT_FEEDBACK')) {
+            const sorted = [...feedbackRows].sort((a, b) => b.created_at - a.created_at);
+            return { results: sorted.slice(0, 25) };
+          }
+          if (upper.includes('GROUP BY FACULTY')) {
+            const byFaculty = new Map<
+              string,
+              { sessions: number; scoreSum: number; figurines: number }
+            >();
+            for (const row of sessionRows) {
+              const cur = byFaculty.get(row.faculty) ?? {
+                sessions: 0,
+                scoreSum: 0,
+                figurines: 0,
+              };
+              cur.sessions += 1;
+              cur.scoreSum += row.score;
+              if (row.completed === 1) cur.figurines += 1;
+              byFaculty.set(row.faculty, cur);
+            }
+            return {
+              results: Array.from(byFaculty.entries()).map(([faculty, agg]) => ({
+                faculty,
+                sessions: agg.sessions,
+                avg_score: Math.round(agg.scoreSum / agg.sessions),
+                figurines_sculpted: agg.figurines,
+              })),
+            };
+          }
+          if (upper.includes('GROUP BY DATE')) {
+            return { results: [] };
+          }
+          const sorted = [...sessionRows].sort((a, b) => b.created_at - a.created_at);
+          return { results: sorted.slice(0, 30) };
+        },
+      };
+    },
+  };
+
+  // 1. Legitimate victim submits a session and a feedback entry
+  const victimSessionRes = await telemetryPost({
+    request: new Request('https://tohe-ulis.pages.dev/api/telemetry', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'CF-Connecting-IP': '10.0.1.1' },
+      body: JSON.stringify({
+        kind: 'session',
+        anonCode: 'SV-VICTIM',
+        faculty: 'EN',
+        mode: 'cards',
+        score: 950,
+        durationSec: 120,
+        completed: true,
+      }),
+    }),
+    env: { ROOMS: mockDb },
+  });
+  assert.equal(victimSessionRes.status, 200);
+  const victimSessionJson = (await victimSessionRes.json()) as { ok: boolean; id: string };
+  assert.equal(victimSessionJson.ok, true);
+  assert.ok(victimSessionJson.id.length > 0);
+
+  const victimFeedbackRes = await telemetryPost({
+    request: new Request('https://tohe-ulis.pages.dev/api/telemetry', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'CF-Connecting-IP': '10.0.1.1' },
+      body: JSON.stringify({
+        kind: 'feedback',
+        anonCode: 'SV-VICTIM',
+        faculty: 'EN',
+        learnedNew: true,
+        comment: 'original-feedback-marker',
+      }),
+    }),
+    env: { ROOMS: mockDb },
+  });
+  assert.equal(victimFeedbackRes.status, 200);
+  const victimFeedbackJson = (await victimFeedbackRes.json()) as { ok: boolean; id: string };
+  assert.equal(victimFeedbackJson.ok, true);
+  assert.ok(victimFeedbackJson.id.length > 0);
+
+  // 2. GET /api/telemetry must not expose raw primary key `id` fields
+  const discoveryRes = await telemetryGet({ env: { ROOMS: mockDb } });
+  assert.equal(discoveryRes.status, 200);
+  const discoveryJson = (await discoveryRes.json()) as {
+    ok: boolean;
+    recentSessions: Array<Record<string, unknown>>;
+    recentFeedback: Array<Record<string, unknown>>;
+    facultyCup: Array<{ faculty: string; sessions: number; figurinesSculpted: number }>;
+  };
+  assert.equal(discoveryJson.ok, true);
+  assert.equal(discoveryJson.recentSessions.length, 1);
+  assert.equal(discoveryJson.recentFeedback.length, 1);
+  assert.equal('id' in discoveryJson.recentSessions[0], false);
+  assert.equal('id' in discoveryJson.recentFeedback[0], false);
+
+  // 3. Attacker attempts to overwrite both victim rows by supplying their exact IDs
+  const tamperSessionRes = await telemetryPost({
+    request: new Request('https://tohe-ulis.pages.dev/api/telemetry', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'CF-Connecting-IP': '10.0.1.2' },
+      body: JSON.stringify({
+        kind: 'session',
+        id: victimSessionJson.id,
+        anonCode: 'SV-ATTACK',
+        faculty: 'JP',
+        mode: 'cards',
+        score: 10,
+        durationSec: 5,
+        completed: false,
+      }),
+    }),
+    env: { ROOMS: mockDb },
+  });
+  assert.equal(tamperSessionRes.status, 200);
+  const tamperSessionJson = (await tamperSessionRes.json()) as { ok: boolean; id: string };
+  assert.notEqual(tamperSessionJson.id, victimSessionJson.id);
+
+  const tamperFeedbackRes = await telemetryPost({
+    request: new Request('https://tohe-ulis.pages.dev/api/telemetry', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'CF-Connecting-IP': '10.0.1.2' },
+      body: JSON.stringify({
+        kind: 'feedback',
+        id: victimFeedbackJson.id,
+        anonCode: 'SV-ATTACK',
+        faculty: 'JP',
+        learnedNew: false,
+        comment: 'tampered-feedback-marker',
+      }),
+    }),
+    env: { ROOMS: mockDb },
+  });
+  assert.equal(tamperFeedbackRes.status, 200);
+  const tamperFeedbackJson = (await tamperFeedbackRes.json()) as { ok: boolean; id: string };
+  assert.notEqual(tamperFeedbackJson.id, victimFeedbackJson.id);
+
+  // 4. Both victim rows must remain completely intact (append-only, never overwritten)
+  assert.equal(sessionRows.length, 2);
+  const intactSession = sessionRows.find((r) => r.id === victimSessionJson.id);
+  assert.ok(intactSession);
+  assert.equal(intactSession.anon_code, 'SV-VICTIM');
+  assert.equal(intactSession.faculty, 'EN');
+  assert.equal(intactSession.score, 950);
+  assert.equal(intactSession.completed, 1);
+
+  assert.equal(feedbackRows.length, 2);
+  const intactFeedback = feedbackRows.find((r) => r.id === victimFeedbackJson.id);
+  assert.ok(intactFeedback);
+  assert.equal(intactFeedback.anon_code, 'SV-VICTIM');
+  assert.equal(intactFeedback.faculty, 'EN');
+  assert.equal(intactFeedback.learned_new, 1);
+  assert.equal(intactFeedback.comment, 'original-feedback-marker');
+
+  // 5. GET /api/telemetry still preserves EN Faculty Cup totals and original feedback
+  const afterRes = await telemetryGet({ env: { ROOMS: mockDb } });
+  const afterJson = (await afterRes.json()) as {
+    facultyCup: Array<{ faculty: string; sessions: number; figurinesSculpted: number }>;
+    recentFeedback: Array<{ faculty: string; comment: string }>;
+  };
+  const enCup = afterJson.facultyCup.find((row) => row.faculty === 'EN');
+  assert.ok(enCup);
+  assert.equal(enCup.sessions, 1);
+  assert.equal(enCup.figurinesSculpted, 1);
+  assert.ok(
+    afterJson.recentFeedback.some(
+      (f) => f.faculty === 'EN' && f.comment === 'original-feedback-marker',
+    ),
+  );
+  assert.ok(executedSql.length > 0);
+});
+
+test('test_stage_sprite_key_collection_and_scoped_preload', () => {
+  const carpNonla = createDefaultDna({ baseId: 'carp', accId: 'nonla' });
+  const carpPlain = createDefaultDna({ baseId: 'carp', accId: 'none' });
+  const dragonNonla = createDefaultDna({ baseId: 'dragon', accId: 'nonla' });
+  const lotusLantern = createDefaultDna({ baseId: 'lotus', accId: 'lantern' });
+
+  // Single DNA with accessory resolves mascot + accessory only (no workbench or raw-dough)
+  assert.deepEqual(collectFigurineSpriteKeys(carpNonla), ['carp', 'acc-nonla']);
+  assert.deepEqual(collectFigurineSpriteKeys(carpPlain), ['carp']);
+
+  // Multiple DNAs deduplicate repeated mascot & accessory keys and exclude workbench / raw-dough
+  const multiKeys = collectFigurineSpriteKeys([carpNonla, carpPlain, dragonNonla, lotusLantern]);
+  assert.deepEqual(multiKeys, ['carp', 'acc-nonla', 'dragon', 'lotus', 'acc-lantern']);
+  assert.equal(multiKeys.includes('workbench'), false);
+  assert.equal(multiKeys.includes('raw-dough'), false);
+  assert.deepEqual(collectFigurineSpriteKeys([]), []);
+
+  // Key-scoped preload creates only requested images, skips loaded ones, and notifies on in-flight load
+  class MockImage {
+    src = '';
+    decoding = '';
+    complete = false;
+    naturalWidth = 0;
+    private listeners = new Map<string, Array<{ fn: () => void; once: boolean }>>();
+
+    addEventListener(type: string, fn: () => void, opts?: { once?: boolean }) {
+      const list = this.listeners.get(type) ?? [];
+      list.push({ fn, once: Boolean(opts?.once) });
+      this.listeners.set(type, list);
+    }
+
+    emitLoad() {
+      this.complete = true;
+      this.naturalWidth = 512;
+      const list = this.listeners.get('load') ?? [];
+      this.listeners.set(
+        'load',
+        list.filter((entry) => !entry.once),
+      );
+      for (const entry of list) {
+        entry.fn();
+      }
+    }
+  }
+
+  const created: MockImage[] = [];
+  const TrackingImage = class extends MockImage {
+    constructor() {
+      super();
+      created.push(this);
+    }
+  };
+
+  const g = globalThis as unknown as { window?: unknown; Image?: unknown };
+  const prevWindow = g.window;
+  const prevImage = g.Image;
+  g.window = {};
+  g.Image = TrackingImage;
+
+  try {
+    let firstCallbackCount = 0;
+    let secondCallbackCount = 0;
+
+    preloadSpriteKeys(['carp', 'acc-nonla', 'carp'], () => {
+      firstCallbackCount += 1;
+    });
+
+    assert.deepEqual(
+      created.map((img) => img.src),
+      ['/game-art/clay-carp.webp', '/game-art/acc-nonla.webp'],
+    );
+    assert.equal(
+      created.some((img) => img.src.includes('stall-workbench.webp')),
+      false,
+    );
+
+    // Second caller requesting an already in-flight image must NOT create a duplicate Image
+    // and must receive a one-time load callback when the in-flight image resolves
+    preloadSpriteKeys(['carp'], () => {
+      secondCallbackCount += 1;
+    });
+    assert.equal(created.length, 2);
+
+    created[0].emitLoad();
+    assert.equal(firstCallbackCount, 1);
+    assert.equal(secondCallbackCount, 1);
+
+    // Already-loaded image is skipped without creating a new Image or firing callbacks
+    let loadedCallbackCount = 0;
+    preloadSpriteKeys(['carp'], () => {
+      loadedCallbackCount += 1;
+    });
+    assert.equal(created.length, 2);
+    assert.equal(loadedCallbackCount, 0);
+
+    // Completing the second in-flight sprite invokes only the first caller's callback
+    created[1].emitLoad();
+    assert.equal(firstCallbackCount, 2);
+    assert.equal(secondCallbackCount, 1);
+  } finally {
+    if (prevWindow === undefined) {
+      delete g.window;
+    } else {
+      g.window = prevWindow;
+    }
+    if (prevImage === undefined) {
+      delete g.Image;
+    } else {
+      g.Image = prevImage;
+    }
+  }
+});
+
+test('clay sim preserves saved progress when re-seeded, but explicit reset still starts at zero', () => {
+  const sim = createClaySim(0.14);
+  assert.equal(sim.kneadProgress, 0.14, 'small saved mix must not be rounded away on bench mount');
+  sim.swirlVel = 2;
+  resetClaySim(sim, 0.64);
+  assert.equal(sim.kneadProgress, 0.64, 'restoring a nonzero generation keeps its saved mix');
+  assert.equal(sim.swirlVel, 0, 'transient gesture state still resets');
+  resetClaySim(sim);
+  assert.equal(sim.kneadProgress, 0, 'legacy zero reset remains the default');
+});
+
+class MockSpriteImage {
+  src = '';
+  decoding = '';
+  complete = false;
+  naturalWidth = 0;
+  private listeners = new Map<string, Array<{ fn: () => void; once: boolean }>>();
+
+  addEventListener(type: string, fn: () => void, opts?: { once?: boolean }) {
+    const list = this.listeners.get(type) ?? [];
+    list.push({ fn, once: Boolean(opts?.once) });
+    this.listeners.set(type, list);
+  }
+
+  emitLoad() {
+    this.complete = true;
+    this.naturalWidth = 512;
+    this.emit('load');
+  }
+
+  emitError() {
+    this.complete = true;
+    this.naturalWidth = 0;
+    this.emit('error');
+  }
+
+  private emit(type: string) {
+    const list = this.listeners.get(type) ?? [];
+    this.listeners.set(
+      type,
+      list.filter((entry) => !entry.once),
+    );
+    for (const entry of list) {
+      entry.fn();
+    }
+  }
+}
+
+function installMockSpriteImages() {
+  const created: MockSpriteImage[] = [];
+  class TrackingImage extends MockSpriteImage {
+    constructor() {
+      super();
+      created.push(this);
+    }
+  }
+
+  const g = globalThis as unknown as { window?: unknown; Image?: unknown };
+  const prevWindow = g.window;
+  const prevImage = g.Image;
+  g.window = { setTimeout: () => 0 };
+  g.Image = TrackingImage;
+
+  return {
+    created,
+    restore() {
+      if (prevWindow === undefined) {
+        delete g.window;
+      } else {
+        g.window = prevWindow;
+      }
+      if (prevImage === undefined) {
+        delete g.Image;
+      } else {
+        g.Image = prevImage;
+      }
+    },
+  };
+}
+
+test('stage sprite preload deduplicates repeated in-flight callback subscriptions', () => {
+  const mock = installMockSpriteImages();
+  try {
+    let repeatedCount = 0;
+    const repeatedSubscriber = () => {
+      repeatedCount += 1;
+    };
+
+    preloadSpriteKeys(['teu'], repeatedSubscriber);
+    assert.equal(mock.created.length, 1);
+
+    // Repeated polls while the same sprite is in flight must not stack callbacks.
+    preloadSpriteKeys(['teu'], repeatedSubscriber);
+    preloadSpriteKeys(['teu'], repeatedSubscriber);
+    assert.equal(mock.created.length, 1, 'in-flight sprite must stay cached');
+
+    mock.created[0].emitLoad();
+    assert.equal(repeatedCount, 1, 'same callback must be notified once per image load');
+
+    // Distinct subscribers for another in-flight sprite each keep one notification.
+    let sharedCount = 0;
+    let otherCount = 0;
+    const sharedSubscriber = () => {
+      sharedCount += 1;
+    };
+    const otherSubscriber = () => {
+      otherCount += 1;
+    };
+    preloadSpriteKeys(['buffalo'], sharedSubscriber);
+    preloadSpriteKeys(['buffalo'], sharedSubscriber);
+    preloadSpriteKeys(['buffalo'], otherSubscriber);
+    assert.equal(mock.created.length, 2, 'second in-flight sprite must stay cached');
+    mock.created[1].emitLoad();
+    assert.equal(sharedCount, 1);
+    assert.equal(otherCount, 1);
+  } finally {
+    mock.restore();
+  }
+});
+
+test('stage sprite preload evicts failed images and retries with a fresh image', async () => {
+  const mock = installMockSpriteImages();
+  try {
+    let loadCount = 0;
+    preloadSpriteKeys(['cat'], () => {
+      loadCount += 1;
+    });
+    assert.equal(mock.created.length, 1);
+    mock.created[0].emitError();
+    assert.equal(loadCount, 0, 'failed image must not fire the load callback');
+
+    // The next preload must retry instead of reusing the failed cache entry.
+    let retryCount = 0;
+    const retrySubscriber = () => {
+      retryCount += 1;
+    };
+    preloadSpriteKeys(['cat'], retrySubscriber);
+    assert.equal(mock.created.length, 2, 'failed image must be evicted and recreated');
+    assert.equal(mock.created[1].src, '/game-art/clay-cat.webp');
+    mock.created[1].emitError();
+    assert.equal(retryCount, 0);
+
+    // A failed retry is evicted again; a later retry can still succeed.
+    preloadSpriteKeys(['cat'], retrySubscriber);
+    assert.equal(mock.created.length, 3);
+    mock.created[2].emitLoad();
+    assert.equal(retryCount, 1, 'retry callback fires once when the fresh image loads');
+
+    // Failed images cached by another readiness path are also replaced on preload.
+    const pending = ensureGameSpritesReady(['lotus'], 1200);
+    assert.equal(mock.created.length, 4);
+    mock.created[3].emitError();
+    await pending;
+    assert.equal(mock.created[3].complete, true);
+    assert.equal(mock.created[3].naturalWidth, 0);
+    preloadSpriteKeys(['lotus']);
+    assert.equal(mock.created.length, 5, 'already-failed cache entry must be replaced');
+    assert.equal(mock.created[4].src, '/game-art/clay-lotus.webp');
+    mock.created[4].emitLoad();
+  } finally {
+    mock.restore();
+  }
+});
+
+test('stage wall reuses one stable sprite-load wake callback across ingests', () => {
+  const stageWall = fs.readFileSync(
+    path.join(process.cwd(), 'src', 'atelier', 'components', 'StageWallView.tsx'),
+    'utf8',
+  );
+  assert.match(
+    stageWall,
+    /const wakeRenderOnSpriteLoad = useCallback\(\(\) => \{\s*wakeRenderRef\.current\?\.\(true\);\s*\}, \[\]\);/,
+  );
+  assert.ok(stageWall.includes('preloadSpriteKeys(spriteKeys, wakeRenderOnSpriteLoad);'));
+});
+
+test('root layout stays store-free and each real entry point mounts StoreHydrator once', () => {
+  const rootDir = process.cwd();
+  const read = (relativePath: string) =>
+    fs.readFileSync(path.join(rootDir, ...relativePath.split('/')), 'utf8');
+
+  // 1. Hydration is scoped to the real entry points, never to the app shell:
+  //    the root layout must not import or reference the game/telemetry stores.
+  const rootLayout = read('src/app/layout.tsx');
+  assert.doesNotMatch(rootLayout, /from\s+['"]@\/store/);
+  for (const forbidden of [
+    'StoreHydrator',
+    'useGameStore',
+    'useTelemetryStore',
+    'game-store',
+    'telemetry-store',
+  ]) {
+    assert.equal(
+      rootLayout.includes(forbidden),
+      false,
+      `root layout must not reference ${forbidden}`,
+    );
+  }
+
+  // 2. Each real entry point mounts the hydrator exactly once: GameShell is the
+  //    /study entry and PlayCampaignClient is the /play/[campaignId] entry.
+  for (const entry of [
+    'src/components/GameShell.tsx',
+    'src/app/play/[campaignId]/PlayCampaignClient.tsx',
+  ]) {
+    const source = read(entry);
+    assert.match(
+      source,
+      /import\s+\{\s*StoreHydrator\s*\}\s+from\s+['"]@\/store\/StoreHydrator['"]/,
+      `${entry} must import StoreHydrator`,
+    );
+    const mounts = source.match(/<StoreHydrator\s*\/>/g) ?? [];
+    assert.equal(mounts.length, 1, `${entry} must mount StoreHydrator exactly once`);
+  }
+
+  // 3. /study actually renders GameShell, so it inherits that single mount.
+  const studyPage = read('src/app/study/page.tsx');
+  assert.match(
+    studyPage,
+    /import\s+\{\s*GameShell\s*\}\s+from\s+['"]@\/components\/GameShell['"]/,
+  );
+  assert.match(studyPage, /<GameShell\s*\/>/);
+
+  // 4. No route-level layout may add a second mount on top of the entry point.
+  for (const route of ['study', 'play']) {
+    const routeLayoutPath = path.join(rootDir, 'src', 'app', route, 'layout.tsx');
+    if (!fs.existsSync(routeLayoutPath)) continue;
+    assert.equal(
+      fs.readFileSync(routeLayoutPath, 'utf8').includes('StoreHydrator'),
+      false,
+      `src/app/${route}/layout.tsx must not add a second StoreHydrator mount`,
+    );
+  }
 });

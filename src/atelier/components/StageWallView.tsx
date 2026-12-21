@@ -53,7 +53,8 @@ import {
   drawStaticBackdrop,
 } from '@/atelier/engine/figurineRenderer';
 import {
-  preloadGameSprites,
+  collectFigurineSpriteKeys,
+  preloadSpriteKeys,
   renderIllustratedFigurine,
 } from '@/game/engine/claySpriteRenderer';
 import { playStageArrival } from '@/atelier/engine/folkAudio';
@@ -208,6 +209,10 @@ export function StageWallView() {
     burstTimersRef.current = [];
   }, []);
 
+  const wakeRenderOnSpriteLoad = useCallback(() => {
+    wakeRenderRef.current?.(true);
+  }, []);
+
   useEffect(() => {
     paSoundRef.current = paSoundEnabled;
     if (!paSoundEnabled) {
@@ -260,6 +265,8 @@ export function StageWallView() {
 
     entriesRef.current = merged;
     placedRef.current = nextPlaced;
+    const spriteKeys = collectFigurineSpriteKeys(incoming.map((item) => item.dna));
+    preloadSpriteKeys(spriteKeys, wakeRenderOnSpriteLoad);
     wakeRenderRef.current?.();
     setEntries(merged);
 
@@ -298,7 +305,7 @@ export function StageWallView() {
         }
       }
     }
-  }, [cancelPendingVoice]);
+  }, [cancelPendingVoice, wakeRenderOnSpriteLoad]);
 
   // Poll `/api/wall` delta every 2.5s + instant local BroadcastChannel sync
   useEffect(() => {
@@ -772,9 +779,6 @@ export function StageWallView() {
     };
 
     resize();
-    preloadGameSprites(() => {
-      if (!disposed) wakeRender(true);
-    });
     const ro = new ResizeObserver(resize);
     ro.observe(container);
     window.addEventListener('resize', resize);
