@@ -73,7 +73,25 @@ import {
   shouldAutoOpenSpotlight,
 } from '@/atelier/lib/spotlightLayout';
 import { createSafeWebStorage } from '@/atelier/store/atelier-store';
-import { wrapTextByWidth } from '@/atelier/engine/postcardExporter';
+import {
+  SHARE_TEXT,
+  buildPostcardShareData,
+  resolvePostcardLabels,
+  shareOrDownloadPostcard,
+  wrapTextByWidth,
+} from '@/atelier/engine/postcardExporter';
+import {
+  buildShareUrl,
+  buildStudyPinUrl,
+  buildWallJoinUrl,
+  normalizeGameLang,
+  parseHomeSearchParams,
+} from '@/lib/routes';
+import {
+  buildDailyShareText,
+  getDailyChallengeForDate,
+} from '@/lib/dailyChallenge';
+import { SITE_CONFIG } from '@/lib/siteConfig';
 import {
   ACCESSORY_IDS,
   FOLK_BASE_IDS,
@@ -1739,3 +1757,171 @@ test('test_mascot_accessory_anchors_60_grid_and_hat_invariants', () => {
   }
   assert.equal(totalChecked, 60);
 });
+
+test('test_share_links_postcard_labels_daily_routes_and_7lang_daily_share', async () => {
+  // 1. SHARE_TEXT & buildPostcardShareData: zero ULIS mentions and localized URL in both url and text
+  for (const lang of GAME_LANG_ORDER) {
+    assert.equal(
+      SHARE_TEXT[lang].includes('ULIS'),
+      false,
+      `SHARE_TEXT.${lang} must not mention ULIS: "${SHARE_TEXT[lang]}"`,
+    );
+    assert.ok(
+      SHARE_TEXT[lang].includes('Tò He Craft'),
+      `SHARE_TEXT.${lang} must include Tò He Craft: "${SHARE_TEXT[lang]}"`,
+    );
+
+    const shareData = buildPostcardShareData(lang);
+    const expectedUrl = `${SITE_CONFIG.url}/?lang=${lang}`;
+    assert.equal(shareData.title, SITE_CONFIG.name);
+    assert.equal(shareData.url, expectedUrl);
+    assert.ok(shareData.text.includes(expectedUrl), `shareData.text missing URL for ${lang}`);
+    assert.ok(shareData.text.includes('Tò He Craft'), `shareData.text missing brand for ${lang}`);
+  }
+
+  // 2. shareOrDownloadPostcard forwards files, title, text (with URL), and url to navigator.share
+  const sharedCalls: Array<{ files?: File[]; title?: string; text?: string; url?: string }> = [];
+  const origNavDesc = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+  Object.defineProperty(globalThis, 'navigator', {
+    configurable: true,
+    value: {
+      canShare: (d: { files?: File[] }) => Array.isArray(d.files) && d.files.length === 1,
+      share: async (d: { files?: File[]; title?: string; text?: string; url?: string }) => {
+        sharedCalls.push(d);
+      },
+    },
+  });
+  try {
+    const fakeBlob = new Blob([new Uint8Array([137, 80, 78, 71])], { type: 'image/png' });
+    const res = await shareOrDownloadPostcard(fakeBlob, 'data:image/png;base64,AA==', 'card.png', 'jp');
+    assert.equal(res, 'shared');
+    assert.equal(sharedCalls.length, 1);
+    assert.equal(sharedCalls[0].title, 'Tò He Craft');
+    assert.equal(sharedCalls[0].url, `${SITE_CONFIG.url}/?lang=jp`);
+    assert.ok(sharedCalls[0].text?.includes(`${SITE_CONFIG.url}/?lang=jp`));
+    assert.equal(sharedCalls[0].text?.includes('ULIS'), false);
+    assert.equal(sharedCalls[0].files?.length, 1);
+  } finally {
+    if (origNavDesc) {
+      Object.defineProperty(globalThis, 'navigator', origNavDesc);
+    } else {
+      delete (globalThis as Record<string, unknown>).navigator;
+    }
+  }
+
+  // 3. resolvePostcardLabels: localized langHeader (no hardcoded English LANG · for non-EN) & shareUrl
+  const dna = createDefaultDna({ baseId: 'carp', p1: 'gac', p2: 'hoe', accId: 'nonla', lang: 'jp' });
+  for (const lang of GAME_LANG_ORDER) {
+    const labels = resolvePostcardLabels({
+      dna,
+      titleVi: 'Cá Chép',
+      titleEn: 'Carp',
+      nativeLine: 'Hello',
+      romanization: 'Heh-loh',
+      glossVi: 'Xin chào',
+      glossEn: 'Hello',
+      locale: lang === 'vi' ? 'vi' : 'en',
+      lang,
+    });
+    assert.equal(labels.shareUrl, `${SITE_CONFIG.url}/?lang=${lang}`);
+    assert.ok(labels.langHeader.endsWith(`· ${lang.toUpperCase()}`));
+    if (lang !== 'en') {
+      assert.equal(
+        labels.langHeader.startsWith('LANG ·'),
+        false,
+        `Non-English locale ${lang} must not use English "LANG ·" header: "${labels.langHeader}"`,
+      );
+    } else {
+      assert.equal(labels.langHeader, 'LANG · EN');
+    }
+  }
+  const legacyViLabels = resolvePostcardLabels({
+    dna,
+    titleVi: 'Cá Chép',
+    titleEn: 'Carp',
+    nativeLine: 'Hello',
+    romanization: 'Heh-loh',
+    glossVi: 'Xin chào',
+    glossEn: 'Hello',
+    locale: 'vi',
+  });
+  assert.equal(legacyViLabels.langHeader, 'NGÔN NGỮ · JP');
+  assert.equal(legacyViLabels.shareUrl, `${SITE_CONFIG.url}/?lang=jp`);
+
+  // 4. routes.ts: parseHomeSearchParams, normalizeGameLang, buildShareUrl & ?wall=/?pin= preservation
+  assert.equal(normalizeGameLang('JP'), 'jp');
+  assert.equal(normalizeGameLang('  kr '), 'kr');
+  assert.equal(normalizeGameLang('xx'), null);
+  assert.equal(normalizeGameLang(null), null);
+
+  assert.deepEqual(parseHomeSearchParams('?daily=1'), {
+    wallCode: '',
+    legacyPin: '',
+    daily: true,
+    lang: null,
+  });
+  assert.deepEqual(parseHomeSearchParams('?daily=1&lang=jp'), {
+    wallCode: '',
+    legacyPin: '',
+    daily: true,
+    lang: 'jp',
+  });
+  assert.deepEqual(parseHomeSearchParams('?wall=ab12cd&daily=1&pin=123456&lang=kr'), {
+    wallCode: 'AB12CD',
+    legacyPin: '123456',
+    daily: true,
+    lang: 'kr',
+  });
+  assert.deepEqual(parseHomeSearchParams('?daily=0&lang=invalid'), {
+    wallCode: '',
+    legacyPin: '',
+    daily: false,
+    lang: null,
+  });
+  assert.equal(buildShareUrl('https://tohe-ulis.pages.dev/', 'fr'), 'https://tohe-ulis.pages.dev/?lang=fr');
+  assert.equal(
+    buildShareUrl('https://tohe-ulis.pages.dev', 'jp', { daily: true }),
+    'https://tohe-ulis.pages.dev/?daily=1&lang=jp',
+  );
+  assert.equal(buildWallJoinUrl('https://tohe-ulis.pages.dev', 'abc123'), 'https://tohe-ulis.pages.dev/?wall=ABC123');
+  assert.equal(buildStudyPinUrl('https://tohe-ulis.pages.dev', '123456'), 'https://tohe-ulis.pages.dev/study?pin=123456');
+
+  // 5. buildDailyShareText: 7-language localization with zero VN leak on non-VI languages
+  const vnExclusiveRe = /[ăđơưĂĐƠƯảãạấầẩẫậắằẳẵặẻẽẹếềểễệỉĩịỏõọốồổỗộớờởỡợủũụứừửữựỳỷỹỵ]/;
+  const spec = getDailyChallengeForDate('2026-12-21');
+  const record = {
+    dateKey: spec.dateKey,
+    challengeNumber: spec.challengeNumber,
+    trackId: spec.trackId,
+    puzzleId: spec.puzzleId,
+    elapsedSec: 38,
+    attempts: 1,
+    perfectFirstTry: true,
+    completedAt: Date.now(),
+  };
+
+  // Default 3-arg call localizes using spec.trackId (no longer Vietnamese-only!)
+  const defaultDailyText = buildDailyShareText(spec, record, 4);
+  assert.ok(defaultDailyText.includes(`/?daily=1&lang=${spec.trackId}`));
+  assert.equal(vnExclusiveRe.test(defaultDailyText.replace(/Tò\s*He/gi, 'To He')), false);
+
+  for (const lang of GAME_LANG_ORDER) {
+    const text = buildDailyShareText(spec, record, 5, lang);
+    assert.ok(text.includes(SITE_CONFIG.name), `Missing brand in daily share (${lang})`);
+    assert.ok(text.includes(`#${spec.challengeNumber}`), `Missing challenge # in daily share (${lang})`);
+    assert.ok(text.includes('38s'), `Missing timing in daily share (${lang})`);
+    assert.ok(
+      text.includes(`${SITE_CONFIG.url}/?daily=1&lang=${lang}`),
+      `Missing localized daily URL in daily share (${lang}): ${text}`,
+    );
+    if (lang !== 'vi') {
+      assert.equal(
+        vnExclusiveRe.test(text.replace(/Tò\s*He/gi, 'To He')),
+        false,
+        `Vietnamese leak in buildDailyShareText(${lang}): ${text}`,
+      );
+      assert.equal(text.includes('Khoa '), false, `Vietnamese faculty label leak in (${lang}): ${text}`);
+    }
+  }
+});
+

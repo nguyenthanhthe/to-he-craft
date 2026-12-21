@@ -29,7 +29,7 @@ import { CULTURAL_ACCESSORIES, FOLK_BASES } from '@/atelier/data/atelierCatalog'
 import { mixPigments } from '@/atelier/engine/pigmentRecipes';
 import type { PostcardPayload } from '@/atelier/engine/postcardExporter';
 import { PostcardModal } from '@/atelier/components/PostcardModal';
-import { buildStudyPinUrl, normalizeWallCode } from '@/lib/routes';
+import { buildStudyPinUrl, parseHomeSearchParams } from '@/lib/routes';
 import { LandingScreen } from './LandingScreen';
 import { GameStallScreen, type PlayMode } from './GameStallScreen';
 import { PhotoBoothModal } from './PhotoBoothModal';
@@ -67,15 +67,10 @@ const CLAY_THUMB: Record<string, string> = {
 
 export function ToHeGameRoot() {
   const searchStr = useSyncExternalStore(emptySubscribe, readUrlSearch, () => '');
-  const { wallCode, legacyPin } = useMemo(() => {
-    const params = new URLSearchParams(searchStr);
-    const normWall = normalizeWallCode(params.get('wall') ?? '');
-    const rawPin = (params.get('pin') ?? '').replace(/\D/g, '');
-    return {
-      wallCode: normWall.length === 6 ? normWall : '',
-      legacyPin: rawPin.length === 6 ? rawPin : '',
-    };
-  }, [searchStr]);
+  const { wallCode, legacyPin, daily: isDailyQuery, lang: urlLang } = useMemo(
+    () => parseHomeSearchParams(searchStr),
+    [searchStr],
+  );
 
   const lang = useToHeGameStore((s) => s.lang);
   const glossLang = useToHeGameStore((s) => s.glossLang);
@@ -103,10 +98,14 @@ export function ToHeGameRoot() {
   const toggleGlaze = useToHeGameStore((s) => s.toggleGlaze);
   const addCollectionItem = useToHeGameStore((s) => s.addCollectionItem);
 
-  const [view, setView] = useState<'landing' | 'play'>(() => (wallCode ? 'play' : 'landing'));
-  const [playMode, setPlayMode] = useState<PlayMode>(() =>
-    wallCode ? 'stage-express' : 'orders',
+  const [view, setView] = useState<'landing' | 'play'>(() =>
+    wallCode || isDailyQuery ? 'play' : 'landing',
   );
+  const [playMode, setPlayMode] = useState<PlayMode>(() =>
+    wallCode ? 'stage-express' : isDailyQuery ? 'daily' : 'orders',
+  );
+  const [userNavigated, setUserNavigated] = useState(false);
+  const appliedUrlLangRef = useRef<GameLangId | null>(null);
   const [albumOpen, setAlbumOpen] = useState(false);
   const [phrasebookOpen, setPhrasebookOpen] = useState(false);
   const [feedbackOpen, setFeedbackOpen] = useState(false);
@@ -152,8 +151,23 @@ export function ToHeGameRoot() {
     window.location.replace(buildStudyPinUrl(window.location.origin, legacyPin));
   }, [legacyPin]);
 
-  const activeView = wallCode ? 'play' : view;
-  const activeMode: PlayMode = wallCode ? 'stage-express' : playMode;
+  // Apply `?lang=<GameLangId>` once persisted store hydration completes
+  useEffect(() => {
+    if (!hasHydrated || !urlLang) return;
+    if (appliedUrlLangRef.current === urlLang) return;
+    appliedUrlLangRef.current = urlLang;
+    if (lang !== urlLang) {
+      setLang(urlLang);
+    }
+  }, [hasHydrated, urlLang, lang, setLang]);
+
+  const dailyAutoLaunch = !wallCode && isDailyQuery && !userNavigated;
+  const activeView = wallCode || dailyAutoLaunch ? 'play' : view;
+  const activeMode: PlayMode = wallCode
+    ? 'stage-express'
+    : dailyAutoLaunch
+      ? 'daily'
+      : playMode;
   const ui = getUiStrings(lang);
 
   // Sync <html lang> + browser tab title with the ONE active language on mount, hydration,
@@ -182,6 +196,7 @@ export function ToHeGameRoot() {
 
   const toggleMute = () => setGameMuted(!audioState.muted);
   const startMode = (mode: PlayMode) => {
+    setUserNavigated(true);
     setPlayMode(mode);
     setView('play');
   };
@@ -259,8 +274,14 @@ export function ToHeGameRoot() {
           dailyStreak={dailyCompletedDates.length}
           showInitialCoach={hasHydrated && !coachSeen}
           collectionCount={collection.length}
-          onGoHome={() => setView('landing')}
-          onSwitchPlayMode={(nextMode) => setPlayMode(nextMode)}
+          onGoHome={() => {
+            setUserNavigated(true);
+            setView('landing');
+          }}
+          onSwitchPlayMode={(nextMode) => {
+            setUserNavigated(true);
+            setPlayMode(nextMode);
+          }}
           onSelectLang={setLang}
           onCycleGloss={cycleGlossLang}
           onSetAtmosphere={setAtmosphereOverride}

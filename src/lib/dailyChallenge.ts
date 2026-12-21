@@ -1,4 +1,6 @@
 import { ULIS_FACULTY_TRACKS, type FacultyTrackId } from '@/data/ulisMultilangData';
+import { GAME_LANG_PROFILES, type GameLangId } from '@/game/data/lexicon';
+import { buildShareUrl } from '@/lib/routes';
 import { SITE_CONFIG } from '@/lib/siteConfig';
 
 /**
@@ -270,15 +272,75 @@ export function recordDailyCompletion(
   return nextState;
 }
 
+interface DailyShareCopy {
+  challengeLabel: string;
+  perfectLabel: string;
+  streak: (days: number) => string;
+  cta: string;
+}
+
+const DAILY_SHARE_COPY: Record<GameLangId, DailyShareCopy> = {
+  en: {
+    challengeLabel: 'Daily Craft',
+    perfectLabel: '5/5 perfect',
+    streak: (days) => `${days}-day streak`,
+    cta: 'Try today’s challenge:',
+  },
+  kr: {
+    challengeLabel: '오늘의 또헤',
+    perfectLabel: '5/5 완료',
+    streak: (days) => `${days}일 연속`,
+    cta: '오늘의 챌린지에 도전하세요:',
+  },
+  jp: {
+    challengeLabel: 'デイリークラフト',
+    perfectLabel: '5/5 クリア',
+    streak: (days) => `${days}日連続`,
+    cta: '今日のチャレンジに挑戦:',
+  },
+  fr: {
+    challengeLabel: 'Défi du jour',
+    perfectLabel: '5/5 parfait',
+    streak: (days) => `Série de ${days} j`,
+    cta: 'Essayez le défi du jour :',
+  },
+  cn: {
+    challengeLabel: '每日手艺',
+    perfectLabel: '5/5 满分',
+    streak: (days) => `连胜 ${days} 天`,
+    cta: '来挑战今日任务：',
+  },
+  ru: {
+    challengeLabel: 'Ежедневный крафт',
+    perfectLabel: '5/5 идеально',
+    streak: (days) => `Серия ${days} дн.`,
+    cta: 'Попробуй задание дня:',
+  },
+  vi: {
+    challengeLabel: 'Sắc thái',
+    perfectLabel: '5/5 chuẩn',
+    streak: (days) => `Chuỗi ${days} ngày`,
+    cta: 'Thử nặn sắc thái tại:',
+  },
+};
+
 export function buildDailyShareText(
   spec: DailyChallengeSpec,
   record?: DailyCompletionRecord,
   streak?: number,
+  lang?: GameLangId,
 ): string {
+  const resolvedLang: GameLangId = lang ?? spec.trackId;
+  const copy = DAILY_SHARE_COPY[resolvedLang] ?? DAILY_SHARE_COPY.en;
   const timingPart = record ? ` · ${record.elapsedSec}s` : '';
-  const streakPart = streak && streak > 1 ? ` · Chuỗi ${streak} ngày` : '';
-  const line1 = `${SITE_CONFIG.name} · Sắc thái #${spec.challengeNumber} · ${spec.facultyShortName}`;
-  const line2 = `[A2][B1][B2][C1][C2] · 5/5 chuẩn${timingPart}${streakPart}`;
-  const line3 = `Thử nặn sắc thái tại: ${SITE_CONFIG.url}/?daily=1`;
+  const streakPart = streak && streak > 1 ? ` · ${copy.streak(streak)}` : '';
+  const trackLabel =
+    resolvedLang === 'vi'
+      ? spec.facultyShortName
+      : (GAME_LANG_PROFILES[spec.trackId]?.code ?? spec.trackId.toUpperCase());
+  const shareUrl = buildShareUrl(SITE_CONFIG.url, resolvedLang, { daily: true });
+  const line1 = `${SITE_CONFIG.name} · ${copy.challengeLabel} #${spec.challengeNumber} · ${trackLabel}`;
+  const line2 = `[A2][B1][B2][C1][C2] · ${copy.perfectLabel}${timingPart}${streakPart}`;
+  const line3 = `${copy.cta} ${shareUrl}`;
   return `${line1}\n${line2}\n${line3}`;
 }
