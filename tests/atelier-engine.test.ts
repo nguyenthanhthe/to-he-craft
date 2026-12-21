@@ -43,6 +43,14 @@ import { scoreSpokenMatch } from '@/game/audio/voiceCoach';
 import { getCulturalBridge } from '@/game/data/culturalBridges';
 import { getUiStrings, UI_STRINGS } from '@/game/data/uiStrings';
 import { getUiStringsV6, UI_STRINGS_V6 } from '@/game/data/uiStringsV6';
+import {
+  INTRO_CROSSFADE_SECONDS,
+  INTRO_LANDSCAPE_OBJECT_POSITION,
+  INTRO_SCALE_FROM,
+  INTRO_SCALE_TO,
+  INTRO_SHOTS,
+  getIntroShotFraming,
+} from '@/game/data/introSequence';
 
 import {
   FOLK_PIGMENTS,
@@ -2277,3 +2285,58 @@ test('test_telemetry_server_ids_and_append_only_inserts', async () => {
   );
   assert.ok(executedSql.length > 0);
 });
+
+test('test_intro_sequence_webp_assets_responsive_framing_and_reduced_motion', () => {
+  assert.equal(INTRO_SHOTS.length, 4);
+  assert.deepEqual(
+    INTRO_SHOTS.map((s) => s.id),
+    ['knead', 'mix', 'shape', 'lineup'],
+  );
+
+  // 1. All four optimized WebP intro frames exist under public/game-art/intro/ and stay well below raw 3.36 MiB JPEGs.
+  let totalBytes = 0;
+  for (const shot of INTRO_SHOTS) {
+    assert.ok(shot.src.startsWith('/game-art/intro/') && shot.src.endsWith('.webp'));
+    const diskPath = path.join(process.cwd(), 'public', shot.src.replace(/^\//, ''));
+    assert.ok(fs.existsSync(diskPath), `Missing intro WebP asset: ${shot.src}`);
+    const header = fs.readFileSync(diskPath).subarray(0, 12);
+    assert.equal(header.subarray(0, 4).toString('ascii'), 'RIFF');
+    assert.equal(header.subarray(8, 12).toString('ascii'), 'WEBP');
+    const size = fs.statSync(diskPath).size;
+    assert.ok(size >= 10_000 && size <= 300_000, `Unexpected WebP size for ${shot.src}: ${size}`);
+    totalBytes += size;
+  }
+  assert.ok(totalBytes < 1_000_000, `Expected optimized WebP total < 1 MiB, got ${totalBytes}`);
+
+  // 2. Landscape (16:9) uses centered 50% 50% cover framing with subtle 1.03 -> 1.00 scale drift and ~380ms crossfade.
+  for (const shot of INTRO_SHOTS) {
+    const landscape = getIntroShotFraming(shot, false, false);
+    assert.equal(landscape.initialObjectPosition, INTRO_LANDSCAPE_OBJECT_POSITION);
+    assert.equal(landscape.animateObjectPosition, INTRO_LANDSCAPE_OBJECT_POSITION);
+    assert.equal(landscape.initialScale, INTRO_SCALE_FROM);
+    assert.equal(landscape.animateScale, INTRO_SCALE_TO);
+    assert.equal(landscape.crossfadeSeconds, INTRO_CROSSFADE_SECONDS);
+  }
+
+  // 3. Portrait (9:16) adjusts focal framing on Shots 2 (hands) and 4 (flanking figures) instead of flat 50% 50%.
+  const portraitMix = getIntroShotFraming(INTRO_SHOTS[1], true, false);
+  assert.notEqual(portraitMix.initialObjectPosition, INTRO_LANDSCAPE_OBJECT_POSITION);
+  assert.notEqual(portraitMix.initialObjectPosition, portraitMix.animateObjectPosition);
+
+  const portraitLineup = getIntroShotFraming(INTRO_SHOTS[3], true, false);
+  assert.notEqual(portraitLineup.initialObjectPosition, INTRO_LANDSCAPE_OBJECT_POSITION);
+  assert.notEqual(portraitLineup.initialObjectPosition, portraitLineup.animateObjectPosition);
+
+  // 4. Reduced motion disables scale/pan drift and switches to instant still cuts (crossfade = 0).
+  for (const shot of INTRO_SHOTS) {
+    for (const isPortrait of [false, true]) {
+      const reduced = getIntroShotFraming(shot, isPortrait, true);
+      assert.equal(reduced.initialScale, 1);
+      assert.equal(reduced.animateScale, 1);
+      assert.equal(reduced.initialObjectPosition, reduced.animateObjectPosition);
+      assert.equal(reduced.crossfadeSeconds, 0);
+      assert.equal(reduced.motionDurationSeconds, 0);
+    }
+  }
+});
+

@@ -13,6 +13,32 @@
       "bytes": 218430
     }
   },
+  "intro": {
+    "shot-01-knead": {
+      "webp": "/game-art/intro/shot-01-knead.webp",
+      "width": 1376,
+      "height": 768,
+      "bytes": 105038
+    },
+    "shot-02-mix": {
+      "webp": "/game-art/intro/shot-02-mix.webp",
+      "width": 1376,
+      "height": 768,
+      "bytes": 188022
+    },
+    "shot-03-shape": {
+      "webp": "/game-art/intro/shot-03-shape.webp",
+      "width": 1376,
+      "height": 768,
+      "bytes": 109020
+    },
+    "shot-04-lineup": {
+      "webp": "/game-art/intro/shot-04-lineup.webp",
+      "width": 1376,
+      "height": 768,
+      "bytes": 157486
+    }
+  },
   "sprites": {
     "clay-carp": {
       "webp": "/game-art/clay-carp.webp",

@@ -4,7 +4,7 @@
 /**
  * Root Pure Web Game Controller (`ToHeGameRoot`) for `/`.
  *
- * - Default visit (`/`): full-screen `LandingScreen` -> `GameStallScreen`.
+ * - Default visit (`/`): silent 4-shot `CraftIntroSequence` -> `GameStallScreen` (Three.js workshop).
  * - Stage Express (`/?wall=CODE`): jumps directly into fast styling & upward-flick planting.
  * - Legacy classroom link (`/?pin=123456`): silently forwards to `/study?pin=123456`.
  * - ONE authoritative `lang` (store v4) drives 100% of UI, guest dialogue, `<html lang>`,
@@ -30,6 +30,7 @@ import { mixPigments } from '@/atelier/engine/pigmentRecipes';
 import type { PostcardPayload } from '@/atelier/engine/postcardExporter';
 import { PostcardModal } from '@/atelier/components/PostcardModal';
 import { buildStudyPinUrl, normalizeWallCode } from '@/lib/routes';
+import { CraftIntroSequence } from './CraftIntroSequence';
 import { LandingScreen } from './LandingScreen';
 import { GameStallScreen, type PlayMode } from './GameStallScreen';
 import { PhotoBoothModal } from './PhotoBoothModal';
@@ -103,7 +104,9 @@ export function ToHeGameRoot() {
   const toggleGlaze = useToHeGameStore((s) => s.toggleGlaze);
   const addCollectionItem = useToHeGameStore((s) => s.addCollectionItem);
 
-  const [view, setView] = useState<'landing' | 'play'>(() => (wallCode ? 'play' : 'landing'));
+  const [view, setView] = useState<'intro' | 'landing' | 'play'>(() =>
+    wallCode ? 'play' : 'intro',
+  );
   const [playMode, setPlayMode] = useState<PlayMode>(() =>
     wallCode ? 'stage-express' : 'orders',
   );
@@ -214,6 +217,10 @@ export function ToHeGameRoot() {
   };
 
   const viewProfile = GAME_LANG_PROFILES[lang] ?? GAME_LANG_PROFILES.en;
+
+  if (activeView === 'intro') {
+    return <CraftIntroSequence onComplete={() => setView('play')} />;
+  }
 
   return (
     <>
