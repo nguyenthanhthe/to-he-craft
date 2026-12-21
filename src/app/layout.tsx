@@ -3,6 +3,7 @@ import { Fraunces, JetBrains_Mono, Plus_Jakarta_Sans } from "next/font/google";
 import "./globals.css";
 import { SITE_CONFIG } from "@/lib/siteConfig";
 import { StoreHydrator } from "@/store/StoreHydrator";
+import { LiveAnnouncerProvider } from "@/components/a11y/LiveAnnouncerProvider";
 
 const jakarta = Plus_Jakarta_Sans({
   variable: "--font-sans",
@@ -57,7 +58,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
     >
       <body className="min-h-full flex flex-col">
         <StoreHydrator />
-        {children}
+        <LiveAnnouncerProvider>{children}</LiveAnnouncerProvider>
       </body>
     </html>
   );

@@ -42,6 +42,7 @@ import {
   ULIS_LANGUAGES,
 } from '@/atelier/data/atelierCatalog';
 import { getAtelierCopy } from '@/atelier/data/i18n';
+import { useAnnouncer } from '@/components/a11y/LiveAnnouncerProvider';
 import {
   ACCESSORY_IDS,
   createDefaultDna,
@@ -932,10 +933,48 @@ export function StageWallView() {
     return counts;
   }, [entries]);
 
+  const { announce } = useAnnouncer();
+  const lastSpotlightAnnouncedRef = useRef<string | null>(null);
+  const prevFilledSectorsRef = useRef<number>(0);
+
   const filledSectors = useMemo(
     () => ULIS_LANGUAGES.filter((l) => langCounts[l.id] > 0).length,
     [langCounts],
   );
+
+  useEffect(() => {
+    if (!spotlightEntry || spotlightEntry.id === lastSpotlightAnnouncedRef.current) return;
+    lastSpotlightAnnouncedRef.current = spotlightEntry.id;
+    const spotLang = getUlisLangMeta(spotlightEntry.lang);
+    const spotBase = getFolkBaseMeta(spotlightEntry.dna.baseId);
+    const spotAcc = getAccessoryMeta(spotlightEntry.dna.accId);
+    const baseName = locale === 'vi' ? spotBase.nameVi : spotBase.nameEn;
+    const accSuffix =
+      spotlightEntry.dna.accId !== 'none'
+        ? ` · ${locale === 'vi' ? spotAcc.nameVi : spotAcc.nameEn}`
+        : '';
+    const statusLabel = spotlightFresh
+      ? locale === 'vi'
+        ? 'Vừa cắm mẹt!'
+        : 'Just Planted!'
+      : locale === 'vi'
+        ? 'Mới nhất'
+        : 'Latest';
+    announce(`${spotLang.code} ${spotLang.nativeName}: ${baseName}${accSuffix} (${statusLabel})`, 'polite');
+  }, [announce, locale, spotlightEntry, spotlightFresh]);
+
+  useEffect(() => {
+    if (filledSectors === prevFilledSectorsRef.current) return;
+    prevFilledSectorsRef.current = filledSectors;
+    if (filledSectors >= 6) {
+      announce(
+        locale === 'vi' ? 'Đủ 6 sắc màu! 6/6 Festival!' : 'All 6 Colors! 6/6 Festival complete!',
+        'polite',
+      );
+    } else if (challengeRunning && filledSectors > 0) {
+      announce(`${filledSectors}/6 Festival`, 'polite');
+    }
+  }, [announce, challengeRunning, filledSectors, locale]);
 
   // 60s Festival 6-Language Festival Challenge derived strictly from elapsed wall-clock deadline
   useEffect(() => {
@@ -969,12 +1008,22 @@ export function StageWallView() {
     playButtonPress();
     if (challengeRunning) {
       setChallengeRunning(false);
+      announce(
+        locale === 'vi' ? 'Đã dừng thử thách 60 giây.' : '60-second Festival Challenge stopped.',
+        'polite',
+      );
       return;
     }
     challengeWonRef.current = false;
     challengeDeadlineRef.current = Date.now() + 60_000;
     setChallengeSecs(60);
     setChallengeRunning(true);
+    announce(
+      locale === 'vi'
+        ? `Bắt đầu thử thách 60 giây. ${filledSectors}/6 sắc màu.`
+        : `60-second Festival Challenge started. ${filledSectors}/6 colors.`,
+      'polite',
+    );
   };
 
   return (
@@ -983,7 +1032,7 @@ export function StageWallView() {
       <canvas ref={canvasRef} className="block h-full w-full" />
 
       {/* Top HUD Row: Stitch Lacquer & Lantern Title Plaque + Live Voice Arrival Spotlight */}
-      <div className="pointer-events-none absolute left-4 right-4 top-4 z-20 flex items-start justify-between gap-3 sm:left-6 sm:top-5 lg:right-[328px]">
+      <div className="pointer-events-none absolute left-3 right-3 top-3 z-20 flex flex-col items-start gap-2 sm:left-6 sm:right-6 sm:top-5 lg:right-[328px] lg:flex-row lg:items-start lg:justify-between lg:gap-3">
         <header className="min-w-0 max-w-full sm:max-w-md sm:shrink-0">
           <div className="teak-panel pointer-events-auto inline-flex max-w-full items-center gap-2.5 rounded-2xl border border-[#C89F65]/45 px-3.5 py-2 text-[#FFDDAF]">
             <ToHeStickIcon size={28} animate={false} className="shrink-0" />
@@ -1026,8 +1075,9 @@ export function StageWallView() {
               key={spotlightEntry.id}
               role="status"
               aria-live="polite"
+              data-testid="stage-spotlight-pill"
               className={cn(
-                'parchment-card pointer-events-none hidden min-w-0 max-w-full items-center gap-2 rounded-full border-2 px-3.5 py-2 shadow-lg transition-colors lg:inline-flex',
+                'parchment-card pointer-events-none inline-flex min-w-0 max-w-[calc(100vw-1.5rem)] items-center gap-1.5 rounded-full border-2 px-2.5 py-1.5 shadow-lg transition-colors sm:gap-2 sm:px-3.5 sm:py-2',
                 spotlightFresh ? 'border-[#FDBA49]' : 'border-[#C89F65]',
               )}
             >
@@ -1084,7 +1134,7 @@ export function StageWallView() {
       </div>
 
       {/* Right-Side Carved Teak & Parchment QR + 60s Festival Challenge Card */}
-      <aside className="teak-panel absolute bottom-[152px] left-3 right-3 z-20 flex flex-row items-center gap-2.5 rounded-2xl border-2 border-[#C89F65]/50 p-2.5 text-[#FFDDAF] shadow-xl sm:bottom-20 sm:left-auto sm:right-4 sm:w-56 sm:flex-col sm:items-stretch sm:gap-2 sm:p-3 lg:bottom-auto lg:right-6 lg:top-5 lg:w-72 lg:gap-2.5 lg:p-4">
+      <aside className="teak-panel absolute bottom-[188px] left-3 right-3 z-20 flex flex-row items-center gap-2.5 rounded-2xl border-2 border-[#C89F65]/50 p-2.5 text-[#FFDDAF] shadow-xl sm:bottom-20 sm:left-auto sm:right-4 sm:w-56 sm:flex-col sm:items-stretch sm:gap-2 sm:p-3 lg:bottom-auto lg:right-6 lg:top-5 lg:w-72 lg:gap-2.5 lg:p-4">
         <div className="hidden items-center justify-between gap-2 sm:flex">
           <span className="text-xs font-bold text-[#FDBA49]">
             {copy.stageScanPrompt}
@@ -1135,8 +1185,11 @@ export function StageWallView() {
           {/* 60-Second Festival 6-Language Challenge Live Counter */}
           {(challengeRunning || filledSectors >= 6) && (
             <div
+              role="status"
+              aria-live="polite"
+              data-testid="stage-challenge-status"
               className={cn(
-                'hidden items-center justify-between rounded-xl border px-2.5 py-1.5 font-mono text-xs font-extrabold sm:flex',
+                'flex items-center justify-between rounded-xl border px-2.5 py-1.5 font-mono text-xs font-extrabold',
                 filledSectors >= 6
                   ? 'border-[#22C55E]/60 bg-[#14532D]/85 text-[#86EFAC]'
                   : 'border-[#FDBA49]/60 bg-[#4A2F20] text-[#FDBA49]',

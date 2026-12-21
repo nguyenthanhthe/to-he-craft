@@ -22,9 +22,8 @@ import {
   Palette,
   Play,
   Sparkles,
-  Volume2,
-  VolumeX,
 } from 'lucide-react';
+import { AudioControlsBar } from './AudioControlsBar';
 import {
   GAME_LANG_ORDER,
   GAME_LANG_PROFILES,
@@ -45,6 +44,7 @@ export interface LandingScreenProps {
   lang: GameLangId;
   glossLang: GlossLang;
   muted: boolean;
+  bgmOn: boolean;
   collectionCount: number;
   bestRushScore: number;
   dailyCompletedToday: boolean;
@@ -52,6 +52,7 @@ export interface LandingScreenProps {
   onSelectLang: (lang: GameLangId) => void;
   onCycleGloss: () => void;
   onToggleMute: () => void;
+  onToggleBgm: () => void;
   onStartPlay: () => void;
   onStartRush: () => void;
   onStartDaily: () => void;
@@ -74,6 +75,7 @@ export function LandingScreen({
   lang,
   glossLang,
   muted,
+  bgmOn,
   collectionCount,
   bestRushScore,
   dailyCompletedToday,
@@ -81,6 +83,7 @@ export function LandingScreen({
   onSelectLang,
   onCycleGloss,
   onToggleMute,
+  onToggleBgm,
   onStartPlay,
   onStartRush,
   onStartDaily,
@@ -167,11 +170,11 @@ export function LandingScreen({
 
       <div className="relative z-10 flex min-h-full flex-col">
         {/* 4. Top utility bar */}
-        <header className="flex items-center justify-between gap-2 px-3 py-3 sm:px-6 sm:py-4">
+        <header className="flex flex-wrap items-center justify-between gap-2 px-3 py-3 sm:px-6 sm:py-4">
           <div className="flex min-w-0 flex-wrap items-center gap-1.5 sm:gap-2">
             <div
               data-testid="landing-rank-pill"
-              className="paper-card inline-flex min-h-10 items-center gap-2 rounded-full py-1 pl-1.5 pr-3 text-xs font-bold"
+              className="paper-card inline-flex min-h-9 items-center gap-1.5 rounded-full py-1 pl-1.5 pr-2.5 text-xs font-bold sm:min-h-10 sm:gap-2 sm:pr-3"
             >
               <span className="inline-flex size-7 items-center justify-center rounded-full bg-[#F7E2B8] text-[#916033] ring-1 ring-[#D7A764]">
                 <Award className="size-4" aria-hidden="true" />
@@ -191,14 +194,14 @@ export function LandingScreen({
             )}
           </div>
 
-          <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+          <div className="flex shrink-0 items-center gap-1 sm:gap-2">
             <button
               type="button"
               data-testid="landing-gloss-btn"
               onClick={tapUtility(onCycleGloss)}
               aria-label={`${ui6.glossToggleAria}: ${glossLabel}`}
               aria-pressed={glossLang !== 'off'}
-              className="bamboo-chip min-h-10 px-3 text-xs sm:min-h-11"
+              className="bamboo-chip min-h-9 px-2 text-xs sm:min-h-11 sm:px-3"
             >
               <Languages className="size-4 text-[#916033]" aria-hidden="true" />
               <span className="hidden sm:inline">{glossLabel}</span>
@@ -209,7 +212,7 @@ export function LandingScreen({
               data-testid="landing-phrasebook-btn"
               onClick={tapUtility(onOpenPhrasebook)}
               aria-label={ui6.phrasebookAria}
-              className="bamboo-chip min-h-10 px-3 text-xs sm:min-h-11"
+              className="bamboo-chip min-h-9 px-2 text-xs sm:min-h-11 sm:px-3"
             >
               <BookMarked className="size-4 text-[#916033]" aria-hidden="true" />
               <span className="hidden md:inline">{ui6.phrasebookBtn}</span>
@@ -219,25 +222,23 @@ export function LandingScreen({
               data-testid="landing-feedback-btn"
               onClick={tapUtility(onOpenFeedback)}
               aria-label={ui6.feedbackAria}
-              className="bamboo-chip min-h-10 px-3 text-xs sm:min-h-11"
+              className="bamboo-chip min-h-9 px-2 text-xs sm:min-h-11 sm:px-3"
             >
               <MessageSquareHeart className="size-4 text-[#C93B2B]" aria-hidden="true" />
               <span className="hidden md:inline">{ui6.feedbackBtn}</span>
             </button>
-            <button
-              type="button"
-              data-testid="landing-mute-btn"
-              onClick={onToggleMute}
-              aria-label={muted ? ui.unmuteAria : ui.muteAria}
-              aria-pressed={muted}
-              className="bamboo-chip size-10 sm:size-11"
-            >
-              {muted ? (
-                <VolumeX className="size-4.5 text-[#8F2217]" aria-hidden="true" />
-              ) : (
-                <Volume2 className="size-4.5 text-[#916033]" aria-hidden="true" />
-              )}
-            </button>
+            <AudioControlsBar
+              variant="landing"
+              testIdPrefix="landing"
+              muted={muted}
+              bgmOn={bgmOn}
+              onToggleMute={onToggleMute}
+              onToggleBgm={onToggleBgm}
+              muteAria={ui.muteAria}
+              unmuteAria={ui.unmuteAria}
+              bgmOnAria={ui.bgmOnAria}
+              bgmOffAria={ui.bgmOffAria}
+            />
           </div>
         </header>
 

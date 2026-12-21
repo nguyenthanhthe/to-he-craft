@@ -24,6 +24,7 @@ import {
   type FeedbackCategoryId,
 } from '@/game/data/uiStringsV6';
 import { playGameSfx } from '@/game/audio/soundEngine';
+import { useAnnouncer } from '@/components/a11y/LiveAnnouncerProvider';
 import { cn } from '@/lib/utils';
 
 const CATEGORY_ORDER: readonly FeedbackCategoryId[] = [
@@ -59,6 +60,7 @@ function FeedbackModalDialog({
   onClose,
 }: FeedbackModalProps) {
   const ui = getUiStringsV6(lang);
+  const { announce } = useAnnouncer();
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   const abortRef = useRef<AbortController | null>(null);
 
@@ -77,6 +79,20 @@ function FeedbackModalDialog({
     issueNumber: number | null;
     issueUrl: string;
   } | null>(null);
+
+  useEffect(() => {
+    if (!result) return;
+    const detail =
+      result.delivered && result.issueNumber
+        ? ui.feedbackSuccessIssue(result.issueNumber)
+        : ui.feedbackSuccessSaved(result.referenceId);
+    announce(`${ui.feedbackSuccessTitle}. ${detail}`, 'polite');
+  }, [announce, result, ui]);
+
+  useEffect(() => {
+    if (!errorMsg) return;
+    announce(errorMsg, 'assertive');
+  }, [announce, errorMsg]);
 
   useEffect(() => {
     const dlg = dialogRef.current;
@@ -207,7 +223,11 @@ function FeedbackModalDialog({
 
         <div className="flex-1 overflow-y-auto p-4">
           {result ? (
-            <div className="flex flex-col items-center gap-3 py-3 text-center">
+            <div
+              role="status"
+              aria-live="polite"
+              className="flex flex-col items-center gap-3 py-3 text-center"
+            >
               <div className="inline-flex size-12 items-center justify-center rounded-full bg-[#DCF2E3] text-[#15803D] ring-1 ring-[#9BD3AE]">
                 <Check className="size-6" aria-hidden="true" />
               </div>

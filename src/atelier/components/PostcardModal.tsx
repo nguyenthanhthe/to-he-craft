@@ -13,7 +13,9 @@ import {
 } from '@/atelier/engine/postcardExporter';
 import type { GameLangId } from '@/game/data/lexicon';
 import { getUiStrings } from '@/game/data/uiStrings';
+import { getA11yStrings } from '@/game/data/a11yStrings';
 import type { GlossLang } from '@/game/store/game-ui-store';
+import { useAnnouncer } from '@/components/a11y/LiveAnnouncerProvider';
 import { playButtonPress } from '@/lib/audioFeedback';
 
 interface PostcardModalProps {
@@ -60,6 +62,7 @@ export function PostcardModal({
   const [status, setStatus] = useState<'idle' | 'shared' | 'downloaded' | 'fallback'>('idle');
   const panelRef = useRef<HTMLDivElement | null>(null);
   const closeBtnRef = useRef<HTMLButtonElement | null>(null);
+  const { announce } = useAnnouncer();
 
   // Effective payload: modal-level lang/glossLang override the payload's own values.
   const effectiveLang = lang ?? payload?.lang;
@@ -93,6 +96,29 @@ export function PostcardModal({
       cancelled = true;
     };
   }, [open, effectivePayload, payloadKey]);
+
+  const effectiveUiLang: GameLangId = effectiveLang ?? (payload?.locale === 'vi' ? 'vi' : 'en');
+  const a11y = getA11yStrings(effectiveUiLang);
+  const cardReady = Boolean(rendered && rendered.key === payloadKey && rendered.dataUrl);
+
+  useEffect(() => {
+    if (!open || !effectivePayload) return;
+    const modalUi = getUiStrings(effectiveUiLang);
+    if (!cardReady) {
+      announce(modalUi.postcardPrinting, 'polite');
+    } else {
+      announce(a11y.postcardReadyNote, 'polite');
+    }
+  }, [a11y.postcardReadyNote, announce, cardReady, effectivePayload, effectiveUiLang, open]);
+
+  useEffect(() => {
+    if (!open || status === 'idle') return;
+    if (status === 'shared') {
+      announce(a11y.postcardSharedNote, 'polite');
+    } else if (status === 'downloaded') {
+      announce(a11y.postcardDownloadedNote, 'polite');
+    }
+  }, [a11y.postcardDownloadedNote, a11y.postcardSharedNote, announce, open, status]);
 
   // Escape to close, Tab focus trap inside the panel, restore focus to opener on close.
   useEffect(() => {
@@ -194,7 +220,11 @@ export function PostcardModal({
         <div className="flex-1 overflow-y-auto p-4">
           <div className="mx-auto aspect-[4/5] w-full max-w-[320px] overflow-hidden rounded-2xl border border-[#DFD2B8] bg-[#FAF6EE] shadow-[0_3px_0_#CBB896,0_16px_30px_-18px_rgba(60,36,14,0.5)]">
             {!isReady ? (
-              <div className="flex h-full w-full flex-col items-center justify-center gap-2 text-[#5B4A3A]">
+              <div
+                role="status"
+                aria-live="polite"
+                className="flex h-full w-full flex-col items-center justify-center gap-2 text-[#5B4A3A]"
+              >
                 <Loader2 className="size-7 animate-spin text-[#C93B2B]" aria-hidden="true" />
                 <span className="text-xs font-semibold">{ui.postcardPrinting}</span>
               </div>

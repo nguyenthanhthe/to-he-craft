@@ -39,7 +39,9 @@ import { fireHeritageConfetti } from '@/game/engine/confettiBurst';
 import { playGameSfx } from '@/game/audio/soundEngine';
 import type { GameLangId } from '@/game/data/lexicon';
 import { getUiStrings } from '@/game/data/uiStrings';
+import { getA11yStrings } from '@/game/data/a11yStrings';
 import type { GlossLang } from '@/game/store/game-ui-store';
+import { useAnnouncer } from '@/components/a11y/LiveAnnouncerProvider';
 import { cn } from '@/lib/utils';
 
 export interface PhotoBoothModalProps {
@@ -74,6 +76,8 @@ export function PhotoBoothModal({
   onClose,
 }: PhotoBoothModalProps) {
   const ui = getUiStrings(lang);
+  const a11y = getA11yStrings(lang);
+  const { announce } = useAnnouncer();
   const shownGloss = glossLang === 'off' ? '' : glossLine;
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
@@ -111,6 +115,49 @@ export function PhotoBoothModal({
   useEffect(() => {
     arEnabledRef.current = arEnabled;
   }, [arEnabled]);
+
+  useEffect(() => {
+    if (!open) return;
+    const camMsg =
+      cameraState === 'starting'
+        ? ui.arStartingCam
+        : cameraState === 'live'
+          ? ui.arLiveCam
+          : ui.arVillageBackdrop;
+    announce(camMsg, 'polite');
+  }, [announce, cameraState, open, ui.arLiveCam, ui.arStartingCam, ui.arVillageBackdrop]);
+
+  useEffect(() => {
+    if (!open || !arEnabled) return;
+    const arMsg =
+      arStatus === 'loading'
+        ? ui.arLoadingMediaPipe
+        : arStatus === 'tracking'
+          ? ui.arHandTracked
+          : arStatus === 'error'
+            ? ui.arManualDrag
+            : ui.arShowHand;
+    announce(arMsg, 'polite');
+  }, [
+    announce,
+    arEnabled,
+    arStatus,
+    open,
+    ui.arHandTracked,
+    ui.arLoadingMediaPipe,
+    ui.arManualDrag,
+    ui.arShowHand,
+  ]);
+
+  useEffect(() => {
+    if (!open || !snapshotUrl) return;
+    announce(a11y.photoCapturedNote, 'polite');
+  }, [a11y.photoCapturedNote, announce, open, snapshotUrl]);
+
+  useEffect(() => {
+    if (!open || shareStatus === 'idle') return;
+    announce(a11y.photoSavedNote, 'polite');
+  }, [a11y.photoSavedNote, announce, open, shareStatus]);
 
   // Preload fallback village backdrop + clay figurine & accessory sprites
   useEffect(() => {
@@ -587,7 +634,11 @@ export function PhotoBoothModal({
                 />
 
                 {/* Top-Left Live Status Pill */}
-                <div className="pointer-events-none absolute left-2.5 top-2.5 flex flex-wrap items-center gap-1.5">
+                <div
+                  role="status"
+                  aria-live="polite"
+                  className="pointer-events-none absolute left-2.5 top-2.5 flex flex-wrap items-center gap-1.5"
+                >
                   <span className="inline-flex items-center gap-1 rounded-full border border-[#DFD2B8] bg-[#FFFDF8]/95 px-2.5 py-1 text-[10.5px] font-bold text-[#1C140D] shadow-[0_1px_0_#CBB896]">
                     {cameraState === 'starting' ? (
                       <>

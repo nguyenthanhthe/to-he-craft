@@ -43,6 +43,8 @@ import { scoreSpokenMatch } from '@/game/audio/voiceCoach';
 import { getCulturalBridge } from '@/game/data/culturalBridges';
 import { getUiStrings, UI_STRINGS } from '@/game/data/uiStrings';
 import { getUiStringsV6, UI_STRINGS_V6 } from '@/game/data/uiStringsV6';
+import { A11Y_STRINGS, getA11yStrings } from '@/game/data/a11yStrings';
+import { getGameAudioState, hydrateGameAudioPrefs } from '@/game/audio/soundEngine';
 
 import {
   FOLK_PIGMENTS,
@@ -2276,4 +2278,42 @@ test('test_telemetry_server_ids_and_append_only_inserts', async () => {
     ),
   );
   assert.ok(executedSql.length > 0);
+});
+
+test('test_a11y_strings_7lang_zero_vn_leak_and_optin_bgm', () => {
+  // 1. Default BGM state must be opt-in (false) per WCAG 2.2 SC 1.4.2
+  assert.equal(getGameAudioState().bgm, false);
+  assert.equal(hydrateGameAudioPrefs().bgm, false);
+
+  // 2. Complete 7-language A11Y_STRINGS with zero Vietnamese leaks on non-VI languages
+  const vnExclusiveRe = /[ăđơưĂĐƠƯảãạấầẩẫậắằẳẵặẻẽẹếềểễệỉĩịỏõọốồổỗộớờởỡợủũụứừửữựỳỷỹỵ]/;
+  for (const lang of GAME_LANG_ORDER) {
+    const a11y = getA11yStrings(lang);
+    assert.equal(a11y, A11Y_STRINGS[lang]);
+    const samples: Array<[string, string]> = [];
+    for (const [k, v] of Object.entries(a11y)) {
+      if (typeof v === 'string') {
+        samples.push([k, v]);
+      } else if (typeof v === 'function') {
+        const out =
+          k === 'rushStartedNote'
+            ? (v as (relaxed: boolean) => string)(false)
+            : k === 'rushExtendedNote'
+              ? (v as (s: number, r: number) => string)(20, 9)
+              : (v as (n: number) => string)(20);
+        samples.push([k, out]);
+      }
+    }
+    assert.ok(samples.length >= 20, `Expected >=20 a11y strings for ${lang}, got ${samples.length}`);
+    for (const [key, value] of samples) {
+      assert.ok(value.trim().length > 0, `Empty a11y string ${lang}.${key}`);
+      if (lang !== 'vi') {
+        assert.equal(
+          vnExclusiveRe.test(value),
+          false,
+          `Vietnamese leak in A11Y_STRINGS.${lang}.${key}: "${value}"`,
+        );
+      }
+    }
+  }
 });

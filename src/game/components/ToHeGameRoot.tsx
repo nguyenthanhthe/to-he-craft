@@ -35,6 +35,7 @@ import { GameStallScreen, type PlayMode } from './GameStallScreen';
 import { PhotoBoothModal } from './PhotoBoothModal';
 import { PhrasebookModal } from './PhrasebookModal';
 import { FeedbackModal } from './FeedbackModal';
+import { VoiceCaptionBar } from './VoiceCaptionBar';
 
 const emptySubscribe = () => () => {};
 function readUrlSearch(): string {
@@ -131,19 +132,25 @@ export function ToHeGameRoot() {
   const dailyCompletedToday = dailyCompletedDates.includes(todayKey);
   const [audioState, setAudioState] = useState<{ muted: boolean; bgm: boolean }>({
     muted: false,
-    bgm: true,
+    bgm: false,
   });
 
   useEffect(() => {
+    let active = true;
     const unsub = subscribeGameAudio(() => setAudioState(getGameAudioState()));
     const prefs = hydrateGameAudioPrefs();
     // Phones scanning a live auditorium QR (?wall=) start muted without persisting mute
     if (wallCode) {
       setGameMuted(true, false);
     } else {
-      queueMicrotask(() => setAudioState(prefs));
+      queueMicrotask(() => {
+        if (active) setAudioState(prefs);
+      });
     }
-    return unsub;
+    return () => {
+      active = false;
+      unsub();
+    };
   }, [wallCode]);
 
   // Silent backward-compatibility forward for legacy classroom QR (`/?pin=XXXXXX`)
@@ -222,6 +229,7 @@ export function ToHeGameRoot() {
           lang={lang}
           glossLang={glossLang}
           muted={audioState.muted}
+          bgmOn={audioState.bgm}
           collectionCount={collection.length}
           bestRushScore={bestRushScore}
           dailyCompletedToday={dailyCompletedToday}
@@ -229,6 +237,7 @@ export function ToHeGameRoot() {
           onSelectLang={setLang}
           onCycleGloss={cycleGlossLang}
           onToggleMute={toggleMute}
+          onToggleBgm={() => setGameBgmEnabled(!audioState.bgm)}
           onStartPlay={() => startMode('orders')}
           onStartRush={() => startMode('rush')}
           onStartDaily={() => startMode('daily')}
@@ -493,6 +502,9 @@ export function ToHeGameRoot() {
         initialRating={feedbackInitialStar}
         onClose={() => setFeedbackOpen(false)}
       />
+
+      {/* Shared synchronized captions for prerecorded native voice clips */}
+      <VoiceCaptionBar lang={lang} glossLang={glossLang} />
     </>
   );
 }

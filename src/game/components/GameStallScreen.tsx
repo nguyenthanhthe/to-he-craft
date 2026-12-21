@@ -38,8 +38,10 @@ import {
   Mic,
   MicOff,
   MoonStar,
-  Music,
   Palette,
+  Pause,
+  Play,
+  PlusCircle,
   Scissors,
   Send,
   Shapes,
@@ -51,7 +53,6 @@ import {
   Timer,
   Undo2,
   Volume2,
-  VolumeX,
   Wand2,
   X,
   Zap,
@@ -91,7 +92,9 @@ import {
 } from '@/game/data/lexicon';
 import { getUiStrings } from '@/game/data/uiStrings';
 import { getUiStringsV6 } from '@/game/data/uiStringsV6';
+import { getA11yStrings } from '@/game/data/a11yStrings';
 import { playGameSfx, playNativeVoice, unlockAndStartBgm } from '@/game/audio/soundEngine';
+import { useAnnouncer } from '@/components/a11y/LiveAnnouncerProvider';
 import {
   isVoiceRecognitionSupported,
   scoreSpokenMatch,
@@ -130,6 +133,7 @@ import type {
   GlossLang,
 } from '@/game/store/game-ui-store';
 import { GameBenchCanvas, type AccDragState, type FloatingWordCue } from './GameBenchCanvas';
+import { AudioControlsBar } from './AudioControlsBar';
 import { PhotoBoothModal } from './PhotoBoothModal';
 import { InlineStarRatingBar } from './FeedbackModal';
 import { cn } from '@/lib/utils';
@@ -140,6 +144,10 @@ type PropId = Exclude<AccessoryId, 'none'>;
 type GuestMood = 'happy' | 'neutral' | 'waiting';
 
 const RUSH_GUEST_PATIENCE_SEC = 32;
+const RUSH_EXTEND_SECONDS = 20;
+const RUSH_MAX_EXTENSIONS = 10;
+const RUSH_WARN_THRESHOLD_SEC = 20;
+const TOAST_DURATION_MS = 2800;
 const ATMO_CYCLE: readonly AtmosphereOverride[] = ['auto', 'morning', 'golden', 'lantern'];
 
 const PRESET_CARVES: readonly GrooveStroke[] = [
@@ -329,6 +337,8 @@ export function GameStallScreen({
 }: GameStallScreenProps) {
   const ui = getUiStrings(lang);
   const ui6 = getUiStringsV6(lang);
+  const a11y = getA11yStrings(lang);
+  const { announce } = useAnnouncer();
   const langProfile = GAME_LANG_PROFILES[lang];
   const isRush = playMode === 'rush';
   const isScored = playMode === 'orders' || playMode === 'daily';
@@ -426,26 +436,118 @@ export function GameStallScreen({
   const orderStartRef = useRef<number>(0);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const toastSeqRef = useRef(0);
+  const toastTimersRef = useRef<
+    Map<
+      number,
+      {
+        timerId: number | null;
+        remainingMs: number;
+        startedAt: number;
+        hovered: boolean;
+        focused: boolean;
+      }
+    >
+  >(new Map());
 
   useEffect(() => {
     orderStartRef.current = Date.now();
+    const timers = toastTimersRef.current;
+    return () => {
+      for (const entry of timers.values()) {
+        if (entry.timerId !== null) window.clearTimeout(entry.timerId);
+      }
+      timers.clear();
+    };
   }, []);
 
-  const pushToast = useCallback((text: string, tone: ToastItem['tone'] = 'gold') => {
-    toastSeqRef.current += 1;
-    const id = toastSeqRef.current;
-    setToasts((prev) => [...prev.slice(-2), { id, text, tone }]);
-    window.setTimeout(() => setToasts((prev) => prev.filter((t) => t.id !== id)), 2800);
+  const dismissToast = useCallback((id: number) => {
+    const entry = toastTimersRef.current.get(id);
+    if (entry?.timerId !== null && entry?.timerId !== undefined) {
+      window.clearTimeout(entry.timerId);
+    }
+    toastTimersRef.current.delete(id);
+    setToasts((prev) => prev.filter((t) => t.id !== id));
   }, []);
+
+  const scheduleToastDismiss = useCallback(
+    (id: number, delayMs: number) => {
+      const entry = toastTimersRef.current.get(id);
+      if (!entry) return;
+      if (entry.timerId !== null) window.clearTimeout(entry.timerId);
+      entry.remainingMs = delayMs;
+      entry.startedAt = Date.now();
+      entry.timerId = window.setTimeout(() => {
+        dismissToast(id);
+      }, delayMs);
+    },
+    [dismissToast],
+  );
+
+  const pauseToastTimer = useCallback((id: number, reason: 'hover' | 'focus') => {
+    const entry = toastTimersRef.current.get(id);
+    if (!entry) return;
+    if (reason === 'hover') entry.hovered = true;
+    else entry.focused = true;
+    if (entry.timerId !== null) {
+      window.clearTimeout(entry.timerId);
+      entry.timerId = null;
+      const elapsed = Date.now() - entry.startedAt;
+      entry.remainingMs = Math.max(500, entry.remainingMs - elapsed);
+    }
+  }, []);
+
+  const resumeToastTimer = useCallback(
+    (id: number, reason: 'hover' | 'focus') => {
+      const entry = toastTimersRef.current.get(id);
+      if (!entry) return;
+      if (reason === 'hover') entry.hovered = false;
+      else entry.focused = false;
+      if (!entry.hovered && !entry.focused && entry.timerId === null) {
+        scheduleToastDismiss(id, entry.remainingMs);
+      }
+    },
+    [scheduleToastDismiss],
+  );
+
+  const pushToast = useCallback(
+    (text: string, tone: ToastItem['tone'] = 'gold') => {
+      toastSeqRef.current += 1;
+      const id = toastSeqRef.current;
+      toastTimersRef.current.set(id, {
+        timerId: null,
+        remainingMs: TOAST_DURATION_MS,
+        startedAt: Date.now(),
+        hovered: false,
+        focused: false,
+      });
+      setToasts((prev) => {
+        const kept = prev.slice(-2);
+        const keptIds = new Set(kept.map((t) => t.id));
+        for (const item of prev) {
+          if (!keptIds.has(item.id)) {
+            const stale = toastTimersRef.current.get(item.id);
+            if (stale?.timerId !== null && stale?.timerId !== undefined) {
+              window.clearTimeout(stale.timerId);
+            }
+            toastTimersRef.current.delete(item.id);
+          }
+        }
+        return [...kept, { id, text, tone }];
+      });
+      scheduleToastDismiss(id, TOAST_DURATION_MS);
+      announce(text, tone === 'red' ? 'assertive' : 'polite');
+    },
+    [announce, scheduleToastDismiss],
+  );
 
   /* ───────────── Festival Rush 60s state ───────────── */
-  const [rushDeadline, setRushDeadline] = useState<number>(() =>
-    playMode === 'rush' ? Date.now() + RUSH_INITIAL_SECONDS * 1000 : 0,
-  );
-  const [guestStartAt, setGuestStartAt] = useState<number>(() =>
-    playMode === 'rush' ? Date.now() : 0,
-  );
-  const [rushNow, setRushNow] = useState<number>(() => (playMode === 'rush' ? Date.now() : 0));
+  const [rushStarted, setRushStarted] = useState<boolean>(false);
+  const [rushRelaxed, setRushRelaxed] = useState<boolean>(false);
+  const [rushPaused, setRushPaused] = useState<boolean>(false);
+  const [rushExtensionsUsed, setRushExtensionsUsed] = useState<number>(0);
+  const [rushDeadline, setRushDeadline] = useState<number>(0);
+  const [guestStartAt, setGuestStartAt] = useState<number>(0);
+  const [rushNow, setRushNow] = useState<number>(0);
   const [rushScore, setRushScore] = useState<number>(0);
   const [rushCombo, setRushCombo] = useState<number>(0);
   const [rushFever, setRushFever] = useState<boolean>(false);
@@ -453,15 +555,37 @@ export function GameStallScreen({
   const [rushFinished, setRushFinished] = useState<boolean>(false);
   const [rushNewRecord, setRushNewRecord] = useState<boolean>(false);
   const rushScoreRef = useRef<number>(0);
+  const rushPausedAtRef = useRef<number | null>(null);
+  const rushWarned20Ref = useRef<boolean>(false);
+  const rushWarned10Ref = useRef<boolean>(false);
+  const guestWarned20Ref = useRef<boolean>(false);
 
   useEffect(() => {
     rushScoreRef.current = rushScore;
   }, [rushScore]);
 
-  const rushSecs = isRush ? Math.max(0, Math.ceil((rushDeadline - rushNow) / 1000)) : 0;
-  const patiencePct = isRush
-    ? Math.max(0, Math.min(1, 1 - (rushNow - guestStartAt) / (RUSH_GUEST_PATIENCE_SEC * 1000)))
-    : 1;
+  const rushSecs = !isRush
+    ? 0
+    : !rushStarted || rushRelaxed
+      ? RUSH_INITIAL_SECONDS
+      : Math.max(0, Math.ceil((rushDeadline - rushNow) / 1000));
+  const guestRemainingSec = !isRush
+    ? 0
+    : !rushStarted || rushRelaxed
+      ? RUSH_GUEST_PATIENCE_SEC
+      : Math.max(0, Math.ceil((RUSH_GUEST_PATIENCE_SEC * 1000 - (rushNow - guestStartAt)) / 1000));
+  const patiencePct = !isRush
+    ? 1
+    : !rushStarted || rushRelaxed
+      ? 1
+      : Math.max(0, Math.min(1, 1 - (rushNow - guestStartAt) / (RUSH_GUEST_PATIENCE_SEC * 1000)));
+  const rushExtensionsLeft = Math.max(0, RUSH_MAX_EXTENSIONS - rushExtensionsUsed);
+  const rushWarningActive =
+    isRush &&
+    rushStarted &&
+    !rushFinished &&
+    !rushRelaxed &&
+    (rushSecs <= RUSH_WARN_THRESHOLD_SEC || guestRemainingSec <= RUSH_WARN_THRESHOLD_SEC);
 
   const announceWord = useCallback(
     (word: WordEntry, wordLang: GameLangId, accentHex?: string, speak = true, forceUnmute = false) => {
@@ -517,7 +641,7 @@ export function GameStallScreen({
 
   // Rush clock + per-guest patience (real Date.now() deadline so the timer never drifts)
   useEffect(() => {
-    if (!isRush || rushFinished || rushDeadline === 0) return;
+    if (!isRush || !rushStarted || rushFinished || rushPaused || rushRelaxed || rushDeadline === 0) return;
     const id = window.setInterval(() => {
       const now = Date.now();
       setRushNow(now);
@@ -532,23 +656,52 @@ export function GameStallScreen({
       }
     }, 250);
     return () => window.clearInterval(id);
-  }, [bestRushScore, isRush, onRecordRushScore, rushDeadline, rushFinished]);
+  }, [bestRushScore, isRush, onRecordRushScore, rushDeadline, rushFinished, rushPaused, rushRelaxed, rushStarted]);
+
+  // Announce 20-second and 10-second expiration warnings assertively (WCAG 2.2 SC 2.2.1 / SCR16)
+  useEffect(() => {
+    if (!isRush || !rushStarted || rushFinished || rushPaused || rushRelaxed) return;
+    if (rushSecs <= RUSH_WARN_THRESHOLD_SEC && rushSecs > 0 && !rushWarned20Ref.current) {
+      rushWarned20Ref.current = true;
+      announce(a11y.rushLowTimeWarn(rushSecs), 'assertive');
+    } else if (rushSecs <= 10 && rushSecs > 0 && !rushWarned10Ref.current) {
+      rushWarned10Ref.current = true;
+      announce(a11y.rushLowTimeWarn(rushSecs), 'assertive');
+    }
+    if (guestRemainingSec <= RUSH_WARN_THRESHOLD_SEC && guestRemainingSec > 0 && !guestWarned20Ref.current) {
+      guestWarned20Ref.current = true;
+      announce(a11y.rushGuestWarn(guestRemainingSec), 'assertive');
+    }
+  }, [
+    a11y,
+    announce,
+    guestRemainingSec,
+    isRush,
+    rushFinished,
+    rushPaused,
+    rushRelaxed,
+    rushSecs,
+    rushStarted,
+  ]);
 
   // Guest walks away when patience runs out (combo breaks, next guest arrives)
-  const patienceExpired = isRush && !rushFinished && patiencePct <= 0;
+  const patienceExpired =
+    isRush && rushStarted && !rushFinished && !rushPaused && !rushRelaxed && patiencePct <= 0;
   useEffect(() => {
     if (!patienceExpired) return;
     const t = window.setTimeout(() => {
       playGameSfx('sfx-oops-wood', 0.7);
       setRushCombo(0);
       setRushFever(false);
+      guestWarned20Ref.current = false;
       const nextIdx = (orderIdx + 1) % FESTIVAL_ORDERS.length;
       setOrderIdx(nextIdx);
       setGuestStartAt(Date.now());
       resetCraftForGuest(nextIdx);
+      announce(a11y.rushGuestLeftNote, 'assertive');
     }, 0);
     return () => window.clearTimeout(t);
-  }, [orderIdx, patienceExpired, resetCraftForGuest]);
+  }, [a11y.rushGuestLeftNote, announce, orderIdx, patienceExpired, resetCraftForGuest]);
 
   /* ───────────── Derived recipe matching (defaults never auto-satisfy) ───────────── */
   const dyeReady = dyeA !== null && dyeB !== null;
@@ -617,6 +770,41 @@ export function GameStallScreen({
         return ui.micNoSpeechNote;
     }
   }, [langProfile.nameNative, micEvent, ui]);
+
+  const micIsError =
+    micEvent?.kind === 'denied' || micEvent?.kind === 'no-speech' || micEvent?.kind === 'retry';
+
+  useEffect(() => {
+    if (!micNote) return;
+    announce(micNote, micIsError ? 'assertive' : 'polite');
+  }, [announce, micIsError, micNote]);
+
+  useEffect(() => {
+    if (handoverStatus === 'oops' && handoverFeedback) {
+      announce(handoverFeedback, 'assertive');
+    } else if (handoverStatus === 'won' && delivery) {
+      const rankSuffix = delivery.rankedUp ? ` ${ui6.rankLabels[delivery.newRank]}.` : '';
+      announce(
+        `${ui.wonHeadline}. ${handoverFeedback} ${delivery.stars}/3. +${delivery.totalCoinsEarned} ${ui6.coinsShortLabel}.${rankSuffix}`,
+        'polite',
+      );
+    }
+  }, [announce, delivery, handoverFeedback, handoverStatus, ui.wonHeadline, ui6.coinsShortLabel, ui6.rankLabels]);
+
+  useEffect(() => {
+    if (!isRush || !rushFinished) return;
+    const recordSuffix = rushNewRecord ? ` ${ui6.rushNewRecordBadge}.` : '';
+    announce(
+      `${ui6.rushTimeUpTitle}. ${ui6.rushScoreLabel} ${rushScore}. ${ui6.rushOrdersDone(rushServed)}.${recordSuffix}`,
+      'polite',
+    );
+  }, [announce, isRush, rushFinished, rushNewRecord, rushScore, rushServed, ui6]);
+
+  useEffect(() => {
+    if (playMode === 'stage-express' && stagePlanted) {
+      announce(ui.plantedStageTitle, 'polite');
+    }
+  }, [announce, playMode, stagePlanted, ui.plantedStageTitle]);
 
   /* ───────────── Undo ───────────── */
   const snapshot = (): CraftSnapshot => ({ dna, dyeA, dyeB, mascotPicked, sculpt });
@@ -965,9 +1153,73 @@ export function GameStallScreen({
     announceWord(langProfile.orderGreeting, lang, '#D7A764', true);
   };
 
+  const handleStartRush = () => {
+    unlockAndStartBgm();
+    playGameSfx('sfx-whistle-tote', 0.72);
+    const now = Date.now();
+    setRushNow(now);
+    setGuestStartAt(now);
+    setRushDeadline(now + RUSH_INITIAL_SECONDS * 1000);
+    setRushPaused(false);
+    rushPausedAtRef.current = null;
+    setRushExtensionsUsed(0);
+    rushWarned20Ref.current = false;
+    rushWarned10Ref.current = false;
+    guestWarned20Ref.current = false;
+    setRushStarted(true);
+    announce(a11y.rushStartedNote(rushRelaxed), 'polite');
+  };
+
+  const handleToggleRushPause = () => {
+    if (!isRush || !rushStarted || rushFinished || rushRelaxed) return;
+    playGameSfx('sfx-bamboo-tap', 0.55);
+    if (!rushPaused) {
+      rushPausedAtRef.current = Date.now();
+      setRushPaused(true);
+      announce(a11y.rushPausedNote, 'polite');
+    } else {
+      const now = Date.now();
+      const pausedDelta = now - (rushPausedAtRef.current ?? now);
+      rushPausedAtRef.current = null;
+      setRushDeadline((d) => d + pausedDelta);
+      setGuestStartAt((g) => g + pausedDelta);
+      setRushNow(now);
+      setRushPaused(false);
+      announce(a11y.rushResumedNote, 'polite');
+    }
+  };
+
+  const handleExtendRush = () => {
+    if (!isRush || !rushStarted || rushFinished || rushRelaxed || rushExtensionsUsed >= RUSH_MAX_EXTENSIONS) return;
+    playGameSfx('sfx-coin-chime', 0.65);
+    const now = rushPaused ? (rushPausedAtRef.current ?? Date.now()) : Date.now();
+    const nextUsed = rushExtensionsUsed + 1;
+    setRushExtensionsUsed(nextUsed);
+    setRushDeadline((d) => d + RUSH_EXTEND_SECONDS * 1000);
+    setGuestStartAt((g) => Math.min(now, g + RUSH_EXTEND_SECONDS * 1000));
+    rushWarned20Ref.current = false;
+    rushWarned10Ref.current = false;
+    guestWarned20Ref.current = false;
+    announce(a11y.rushExtendedNote(RUSH_EXTEND_SECONDS, RUSH_MAX_EXTENSIONS - nextUsed), 'polite');
+  };
+
+  const handleFinishRushNow = () => {
+    if (!isRush || rushFinished) return;
+    setRushFinished(true);
+    setRushPaused(false);
+    const finalScore = rushScoreRef.current;
+    if (finalScore > bestRushScore && finalScore > 0) setRushNewRecord(true);
+    onRecordRushScore(finalScore);
+    playGameSfx('sfx-celebrate', 0.72);
+    fireHeritageConfetti(finalScore >= 600 ? 'grand' : 'normal');
+  };
+
   /** Festival Rush fast serve: combo, Fever and time bonus. */
   const handleRushServe = () => {
     if (!isRush || rushFinished) return;
+    if (!rushStarted) {
+      handleStartRush();
+    }
     if (!kneadReady || !sculptDone) {
       setPhase(!kneadReady ? 'dye' : 'sculpt');
       return;
@@ -981,7 +1233,7 @@ export function GameStallScreen({
     playGameSfx(res.matchedParts >= 2 ? 'sfx-whistle-tote' : 'sfx-clay-pop', 0.75);
     window.setTimeout(() => playGameSfx('sfx-coin-chime', 0.7), 180);
     pushToast(`+${res.points}`, res.matchedParts >= 2 ? 'green' : 'red');
-    if (res.timeBonusSec > 0) {
+    if (res.timeBonusSec > 0 && !rushRelaxed) {
       setRushDeadline((d) => d + res.timeBonusSec * 1000);
       window.setTimeout(() => pushToast(ui6.rushTimeBonus(res.timeBonusSec), 'gold'), 350);
     }
@@ -994,6 +1246,7 @@ export function GameStallScreen({
     const nextIdx = (orderIdx + 1) % FESTIVAL_ORDERS.length;
     setOrderIdx(nextIdx);
     setGuestStartAt(Date.now());
+    guestWarned20Ref.current = false;
     resetCraftForGuest(nextIdx);
     announceWord(langProfile.cheerLine, lang, '#D7A764', true);
   };
@@ -1006,13 +1259,21 @@ export function GameStallScreen({
     setRushServed(0);
     setRushFinished(false);
     setRushNewRecord(false);
+    setRushPaused(false);
+    setRushExtensionsUsed(0);
+    rushPausedAtRef.current = null;
+    rushWarned20Ref.current = false;
+    rushWarned10Ref.current = false;
+    guestWarned20Ref.current = false;
     const now = Date.now();
     setRushNow(now);
     setGuestStartAt(now);
     setRushDeadline(now + RUSH_INITIAL_SECONDS * 1000);
+    setRushStarted(true);
     const nextIdx = (orderIdx + 1) % FESTIVAL_ORDERS.length;
     setOrderIdx(nextIdx);
     resetCraftForGuest(nextIdx);
+    announce(a11y.rushStartedNote(rushRelaxed), 'polite');
   };
 
   const handleRandomizeFree = () => {
@@ -1282,31 +1543,18 @@ export function GameStallScreen({
             <span className="hidden sm:inline">{glossLabel}</span>
           </button>
 
-          <button
-            type="button"
-            onClick={onToggleBgm}
-            aria-label={bgmOn ? ui.bgmOnAria : ui.bgmOffAria}
-            aria-pressed={bgmOn && !muted}
-            className={cn(
-              'teak-btn hidden size-10 items-center justify-center rounded-xl md:inline-flex',
-              !(bgmOn && !muted) && 'opacity-60',
-            )}
-          >
-            <Music className="size-4" aria-hidden="true" />
-          </button>
-          <button
-            type="button"
-            onClick={onToggleMute}
-            aria-label={muted ? ui.unmuteAria : ui.muteAria}
-            aria-pressed={muted}
-            className="teak-btn inline-flex size-9 items-center justify-center rounded-xl sm:size-10"
-          >
-            {muted ? (
-              <VolumeX className="size-4.5 text-[#C93B2B]" aria-hidden="true" />
-            ) : (
-              <Volume2 className="size-4.5" aria-hidden="true" />
-            )}
-          </button>
+          <AudioControlsBar
+            variant="stall"
+            testIdPrefix="stall"
+            muted={muted}
+            bgmOn={bgmOn}
+            onToggleMute={onToggleMute}
+            onToggleBgm={onToggleBgm}
+            muteAria={ui.muteAria}
+            unmuteAria={ui.unmuteAria}
+            bgmOnAria={ui.bgmOnAria}
+            bgmOffAria={ui.bgmOffAria}
+          />
           <button
             type="button"
             data-testid="stall-phrasebook-btn"
@@ -1361,24 +1609,43 @@ export function GameStallScreen({
       <main className="mx-auto flex min-h-0 w-full max-w-7xl flex-1 flex-col gap-2 p-2 sm:p-3 lg:grid lg:grid-cols-12 lg:gap-3 lg:p-4">
         {/* Canvas hero */}
         <section ref={benchWrapRef} className="relative order-2 flex min-h-[28dvh] flex-1 flex-col lg:order-1 lg:col-span-7 lg:min-h-0">
-          {/* Toasts float at bottom-right of the bench so they never overlap hats, faces or the word bubble */}
+          {/* Toasts float at bottom-right of the bench; pause dismissal on hover/focus and support manual dismiss */}
           <div
+            role="status"
             aria-live="polite"
             className={cn(
-              'pointer-events-none absolute right-2.5 z-30 flex max-w-[78%] flex-col items-end gap-1.5 sm:right-3',
+              'pointer-events-none absolute right-2.5 z-30 flex max-w-[82%] flex-col items-end gap-1.5 sm:right-3',
               phase === 'dye' || (phase === 'sculpt' && !sculptDone) ? 'bottom-14' : 'bottom-2.5',
             )}
           >
             {toasts.map((t) => (
               <div
                 key={t.id}
+                data-testid="stall-toast"
+                onMouseEnter={() => pauseToastTimer(t.id, 'hover')}
+                onMouseLeave={() => resumeToastTimer(t.id, 'hover')}
+                onFocus={() => pauseToastTimer(t.id, 'focus')}
+                onBlur={(e) => {
+                  if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+                    resumeToastTimer(t.id, 'focus');
+                  }
+                }}
                 className={cn(
-                  'paper-card inline-flex max-w-full items-center gap-1.5 rounded-full px-3 py-1.5 text-[11px] font-extrabold shadow-lg sm:px-3.5 sm:text-xs',
+                  'paper-card pointer-events-auto inline-flex max-w-full items-center gap-1.5 rounded-full py-1 pl-3 pr-1.5 text-[11px] font-extrabold shadow-lg sm:pl-3.5 sm:text-xs',
                   t.tone === 'green' ? 'text-[#14532D]' : t.tone === 'red' ? 'text-[#7A1F14]' : 'text-[#7A4E0C]',
                 )}
               >
                 {t.tone === 'green' ? <Check className="size-3.5 shrink-0" aria-hidden="true" /> : t.tone === 'red' ? <Hand className="size-3.5 shrink-0" aria-hidden="true" /> : <Coins className="size-3.5 shrink-0" aria-hidden="true" />}
                 <span className="truncate">{t.text}</span>
+                <button
+                  type="button"
+                  data-testid="toast-dismiss-btn"
+                  onClick={() => dismissToast(t.id)}
+                  aria-label={a11y.toastDismissAria}
+                  className="inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-full text-current hover:bg-black/10 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#1C140D]"
+                >
+                  <X className="size-3" aria-hidden="true" />
+                </button>
               </div>
             ))}
           </div>
@@ -1414,18 +1681,30 @@ export function GameStallScreen({
           {isOrderDriven ? (
             <section className="paper-card order-1 flex shrink-0 flex-col gap-1.5 rounded-2xl p-2 text-[#1C140D] sm:p-2.5 lg:order-none">
               {isRush && (
-                <div className="flex flex-col gap-1">
-                  <div className="paper-inset flex items-center justify-between gap-2 rounded-xl px-2.5 py-1 font-mono text-[11px] font-extrabold">
+                <div className="flex flex-col gap-1.5" data-testid="rush-hud">
+                  <div className="paper-inset flex flex-wrap items-center justify-between gap-2 rounded-xl px-2.5 py-1 font-mono text-[11px] font-extrabold">
                     <span
+                      data-testid="rush-clock"
                       className={cn(
                         'inline-flex items-center gap-1',
-                        rushSecs <= 10 ? 'animate-pulse text-[#C93B2B]' : 'text-[#1C140D]',
+                        !rushRelaxed && rushStarted && rushSecs <= 10
+                          ? 'animate-pulse text-[#C93B2B]'
+                          : rushWarningActive
+                            ? 'text-[#B45309]'
+                            : 'text-[#1C140D]',
                       )}
                     >
                       <Timer className="size-3.5" aria-hidden="true" />
                       <span>
-                        {Math.floor(rushSecs / 60)}:{String(rushSecs % 60).padStart(2, '0')}
+                        {rushRelaxed
+                          ? a11y.rushRelaxedBadge
+                          : `${Math.floor(rushSecs / 60)}:${String(rushSecs % 60).padStart(2, '0')}`}
                       </span>
+                      {rushPaused && !rushRelaxed && (
+                        <span className="rounded bg-[#F7E2B8] px-1.5 py-0.5 text-[9px] text-[#7A4E0C]">
+                          {a11y.rushPausedBadge}
+                        </span>
+                      )}
                     </span>
                     <span>
                       {ui6.rushScoreLabel} <span className="tabular-nums">{rushScore}</span>
@@ -1443,26 +1722,115 @@ export function GameStallScreen({
                       </span>
                     </span>
                   </div>
-                  <div className="flex items-center gap-2 text-[10px] font-bold text-[#5C4A38]">
-                    <Hourglass className="size-3 shrink-0" aria-hidden="true" />
-                    <span className="shrink-0">{ui6.rushPatienceLabel}</span>
-                    <div
-                      className="h-2 flex-1 overflow-hidden rounded-full bg-[#EADFC8]"
-                      role="progressbar"
-                      aria-label={ui6.rushPatienceLabel}
-                      aria-valuemin={0}
-                      aria-valuemax={100}
-                      aria-valuenow={Math.round(patiencePct * 100)}
-                    >
-                      <div
-                        className={cn(
-                          'h-full rounded-full transition-[width] duration-300',
-                          patiencePct > 0.5 ? 'bg-[#2E7D4F]' : patiencePct > 0.25 ? 'bg-[#D7A764]' : 'bg-[#C93B2B]',
-                        )}
-                        style={{ width: `${Math.round(patiencePct * 100)}%` }}
-                      />
+
+                  {/* Pre-start Relaxed Timer toggle + Start button OR active Pause / Extend (+20s) controls */}
+                  {!rushFinished && (
+                    <div className="flex flex-wrap items-center justify-between gap-1.5">
+                      {!rushStarted ? (
+                        <>
+                          <button
+                            type="button"
+                            role="switch"
+                            aria-checked={rushRelaxed}
+                            data-testid="rush-relaxed-toggle"
+                            onClick={() => {
+                              playGameSfx('sfx-bamboo-tap', 0.5);
+                              setRushRelaxed((v) => !v);
+                            }}
+                            className={cn(
+                              'bamboo-chip inline-flex min-h-8 items-center gap-1.5 rounded-xl px-2.5 text-[11px] font-bold',
+                              rushRelaxed && 'is-active',
+                            )}
+                          >
+                            <Hourglass className="size-3.5" aria-hidden="true" />
+                            <span>{a11y.rushRelaxedToggle}</span>
+                          </button>
+                          <button
+                            type="button"
+                            data-testid="rush-start-btn"
+                            onClick={handleStartRush}
+                            className="lacquer-btn inline-flex min-h-8 items-center gap-1.5 rounded-xl px-3 text-[11px] font-extrabold"
+                          >
+                            <Play className="size-3.5 fill-current" aria-hidden="true" />
+                            <span>{a11y.rushStartBtn}</span>
+                          </button>
+                        </>
+                      ) : rushRelaxed ? (
+                        <div className="flex w-full items-center justify-between gap-1.5">
+                          <span className="inline-flex items-center gap-1 rounded-full bg-[#E3F6E8] px-2.5 py-1 text-[10.5px] font-bold text-[#14532D]">
+                            <Hourglass className="size-3" aria-hidden="true" />
+                            <span>{a11y.rushRelaxedToggle}</span>
+                          </span>
+                          <button
+                            type="button"
+                            data-testid="rush-finish-btn"
+                            onClick={handleFinishRushNow}
+                            className="teak-btn inline-flex min-h-8 items-center gap-1 rounded-xl px-2.5 text-[11px] font-bold"
+                          >
+                            <span>{a11y.rushEndBtn}</span>
+                          </button>
+                        </div>
+                      ) : (
+                        <div className="flex w-full flex-wrap items-center justify-between gap-1.5">
+                          <button
+                            type="button"
+                            data-testid="rush-pause-btn"
+                            aria-pressed={rushPaused}
+                            onClick={handleToggleRushPause}
+                            className={cn(
+                              'teak-btn inline-flex min-h-8 items-center gap-1 rounded-xl px-2.5 text-[11px] font-bold',
+                              rushPaused && 'is-active',
+                            )}
+                          >
+                            {rushPaused ? (
+                              <Play className="size-3.5 fill-current" aria-hidden="true" />
+                            ) : (
+                              <Pause className="size-3.5" aria-hidden="true" />
+                            )}
+                            <span>{rushPaused ? a11y.rushResumeBtn : a11y.rushPauseBtn}</span>
+                          </button>
+                          <button
+                            type="button"
+                            data-testid="rush-extend-btn"
+                            disabled={rushExtensionsLeft <= 0}
+                            onClick={handleExtendRush}
+                            aria-label={a11y.rushExtendAria(rushExtensionsLeft)}
+                            className={cn(
+                              'inline-flex min-h-8 items-center gap-1 rounded-xl px-2.5 text-[11px] font-extrabold disabled:cursor-not-allowed disabled:opacity-45',
+                              rushWarningActive ? 'lacquer-btn ring-2 ring-[#FDBA49]' : 'teak-btn',
+                            )}
+                          >
+                            <PlusCircle className="size-3.5" aria-hidden="true" />
+                            <span>{a11y.rushExtendBtn}</span>
+                            <span className="font-mono text-[10px] opacity-80">({rushExtensionsLeft})</span>
+                          </button>
+                        </div>
+                      )}
                     </div>
-                  </div>
+                  )}
+
+                  {!rushRelaxed && (
+                    <div className="flex items-center gap-2 text-[10px] font-bold text-[#5C4A38]">
+                      <Hourglass className="size-3 shrink-0" aria-hidden="true" />
+                      <span className="shrink-0">{ui6.rushPatienceLabel}</span>
+                      <div
+                        className="h-2 flex-1 overflow-hidden rounded-full bg-[#EADFC8]"
+                        role="progressbar"
+                        aria-label={ui6.rushPatienceLabel}
+                        aria-valuemin={0}
+                        aria-valuemax={100}
+                        aria-valuenow={Math.round(patiencePct * 100)}
+                      >
+                        <div
+                          className={cn(
+                            'h-full rounded-full transition-[width] duration-300',
+                            patiencePct > 0.5 ? 'bg-[#2E7D4F]' : patiencePct > 0.25 ? 'bg-[#D7A764]' : 'bg-[#C93B2B]',
+                          )}
+                          style={{ width: `${Math.round(patiencePct * 100)}%` }}
+                        />
+                      </div>
+                    </div>
+                  )}
                 </div>
               )}
               {playMode === 'daily' && (
@@ -1691,7 +2059,11 @@ export function GameStallScreen({
 
             {isRush && rushFinished ? (
               /* RUSH FINALE */
-              <div className="flex flex-1 flex-col justify-between gap-2.5 py-1 text-center">
+              <div
+                role="status"
+                aria-live="polite"
+                className="flex flex-1 flex-col justify-between gap-2.5 py-1 text-center"
+              >
                 <div className="paper-inset space-y-1 rounded-xl px-3.5 py-3">
                   <div className="flex items-center justify-center gap-1.5">
                     <Flame className="size-4 text-[#C93B2B]" aria-hidden="true" />
@@ -1729,7 +2101,11 @@ export function GameStallScreen({
                 </div>
               </div>
             ) : playMode === 'stage-express' && stagePlanted ? (
-              <div className="flex flex-col items-center gap-2.5 py-2 text-center">
+              <div
+                role="status"
+                aria-live="polite"
+                className="flex flex-col items-center gap-2.5 py-2 text-center"
+              >
                 <div className="inline-flex size-12 items-center justify-center rounded-2xl bg-[#E3F6E8] text-[#2E7D4F] ring-1 ring-[#2E7D4F]/30">
                   <Award className="size-6" aria-hidden="true" />
                 </div>
@@ -2237,7 +2613,11 @@ export function GameStallScreen({
                 ) : handoverStatus === 'won' && delivery ? (
                   <div className="flex min-h-0 flex-1 flex-col gap-2 lg:gap-2.5" data-testid="serve-result">
                     <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto pr-0.5 lg:gap-2.5">
-                    <div className="paper-inset flex items-center justify-between gap-2 rounded-xl px-3 py-2">
+                    <div
+                      role="status"
+                      aria-live="polite"
+                      className="paper-inset flex items-center justify-between gap-2 rounded-xl px-3 py-2"
+                    >
                       <div className="min-w-0">
                         <div className="flex flex-wrap items-center gap-1.5">
                           <p className="font-serif text-sm font-extrabold text-[#14532D]">{ui.wonHeadline}</p>
@@ -2377,7 +2757,13 @@ export function GameStallScreen({
                       )}
                     </div>
                     {micNote && (
-                      <div className="paper-inset rounded-xl px-2.5 py-1.5 text-[11px] font-semibold text-[#3A2A1C]">{micNote}</div>
+                      <div
+                        role={micIsError ? 'alert' : 'status'}
+                        aria-live={micIsError ? 'assertive' : 'polite'}
+                        className="paper-inset rounded-xl px-2.5 py-1.5 text-[11px] font-semibold text-[#3A2A1C]"
+                      >
+                        {micNote}
+                      </div>
                     )}
                     {handoverStatus === 'oops' && (
                       <div

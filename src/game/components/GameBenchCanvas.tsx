@@ -63,6 +63,7 @@ import type { GameLangId, WordEntry } from '@/game/data/lexicon';
 import { getUiStrings } from '@/game/data/uiStrings';
 import { getUiStringsV6 } from '@/game/data/uiStringsV6';
 import type { GlossLang } from '@/game/store/game-ui-store';
+import { useAnnouncer } from '@/components/a11y/LiveAnnouncerProvider';
 import { cn } from '@/lib/utils';
 
 type PropId = Exclude<AccessoryId, 'none'>;
@@ -141,6 +142,21 @@ export function GameBenchCanvas({
 }: GameBenchCanvasProps) {
   const ui = getUiStrings(lang);
   const ui6 = getUiStringsV6(lang);
+  const { announce } = useAnnouncer();
+  const lastAnnouncedWordIdRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    if (!floatingWord || floatingWord.id === lastAnnouncedWordIdRef.current) return;
+    lastAnnouncedWordIdRef.current = floatingWord.id;
+    const gloss =
+      glossLang === 'vi' && floatingWord.lang !== 'vi'
+        ? floatingWord.word.meaningVi
+        : glossLang === 'en' && floatingWord.lang !== 'en'
+          ? floatingWord.word.meaningEn
+          : '';
+    const msg = gloss ? `${floatingWord.word.native} — ${gloss}` : floatingWord.word.native;
+    announce(msg, 'polite');
+  }, [announce, floatingWord, glossLang]);
   const glCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const overlayCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);

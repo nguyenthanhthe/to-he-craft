@@ -37,8 +37,19 @@ const BGM_KEY = 'tohe_v4_bgm';
 const BGM_BASE_VOL = 0.22;
 const BGM_DUCK_VOL = 0.06;
 
+export interface ActiveVoiceCaption {
+  id: number;
+  text: string;
+  lang: GameLangId;
+  audioKey: string;
+  gloss?: string;
+  phonetic?: string;
+  durationMs: number;
+  startedAt: number;
+}
+
 let muted = false;
-let bgmWanted = true;
+let bgmWanted = false;
 let hydrated = false;
 
 let audioCtx: AudioContext | null = null;
@@ -57,14 +68,85 @@ let bgmHowlFallback: Howl | null = null;
 let activeVoiceSource: AudioBufferSourceNode | null = null;
 let voiceSeq = 0;
 let duckTimer: number | null = null;
+let captionSeq = 0;
+let activeCaption: ActiveVoiceCaption | null = null;
+let captionClearTimer: number | null = null;
 
 const bufferCache = new Map<string, AudioBuffer>();
 const inflightLoads = new Map<string, Promise<AudioBuffer | null>>();
 const lastPlayAt = new Map<string, number>();
 const listeners = new Set<() => void>();
+const captionListeners = new Set<() => void>();
 
 function notify(): void {
   for (const fn of listeners) fn();
+}
+
+function notifyCaption(): void {
+  for (const fn of captionListeners) fn();
+}
+
+function scheduleCaptionClear(id: number, delayMs: number): void {
+  if (typeof window === 'undefined') return;
+  if (captionClearTimer !== null) {
+    window.clearTimeout(captionClearTimer);
+    captionClearTimer = null;
+  }
+  captionClearTimer = window.setTimeout(() => {
+    captionClearTimer = null;
+    if (activeCaption && activeCaption.id === id) {
+      activeCaption = null;
+      notifyCaption();
+    }
+  }, delayMs);
+}
+
+function publishVoiceCaption(
+  lang: GameLangId,
+  audioKey: string,
+  text: string,
+  durationMs: number,
+  meta?: { gloss?: string; phonetic?: string },
+): number {
+  const normalized = text.trim();
+  if (!normalized) return 0;
+  captionSeq += 1;
+  const id = captionSeq;
+  activeCaption = {
+    id,
+    text: normalized,
+    lang,
+    audioKey,
+    gloss: meta?.gloss,
+    phonetic: meta?.phonetic,
+    durationMs,
+    startedAt: Date.now(),
+  };
+  notifyCaption();
+  scheduleCaptionClear(id, durationMs);
+  return id;
+}
+
+export function subscribeVoiceCaption(fn: () => void): () => void {
+  captionListeners.add(fn);
+  return () => {
+    captionListeners.delete(fn);
+  };
+}
+
+export function getActiveVoiceCaption(): ActiveVoiceCaption | null {
+  return activeCaption;
+}
+
+export function clearVoiceCaption(): void {
+  if (captionClearTimer !== null && typeof window !== 'undefined') {
+    window.clearTimeout(captionClearTimer);
+    captionClearTimer = null;
+  }
+  if (activeCaption !== null) {
+    activeCaption = null;
+    notifyCaption();
+  }
 }
 
 function getAudioContext(): AudioContext | null {
@@ -248,16 +330,16 @@ function startBgmBuffer(): void {
 }
 
 export function hydrateGameAudioPrefs(): { muted: boolean; bgm: boolean } {
-  if (typeof window === 'undefined') return { muted: false, bgm: true };
+  if (typeof window === 'undefined') return { muted: false, bgm: false };
   if (!hydrated) {
     hydrated = true;
     try {
       muted = window.localStorage.getItem(MUTE_KEY) === 'true';
       const savedBgm = window.localStorage.getItem(BGM_KEY);
-      bgmWanted = savedBgm === null ? true : savedBgm === 'true';
+      bgmWanted = savedBgm === null ? false : savedBgm === 'true';
     } catch {
       muted = false;
-      bgmWanted = true;
+      bgmWanted = false;
     }
     Howler.mute(muted);
 
@@ -367,6 +449,7 @@ export function setGameMuted(nextMuted: boolean, persist = true): void {
   }
   if (muted) {
     stopActiveVoice();
+    clearVoiceCaption();
     stopBgmNodes();
     bgmPlaying = false;
   } else {
@@ -569,7 +652,7 @@ export function playNativeVoice(
   lang: GameLangId,
   audioKey: string,
   fallbackText: string,
-  options?: { forceUnmute?: boolean },
+  options?: { forceUnmute?: boolean; gloss?: string; phonetic?: string },
 ): void {
   if (typeof window === 'undefined') return;
   hydrateGameAudioPrefs();
@@ -585,6 +668,11 @@ export function playNativeVoice(
   stopActiveVoice();
   const mySeq = voiceSeq;
   const url = `/audio/voice/${lang}/${audioKey}.mp3`;
+  const estimatedDurationMs = Math.max(2800, Math.min(6500, fallbackText.length * 105 + 1600));
+  const captionId = publishVoiceCaption(lang, audioKey, fallbackText, estimatedDurationMs, {
+    gloss: options?.gloss,
+    phonetic: options?.phonetic,
+  });
 
   if (!ctx || !voiceGain) {
     speakInLanguage(fallbackText, lang, 0.92);
@@ -595,6 +683,12 @@ export function playNativeVoice(
     if (muted || mySeq !== voiceSeq || !voiceGain) return;
     if (ctx.state === 'suspended') {
       void ctx.resume().catch(() => {});
+    }
+    const clipDurationMs = Math.max(2200, Math.round(buf.duration * 1000) + 900);
+    if (activeCaption && activeCaption.id === captionId) {
+      activeCaption = { ...activeCaption, durationMs: clipDurationMs };
+      notifyCaption();
+      scheduleCaptionClear(captionId, clipDurationMs);
     }
     try {
       duckBgmGain();
