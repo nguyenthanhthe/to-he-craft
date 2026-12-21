@@ -137,6 +137,19 @@ const wallApi = require('../functions/api/wall.js') as {
 };
 const { validateWallPostBody, onRequestGet: wallGet, onRequestPost: wallPost } = wallApi;
 
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+const telemetryApi = require('../functions/api/telemetry.js') as {
+  onRequestGet: (ctx: {
+    request?: Request;
+    env: { ROOMS?: unknown };
+  }) => Promise<Response>;
+  onRequestPost: (ctx: {
+    request: Request;
+    env: { ROOMS?: unknown };
+  }) => Promise<Response>;
+};
+const { onRequestGet: telemetryGet, onRequestPost: telemetryPost } = telemetryApi;
+
 const HEX_RE = /^#[0-9A-Fa-f]{6}$/;
 
 test('test_pigment_mixing_recipes', () => {
@@ -1738,4 +1751,311 @@ test('test_mascot_accessory_anchors_60_grid_and_hat_invariants', () => {
     }
   }
   assert.equal(totalChecked, 60);
+});
+
+test('test_telemetry_server_ids_and_append_only_inserts', async () => {
+  type SessionRow = {
+    id: string;
+    anon_code: string;
+    faculty: string;
+    mode: string;
+    campaign_id: string | null;
+    score: number;
+    first_try_accuracy: number | null;
+    retry_accuracy: number | null;
+    duration_sec: number;
+    completed: number;
+    confidence: number | null;
+    failed_trap: string | null;
+    created_at: number;
+  };
+  type FeedbackRow = {
+    id: string;
+    anon_code: string;
+    faculty: string;
+    learned_new: number;
+    comment: string;
+    created_at: number;
+  };
+
+  const sessionRows: SessionRow[] = [];
+  const feedbackRows: FeedbackRow[] = [];
+  const executedSql: string[] = [];
+
+  const mockDb = {
+    prepare(sql: string) {
+      const normalized = sql.trim();
+      const upper = normalized.toUpperCase();
+      return {
+        args: [] as unknown[],
+        bind(...args: unknown[]) {
+          this.args = args;
+          return this;
+        },
+        async run() {
+          executedSql.push(normalized);
+          assert.equal(
+            upper.includes('ON CONFLICT') || upper.includes('DO UPDATE'),
+            false,
+            `Telemetry writes must be append-only, got SQL: ${normalized}`,
+          );
+          if (upper.startsWith('INSERT INTO TELEMETRY_SESSIONS')) {
+            const [
+              id,
+              anon_code,
+              faculty,
+              mode,
+              campaign_id,
+              score,
+              first_try_accuracy,
+              retry_accuracy,
+              duration_sec,
+              completed,
+              confidence,
+              failed_trap,
+              created_at,
+            ] = this.args as [
+              string,
+              string,
+              string,
+              string,
+              string | null,
+              number,
+              number | null,
+              number | null,
+              number,
+              number,
+              number | null,
+              string | null,
+              number,
+            ];
+            if (sessionRows.some((r) => r.id === id)) {
+              throw new Error(`UNIQUE constraint failed: telemetry_sessions.id (${id})`);
+            }
+            sessionRows.push({
+              id,
+              anon_code,
+              faculty,
+              mode,
+              campaign_id,
+              score,
+              first_try_accuracy,
+              retry_accuracy,
+              duration_sec,
+              completed,
+              confidence,
+              failed_trap,
+              created_at,
+            });
+          } else if (upper.startsWith('INSERT INTO STUDENT_FEEDBACK')) {
+            const [id, anon_code, faculty, learned_new, comment, created_at] = this.args as [
+              string,
+              string,
+              string,
+              number,
+              string,
+              number,
+            ];
+            if (feedbackRows.some((r) => r.id === id)) {
+              throw new Error(`UNIQUE constraint failed: student_feedback.id (${id})`);
+            }
+            feedbackRows.push({
+              id,
+              anon_code,
+              faculty,
+              learned_new,
+              comment,
+              created_at,
+            });
+          }
+          return { success: true };
+        },
+        async first() {
+          executedSql.push(normalized);
+          const total = sessionRows.length;
+          const completed_count = sessionRows.filter((r) => r.completed === 1).length;
+          const avg_duration =
+            total > 0
+              ? Math.round(sessionRows.reduce((acc, r) => acc + r.duration_sec, 0) / total)
+              : 0;
+          return {
+            total,
+            completed_count,
+            avg_duration,
+            avg_confidence: null,
+            avg_first_try: null,
+            avg_retry: null,
+          };
+        },
+        async all() {
+          executedSql.push(normalized);
+          if (upper.includes('FROM STUDENT_FEEDBACK')) {
+            const sorted = [...feedbackRows].sort((a, b) => b.created_at - a.created_at);
+            return { results: sorted.slice(0, 25) };
+          }
+          if (upper.includes('GROUP BY FACULTY')) {
+            const byFaculty = new Map<
+              string,
+              { sessions: number; scoreSum: number; figurines: number }
+            >();
+            for (const row of sessionRows) {
+              const cur = byFaculty.get(row.faculty) ?? {
+                sessions: 0,
+                scoreSum: 0,
+                figurines: 0,
+              };
+              cur.sessions += 1;
+              cur.scoreSum += row.score;
+              if (row.completed === 1) cur.figurines += 1;
+              byFaculty.set(row.faculty, cur);
+            }
+            return {
+              results: Array.from(byFaculty.entries()).map(([faculty, agg]) => ({
+                faculty,
+                sessions: agg.sessions,
+                avg_score: Math.round(agg.scoreSum / agg.sessions),
+                figurines_sculpted: agg.figurines,
+              })),
+            };
+          }
+          if (upper.includes('GROUP BY DATE')) {
+            return { results: [] };
+          }
+          const sorted = [...sessionRows].sort((a, b) => b.created_at - a.created_at);
+          return { results: sorted.slice(0, 30) };
+        },
+      };
+    },
+  };
+
+  // 1. Legitimate victim submits a session and a feedback entry
+  const victimSessionRes = await telemetryPost({
+    request: new Request('https://tohe-ulis.pages.dev/api/telemetry', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'CF-Connecting-IP': '10.0.1.1' },
+      body: JSON.stringify({
+        kind: 'session',
+        anonCode: 'SV-VICTIM',
+        faculty: 'EN',
+        mode: 'cards',
+        score: 950,
+        durationSec: 120,
+        completed: true,
+      }),
+    }),
+    env: { ROOMS: mockDb },
+  });
+  assert.equal(victimSessionRes.status, 200);
+  const victimSessionJson = (await victimSessionRes.json()) as { ok: boolean; id: string };
+  assert.equal(victimSessionJson.ok, true);
+  assert.ok(victimSessionJson.id.length > 0);
+
+  const victimFeedbackRes = await telemetryPost({
+    request: new Request('https://tohe-ulis.pages.dev/api/telemetry', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'CF-Connecting-IP': '10.0.1.1' },
+      body: JSON.stringify({
+        kind: 'feedback',
+        anonCode: 'SV-VICTIM',
+        faculty: 'EN',
+        learnedNew: true,
+        comment: 'original-feedback-marker',
+      }),
+    }),
+    env: { ROOMS: mockDb },
+  });
+  assert.equal(victimFeedbackRes.status, 200);
+  const victimFeedbackJson = (await victimFeedbackRes.json()) as { ok: boolean; id: string };
+  assert.equal(victimFeedbackJson.ok, true);
+  assert.ok(victimFeedbackJson.id.length > 0);
+
+  // 2. GET /api/telemetry must not expose raw primary key `id` fields
+  const discoveryRes = await telemetryGet({ env: { ROOMS: mockDb } });
+  assert.equal(discoveryRes.status, 200);
+  const discoveryJson = (await discoveryRes.json()) as {
+    ok: boolean;
+    recentSessions: Array<Record<string, unknown>>;
+    recentFeedback: Array<Record<string, unknown>>;
+    facultyCup: Array<{ faculty: string; sessions: number; figurinesSculpted: number }>;
+  };
+  assert.equal(discoveryJson.ok, true);
+  assert.equal(discoveryJson.recentSessions.length, 1);
+  assert.equal(discoveryJson.recentFeedback.length, 1);
+  assert.equal('id' in discoveryJson.recentSessions[0], false);
+  assert.equal('id' in discoveryJson.recentFeedback[0], false);
+
+  // 3. Attacker attempts to overwrite both victim rows by supplying their exact IDs
+  const tamperSessionRes = await telemetryPost({
+    request: new Request('https://tohe-ulis.pages.dev/api/telemetry', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'CF-Connecting-IP': '10.0.1.2' },
+      body: JSON.stringify({
+        kind: 'session',
+        id: victimSessionJson.id,
+        anonCode: 'SV-ATTACK',
+        faculty: 'JP',
+        mode: 'cards',
+        score: 10,
+        durationSec: 5,
+        completed: false,
+      }),
+    }),
+    env: { ROOMS: mockDb },
+  });
+  assert.equal(tamperSessionRes.status, 200);
+  const tamperSessionJson = (await tamperSessionRes.json()) as { ok: boolean; id: string };
+  assert.notEqual(tamperSessionJson.id, victimSessionJson.id);
+
+  const tamperFeedbackRes = await telemetryPost({
+    request: new Request('https://tohe-ulis.pages.dev/api/telemetry', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'CF-Connecting-IP': '10.0.1.2' },
+      body: JSON.stringify({
+        kind: 'feedback',
+        id: victimFeedbackJson.id,
+        anonCode: 'SV-ATTACK',
+        faculty: 'JP',
+        learnedNew: false,
+        comment: 'tampered-feedback-marker',
+      }),
+    }),
+    env: { ROOMS: mockDb },
+  });
+  assert.equal(tamperFeedbackRes.status, 200);
+  const tamperFeedbackJson = (await tamperFeedbackRes.json()) as { ok: boolean; id: string };
+  assert.notEqual(tamperFeedbackJson.id, victimFeedbackJson.id);
+
+  // 4. Both victim rows must remain completely intact (append-only, never overwritten)
+  assert.equal(sessionRows.length, 2);
+  const intactSession = sessionRows.find((r) => r.id === victimSessionJson.id);
+  assert.ok(intactSession);
+  assert.equal(intactSession.anon_code, 'SV-VICTIM');
+  assert.equal(intactSession.faculty, 'EN');
+  assert.equal(intactSession.score, 950);
+  assert.equal(intactSession.completed, 1);
+
+  assert.equal(feedbackRows.length, 2);
+  const intactFeedback = feedbackRows.find((r) => r.id === victimFeedbackJson.id);
+  assert.ok(intactFeedback);
+  assert.equal(intactFeedback.anon_code, 'SV-VICTIM');
+  assert.equal(intactFeedback.faculty, 'EN');
+  assert.equal(intactFeedback.learned_new, 1);
+  assert.equal(intactFeedback.comment, 'original-feedback-marker');
+
+  // 5. GET /api/telemetry still preserves EN Faculty Cup totals and original feedback
+  const afterRes = await telemetryGet({ env: { ROOMS: mockDb } });
+  const afterJson = (await afterRes.json()) as {
+    facultyCup: Array<{ faculty: string; sessions: number; figurinesSculpted: number }>;
+    recentFeedback: Array<{ faculty: string; comment: string }>;
+  };
+  const enCup = afterJson.facultyCup.find((row) => row.faculty === 'EN');
+  assert.ok(enCup);
+  assert.equal(enCup.sessions, 1);
+  assert.equal(enCup.figurinesSculpted, 1);
+  assert.ok(
+    afterJson.recentFeedback.some(
+      (f) => f.faculty === 'EN' && f.comment === 'original-feedback-marker',
+    ),
+  );
+  assert.ok(executedSql.length > 0);
 });
