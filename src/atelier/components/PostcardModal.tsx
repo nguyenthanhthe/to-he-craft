@@ -44,6 +44,7 @@ function getPayloadKey(payload: PostcardPayload | null): string {
     payload.locale,
     payload.lang,
     payload.glossLang,
+    payload.bakedSnapshotDataUrl ? payload.bakedSnapshotDataUrl.slice(0, 96) : '',
   ]);
 }
 

@@ -32,6 +32,8 @@ export interface PostcardPayload {
   lang?: GameLangId;
   /** Gloss line under the greeting: 'off' (default) shows only native text + romanization. */
   glossLang?: GlossLang;
+  /** Optional baked 3D volumetric figurine snapshot data URL (bypasses 400-byte DNA preset mesh). */
+  bakedSnapshotDataUrl?: string;
 }
 
 /** Localized share-sheet copy ("My handcrafted Tò He Craft figurine!"). */
@@ -305,8 +307,28 @@ export async function renderPostcardImage(
   ctx.clip();
   ctx.translate(stageX, stageY);
   try {
-    const snap3d = renderToHe3DSnapshot(payload.dna, { size: 720, timeOfDay: 'morning', yaw: 0.14 });
-    if (snap3d) {
+    let drewBaked = false;
+    if (payload.bakedSnapshotDataUrl && payload.bakedSnapshotDataUrl.startsWith('data:image/')) {
+      const bakedImg = await new Promise<HTMLImageElement | null>((resolve) => {
+        const img = new Image();
+        img.onload = () => resolve(img);
+        img.onerror = () => resolve(null);
+        img.src = payload.bakedSnapshotDataUrl ?? '';
+      });
+      if (bakedImg && bakedImg.naturalWidth > 0 && bakedImg.naturalHeight > 0) {
+        const coverScale = Math.max(stageW / bakedImg.naturalWidth, stageH / bakedImg.naturalHeight);
+        const dw = bakedImg.naturalWidth * coverScale;
+        const dh = bakedImg.naturalHeight * coverScale;
+        ctx.drawImage(bakedImg, (stageW - dw) * 0.5, (stageH - dh) * 0.5, dw, dh);
+        drewBaked = true;
+      }
+    }
+    const snap3d = drewBaked
+      ? null
+      : renderToHe3DSnapshot(payload.dna, { size: 720, timeOfDay: 'morning', yaw: 0.14 });
+    if (drewBaked) {
+      // Already rendered baked volumetric figurine snapshot
+    } else if (snap3d) {
       const coverScale = Math.max(stageW / snap3d.width, stageH / snap3d.height);
       const dw = snap3d.width * coverScale;
       const dh = snap3d.height * coverScale;

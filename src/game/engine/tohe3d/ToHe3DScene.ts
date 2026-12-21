@@ -30,6 +30,23 @@ import {
   type SkewerAssembly,
 } from './accessories3d';
 import { buildMascot3D } from './mascots3d';
+import { extractChunkSurfaceNet } from './volumetricMesher';
+import {
+  VOLUME_MAX,
+  VOLUME_MIN,
+  type VolumetricSdfVolume,
+} from './volumetricSdf';
+
+export interface VolumetricHitResult {
+  localPoint: [number, number, number];
+  localNormal: [number, number, number];
+  hitClay: boolean;
+  worldDepth: number;
+}
+
+function srgbToLinear(c: number): number {
+  return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+}
 
 export interface DragPreview3D {
   accId: Exclude<AccessoryId, 'none'>;
@@ -63,6 +80,10 @@ export interface Scene3DState {
   /** Glowing magnetic socket halo */
   showSocketForAcc: Exclude<AccessoryId, 'none'> | null;
   dragPreviewAcc: DragPreview3D | null;
+  /** Isolated volumetric SDF clay sculpting mode (Free Sculpt only) */
+  volumetricMode?: boolean;
+  /** Optional camera zoom distance in volumetric mode */
+  volumetricZoom?: number;
 }
 
 function disposeObjectTree(root: THREE.Object3D): void {
@@ -112,6 +133,13 @@ export class ToHe3DStudio {
   private lastDoughPaintKey = '';
   private lastAtmo: FestivalTimeOfDay | null = null;
   private bgTextures: Partial<Record<FestivalTimeOfDay, THREE.CanvasTexture>> = {};
+  private volumetricGroup: THREE.Group;
+  private volumetricChunkMeshes = new Map<number, THREE.Mesh>();
+  private volumetricMat: THREE.MeshPhysicalMaterial;
+  private volumetricVolume: VolumetricSdfVolume | null = null;
+  private volumetricChunksPerAxis = 0;
+  private volumetricSkewerGroup: THREE.Group | null = null;
+  private volumetricRaycaster = new THREE.Raycaster();
   private disposed = false;
 
   constructor(canvas: HTMLCanvasElement) {
@@ -228,6 +256,23 @@ export class ToHe3DStudio {
     this.socketRing = new THREE.Mesh(new THREE.RingGeometry(0.32, 0.42, 32), ringMat);
     this.socketRing.visible = false;
     this.figurinePivot.add(this.socketRing);
+
+    // Volumetric SDF clay group (only visible in Free Sculpt volumetric mode)
+    this.volumetricMat = new THREE.MeshPhysicalMaterial({
+      vertexColors: true,
+      roughness: 0.44,
+      metalness: 0.0,
+      clearcoat: 0.22,
+      clearcoatRoughness: 0.36,
+      sheen: 0.38,
+      sheenRoughness: 0.6,
+      sheenColor: new THREE.Color('#FFF7E8'),
+      bumpMap: getClayBumpTexture(),
+      bumpScale: 0.014,
+    });
+    this.volumetricGroup = new THREE.Group();
+    this.volumetricGroup.visible = false;
+    this.figurinePivot.add(this.volumetricGroup);
 
     // Floating sunlit dust motes / golden petals / lantern fireflies
     const count = 28;
@@ -572,8 +617,14 @@ export class ToHe3DStudio {
     if (key === this.lastModelKey) return;
     this.lastModelKey = key;
 
-    // Clear previous figurine meshes cleanly (keep socketRing)
-    const toRemove = this.figurinePivot.children.filter((c) => c !== this.socketRing && c !== this.activePreviewGroup);
+    // Clear previous figurine meshes cleanly (keep socketRing, volumetricGroup, volumetricSkewerGroup)
+    const toRemove = this.figurinePivot.children.filter(
+      (c) =>
+        c !== this.socketRing &&
+        c !== this.activePreviewGroup &&
+        c !== this.volumetricGroup &&
+        c !== this.volumetricSkewerGroup,
+    );
     for (const c of toRemove) {
       this.figurinePivot.remove(c);
       disposeObjectTree(c);
@@ -677,6 +728,183 @@ export class ToHe3DStudio {
     return { nx: (wp.x + 1) * 0.5, ny: (1 - wp.y) * 0.5 };
   }
 
+  private clearVolumetricChunkMeshes(): void {
+    for (const mesh of this.volumetricChunkMeshes.values()) {
+      this.volumetricGroup.remove(mesh);
+      mesh.geometry.dispose();
+    }
+    this.volumetricChunkMeshes.clear();
+  }
+
+  private ensureVolumetricSkewer(): void {
+    if (this.volumetricSkewerGroup) return;
+    const bambooMat = new THREE.MeshStandardMaterial({
+      map: getBambooTexture(),
+      roughness: 0.56,
+      metalness: 0.0,
+    });
+    const crimsonMat = new THREE.MeshPhysicalMaterial({
+      color: '#D63228',
+      roughness: 0.36,
+      clearcoat: 0.35,
+      bumpMap: getClayBumpTexture(),
+      bumpScale: 0.012,
+    });
+    const group = new THREE.Group();
+    const stick = new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.048, 2.2, 16), bambooMat);
+    stick.position.set(0, -1.05, 0);
+    stick.castShadow = true;
+    stick.receiveShadow = true;
+    group.add(stick);
+
+    const whistle = new THREE.Mesh(new THREE.SphereGeometry(0.145, 18, 14), crimsonMat);
+    whistle.scale.set(1.18, 0.86, 0.95);
+    whistle.position.set(0.08, -1.32, 0.04);
+    whistle.castShadow = true;
+    group.add(whistle);
+
+    group.visible = false;
+    this.volumetricSkewerGroup = group;
+    this.figurinePivot.add(group);
+  }
+
+  /** Attach a `VolumetricSdfVolume` instance for real-time chunked Surface Nets rendering. */
+  attachVolumetricVolume(volume: VolumetricSdfVolume | null): void {
+    if (this.volumetricVolume !== volume) {
+      this.clearVolumetricChunkMeshes();
+      this.volumetricVolume = volume;
+      this.volumetricChunksPerAxis = volume ? volume.chunksPerAxis : 0;
+      if (volume) {
+        volume.markAllChunksDirty();
+      }
+    }
+    this.syncDirtyVolumetricChunks();
+  }
+
+  /** Remesh only dirty 8×8×8 chunks of the attached volumetric SDF volume. */
+  syncDirtyVolumetricChunks(): number {
+    const vol = this.volumetricVolume;
+    if (!vol || this.disposed) return 0;
+
+    if (this.volumetricChunksPerAxis !== vol.chunksPerAxis) {
+      this.clearVolumetricChunkMeshes();
+      this.volumetricChunksPerAxis = vol.chunksPerAxis;
+      vol.markAllChunksDirty();
+    }
+
+    const dirty = vol.getDirtyChunkIndices();
+    if (dirty.length === 0) return 0;
+
+    for (const chunkIdx of dirty) {
+      const [cx, cy, cz] = vol.decodeChunkIndex(chunkIdx);
+      const data = extractChunkSurfaceNet(vol, cx, cy, cz);
+
+      const prev = this.volumetricChunkMeshes.get(chunkIdx);
+      if (prev) {
+        this.volumetricGroup.remove(prev);
+        prev.geometry.dispose();
+        this.volumetricChunkMeshes.delete(chunkIdx);
+      }
+
+      if (data.triangleCount === 0) continue;
+
+      // Convert sRGB pigment colors to linear RGB for physically-based Three.js vertex colors
+      const linearColors = new Float32Array(data.colors.length);
+      for (let i = 0; i < data.colors.length; i += 1) {
+        linearColors[i] = srgbToLinear(data.colors[i]);
+      }
+
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.BufferAttribute(data.positions, 3));
+      geo.setAttribute('normal', new THREE.BufferAttribute(data.normals, 3));
+      geo.setAttribute('color', new THREE.BufferAttribute(linearColors, 3));
+      geo.setIndex(new THREE.BufferAttribute(data.indices, 1));
+      geo.computeBoundingSphere();
+
+      const mesh = new THREE.Mesh(geo, this.volumetricMat);
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+      this.volumetricGroup.add(mesh);
+      this.volumetricChunkMeshes.set(chunkIdx, mesh);
+    }
+
+    vol.clearDirtyChunks();
+    return dirty.length;
+  }
+
+  /**
+   * Raycast normalized device coordinates `[-1..1]` against the volumetric clay mesh.
+   * When `fallbackWorldDepth` is provided (e.g., while pulling clay outward during an active
+   * Add Clay stroke), projects onto a camera-facing plane at that depth if the ray leaves the mesh.
+   */
+  raycastVolumetricClay(
+    ndcX: number,
+    ndcY: number,
+    fallbackWorldDepth?: number,
+  ): VolumetricHitResult | null {
+    if (this.disposed || !this.volumetricVolume) return null;
+    this.camera.updateMatrixWorld();
+    this.figurinePivot.updateMatrixWorld(true);
+    this.volumetricRaycaster.setFromCamera(new THREE.Vector2(ndcX, ndcY), this.camera);
+
+    const targets = Array.from(this.volumetricChunkMeshes.values());
+    if (targets.length > 0) {
+      const hits = this.volumetricRaycaster.intersectObjects(targets, false);
+      if (hits.length > 0) {
+        const hit = hits[0];
+        const localPt = this.figurinePivot.worldToLocal(hit.point.clone());
+        const n = this.volumetricVolume.computeGradientNormal(localPt.x, localPt.y, localPt.z);
+        return {
+          localPoint: [localPt.x, localPt.y, localPt.z],
+          localNormal: n,
+          hitClay: true,
+          worldDepth: hit.distance,
+        };
+      }
+    }
+
+    if (fallbackWorldDepth !== undefined && Number.isFinite(fallbackWorldDepth)) {
+      const worldPt = new THREE.Vector3();
+      this.volumetricRaycaster.ray.at(fallbackWorldDepth, worldPt);
+      const localPt = this.figurinePivot.worldToLocal(worldPt);
+      const pad = 0.08;
+      const cx = Math.max(VOLUME_MIN[0] + pad, Math.min(VOLUME_MAX[0] - pad, localPt.x));
+      const cy = Math.max(VOLUME_MIN[1] + pad, Math.min(VOLUME_MAX[1] - pad, localPt.y));
+      const cz = Math.max(VOLUME_MIN[2] + pad, Math.min(VOLUME_MAX[2] - pad, localPt.z));
+      return {
+        localPoint: [cx, cy, cz],
+        localNormal: [0, 1, 0],
+        hitClay: false,
+        worldDepth: fallbackWorldDepth,
+      };
+    }
+
+    return null;
+  }
+
+  /** Capture a crisp square baked snapshot of the live 3D studio canvas for Shelf & Postcards. */
+  captureSnapshotDataUrl(size = 384): string | null {
+    if (this.disposed || typeof document === 'undefined') return null;
+    try {
+      const src = this.renderer.domElement;
+      if (src.width === 0 || src.height === 0) return null;
+      const out = document.createElement('canvas');
+      out.width = size;
+      out.height = size;
+      const ctx = out.getContext('2d');
+      if (!ctx) return null;
+      const side = Math.min(src.width, src.height);
+      const sx = (src.width - side) * 0.5;
+      const sy = (src.height - side) * 0.5;
+      ctx.drawImage(src, sx, sy, side, side, 0, 0, size, size);
+      const webp = out.toDataURL('image/webp', 0.84);
+      if (webp.startsWith('data:image/webp')) return webp;
+      return out.toDataURL('image/png');
+    } catch {
+      return null;
+    }
+  }
+
   resize(widthCss: number, heightCss: number, dpr: number): void {
     if (this.disposed) return;
     const w = Math.max(1, Math.round(widthCss));
@@ -690,6 +918,64 @@ export class ToHe3DStudio {
   render(state: Scene3DState, timeSec: number): void {
     if (this.disposed) return;
     this.applyAtmosphere(state.timeOfDay);
+
+    if (state.volumetricMode) {
+      this.ensureVolumetricSkewer();
+      this.doughGroup.visible = false;
+      this.figurinePivot.visible = true;
+      this.socketRing.visible = false;
+
+      // Hide any procedural mascot meshes while in volumetric mode
+      for (const child of this.figurinePivot.children) {
+        if (child === this.volumetricGroup || child === this.volumetricSkewerGroup) {
+          child.visible = true;
+        } else {
+          child.visible = false;
+        }
+      }
+
+      // Sync glaze finish onto volumetric clay material
+      this.volumetricMat.roughness = state.glaze ? 0.24 : 0.44;
+      this.volumetricMat.clearcoat = state.glaze ? 0.72 : 0.22;
+      this.syncDirtyVolumetricChunks();
+
+      const targetCamY = 1.02;
+      const targetCamZ = state.volumetricZoom ?? 5.15;
+      const targetLookY = 0.22;
+      this.camera.position.y += (targetCamY - this.camera.position.y) * 0.16;
+      this.camera.position.z += (targetCamZ - this.camera.position.z) * 0.16;
+      this.camera.lookAt(0, targetLookY, 0);
+
+      // Keep volumetric pivot rock-steady for accurate 3D raycast sculpting
+      this.figurinePivot.scale.set(1, 1, 1);
+      this.figurinePivot.position.set(0, 0.34, 0.15);
+      this.figurinePivot.rotation.set(state.pitch, state.yaw, 0);
+
+      // Update ambient motes
+      for (let i = 0; i < this.particleSeeds.length / 3; i += 1) {
+        const s0 = this.particleSeeds[i * 3];
+        const s1 = this.particleSeeds[i * 3 + 1];
+        const s2 = this.particleSeeds[i * 3 + 2];
+        const drift = state.timeOfDay === 'golden' ? -0.22 : 0.14;
+        this.particlePositions[i * 3] = (s0 - 0.5) * 4.8 + Math.sin(timeSec * 0.7 + i) * 0.25;
+        const rawY = (s1 + timeSec * drift * 0.12) % 1;
+        this.particlePositions[i * 3 + 1] = ((rawY < 0 ? rawY + 1 : rawY) - 0.3) * 3.4;
+        this.particlePositions[i * 3 + 2] = (s2 - 0.5) * 2.2 + Math.cos(timeSec * 0.6 + i) * 0.18;
+      }
+      (this.particlePoints.geometry.attributes.position as THREE.BufferAttribute).needsUpdate = true;
+
+      this.renderer.render(this.scene, this.camera);
+      return;
+    }
+
+    // Ensure volumetric meshes are hidden when in guided / procedural modes
+    this.volumetricGroup.visible = false;
+    if (this.volumetricSkewerGroup) this.volumetricSkewerGroup.visible = false;
+    for (const child of this.figurinePivot.children) {
+      if (child !== this.volumetricGroup && child !== this.volumetricSkewerGroup && child !== this.socketRing) {
+        child.visible = true;
+      }
+    }
 
     const isDoughView = state.phase === 'dye';
     const isMorphingSculpt = state.phase === 'sculpt' && state.sculptStep < 2;
@@ -833,6 +1119,8 @@ export class ToHe3DStudio {
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
+    this.clearVolumetricChunkMeshes();
+    this.volumetricMat.dispose();
     this.activeClayMats?.dispose();
     for (const tex of Object.values(this.bgTextures)) tex?.dispose();
     this.doughTexture.dispose();

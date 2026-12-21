@@ -23,7 +23,6 @@ import {
   Check,
   Coins,
   Crown,
-  Dices,
   Download,
   Eye,
   EyeOff,
@@ -72,6 +71,7 @@ import {
   type PolitenessTier,
 } from '@/atelier/engine/figurineDna';
 import {
+  getPigmentMeta,
   getRecipeKey,
   mixPigments,
   PIGMENT_IDS,
@@ -129,7 +129,22 @@ import type {
   CraftRewardPayload,
   GlossLang,
 } from '@/game/store/game-ui-store';
-import { GameBenchCanvas, type AccDragState, type FloatingWordCue } from './GameBenchCanvas';
+import {
+  GameBenchCanvas,
+  type AccDragState,
+  type BenchStudioHandle,
+  type FloatingWordCue,
+} from './GameBenchCanvas';
+import {
+  VolumetricModeBar,
+  VolumetricStudioDrawer,
+} from './VolumetricStudioControls';
+import {
+  VolumetricSdfVolume,
+  type VolumetricFigurineDoc,
+  type VolumetricQuality,
+  type VolumetricTool,
+} from '@/game/engine/tohe3d/volumetricSdf';
 import { PhotoBoothModal } from './PhotoBoothModal';
 import { InlineStarRatingBar } from './FeedbackModal';
 import { cn } from '@/lib/utils';
@@ -234,6 +249,10 @@ interface GameStallScreenProps {
   onCompleteDaily: (dateKey: string) => void;
   onSaveResult: (item: Omit<CollectedToHe, 'id' | 'createdAt'>) => void;
   onApplyReward: (reward: CraftRewardPayload) => void;
+  /** Optional saved/draft volumetric document to hydrate Free Sculpt mode. */
+  initialVolumetricDoc?: VolumetricFigurineDoc | null;
+  /** Persist active Free Sculpt volumetric draft to store. */
+  onChangeVolumetricDraft?: (doc: VolumetricFigurineDoc | null) => void;
 }
 
 type MicFeedbackEvent =
@@ -326,6 +345,8 @@ export function GameStallScreen({
   onCompleteDaily,
   onSaveResult,
   onApplyReward,
+  initialVolumetricDoc = null,
+  onChangeVolumetricDraft,
 }: GameStallScreenProps) {
   const ui = getUiStrings(lang);
   const ui6 = getUiStringsV6(lang);
@@ -334,7 +355,45 @@ export function GameStallScreen({
   const isScored = playMode === 'orders' || playMode === 'daily';
   const isOrderDriven = isScored || isRush;
   const isFree = playMode === 'free' || playMode === 'stage-express';
+  const isVolumetricFree = playMode === 'free';
   const dailyOrder = useMemo(() => getDailyFestivalOrder(), []);
+
+  /* ───────────── Volumetric SDF Free Sculpt State (isolated to playMode === 'free') ───────────── */
+  const [volVolume] = useState<VolumetricSdfVolume>(() => {
+    const v = new VolumetricSdfVolume(
+      initialVolumetricDoc?.quality ?? 'balanced',
+      initialVolumetricDoc?.baseColorHex ?? getPigmentMeta('gac').hex,
+    );
+    if (initialVolumetricDoc) {
+      v.loadDoc(initialVolumetricDoc);
+    }
+    return v;
+  });
+  const [volTool, setVolTool] = useState<VolumetricTool>('add');
+  const [volSymmetry, setVolSymmetry] = useState(true);
+  const [volQuality, setVolQuality] = useState<VolumetricQuality>(
+    initialVolumetricDoc?.quality ?? 'balanced',
+  );
+  const [volBrushSize, setVolBrushSize] = useState(48);
+  const [volSmoothness, setVolSmoothness] = useState(75);
+  const [volActiveDye, setVolActiveDye] = useState<PigmentId>('gac');
+  const [volDrawerOpen, setVolDrawerOpen] = useState(true);
+  const [volStrokeCount, setVolStrokeCount] = useState(() => volVolume.getStrokeCount());
+  const [volRevision, setVolRevision] = useState(0);
+  const [volAutoDowngraded, setVolAutoDowngraded] = useState(false);
+  const benchStudioHandleRef = useRef<BenchStudioHandle | null>(null);
+
+  const volDyeLabels = useMemo<Record<PigmentId, string>>(
+    () => ({
+      rice: langProfile.dyes.rice.native,
+      gac: langProfile.dyes.gac.native,
+      hoe: langProfile.dyes.hoe.native,
+      cham: langProfile.dyes.cham.native,
+      nhonoi: langProfile.dyes.nhonoi.native,
+    }),
+    [langProfile.dyes],
+  );
+  const volColorHex = getPigmentMeta(volActiveDye).hex;
 
   const [orderIdx, setOrderIdx] = useState(0);
   const currentOrder: FestivalOrderSpec =
@@ -1059,12 +1118,21 @@ export function GameStallScreen({
     const winCard =
       langProfile.handoverCards.find((c) => c.tier === currentOrder.targetTier) ??
       langProfile.handoverCards[1];
+    const bakedSnapshotDataUrl = isVolumetricFree
+      ? (benchStudioHandleRef.current?.captureSnapshot(512) ?? undefined)
+      : undefined;
     setPostcardPayload({
-      dna,
-      titleVi:
-        dna.accId !== 'none' && accMeta ? `${baseMeta.nameVi} · ${accMeta.nameVi}` : baseMeta.nameVi,
-      titleEn:
-        dna.accId !== 'none' && accMeta ? `${baseMeta.nameEn} · ${accMeta.nameEn}` : baseMeta.nameEn,
+      dna: isVolumetricFree ? { ...dna, p1: volActiveDye, p2: volActiveDye, mix: 100 } : dna,
+      titleVi: isVolumetricFree
+        ? 'Tò He Nặn Tự Do 3D'
+        : dna.accId !== 'none' && accMeta
+          ? `${baseMeta.nameVi} · ${accMeta.nameVi}`
+          : baseMeta.nameVi,
+      titleEn: isVolumetricFree
+        ? 'Volumetric Clay Sculpture'
+        : dna.accId !== 'none' && accMeta
+          ? `${baseMeta.nameEn} · ${accMeta.nameEn}`
+          : baseMeta.nameEn,
       nativeLine: winCard.native,
       romanization: winCard.phonetic,
       glossVi: winCard.meaningVi,
@@ -1072,8 +1140,84 @@ export function GameStallScreen({
       culturalNote: culturalStory.title,
       locale: lang === 'vi' ? 'vi' : 'en',
       lang,
+      bakedSnapshotDataUrl,
     });
   };
+
+  const handleVolumetricStrokeEnd = useCallback(() => {
+    setVolStrokeCount(volVolume.getStrokeCount());
+    onChangeVolumetricDraft?.(volVolume.exportDoc());
+  }, [onChangeVolumetricDraft, volVolume]);
+
+  const handleVolumetricUndo = useCallback(() => {
+    if (!volVolume.undoLastStroke()) return;
+    playGameSfx('sfx-bamboo-tap', 0.55);
+    setVolStrokeCount(volVolume.getStrokeCount());
+    setVolRevision((r) => r + 1);
+    onChangeVolumetricDraft?.(volVolume.exportDoc());
+  }, [onChangeVolumetricDraft, volVolume]);
+
+  const handleVolumetricReset = useCallback(() => {
+    playGameSfx('sfx-clay-pop', 0.6);
+    volVolume.resetMound(getPigmentMeta(volActiveDye).hex);
+    setVolStrokeCount(0);
+    setVolRevision((r) => r + 1);
+    onChangeVolumetricDraft?.(volVolume.exportDoc());
+    pushToast('Clay mound reset', 'gold');
+  }, [onChangeVolumetricDraft, pushToast, volActiveDye, volVolume]);
+
+  const handleVolumetricQuality = useCallback(
+    (nextQuality: VolumetricQuality) => {
+      if (nextQuality === volQuality) return;
+      playGameSfx('sfx-bamboo-tap', 0.5);
+      volVolume.setQuality(nextQuality);
+      setVolQuality(nextQuality);
+      setVolAutoDowngraded(false);
+      setVolRevision((r) => r + 1);
+      onChangeVolumetricDraft?.(volVolume.exportDoc());
+    },
+    [onChangeVolumetricDraft, volQuality, volVolume],
+  );
+
+  const handleVolumetricFrameSlow = useCallback(() => {
+    if (volQuality !== 'detailed') return;
+    volVolume.setQuality('balanced');
+    setVolQuality('balanced');
+    setVolAutoDowngraded(true);
+    setVolRevision((r) => r + 1);
+  }, [volQuality, volVolume]);
+
+  const handleSaveVolumetricToShelf = useCallback(() => {
+    playGameSfx('sfx-whistle-tote', 0.72);
+    const doc = volVolume.exportDoc();
+    const snapshotDataUrl = benchStudioHandleRef.current?.captureSnapshot(384) ?? undefined;
+    const winCard = langProfile.handoverCards[1];
+    onSaveResult({
+      dna: createDefaultDna({
+        baseId: dna.baseId,
+        p1: volActiveDye,
+        p2: volActiveDye,
+        mix: 100,
+        lang: toStageLang(lang),
+        seed: Math.floor(Math.random() * 0xffffffff),
+      }),
+      lang,
+      orderId: 'volumetric-free',
+      stars: 3,
+      nativeLine: winCard.native,
+      phonetic: winCard.phonetic,
+      glossVi: winCard.meaningVi,
+      glossEn: winCard.meaningEn,
+      culturalTitleVi: 'Tò He Nặn Tự Do 3D',
+      culturalTitleEn: 'Volumetric Clay Sculpture',
+      volumetricDoc: doc,
+      snapshotDataUrl,
+    });
+    onChangeVolumetricDraft?.(doc);
+    setCelebrationTick((t) => t + 1);
+    fireHeritageConfetti('normal');
+    pushToast('Saved to Shelf!', 'green');
+  }, [dna.baseId, lang, langProfile.handoverCards, onChangeVolumetricDraft, onSaveResult, pushToast, volActiveDye, volVolume]);
 
   const handlePlantToStage = useCallback(async () => {
     if (!wallCode || stageSubmitting || stagePlanted) return;
@@ -1358,6 +1502,117 @@ export function GameStallScreen({
       </header>
 
       {/* 2. MAIN WORKSPACE */}
+      {isVolumetricFree ? (
+        <main className="mx-auto flex min-h-0 w-full max-w-7xl flex-1 flex-col gap-3 p-2.5 sm:p-4 lg:grid lg:grid-cols-12 lg:items-stretch lg:gap-4">
+          {/* Left column: Top-Anchored Sculpting Mode Bar + Expanded 3D Clay Canvas */}
+          <section
+            ref={benchWrapRef}
+            className={cn(
+              'relative flex min-h-[48dvh] flex-1 flex-col gap-3 lg:min-h-0',
+              volDrawerOpen ? 'lg:col-span-8' : 'lg:col-span-12',
+            )}
+          >
+            <VolumetricModeBar
+              tool={volTool}
+              symmetry={volSymmetry}
+              strokeCount={volStrokeCount}
+              drawerOpen={volDrawerOpen}
+              onSelectTool={(nextTool) => {
+                playGameSfx('sfx-bamboo-tap', 0.48);
+                setVolTool(nextTool);
+              }}
+              onToggleSymmetry={() => {
+                playGameSfx('sfx-bamboo-tap', 0.48);
+                setVolSymmetry((s) => !s);
+              }}
+              onUndo={handleVolumetricUndo}
+              onToggleDrawer={() => {
+                playGameSfx('sfx-bamboo-tap', 0.45);
+                setVolDrawerOpen((o) => !o);
+              }}
+            />
+
+            <div className="relative flex min-h-[38dvh] flex-1 flex-col lg:min-h-0">
+              <div
+                aria-live="polite"
+                className="pointer-events-none absolute bottom-3 right-3 z-30 flex max-w-[78%] flex-col items-end gap-1.5"
+              >
+                {toasts.map((t) => (
+                  <div
+                    key={t.id}
+                    className={cn(
+                      'paper-card inline-flex max-w-full items-center gap-1.5 rounded-full px-3 py-1.5 text-[11px] font-extrabold shadow-lg sm:px-3.5 sm:text-xs',
+                      t.tone === 'green' ? 'text-[#14532D]' : t.tone === 'red' ? 'text-[#7A1F14]' : 'text-[#7A4E0C]',
+                    )}
+                  >
+                    {t.tone === 'green' ? <Check className="size-3.5 shrink-0" aria-hidden="true" /> : t.tone === 'red' ? <Hand className="size-3.5 shrink-0" aria-hidden="true" /> : <Coins className="size-3.5 shrink-0" aria-hidden="true" />}
+                    <span className="truncate">{t.text}</span>
+                  </div>
+                ))}
+              </div>
+
+              <GameBenchCanvas
+                phase="style"
+                dyeReady={true}
+                dna={dna}
+                lang={lang}
+                glossLang={glossLang}
+                timeOfDay={timeOfDay}
+                combActive={false}
+                glaze={glazeEnabled}
+                celebrationTick={celebrationTick}
+                popTick={popTick}
+                resetSimTick={resetSimTick}
+                floatingWord={floatingWord}
+                onMixChange={() => {}}
+                onAddGroove={() => {}}
+                volumetricMode={true}
+                volumetricVolume={volVolume}
+                volumetricTool={volTool}
+                volumetricBrushSize={volBrushSize}
+                volumetricSmoothness={volSmoothness}
+                volumetricColorHex={volColorHex}
+                volumetricSymmetry={volSymmetry}
+                volumetricRevision={volRevision}
+                onVolumetricStrokeEnd={handleVolumetricStrokeEnd}
+                onVolumetricFrameSlow={handleVolumetricFrameSlow}
+                studioHandleRef={benchStudioHandleRef}
+              />
+            </div>
+          </section>
+
+          {/* Right column: Collapsible Volumetric Clay Studio Drawer */}
+          {volDrawerOpen && (
+            <div className="shrink-0 lg:col-span-4 lg:flex lg:min-h-0 lg:flex-col">
+              <VolumetricStudioDrawer
+                quality={volQuality}
+                brushSize={volBrushSize}
+                blendSmoothness={volSmoothness}
+                activeDye={volActiveDye}
+                dyeLabels={volDyeLabels}
+                glazeEnabled={glazeEnabled}
+                strokeCount={volStrokeCount}
+                autoDowngraded={volAutoDowngraded}
+                onChangeQuality={handleVolumetricQuality}
+                onChangeBrushSize={setVolBrushSize}
+                onChangeBlendSmoothness={setVolSmoothness}
+                onSelectDye={(id) => {
+                  playGameSfx('sfx-bamboo-tap', 0.48);
+                  setVolActiveDye(id);
+                  announceWord(langProfile.dyes[id], lang, getPigmentMeta(id).hex, true);
+                }}
+                onToggleGlaze={() => {
+                  playGameSfx('sfx-clay-pop', 0.55);
+                  onToggleGlaze();
+                }}
+                onResetMound={handleVolumetricReset}
+                onSaveToShelf={handleSaveVolumetricToShelf}
+                onOpenPostcard={handleOpenPostcard}
+              />
+            </div>
+          )}
+        </main>
+      ) : (
       <main className="mx-auto flex min-h-0 w-full max-w-7xl flex-1 flex-col gap-2 p-2 sm:p-3 lg:grid lg:grid-cols-12 lg:gap-3 lg:p-4">
         {/* Canvas hero */}
         <section ref={benchWrapRef} className="relative order-2 flex min-h-[28dvh] flex-1 flex-col lg:order-1 lg:col-span-7 lg:min-h-0">
@@ -1635,20 +1890,10 @@ export function GameStallScreen({
             <section className="paper-card order-1 flex shrink-0 items-center justify-between gap-2 rounded-2xl px-3 py-2 text-[#1C140D] lg:order-none">
               <div className="min-w-0">
                 <h2 className="truncate font-serif text-sm font-bold sm:text-base">
-                  {playMode === 'stage-express' ? `${ui.stageExpressTitle} · #${wallCode}` : ui.freeModeTitle}
+                  {`${ui.stageExpressTitle} · #${wallCode}`}
                 </h2>
                 <p className="truncate text-[11px] text-[#5C4A38]">{ui.freeModeSub(langProfile.nameNative)}</p>
               </div>
-              {playMode === 'free' && (
-                <button
-                  type="button"
-                  onClick={handleRandomizeFree}
-                  className="teak-btn inline-flex min-h-9 shrink-0 items-center gap-1 rounded-xl px-2.5 text-xs font-bold"
-                >
-                  <Dices className="size-4" aria-hidden="true" />
-                  <span>{ui.shuffleBtn}</span>
-                </button>
-              )}
             </section>
           )}
 
@@ -2423,6 +2668,7 @@ export function GameStallScreen({
           </footer>
         </div>
       </main>
+      )}
 
       {/* Drag ghost (outside the canvas; the canvas draws its own preview + snap ring) */}
       {dragAcc && !dragAcc.released && !ghostOverBench && (

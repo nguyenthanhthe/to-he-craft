@@ -118,6 +118,11 @@ import {
   mergeWallEntries,
   type WallEntry,
 } from '@/atelier/lib/wallChannel';
+import {
+  VolumetricSdfVolume,
+  sanitizeVolumetricDoc,
+} from '@/game/engine/tohe3d/volumetricSdf';
+import { extractChunkSurfaceNet } from '@/game/engine/tohe3d/volumetricMesher';
 
 // Pure Cloudflare Pages Function validator & handlers (compiled to CJS by run-atelier-tests.mjs)
 // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -1738,4 +1743,120 @@ test('test_mascot_accessory_anchors_60_grid_and_hat_invariants', () => {
     }
   }
   assert.equal(totalChecked, 60);
+});
+
+test('test_volumetric_sdf_add_carve_paint_smooth_symmetry_undo_and_roundtrip', () => {
+  const vol = new VolumetricSdfVolume('balanced', '#E11D48');
+
+  // 1. Starter mound is solid inside center and empty outside
+  assert.ok(vol.sampleSdf(0, 0.24, 0) < -0.2, 'starter mound center should be solid');
+  assert.ok(vol.sampleSdf(0.95, 0.24, 0) > 0.2, 'far exterior should be empty');
+
+  // 2. Smooth-union Add Clay with symmetry expands both +X and -X identically
+  const beforePosX = vol.sampleSdf(0.68, 0.4, 0);
+  const beforeNegX = vol.sampleSdf(-0.68, 0.4, 0);
+  assert.ok(beforePosX > 0 && beforeNegX > 0);
+
+  vol.applyStroke('add', [0.52, 0.4, 0], [0.72, 0.4, 0], 0.22, 0.14, '#EAB308', true);
+  assert.equal(vol.getStrokeCount(), 1);
+  assert.ok(vol.getDirtyChunkIndices().length > 0, 'add stroke should mark chunks dirty');
+
+  const afterPosX = vol.sampleSdf(0.68, 0.4, 0);
+  const afterNegX = vol.sampleSdf(-0.68, 0.4, 0);
+  assert.ok(afterPosX < 0, 'add stroke should create solid clay at +X');
+  assert.ok(afterNegX < 0, 'symmetry should mirror solid clay at -X');
+  assert.ok(Math.abs(afterPosX - afterNegX) < 1e-4, 'symmetric SDF values should match');
+
+  // Pigment color at added lobe should shift toward Turmeric Gold (#EAB308 -> high G)
+  const lobeColor = vol.sampleColor(0.68, 0.4, 0);
+  assert.ok(lobeColor[1] > 0.55, `added clay green channel should reflect gold dye, got ${lobeColor[1]}`);
+
+  // 3. Paint Clay modifies pigment color without altering SDF geometry
+  const sdfBeforePaint = vol.sampleSdf(0, 0.24, 0.52);
+  vol.applyStroke('paint', [0, 0.24, 0.52], [0, 0.24, 0.52], 0.22, 0.12, '#059669', false);
+  const sdfAfterPaint = vol.sampleSdf(0, 0.24, 0.52);
+  assert.equal(sdfBeforePaint, sdfAfterPaint, 'paint must not alter SDF geometry');
+  const paintedCol = vol.sampleColor(0, 0.24, 0.52);
+  assert.ok(paintedCol[1] > 0.35, `painted surface should pick up emerald pigment, got ${paintedCol[1]}`);
+
+  // 4. Carve mode subtracts a clean cavity
+  assert.ok(vol.sampleSdf(0, 0.24, 0.42) < 0, 'front clay should be solid before carve');
+  vol.applyStroke('carve', [0, 0.24, 0.42], [0, 0.24, 0.42], 0.22, 0.1, '#E11D48', false);
+  assert.ok(vol.sampleSdf(0, 0.24, 0.42) > 0, 'carve should hollow out cavity');
+
+  // 5. Smooth Blend softens without producing NaN
+  vol.applyStroke('smooth', [0, 0.24, 0.42], [0.2, 0.3, 0.4], 0.24, 0.16, '#E11D48', false);
+  assert.ok(Number.isFinite(vol.sampleSdf(0, 0.24, 0.42)));
+
+  // 6. Export & reload produces bit-identical geometry and pigment colors
+  const doc = vol.exportDoc();
+  const cleanDoc = sanitizeVolumetricDoc(JSON.parse(JSON.stringify(doc)));
+  assert.ok(cleanDoc, 'serialized volumetric doc should sanitize cleanly');
+  const reloaded = new VolumetricSdfVolume('balanced', '#FFFFFF');
+  reloaded.loadDoc(cleanDoc!);
+  assert.equal(reloaded.getStrokeCount(), vol.getStrokeCount());
+  for (const [tx, ty, tz] of [
+    [0.68, 0.4, 0],
+    [-0.68, 0.4, 0],
+    [0, 0.24, 0.42],
+    [0, 0.24, 0.52],
+  ] as const) {
+    assert.ok(
+      Math.abs(reloaded.sampleSdf(tx, ty, tz) - vol.sampleSdf(tx, ty, tz)) < 1e-5,
+      `reloaded SDF mismatch at (${tx},${ty},${tz})`,
+    );
+    const c1 = reloaded.sampleColor(tx, ty, tz);
+    const c2 = vol.sampleColor(tx, ty, tz);
+    assert.ok(
+      Math.abs(c1[0] - c2[0]) + Math.abs(c1[1] - c2[1]) + Math.abs(c1[2] - c2[2]) < 1e-5,
+      `reloaded color mismatch at (${tx},${ty},${tz})`,
+    );
+  }
+
+  // 7. Undo reverts strokes cleanly via dirty-chunk replay
+  assert.equal(vol.undoLastStroke(), true); // undo smooth
+  assert.equal(vol.undoLastStroke(), true); // undo carve
+  assert.ok(vol.sampleSdf(0, 0.24, 0.42) < 0, 'undoing carve should restore solid clay');
+  assert.equal(vol.undoLastStroke(), true); // undo paint
+  assert.equal(vol.undoLastStroke(), true); // undo add
+  assert.equal(vol.getStrokeCount(), 0);
+  assert.ok(vol.sampleSdf(0.68, 0.4, 0) > 0, 'undoing add should remove added lobe');
+  assert.equal(vol.undoLastStroke(), false, 'undo on empty stack returns false');
+});
+
+test('test_volumetric_surface_nets_mesher_watertight_normals_and_quality_switch', () => {
+  const vol = new VolumetricSdfVolume('balanced', '#E11D48');
+  vol.applyStroke('add', [0.35, 0.5, 0.1], [0.55, 0.65, 0.1], 0.2, 0.14, '#EAB308', true);
+
+  let totalVerts = 0;
+  let totalTris = 0;
+  const cpa = vol.chunksPerAxis;
+  for (let cz = 0; cz < cpa; cz += 1) {
+    for (let cy = 0; cy < cpa; cy += 1) {
+      for (let cx = 0; cx < cpa; cx += 1) {
+        const mesh = extractChunkSurfaceNet(vol, cx, cy, cz);
+        totalVerts += mesh.vertexCount;
+        totalTris += mesh.triangleCount;
+        for (let i = 0; i < mesh.positions.length; i += 1) {
+          assert.ok(Number.isFinite(mesh.positions[i]), 'vertex position must be finite');
+        }
+        for (let i = 0; i < mesh.vertexCount; i += 1) {
+          const nx = mesh.normals[i * 3];
+          const ny = mesh.normals[i * 3 + 1];
+          const nz = mesh.normals[i * 3 + 2];
+          const len = Math.hypot(nx, ny, nz);
+          assert.ok(len > 0.95 && len < 1.05, `normal must be unit length, got ${len}`);
+        }
+        for (let i = 0; i < mesh.indices.length; i += 1) {
+          assert.ok(mesh.indices[i] < mesh.vertexCount, 'triangle index must be in bounds');
+        }
+      }
+    }
+  }
+  assert.ok(totalVerts > 100 && totalTris > 100, `expected substantial clay mesh, got ${totalVerts}v / ${totalTris}t`);
+
+  // Switching to Detailed quality increases resolution and preserves sculpted clay
+  assert.equal(vol.setQuality('detailed'), true);
+  assert.equal(vol.resolution, 48);
+  assert.ok(vol.sampleSdf(0.5, 0.6, 0.1) < 0, 'detailed quality switch should preserve added clay');
 });

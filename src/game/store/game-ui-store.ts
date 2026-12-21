@@ -26,6 +26,10 @@ import {
   getUnlockedMascotsForProgress,
   type FestivalTimeOfDay,
 } from '@/game/engine/craftLoopEngine';
+import {
+  sanitizeVolumetricDoc,
+  type VolumetricFigurineDoc,
+} from '@/game/engine/tohe3d/volumetricSdf';
 
 export type GlossLang = 'off' | 'vi' | 'en';
 export type AtmosphereOverride = 'auto' | FestivalTimeOfDay;
@@ -48,6 +52,10 @@ export interface CollectedToHe {
   culturalTitleVi?: string;
   culturalTitleEn?: string;
   voiceBadge?: boolean;
+  /** Optional volumetric SDF operation log for Free Sculpt creations beyond 400-byte DNA. */
+  volumetricDoc?: VolumetricFigurineDoc;
+  /** Optional baked 3D WebGL snapshot data URL for Shelf thumbnails & Postcard export. */
+  snapshotDataUrl?: string;
 }
 
 export interface CraftRewardPayload {
@@ -75,6 +83,7 @@ export interface PersistedToHeGameState {
   bestRushScore: number;
   dailyCompletedDates: string[];
   discoveredWordKeys: string[];
+  activeVolumetricDraft: VolumetricFigurineDoc | null;
 }
 
 export interface ToHeGameStore extends PersistedToHeGameState {
@@ -91,6 +100,7 @@ export interface ToHeGameStore extends PersistedToHeGameState {
   markWordDiscovered: (lang: GameLangId, audioKey: string) => void;
   toggleGlaze: () => void;
   addCollectionItem: (item: Omit<CollectedToHe, 'id' | 'createdAt'>) => void;
+  setActiveVolumetricDraft: (doc: VolumetricFigurineDoc | null) => void;
 }
 
 const VALID_GLOSS_LANGS: readonly GlossLang[] = ['off', 'vi', 'en'];
@@ -177,6 +187,13 @@ function sanitizeCollection(raw: unknown): CollectedToHe[] {
       culturalTitleEn:
         typeof obj.culturalTitleEn === 'string' ? obj.culturalTitleEn : undefined,
       voiceBadge: typeof obj.voiceBadge === 'boolean' ? obj.voiceBadge : undefined,
+      volumetricDoc: sanitizeVolumetricDoc(obj.volumetricDoc) ?? undefined,
+      snapshotDataUrl:
+        typeof obj.snapshotDataUrl === 'string' &&
+        obj.snapshotDataUrl.startsWith('data:image/') &&
+        obj.snapshotDataUrl.length < 350_000
+          ? obj.snapshotDataUrl
+          : undefined,
     });
     if (out.length >= 30) break;
   }
@@ -200,6 +217,7 @@ const DEFAULT_PERSISTED_STATE: PersistedToHeGameState = {
   bestRushScore: 0,
   dailyCompletedDates: [],
   discoveredWordKeys: [],
+  activeVolumetricDraft: null,
 };
 
 const memFallback = new Map<string, string>();
@@ -341,7 +359,8 @@ function isDuplicateLatest(
     prev.stars === item.stars &&
     Boolean(prev.voiceBadge) === Boolean(item.voiceBadge) &&
     (prev.nativeLine ?? '') === (item.nativeLine ?? '') &&
-    JSON.stringify(prev.dna) === JSON.stringify(nextDna)
+    JSON.stringify(prev.dna) === JSON.stringify(nextDna) &&
+    JSON.stringify(prev.volumetricDoc ?? null) === JSON.stringify(item.volumetricDoc ?? null)
   );
 }
 
@@ -442,6 +461,15 @@ export const useToHeGameStore = create<ToHeGameStore>()(
           const entry: CollectedToHe = {
             ...item,
             dna: safeDna,
+            volumetricDoc: item.volumetricDoc
+              ? (sanitizeVolumetricDoc(item.volumetricDoc) ?? undefined)
+              : undefined,
+            snapshotDataUrl:
+              typeof item.snapshotDataUrl === 'string' &&
+              item.snapshotDataUrl.startsWith('data:image/') &&
+              item.snapshotDataUrl.length < 350_000
+                ? item.snapshotDataUrl
+                : undefined,
             id: `tohe-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
             createdAt: Date.now(),
           };
@@ -451,6 +479,9 @@ export const useToHeGameStore = create<ToHeGameStore>()(
             coachSeen: true,
           };
         }),
+
+      setActiveVolumetricDraft: (doc) =>
+        set({ activeVolumetricDraft: doc ? sanitizeVolumetricDoc(doc) : null }),
     }),
     {
       name: STORE_STORAGE_KEY,
@@ -472,6 +503,7 @@ export const useToHeGameStore = create<ToHeGameStore>()(
         bestRushScore: s.bestRushScore,
         dailyCompletedDates: s.dailyCompletedDates,
         discoveredWordKeys: s.discoveredWordKeys,
+        activeVolumetricDraft: s.activeVolumetricDraft,
       }),
       merge: (persistedState, currentState) => {
         const raw =
@@ -515,6 +547,10 @@ export const useToHeGameStore = create<ToHeGameStore>()(
           bestRushScore: clampNonNegInt(raw.bestRushScore, currentState.bestRushScore),
           dailyCompletedDates: sanitizeStringArray(raw.dailyCompletedDates, 90),
           discoveredWordKeys: sanitizeStringArray(raw.discoveredWordKeys, 300),
+          activeVolumetricDraft:
+            raw.activeVolumetricDraft !== undefined
+              ? sanitizeVolumetricDoc(raw.activeVolumetricDraft)
+              : currentState.activeVolumetricDraft,
         };
       },
       onRehydrateStorage: () => (state) => {

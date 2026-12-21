@@ -52,6 +52,7 @@ import {
   getSculptStrokeCanvasPoints,
 } from '@/game/engine/accessoryAnchors';
 import { ToHe3DStudio, type DragPreview3D } from '@/game/engine/tohe3d/ToHe3DScene';
+import type { VolumetricSdfVolume, VolumetricTool } from '@/game/engine/tohe3d/volumetricSdf';
 import type {
   CraftPhase,
   FestivalTimeOfDay,
@@ -82,6 +83,10 @@ export interface AccDragState {
   released: boolean;
 }
 
+export interface BenchStudioHandle {
+  captureSnapshot: (size?: number) => string | null;
+}
+
 interface GameBenchCanvasProps {
   phase: CraftPhase;
   dyeReady: boolean;
@@ -106,6 +111,18 @@ interface GameBenchCanvasProps {
   onKneadMetrics?: (metrics: KneadMetrics) => void;
   onAddGroove: (stroke: GrooveStroke) => void;
   onFlickPlant?: () => void;
+  /** Volumetric SDF Free Sculpt mode props (isolated to Free Sculpt) */
+  volumetricMode?: boolean;
+  volumetricVolume?: VolumetricSdfVolume | null;
+  volumetricTool?: VolumetricTool;
+  volumetricBrushSize?: number;
+  volumetricSmoothness?: number;
+  volumetricColorHex?: string;
+  volumetricSymmetry?: boolean;
+  volumetricRevision?: number;
+  onVolumetricStrokeEnd?: () => void;
+  onVolumetricFrameSlow?: () => void;
+  studioHandleRef?: React.MutableRefObject<BenchStudioHandle | null>;
   className?: string;
 }
 
@@ -137,6 +154,17 @@ export function GameBenchCanvas({
   onKneadMetrics,
   onAddGroove,
   onFlickPlant,
+  volumetricMode = false,
+  volumetricVolume = null,
+  volumetricTool = 'add',
+  volumetricBrushSize = 48,
+  volumetricSmoothness = 75,
+  volumetricColorHex = '#E11D48',
+  volumetricSymmetry = true,
+  volumetricRevision = 0,
+  onVolumetricStrokeEnd,
+  onVolumetricFrameSlow,
+  studioHandleRef,
   className,
 }: GameBenchCanvasProps) {
   const ui = getUiStrings(lang);
@@ -162,6 +190,21 @@ export function GameBenchCanvas({
   const dragReleasedRef = useRef<AccDragState | null>(null);
   const onAccDropRef = useRef(onAccDrop);
   const onKneadMetricsRef = useRef(onKneadMetrics);
+  const volModeRef = useRef(volumetricMode);
+  const volVolumeRef = useRef(volumetricVolume);
+  const volToolRef = useRef<VolumetricTool>(volumetricTool);
+  const volBrushSizeRef = useRef(volumetricBrushSize);
+  const volSmoothnessRef = useRef(volumetricSmoothness);
+  const volColorHexRef = useRef(volumetricColorHex);
+  const volSymmetryRef = useRef(volumetricSymmetry);
+  const onVolStrokeEndRef = useRef(onVolumetricStrokeEnd);
+  const onVolFrameSlowRef = useRef(onVolumetricFrameSlow);
+  const slowFrameStreakRef = useRef(0);
+  const volStrokeRef = useRef<{
+    active: boolean;
+    lastPt: [number, number, number] | null;
+    worldDepth: number;
+  }>({ active: false, lastPt: null, worldDepth: 5.0 });
 
   const lastReportedMixRef = useRef<number>(dna.mix);
   const whistlePulseRef = useRef<number>(0);
@@ -175,6 +218,7 @@ export function GameBenchCanvas({
     yaw: 0.14,
     yawVel: 0,
     pitch: 0,
+    zoom: 5.15,
     dentX: 0,
     dentY: 0,
     dentStrength: 0,
@@ -232,7 +276,36 @@ export function GameBenchCanvas({
   useEffect(() => {
     onAccDropRef.current = onAccDrop;
     onKneadMetricsRef.current = onKneadMetrics;
+    volModeRef.current = volumetricMode;
+    volVolumeRef.current = volumetricVolume;
+    volToolRef.current = volumetricTool;
+    volBrushSizeRef.current = volumetricBrushSize;
+    volSmoothnessRef.current = volumetricSmoothness;
+    volColorHexRef.current = volumetricColorHex;
+    volSymmetryRef.current = volumetricSymmetry;
+    onVolStrokeEndRef.current = onVolumetricStrokeEnd;
+    onVolFrameSlowRef.current = onVolumetricFrameSlow;
   });
+
+  useEffect(() => {
+    if (!studioHandleRef) return;
+    studioHandleRef.current = {
+      captureSnapshot: (size = 384) => studioRef.current?.captureSnapshotDataUrl(size) ?? null,
+    };
+    return () => {
+      studioHandleRef.current = null;
+    };
+  }, [studioHandleRef]);
+
+  useEffect(() => {
+    if (volumetricMode && volumetricVolume && studioRef.current) {
+      studioRef.current.attachVolumetricVolume(volumetricVolume);
+      wakeRef.current?.();
+    } else if (!volumetricMode && studioRef.current) {
+      studioRef.current.attachVolumetricVolume(null);
+      wakeRef.current?.();
+    }
+  }, [volumetricMode, volumetricVolume, volumetricRevision]);
 
   // Mount Three.js 3D Clay Studio once
   useEffect(() => {
@@ -242,6 +315,9 @@ export function GameBenchCanvas({
       const studio = new ToHe3DStudio(glCanvas);
       studioRef.current = studio;
       webglFailedRef.current = false;
+      if (volModeRef.current && volVolumeRef.current) {
+        studio.attachVolumetricVolume(volVolumeRef.current);
+      }
       const box = containerRef.current?.getBoundingClientRect();
       if (box && box.width > 0 && box.height > 0) {
         studio.resize(box.width, box.height, Math.min(window.devicePixelRatio || 1, 2));
@@ -305,7 +381,7 @@ export function GameBenchCanvas({
     lastReportedMixRef.current = 0;
     launchRef.current = { offset: 0, vel: 0 };
     whistlePulseRef.current = 0;
-    viewRef.current = { yaw: 0.14, yawVel: 0, pitch: 0, dentX: 0, dentY: 0, dentStrength: 0 };
+    viewRef.current = { yaw: 0.14, yawVel: 0, pitch: 0, zoom: 5.15, dentX: 0, dentY: 0, dentStrength: 0 };
     wakeRef.current?.();
   }, [resetSimTick]);
 
@@ -515,6 +591,7 @@ export function GameBenchCanvas({
 
       // 1. Render real-time 3D WebGL scene
       if (studioRef.current && !webglFailedRef.current) {
+        const frameStart = volModeRef.current ? performance.now() : 0;
         studioRef.current.render(
           {
             phase: curPhase,
@@ -534,9 +611,23 @@ export function GameBenchCanvas({
             flickOffset: launchRef.current.offset / Math.max(1, height),
             showSocketForAcc: curPhase === 'style' ? showSocketRef.current : null,
             dragPreviewAcc: curPhase === 'style' ? dragPreviewRef.current : null,
+            volumetricMode: volModeRef.current,
+            volumetricZoom: v.zoom,
           },
           timeSec,
         );
+        if (volModeRef.current) {
+          const frameMs = performance.now() - frameStart;
+          if (frameMs > 33) {
+            slowFrameStreakRef.current += 1;
+            if (slowFrameStreakRef.current >= 4) {
+              slowFrameStreakRef.current = 0;
+              onVolFrameSlowRef.current?.();
+            }
+          } else {
+            slowFrameStreakRef.current = 0;
+          }
+        }
       }
 
       // 2. Render transparent 2D HUD overlay (or full 2D fallback if WebGL unavailable)
@@ -651,6 +742,94 @@ export function GameBenchCanvas({
     const { x, y, w, h } = toLocal(e);
     const curPhase = phaseRef.current;
 
+    // 0. Volumetric SDF Free Sculpt mode: click clay to sculpt, drag background to orbit!
+    if (volModeRef.current && volVolumeRef.current && studioRef.current) {
+      e.currentTarget.setPointerCapture?.(e.pointerId);
+      const ndcX = (x / Math.max(1, w)) * 2 - 1;
+      const ndcY = -(y / Math.max(1, h)) * 2 + 1;
+      const hit = studioRef.current.raycastVolumetricClay(ndcX, ndcY);
+      const now = performance.now();
+
+      if (hit && hit.hitClay) {
+        const tool = volToolRef.current;
+        const radius = 0.06 + (volBrushSizeRef.current / 100) * 0.22;
+        const smoothness = 0.02 + (volSmoothnessRef.current / 100) * 0.18;
+        const pt: [number, number, number] =
+          tool === 'add'
+            ? [
+                hit.localPoint[0] + hit.localNormal[0] * radius * 0.14,
+                hit.localPoint[1] + hit.localNormal[1] * radius * 0.14,
+                hit.localPoint[2] + hit.localNormal[2] * radius * 0.14,
+              ]
+            : hit.localPoint;
+
+        volVolumeRef.current.beginStroke(
+          tool,
+          radius,
+          smoothness,
+          volColorHexRef.current,
+          volSymmetryRef.current,
+        );
+        volVolumeRef.current.appendStrokeSegment(pt, pt);
+        studioRef.current.syncDirtyVolumetricChunks();
+
+        volStrokeRef.current = {
+          active: true,
+          lastPt: pt,
+          worldDepth: hit.worldDepth,
+        };
+        ptrRef.current = {
+          active: true,
+          id: e.pointerId,
+          startX: x,
+          startY: y,
+          lastX: x,
+          lastY: y,
+          lastTrailX: x,
+          lastTrailY: y,
+          lastSquishX: x,
+          lastSquishY: y,
+          startTime: now,
+          carveStartX: x,
+          carveStartY: y,
+          carveCurX: x,
+          carveCurY: y,
+          isCarving: false,
+          isKneading: false,
+          isOrbiting: false,
+        };
+        pushPointerTrail(simRef.current, x / Math.max(1, w), y / Math.max(1, h), volColorHexRef.current);
+        playGameSfx(tool === 'carve' ? 'sfx-comb-carve' : 'sfx-clay-squish', 0.5, 70);
+        wakeRef.current?.();
+        return;
+      }
+
+      // Clicked outside clay -> orbit turntable smoothly
+      volStrokeRef.current = { active: false, lastPt: null, worldDepth: 5.0 };
+      ptrRef.current = {
+        active: true,
+        id: e.pointerId,
+        startX: x,
+        startY: y,
+        lastX: x,
+        lastY: y,
+        lastTrailX: x,
+        lastTrailY: y,
+        lastSquishX: x,
+        lastSquishY: y,
+        startTime: now,
+        carveStartX: x,
+        carveStartY: y,
+        carveCurX: x,
+        carveCurY: y,
+        isCarving: false,
+        isKneading: false,
+        isOrbiting: true,
+      };
+      wakeRef.current?.();
+      return;
+    }
+
     // 1. Tap the 3D crimson "tò te" whistle for a joyful two-note flute call!
     if (!combRef.current) {
       const wPos = studioRef.current?.getWhistleNormalized(curPhase) ?? { nx: 0.72, ny: 0.78 };
@@ -713,6 +892,50 @@ export function GameBenchCanvas({
     const curPhase = phaseRef.current;
     const dx = x - p.lastX;
     const dy = y - p.lastY;
+
+    if (volModeRef.current && volStrokeRef.current.active && volVolumeRef.current && studioRef.current) {
+      const ndcX = (x / Math.max(1, w)) * 2 - 1;
+      const ndcY = -(y / Math.max(1, h)) * 2 + 1;
+      const tool = volToolRef.current;
+      // For Add Clay, project along the stroke's constant depth plane so tubes extend smoothly
+      // without snowballing straight toward the camera lens.
+      const hit =
+        tool === 'add'
+          ? studioRef.current.raycastVolumetricClay(ndcX, ndcY, volStrokeRef.current.worldDepth)
+          : studioRef.current.raycastVolumetricClay(ndcX, ndcY);
+      if (hit) {
+        const nextPt: [number, number, number] =
+          tool === 'add' && hit.hitClay && hit.worldDepth < volStrokeRef.current.worldDepth - 0.06
+            ? (studioRef.current.raycastVolumetricClay(ndcX, ndcY, volStrokeRef.current.worldDepth)
+                ?.localPoint ?? hit.localPoint)
+            : hit.localPoint;
+        const prevPt = volStrokeRef.current.lastPt ?? nextPt;
+        const moveDist = Math.hypot(
+          nextPt[0] - prevPt[0],
+          nextPt[1] - prevPt[1],
+          nextPt[2] - prevPt[2],
+        );
+        if (moveDist >= 0.028) {
+          volVolumeRef.current.appendStrokeSegment(prevPt, nextPt);
+          volStrokeRef.current.lastPt = nextPt;
+          if (tool !== 'add' && hit.hitClay) volStrokeRef.current.worldDepth = hit.worldDepth;
+          if (Math.hypot(x - p.lastTrailX, y - p.lastTrailY) >= 8) {
+            pushPointerTrail(simRef.current, x / Math.max(1, w), y / Math.max(1, h), volColorHexRef.current);
+            p.lastTrailX = x;
+            p.lastTrailY = y;
+          }
+          if (Math.hypot(x - p.lastSquishX, y - p.lastSquishY) >= 44) {
+            playGameSfx(tool === 'carve' ? 'sfx-comb-carve' : 'sfx-clay-squish', 0.36, 95);
+            p.lastSquishX = x;
+            p.lastSquishY = y;
+          }
+        }
+      }
+      p.lastX = x;
+      p.lastY = y;
+      wakeRef.current?.();
+      return;
+    }
 
     if (curPhase === 'dye' && p.isKneading) {
       const nx = ((x / Math.max(1, w)) - 0.5) * 2.2;
@@ -803,6 +1026,14 @@ export function GameBenchCanvas({
     const { x, y, w, h } = toLocal(e);
     const curPhase = phaseRef.current;
 
+    if (volModeRef.current && volStrokeRef.current.active && volVolumeRef.current) {
+      volStrokeRef.current = { active: false, lastPt: null, worldDepth: 5.0 };
+      volVolumeRef.current.commitStroke();
+      onVolStrokeEndRef.current?.();
+      wakeRef.current?.();
+      return;
+    }
+
     if (p.isKneading) {
       p.isKneading = false;
       kneadSampleRef.current.hasDir = false;
@@ -870,6 +1101,11 @@ export function GameBenchCanvas({
     p.active = false;
     p.isCarving = false;
     p.isOrbiting = false;
+    if (volModeRef.current && volStrokeRef.current.active && volVolumeRef.current) {
+      volStrokeRef.current = { active: false, lastPt: null, worldDepth: 5.0 };
+      volVolumeRef.current.commitStroke();
+      onVolStrokeEndRef.current?.();
+    }
     if (p.isKneading) {
       p.isKneading = false;
       kneadSampleRef.current.hasDir = false;
@@ -894,6 +1130,14 @@ export function GameBenchCanvas({
   const handleSpin360 = () => {
     playGameSfx('sfx-bamboo-tap', 0.45);
     viewRef.current.yawVel = 4.6;
+    wakeRef.current?.();
+  };
+
+  const handleWheel = (e: React.WheelEvent<HTMLCanvasElement>) => {
+    if (!volModeRef.current) return;
+    e.preventDefault();
+    const delta = e.deltaY * 0.0032;
+    viewRef.current.zoom = Math.max(3.1, Math.min(7.6, viewRef.current.zoom + delta));
     wakeRef.current?.();
   };
 
@@ -925,15 +1169,19 @@ export function GameBenchCanvas({
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
         onPointerCancel={handlePointerCancel}
+        onWheel={handleWheel}
         onLostPointerCapture={(e) => {
           if (ptrRef.current.active && ptrRef.current.id === e.pointerId) handlePointerCancel(e);
         }}
         data-testid="bench-canvas"
-        className="clay-canvas-surface relative z-10 block h-full w-full touch-none cursor-grab active:cursor-grabbing"
+        className={cn(
+          'clay-canvas-surface relative z-10 block h-full w-full touch-none',
+          volumetricMode ? 'cursor-crosshair' : 'cursor-grab active:cursor-grabbing',
+        )}
       />
 
-      {/* Interactive 360° Spin pill in Style & Serve phases */}
-      {is3DActive && (phase === 'style' || phase === 'serve') && (
+      {/* Interactive 360° Spin pill in Style, Serve, and Volumetric Free Sculpt */}
+      {is3DActive && (volumetricMode || phase === 'style' || phase === 'serve') && (
         <button
           type="button"
           onClick={handleSpin360}
@@ -943,6 +1191,17 @@ export function GameBenchCanvas({
           <RotateCw className="size-3.5 text-[#916033]" aria-hidden="true" />
           <span>360°</span>
         </button>
+      )}
+
+      {/* Volumetric Free Sculpt bottom-left helper pill */}
+      {volumetricMode && (
+        <div
+          data-testid="volumetric-hint-pill"
+          className="pointer-events-none absolute bottom-3 left-3 z-20 inline-flex max-w-[90%] items-center gap-1.5 rounded-full border border-[#E1BFB9] bg-[#FFFDF8]/92 px-3.5 py-1.5 text-[11px] font-semibold text-[#59413D] shadow-sm backdrop-blur-sm"
+        >
+          <Hand className="size-3.5 shrink-0 text-[#A62515]" aria-hidden="true" />
+          <span className="truncate">Drag to orbit · Scroll to zoom · Click clay to sculpt</span>
+        </div>
       )}
 
       {/* Floating word bubble: target word + phonetic; meaning only per gloss setting */}
@@ -985,7 +1244,7 @@ export function GameBenchCanvas({
         })()}
 
       {/* Dye: kneading bar + Quick Knead assist */}
-      {phase === 'dye' &&
+      {!volumetricMode && phase === 'dye' &&
         (dyeReady ? (
           <div className="absolute inset-x-2.5 bottom-2.5 z-20 flex items-center justify-between gap-2">
             <span className={pill}>
@@ -1012,7 +1271,7 @@ export function GameBenchCanvas({
         ))}
 
       {/* Sculpt: pick-first hint or live gesture hint */}
-      {phase === 'sculpt' && (!mascotPicked || sculptActive) && (
+      {!volumetricMode && phase === 'sculpt' && (!mascotPicked || sculptActive) && (
         <div className={cn(pill, 'absolute bottom-2.5 left-1/2 z-20 max-w-[92%] -translate-x-1/2')}>
           <Hand className="size-3.5 shrink-0 text-[#916033]" aria-hidden="true" />
           <span className="truncate">

@@ -11,7 +11,7 @@
  *   `document.title` and audio. `glossLang` (off | vi | en) is the only extra meaning layer.
  */
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { BookOpen, Camera, Download, Mic, Sparkles, Star, X } from 'lucide-react';
+import { BookOpen, Camera, Download, Mic, Paintbrush, Sparkles, Star, X } from 'lucide-react';
 import {
   getGameAudioState,
   hydrateGameAudioPrefs,
@@ -25,6 +25,7 @@ import { getCulturalBridge } from '@/game/data/culturalBridges';
 import { getUiStrings } from '@/game/data/uiStrings';
 import { getUiStringsV6 } from '@/game/data/uiStringsV6';
 import { useToHeGameStore, type CollectedToHe } from '@/game/store/game-ui-store';
+import type { VolumetricFigurineDoc } from '@/game/engine/tohe3d/volumetricSdf';
 import { CULTURAL_ACCESSORIES, FOLK_BASES } from '@/atelier/data/atelierCatalog';
 import { mixPigments } from '@/atelier/engine/pigmentRecipes';
 import type { PostcardPayload } from '@/atelier/engine/postcardExporter';
@@ -102,6 +103,11 @@ export function ToHeGameRoot() {
   const markWordDiscovered = useToHeGameStore((s) => s.markWordDiscovered);
   const toggleGlaze = useToHeGameStore((s) => s.toggleGlaze);
   const addCollectionItem = useToHeGameStore((s) => s.addCollectionItem);
+  const activeVolumetricDraft = useToHeGameStore((s) => s.activeVolumetricDraft);
+  const setActiveVolumetricDraft = useToHeGameStore((s) => s.setActiveVolumetricDraft);
+
+  const [loadedVolumetricDoc, setLoadedVolumetricDoc] = useState<VolumetricFigurineDoc | null>(null);
+  const [volumetricLoadTick, setVolumetricLoadTick] = useState(0);
 
   const [view, setView] = useState<'landing' | 'play'>(() => (wallCode ? 'play' : 'landing'));
   const [playMode, setPlayMode] = useState<PlayMode>(() =>
@@ -195,12 +201,14 @@ export function ToHeGameRoot() {
     const localizedBridge = getCulturalBridge(item.dna.baseId, item.dna.accId, item.lang, lang);
     setAlbumPostcard({
       dna: item.dna,
-      titleVi:
-        item.dna.accId !== 'none' && accMeta
+      titleVi: item.volumetricDoc
+        ? 'Tò He Nặn Tự Do 3D'
+        : item.dna.accId !== 'none' && accMeta
           ? `${baseMeta.nameVi} · ${accMeta.nameVi}`
           : baseMeta.nameVi,
-      titleEn:
-        item.dna.accId !== 'none' && accMeta
+      titleEn: item.volumetricDoc
+        ? 'Volumetric Clay Sculpture'
+        : item.dna.accId !== 'none' && accMeta
           ? `${baseMeta.nameEn} · ${accMeta.nameEn}`
           : baseMeta.nameEn,
       nativeLine: item.nativeLine ?? fallbackCard.native,
@@ -210,7 +218,19 @@ export function ToHeGameRoot() {
       culturalNote: localizedBridge.title,
       locale: lang === 'vi' ? 'vi' : 'en',
       lang,
+      bakedSnapshotDataUrl: item.snapshotDataUrl,
     });
+  };
+
+  const openSavedVolumetricInStudio = (item: CollectedToHe) => {
+    if (!item.volumetricDoc) return;
+    playGameSfx('sfx-bamboo-tap', 0.6);
+    setLoadedVolumetricDoc(item.volumetricDoc);
+    setActiveVolumetricDraft(item.volumetricDoc);
+    setVolumetricLoadTick((t) => t + 1);
+    setPlayMode('free');
+    setView('play');
+    setAlbumOpen(false);
   };
 
   const viewProfile = GAME_LANG_PROFILES[lang] ?? GAME_LANG_PROFILES.en;
@@ -241,7 +261,7 @@ export function ToHeGameRoot() {
         />
       ) : (
         <GameStallScreen
-          key={`${activeMode}:${wallCode}`}
+          key={`${activeMode}:${wallCode}:${volumetricLoadTick}`}
           playMode={activeMode}
           wallCode={wallCode}
           lang={lang}
@@ -279,6 +299,8 @@ export function ToHeGameRoot() {
           onCompleteDaily={markDailyCompleted}
           onSaveResult={(item) => addCollectionItem(item)}
           onApplyReward={applyCraftReward}
+          initialVolumetricDoc={loadedVolumetricDoc ?? activeVolumetricDraft}
+          onChangeVolumetricDraft={setActiveVolumetricDraft}
         />
       )}
 
@@ -358,15 +380,19 @@ export function ToHeGameRoot() {
                       key={item.id}
                       className="paper-inset flex flex-col items-center gap-1.5 rounded-xl p-2.5 text-center"
                     >
-                      <div className="relative flex size-16 items-center justify-center rounded-xl bg-[#F3E7D0] p-1">
+                      <div className="relative flex size-16 items-center justify-center overflow-hidden rounded-xl bg-[#F3E7D0] p-1">
                         <img
-                          src={CLAY_THUMB[item.dna.baseId] ?? CLAY_THUMB.carp}
+                          src={item.snapshotDataUrl ?? (CLAY_THUMB[item.dna.baseId] ?? CLAY_THUMB.carp)}
                           alt=""
-                          className="h-full w-full object-contain"
+                          className={
+                            item.snapshotDataUrl
+                              ? 'h-full w-full rounded-lg object-cover'
+                              : 'h-full w-full object-contain'
+                          }
                         />
                         <span
                           className="absolute bottom-1 right-1 size-3.5 rounded-full border border-white"
-                          style={{ backgroundColor: blend.hex }}
+                          style={{ backgroundColor: item.volumetricDoc?.baseColorHex ?? blend.hex }}
                         />
                         {item.voiceBadge && (
                           <span
@@ -378,10 +404,14 @@ export function ToHeGameRoot() {
                         )}
                       </div>
                       <span className="max-w-full truncate text-xs font-bold text-[#1C140D]">
-                        {viewProfile.bases[item.dna.baseId].native}
+                        {item.volumetricDoc
+                          ? (item.culturalTitleEn ?? 'Volumetric Clay')
+                          : viewProfile.bases[item.dna.baseId].native}
                       </span>
                       <span className="line-clamp-1 text-[10px] font-semibold text-[#6B5440]">
-                        {itemBridge.title}
+                        {item.volumetricDoc
+                          ? `${item.volumetricDoc.ops.length} strokes · ${item.volumetricDoc.quality}`
+                          : itemBridge.title}
                       </span>
                       <div className="flex items-center gap-1">
                         <span className="rounded bg-[#C93B2B] px-1.5 py-0.5 font-mono text-[9px] font-bold text-white">
@@ -413,18 +443,30 @@ export function ToHeGameRoot() {
                           <Download className="size-3" aria-hidden="true" />
                           <span className="truncate">{ui.shelfCardBtn}</span>
                         </button>
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            albumNestedOpenerRef.current = e.currentTarget;
-                            playGameSfx('sfx-bamboo-tap', 0.6);
-                            setAlbumPhotoItem(item);
-                          }}
-                          className="lacquer-btn inline-flex min-h-8 cursor-pointer items-center justify-center gap-1 rounded-lg px-1.5 text-[10px] font-bold"
-                        >
-                          <Camera className="size-3" aria-hidden="true" />
-                          <span className="truncate">{ui.shelfArBtn}</span>
-                        </button>
+                        {item.volumetricDoc ? (
+                          <button
+                            type="button"
+                            data-testid="shelf-open-volumetric-btn"
+                            onClick={() => openSavedVolumetricInStudio(item)}
+                            className="lacquer-btn inline-flex min-h-8 cursor-pointer items-center justify-center gap-1 rounded-lg px-1.5 text-[10px] font-bold"
+                          >
+                            <Paintbrush className="size-3" aria-hidden="true" />
+                            <span className="truncate">Sculpt</span>
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              albumNestedOpenerRef.current = e.currentTarget;
+                              playGameSfx('sfx-bamboo-tap', 0.6);
+                              setAlbumPhotoItem(item);
+                            }}
+                            className="lacquer-btn inline-flex min-h-8 cursor-pointer items-center justify-center gap-1 rounded-lg px-1.5 text-[10px] font-bold"
+                          >
+                            <Camera className="size-3" aria-hidden="true" />
+                            <span className="truncate">{ui.shelfArBtn}</span>
+                          </button>
+                        )}
                       </div>
                     </div>
                   );
