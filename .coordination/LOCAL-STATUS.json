@@ -47,10 +47,10 @@
                     },
                     {
                         "role":  "studio-s0",
-                        "state":  "ready",
-                        "outcome":  "in_progress",
+                        "state":  "succeeded",
+                        "outcome":  "unknown",
                         "liveness":  "live",
-                        "sha":  "3455ad97277ec0bf8352986f1e691e82e5d9dec0"
+                        "sha":  "0a26a26242ae0b2d88e1eb88e7aa9d9d04e4710f"
                     }
                 ]
 }
