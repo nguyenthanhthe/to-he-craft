@@ -356,8 +356,8 @@ test('studio 3D contract: both modes require Three.js, surface recovery outside 
   assert.ok(workshop.includes('disabled={!rendererReady}'));
   assert.ok(workshop.includes("role={rendererState === 'unavailable' ? 'alert' : 'status'}"));
   assert.ok(workshop.includes('setRendererRetryTick((n) => n + 1)'));
-  assert.ok(workshop.includes("{ type: 'pause', nowMs }"));
-  assert.ok(workshop.includes("{ type: 'resume', nowMs }"));
+  assert.ok(workshop.includes('setSession((s) => applyCraftRendererState(s, next, nowMs))'));
+  assert.ok(workshop.includes('setPhase(retryCraftPhase)'));
   assert.ok(workshop.includes("session.status !== 'paused'"));
   assert.ok(workshop.includes('clockRunning = running && rendererReady'));
   assert.equal(workshop.includes('stitch-film'), false);
@@ -475,4 +475,19 @@ test('studio catalog: all 10 shapes, faces, accessories, pigments and VI/EN gree
       assert.ok(card.native.trim());
     }
   }
+});
+
+test('bench renderer: restore signal cannot claim a failed WebGL constructor is active', () => {
+  const canvas = createFakeCanvas();
+  const states: BenchRendererState[] = [];
+  const session = createBenchRendererSession({
+    canvas,
+    require3D: true,
+    createStudio() { throw new Error('no context'); },
+    onState: (state) => states.push(state),
+  });
+  canvas.fire('webglcontextrestored', {} as Event);
+  assert.equal(session.getStudio(), null);
+  assert.deepEqual(states, ['unavailable']);
+  session.dispose();
 });

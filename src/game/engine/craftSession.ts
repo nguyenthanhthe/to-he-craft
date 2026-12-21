@@ -1,8 +1,9 @@
-import type { FigurineDNA } from '@/atelier/engine/figurineDna';
+import { MAX_GROOVES, type FigurineDNA } from '@/atelier/engine/figurineDna';
 import { getPigmentMeta, mixPigments } from '@/atelier/engine/pigmentRecipes';
 import {
   evaluateCraftDelivery,
   type CraftDeliveryInput,
+  type CraftPhase,
   type CraftDeliveryResult,
   type FestivalOrderSpec,
 } from './craftLoopEngine';
@@ -117,4 +118,31 @@ export function advanceCraftSession(session: CraftSession, event: CraftSessionEv
   // As in the stall, a wrong greeting leaves the order open for another attempt.
   if (!result.registerMatched) return next;
   return { ...next, status: 'delivered', clock: null, result };
+}
+
+/** Keep renderer events and player updates in the same functional state queue. */
+export function applyCraftRendererState(
+  session: CraftSession,
+  renderer: import('./benchRenderer').BenchRendererState,
+  nowMs: number,
+): CraftSession {
+  if (renderer === 'active') return advanceCraftSession(session, { type: 'resume', nowMs });
+  if (renderer === 'context-lost' || renderer === 'unavailable') {
+    return advanceCraftSession(session, { type: 'pause', nowMs });
+  }
+  return session;
+}
+
+export function retryCraftPhase(phase: CraftPhase): CraftPhase {
+  return phase === 'serve' ? 'style' : phase;
+}
+
+export function editCraftGrooves(
+  session: CraftSession,
+  edit: { type: 'add'; stroke: FigurineDNA['grooves'][number] } | { type: 'undo' },
+): CraftSession {
+  const { grooves } = session.dna;
+  if (edit.type === 'add' ? grooves.length >= MAX_GROOVES : grooves.length === 0) return session;
+  const next = edit.type === 'add' ? [...grooves, edit.stroke] : grooves.slice(0, -1);
+  return { ...session, dna: { ...session.dna, grooves: next } };
 }

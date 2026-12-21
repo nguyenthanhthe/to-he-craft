@@ -1,12 +1,14 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import dynamic from 'next/dynamic';
 import { ArrowRight, Hand, Timer } from 'lucide-react';
 import type { CraftSession } from '@/game/engine/craftSession';
 import { CraftFilm } from './CraftFilm';
 import { STUDIO_COPY, type StudioLang } from './copy';
 import { StudioLangToggle } from './StudioLangToggle';
+
+const StudioLanguageContext = createContext<StudioLang>('vi');
 
 // No Three.js download or graphics context until the player chooses a mode.
 const StudioWorkshop = dynamic(() => import('./StudioWorkshop'), {
@@ -15,10 +17,7 @@ const StudioWorkshop = dynamic(() => import('./StudioWorkshop'), {
 });
 
 function StudioLoading() {
-  const [lang, setLang] = useState<StudioLang>('vi');
-  useEffect(() => {
-    setLang(document.documentElement.lang === 'en' ? 'en' : 'vi');
-  }, []);
+  const lang = useContext(StudioLanguageContext);
   return <p role="status" className="stitch-status">{STUDIO_COPY[lang].loadingWorkshop}</p>;
 }
 
@@ -65,7 +64,9 @@ export function StudioApp() {
           </div>
         </section>
       ) : (
-        <StudioWorkshop mode={scene} onBack={finish} lang={lang} onLangChange={setLang} />
+        <StudioLanguageContext.Provider value={lang}>
+          <StudioWorkshop mode={scene} onBack={finish} lang={lang} onLangChange={setLang} />
+        </StudioLanguageContext.Provider>
       )}
     </main>
   );

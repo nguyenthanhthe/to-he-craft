@@ -49,7 +49,7 @@ export function createBenchRendererSession<T extends DisposableStudio>(
   let disposed = false;
 
   const handleContextLost = (event: Event) => {
-    if (disposed) return;
+    if (disposed || !studio) return;
     // Required by the WebGL spec so the browser may later restore the context.
     event.preventDefault?.();
     state = 'context-lost';
@@ -58,17 +58,18 @@ export function createBenchRendererSession<T extends DisposableStudio>(
   };
 
   const handleContextRestored = () => {
-    if (disposed) return;
+    if (disposed || !studio || state !== 'context-lost') return;
     state = 'active';
     onState(state);
     onContextRestored?.();
   };
 
-  canvas.addEventListener('webglcontextlost', handleContextLost);
-  canvas.addEventListener('webglcontextrestored', handleContextRestored);
-
   try {
     studio = createStudio();
+    // Three.js owns its context lifecycle. Register after its renderer so
+    // its restore callback runs before consumers re-enable the bench.
+    canvas.addEventListener('webglcontextlost', handleContextLost);
+    canvas.addEventListener('webglcontextrestored', handleContextRestored);
     if (!disposed) {
       state = 'active';
       onState(state);

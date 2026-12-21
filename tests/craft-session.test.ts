@@ -5,6 +5,9 @@ import { mixPigments } from '@/atelier/engine/pigmentRecipes';
 import { FESTIVAL_ORDERS, evaluateCraftDelivery } from '@/game/engine/craftLoopEngine';
 import {
   advanceCraftSession,
+  applyCraftRendererState,
+  editCraftGrooves,
+  retryCraftPhase,
   countdownMs,
   createChallengeSession,
   createFreeSession,
@@ -142,4 +145,28 @@ test('craft session: identical events score Orders but leave Free untimed and un
   assert.ok(challenge.result);
   assert.equal('order' in free, false);
   assert.equal(serializeFigurineDna(free.dna), before);
+});
+
+test('craft session: batched groove edits compose and timeout during serve returns to finishing', () => {
+  const initial = createFreeSession(work);
+  const first = editCraftGrooves(initial, { type: 'add', stroke: [11, 12, 13, 14] });
+  const second = editCraftGrooves(first, { type: 'add', stroke: [21, 22, 23, 24] });
+  assert.equal(second.dna.grooves.length, work.grooves.length + 2);
+  assert.deepEqual(editCraftGrooves(second, { type: 'undo' }).dna.grooves, first.dna.grooves);
+  assert.equal(initial.dna.grooves.length, 1);
+  assert.equal(retryCraftPhase('serve'), 'style');
+  assert.equal(retryCraftPhase('dye'), 'dye');
+  assert.equal(retryCraftPhase('sculpt'), 'sculpt');
+});
+
+test('craft session: queued renderer loss and restore preserve the same elapsed time and DNA', () => {
+  const briefing = createChallengeSession(order, work);
+  assert.equal(applyCraftRendererState(briefing, 'active', 900), briefing);
+  const running = advanceCraftSession(briefing, { type: 'ready', nowMs: 1000 });
+  const paused = applyCraftRendererState(running, 'context-lost', 1500);
+  assert.equal(paused.mode === 'orders' && paused.status, 'paused');
+  assert.equal(applyCraftRendererState(paused, 'initializing', 5000), paused);
+  const resumed = applyCraftRendererState(paused, 'active', 5001);
+  assert.equal(countdownMs(resumed), 59500);
+  assert.equal(resumed.dna, work);
 });

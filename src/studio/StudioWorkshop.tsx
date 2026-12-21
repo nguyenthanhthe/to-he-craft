@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { ArrowLeft } from 'lucide-react';
 import { GameBenchCanvas } from '@/game/components/GameBenchCanvas';
 import type { BenchRendererState } from '@/game/engine/benchRenderer';
@@ -14,7 +14,8 @@ import {
   type CraftPhase, type FestivalTimeOfDay,
 } from '@/game/engine/craftLoopEngine';
 import {
-  advanceCraftSession, countdownMs, createChallengeSession, createFreeSession, type CraftSession,
+  advanceCraftSession, applyCraftRendererState, countdownMs, createChallengeSession, createFreeSession,
+  editCraftGrooves, retryCraftPhase, type CraftSession,
 } from '@/game/engine/craftSession';
 import { STUDIO_COPY, type StudioLang } from './copy';
 import { StudioLangToggle } from './StudioLangToggle';
@@ -51,9 +52,6 @@ export default function StudioWorkshop({ mode, onBack, lang, onLangChange }: Pro
   const [retryGreeting, setRetryGreeting] = useState(false);
   const [rendererState, setRendererState] = useState<BenchRendererState>('initializing');
   const [rendererRetryTick, setRendererRetryTick] = useState(0);
-  const sessionRef = useRef(session);
-  sessionRef.current = session;
-  const rendererPausedRef = useRef(false);
   const running = session.mode === 'orders' && session.status === 'running';
   const rendererReady = rendererState === 'active';
   const rendererFailed = rendererState === 'unavailable' || rendererState === 'context-lost';
@@ -64,23 +62,8 @@ export default function StudioWorkshop({ mode, onBack, lang, onLangChange }: Pro
   // expires or keeps counting) and resumes it once Three.js is live again.
   const handleRendererState = useCallback((next: BenchRendererState) => {
     setRendererState(next);
-    if (next === 'active') {
-      if (!rendererPausedRef.current) return;
-      rendererPausedRef.current = false;
-      const nowMs = performance.now();
-      setSession((s) => (s.mode === 'orders' && s.status === 'paused'
-        ? advanceCraftSession(s, { type: 'resume', nowMs })
-        : s));
-      return;
-    }
-    if (next !== 'context-lost' && next !== 'unavailable') return;
-    const current = sessionRef.current;
-    if (current.mode !== 'orders' || current.status !== 'running') return;
-    rendererPausedRef.current = true;
     const nowMs = performance.now();
-    setSession((s) => (s.mode === 'orders' && s.status === 'running'
-      ? advanceCraftSession(s, { type: 'pause', nowMs })
-      : s));
+    setSession((s) => applyCraftRendererState(s, next, nowMs));
   }, []);
 
   useEffect(() => {
@@ -113,6 +96,11 @@ export default function StudioWorkshop({ mode, onBack, lang, onLangChange }: Pro
     const result = recordSculptStroke(sculpt, accuracy);
     setSculpt(result.next);
     if (result.finishedNow) setPhase('style');
+  }
+
+  function startOrder() {
+    const nowMs = performance.now();
+    setSession((s) => advanceCraftSession(s, { type: 'ready', nowMs }));
   }
 
   function deliver(pickedTier: PolitenessTier, nowMs: number) {
@@ -159,7 +147,7 @@ export default function StudioWorkshop({ mode, onBack, lang, onLangChange }: Pro
             <p>{copy.briefingInstructions(parts)}</p>
             <p>{copy.briefingDuration(session.durationMs / 1000)}</p>
             <button type="button" className="stitch-action" onClick={() =>
-              setSession(advanceCraftSession(session, { type: 'ready', nowMs: performance.now() }))
+              startOrder()
             }>{copy.ready}</button>
           </>
         ) : (
@@ -173,7 +161,8 @@ export default function StudioWorkshop({ mode, onBack, lang, onLangChange }: Pro
             )}
             <button type="button" className="stitch-action" onClick={() => {
               if (status === 'expired') {
-                setSession(advanceCraftSession(session, { type: 'retry' }));
+                setSession((s) => advanceCraftSession(s, { type: 'retry' }));
+                setPhase(retryCraftPhase);
               } else {
                 setSession(newOrder());
                 setPhase('dye');
@@ -249,7 +238,7 @@ export default function StudioWorkshop({ mode, onBack, lang, onLangChange }: Pro
             celebrationTick={0}
             resetSimTick={resetTick}
             onMixChange={(mix) => edit({ mix })}
-            onAddGroove={(stroke) => edit({ grooves: [...dna.grooves, stroke].slice(0, MAX_GROOVES) })}
+            onAddGroove={(stroke) => setSession((s) => editCraftGrooves(s, { type: 'add', stroke }))}
             require3D
             rendererRetryTick={rendererRetryTick}
             onRendererStateChange={handleRendererState}
@@ -349,7 +338,7 @@ export default function StudioWorkshop({ mode, onBack, lang, onLangChange }: Pro
               </div>
               <p>{carving ? copy.carveHint(dna.grooves.length, MAX_GROOVES) : copy.rotateHint}</p>
               {dna.grooves.length > 0 && (
-                <button type="button" onClick={() => edit({ grooves: dna.grooves.slice(0, -1) })}>
+                <button type="button" onClick={() => setSession((s) => editCraftGrooves(s, { type: 'undo' }))}>
                   {copy.undoCarve}
                 </button>
               )}

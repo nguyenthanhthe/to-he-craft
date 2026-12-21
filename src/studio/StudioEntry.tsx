@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useSyncExternalStore } from 'react';
 import dynamic from 'next/dynamic';
 import { resolveStudioEntry } from './entry';
 import { StudioApp } from './StudioApp';
@@ -11,25 +11,27 @@ const LegacyWallJoin = dynamic(
   { ssr: false },
 );
 
-type Gate = 'gate' | 'pin' | 'wall' | 'studio';
+// A neutral server snapshot prevents flashing the intro on bookmarked legacy URLs.
+function readServerUrl() { return ''; }
+function readClientUrl() { return window.location.href; }
+function subscribeToUrl(onChange: () => void) {
+  window.addEventListener('popstate', onChange);
+  return () => window.removeEventListener('popstate', onChange);
+}
 
 export function StudioEntry() {
-  const [gate, setGate] = useState<Gate>('gate');
+  const url = useSyncExternalStore(subscribeToUrl, readClientUrl, readServerUrl);
+  const location = url ? new URL(url) : null;
+  const target = location ? resolveStudioEntry(location.search, location.origin) : null;
+  const pinHref = target?.kind === 'pin' ? target.href : null;
 
   useEffect(() => {
-    const target = resolveStudioEntry(window.location.search, window.location.origin);
-    if (target.kind === 'pin') {
-      setGate('pin');
-      window.location.replace(target.href);
-      return;
-    }
-    setGate(target.kind === 'wall' ? 'wall' : 'studio');
-  }, []);
+    if (pinHref) window.location.replace(pinHref);
+  }, [pinHref]);
 
-  // Neutral surface until the URL query is known, so legacy links never flash the film.
-  if (gate === 'gate' || gate === 'pin') {
+  if (!target || target.kind === 'pin') {
     return <div style={{ position: 'fixed', inset: 0, background: '#301c11' }} aria-hidden="true" />;
   }
-  if (gate === 'wall') return <LegacyWallJoin />;
+  if (target.kind === 'wall') return <LegacyWallJoin />;
   return <StudioApp />;
 }

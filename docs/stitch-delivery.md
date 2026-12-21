@@ -33,8 +33,13 @@ to `assets/stitch/` without re-encoding so their bytes stay auditable.
   match each source exactly.
 - Determinism: fixed source order, fixed encoder options, and no timestamps in
   the manifest. `npm run optimize:stitch` rewrites derivatives and
-  `assets/stitch/manifest.json`; `npm run check:stitch` re-encodes in memory and
-  fails if any derivative byte, manifest field, source hash, or budget drifts.
+  `assets/stitch/manifest.json`. `npm run check:stitch` verifies the checked-in
+  files' hashes, manifest, format, dimensions, byte budgets and decoded quality
+  without re-encoding. The decoder comparison tolerates at most 0.05 dB PSNR,
+  0.02 MAE and 2 maximum channel values of variance; the original quality
+  budgets still apply. `npm run check:stitch:exact` additionally requires
+  bit-identical output and fidelity in the pinned authoring encoder environment;
+  native AVIF builds can encode different bytes on different platforms.
 - The script verifies each source JPEG's bytes, dimensions and SHA-256 before
   encoding, removes any unexpected file from `public/stitch/`, and rejects a
   derivative whose decoded dimensions or media type differ from the contract.
@@ -72,8 +77,9 @@ decoded derivatives.
 - `tests/studio-entry.test.ts` checks the manifest hashes, bytes, dimensions,
   decoded fidelity, totals/budgets, and that `public/stitch/` contains only the
   eight AVIF derivatives (no originals).
-- `npm run check:stitch` re-encodes offline and confirms byte-for-byte
-  reproducibility; `npm run build` copies only the derivatives into `out/stitch/`.
+- `npm run check:stitch` verifies the committed artifact on each platform;
+  `npm run check:stitch:exact` checks byte-for-byte regeneration in the
+  authoring environment.
 - Delivery uses AVIF only; browsers without AVIF decoding cannot show the film
   and `CraftFilm` falls through on image error to the mode picker. A second
   format is intentionally omitted here to keep the static export lean.
