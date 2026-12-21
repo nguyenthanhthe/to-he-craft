@@ -1266,7 +1266,7 @@ export function GameStallScreen({
             data-testid="coins-pill"
             title={`${ui6.coinsShortLabel} · ${ui6.streakShortLabel}`}
           >
-            <Coins className="size-4 text-[#B07A12]" aria-hidden="true" />
+            <Coins className="size-4 text-[var(--accent-gold-ink)]" aria-hidden="true" />
             <span className="tabular-nums" aria-label={ui6.coinsShortLabel}>
               {coins}
             </span>
@@ -1276,7 +1276,7 @@ export function GameStallScreen({
                 <span className="tabular-nums">{streak}</span>
               </span>
             )}
-            <span className="hidden items-center gap-0.5 border-l border-[#DFD2B8] pl-1.5 text-[#916033] xl:inline-flex">
+            <span className="hidden items-center gap-0.5 border-l border-[#DFD2B8] pl-1.5 text-[var(--bamboo-deep)] xl:inline-flex">
               <Crown className="size-3.5" aria-hidden="true" />
               {ui6.rankLabels[rank]}
             </span>
@@ -1465,7 +1465,7 @@ export function GameStallScreen({
                     <span
                       className={cn(
                         'inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px]',
-                        rushFever ? 'bg-[#C93B2B] text-white' : 'bg-[#F3E7D0] text-[#916033]',
+                        rushFever ? 'bg-[#C93B2B] text-white' : 'bg-[#F3E7D0] text-[var(--bamboo-deep)]',
                       )}
                     >
                       {rushFever ? <Zap className="size-3" aria-hidden="true" /> : <Flame className="size-3" aria-hidden="true" />}
@@ -2303,10 +2303,10 @@ export function GameStallScreen({
                     <div className="paper-inset rounded-xl px-3 py-2" data-testid="coin-breakdown">
                       <div className="flex items-center justify-between">
                         <span className="inline-flex items-center gap-1.5 font-serif text-sm font-extrabold">
-                          <Coins className="size-4 text-[#B07A12]" aria-hidden="true" />
+                          <Coins className="size-4 text-[var(--accent-gold-ink)]" aria-hidden="true" />
                           {ui6.coinsShortLabel}
                         </span>
-                        <span className="font-mono text-xl font-extrabold text-[#B07A12]">
+                        <span className="font-mono text-xl font-extrabold text-[var(--accent-gold-ink)]">
                           +<CoinCountUp target={delivery.totalCoinsEarned} />
                         </span>
                       </div>

@@ -178,17 +178,16 @@ export async function onRequestGet(context) {
     if (isAdmin) {
       const [feedbackRes, sessionsRes] = await Promise.all([
         env.ROOMS.prepare(
-          'SELECT id, anon_code, faculty, learned_new, comment, created_at FROM student_feedback ORDER BY created_at DESC LIMIT 25',
+          'SELECT anon_code, faculty, learned_new, comment, created_at FROM student_feedback ORDER BY created_at DESC LIMIT 25',
         ).all(),
         env.ROOMS.prepare(
-          'SELECT id, anon_code, faculty, mode, campaign_id, score, first_try_accuracy, retry_accuracy, duration_sec, completed, confidence, failed_trap, created_at FROM telemetry_sessions ORDER BY created_at DESC LIMIT 30',
+          'SELECT anon_code, faculty, mode, campaign_id, score, first_try_accuracy, retry_accuracy, duration_sec, completed, confidence, failed_trap, created_at FROM telemetry_sessions ORDER BY created_at DESC LIMIT 30',
         ).all(),
       ]);
 
       payload.recentFeedback = (
         Array.isArray(feedbackRes?.results) ? feedbackRes.results : []
       ).map((row) => ({
-        id: row.id,
         anonCode: row.anon_code || 'SV-0000',
         faculty: row.faculty,
         learnedNew: Number(row.learned_new) === 1,
@@ -199,7 +198,6 @@ export async function onRequestGet(context) {
       payload.recentSessions = (
         Array.isArray(sessionsRes?.results) ? sessionsRes.results : []
       ).map((row) => ({
-        id: row.id,
         anonCode: row.anon_code || 'SV-0000',
         faculty: row.faculty,
         mode: row.mode,
@@ -263,7 +261,7 @@ export async function onRequestPost(context) {
         return json({ ok: false, error: 'missing_faculty_or_mode' }, 400);
       }
 
-      const id = clampStr(body?.id, 64) || crypto.randomUUID();
+      const id = crypto.randomUUID();
       const anonCode = clampStr(body?.anonCode, 24) || 'SV-0000';
       const campaignId = clampStr(body?.campaignId, 80) || null;
       const score = Math.round(clampNum(body?.score, 0, 1000000, 0));
@@ -294,7 +292,7 @@ export async function onRequestPost(context) {
       const failedTrap = clampStr(body?.failedTrap, 120) || null;
 
       await env.ROOMS.prepare(
-        'INSERT INTO telemetry_sessions (id, anon_code, faculty, mode, campaign_id, score, first_try_accuracy, retry_accuracy, duration_sec, completed, confidence, failed_trap, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13) ON CONFLICT(id) DO UPDATE SET anon_code = ?2, faculty = ?3, mode = ?4, campaign_id = ?5, score = ?6, first_try_accuracy = COALESCE(?7, first_try_accuracy), retry_accuracy = COALESCE(?8, retry_accuracy), duration_sec = ?9, completed = ?10, confidence = COALESCE(?11, confidence), failed_trap = COALESCE(?12, failed_trap)',
+        'INSERT INTO telemetry_sessions (id, anon_code, faculty, mode, campaign_id, score, first_try_accuracy, retry_accuracy, duration_sec, completed, confidence, failed_trap, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)',
       )
         .bind(
           id,
@@ -322,13 +320,13 @@ export async function onRequestPost(context) {
         return json({ ok: false, error: 'missing_faculty' }, 400);
       }
 
-      const id = clampStr(body?.id, 64) || crypto.randomUUID();
+      const id = crypto.randomUUID();
       const anonCode = clampStr(body?.anonCode, 24) || 'SV-0000';
       const learnedNew = body?.learnedNew === true || body?.learnedNew === 1 ? 1 : 0;
       const comment = sanitizeComment(body?.comment, 240);
 
       await env.ROOMS.prepare(
-        'INSERT INTO student_feedback (id, anon_code, faculty, learned_new, comment, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6) ON CONFLICT(id) DO UPDATE SET anon_code = ?2, faculty = ?3, learned_new = ?4, comment = ?5',
+        'INSERT INTO student_feedback (id, anon_code, faculty, learned_new, comment, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)',
       )
         .bind(id, anonCode, faculty, learnedNew, comment, now)
         .run();
