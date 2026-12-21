@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 
 import {
@@ -2007,6 +2009,58 @@ test('test_freeform_clay_lumps_dna_mirror_wall_and_store', () => {
     dna: { ...freeDna, parts: [...sixteenParts, partTuple] },
   });
   assert.equal(wallTooMany.ok, false);
+});
+
+test('test_harden_out_secret_scan_and_no_obfuscation', () => {
+  const repoRoot = process.cwd();
+  const hardenScript = path.join(repoRoot, 'scripts', 'harden-out.mjs');
+  const pkg = JSON.parse(fs.readFileSync(path.join(repoRoot, 'package.json'), 'utf8')) as {
+    scripts?: Record<string, string>;
+    dependencies?: Record<string, string>;
+    devDependencies?: Record<string, string>;
+  };
+
+  assert.equal(pkg.dependencies?.['javascript-obfuscator'], undefined);
+  assert.equal(pkg.devDependencies?.['javascript-obfuscator'], undefined);
+  assert.equal(pkg.scripts?.build, 'next build && node scripts/harden-out.mjs');
+  assert.equal(pkg.scripts?.['build:plain'], 'next build');
+
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'tohe-harden-test-'));
+  try {
+    const chunksDir = path.join(tmpRoot, 'out', '_next', 'static', 'chunks');
+    fs.mkdirSync(chunksDir, { recursive: true });
+    const cleanFile = path.join(chunksDir, 'clean-chunk.js');
+    const cleanSource = 'export const greeting = "Xin chao To He";\n';
+    fs.writeFileSync(cleanFile, cleanSource, 'utf8');
+
+    const cleanRun = spawnSync(process.execPath, [hardenScript], {
+      cwd: tmpRoot,
+      encoding: 'utf8',
+    });
+    assert.equal(cleanRun.status, 0, `Expected clean harden-out to pass, stderr: ${cleanRun.stderr}`);
+    assert.match(cleanRun.stdout, /scanned 1 JS files/i);
+    assert.match(cleanRun.stdout, /secret scan clean/i);
+    assert.doesNotMatch(cleanRun.stdout, /obfuscated/i);
+    assert.equal(
+      fs.readFileSync(cleanFile, 'utf8'),
+      cleanSource,
+      'harden-out must not rewrite or obfuscate JS chunks',
+    );
+
+    const leakFile = path.join(chunksDir, 'leak-chunk.js');
+    const syntheticKey = ['AIza', 'SyDummyTestKey0123456789abcd'].join('');
+    fs.writeFileSync(leakFile, `export const key = "${syntheticKey}";\n`, 'utf8');
+
+    const leakRun = spawnSync(process.execPath, [hardenScript], {
+      cwd: tmpRoot,
+      encoding: 'utf8',
+    });
+    assert.notEqual(leakRun.status, 0, 'Expected harden-out to fail when a secret is present');
+    assert.match(leakRun.stderr, /SECRET VALUE FOUND/i);
+    assert.match(leakRun.stderr, /leak-chunk\.js/);
+  } finally {
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
 });
 
 test('test_telemetry_server_ids_and_append_only_inserts', async () => {
