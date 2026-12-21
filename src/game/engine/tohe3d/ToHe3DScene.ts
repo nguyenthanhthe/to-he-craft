@@ -23,9 +23,12 @@ import {
   type ClayMaterialSet,
 } from './clayMaterials';
 import {
+  CARVE_VIEW_CENTER_Y,
+  CARVE_VIEW_HALF_EXTENT,
   buildAccessory3D,
   buildBambooSkewerAndWhistle,
   buildCarvedGrooves3D,
+  collectCarvableClayMeshes,
   type MascotSockets,
   type SkewerAssembly,
 } from './accessories3d';
@@ -106,7 +109,10 @@ export class ToHe3DStudio {
   private activeClayMats: ClayMaterialSet | null = null;
   private activeSkewer: SkewerAssembly | null = null;
   private activeSockets: MascotSockets | null = null;
+  private activeMascotGroup: THREE.Group | null = null;
+  private activeCarvableMeshes: THREE.Mesh[] = [];
   private activePreviewGroup: THREE.Group | null = null;
+  private raycaster = new THREE.Raycaster();
   private activePreviewKey = '';
   private lastModelKey = '';
   private lastDoughPaintKey = '';
@@ -589,12 +595,14 @@ export class ToHe3DStudio {
 
     const mascot = buildMascot3D(dna.baseId, dna.faceId, mats);
     this.activeSockets = mascot.sockets;
+    this.activeMascotGroup = mascot.group;
+    this.activeCarvableMeshes = collectCarvableClayMeshes(mascot.group, mats);
     this.figurinePivot.add(mascot.group);
 
     const acc = buildAccessory3D(dna.accId, mascot.sockets, mats);
     if (acc) this.figurinePivot.add(acc);
 
-    const carved = buildCarvedGrooves3D(dna.grooves, mascot.sockets, mats);
+    const carved = buildCarvedGrooves3D(dna.grooves, mascot.sockets, mats, mascot.group);
     this.figurinePivot.add(carved);
   }
 
@@ -666,6 +674,110 @@ export class ToHe3DStudio {
       nx: (worldPos.x + 1) * 0.5,
       ny: (1 - worldPos.y) * 0.5,
     };
+  }
+
+  /**
+   * Raycast normalized [0..1] canvas coordinates against carvable clay meshes on the
+   * active 3D mascot only (ignores eyes, workbench, tray, skewer, and accessories).
+   */
+  raycastMascotPoint(nx: number, ny: number): THREE.Intersection | null {
+    if (
+      this.disposed ||
+      !this.figurinePivot.visible ||
+      !this.activeMascotGroup ||
+      this.activeCarvableMeshes.length === 0
+    ) {
+      return null;
+    }
+    this.figurinePivot.updateMatrixWorld(true);
+    this.camera.updateMatrixWorld(true);
+    const ndc = new THREE.Vector2(nx * 2 - 1, 1 - ny * 2);
+    this.raycaster.setFromCamera(ndc, this.camera);
+    const hits = this.raycaster.intersectObjects(this.activeCarvableMeshes, false);
+    return hits.length > 0 ? hits[0] : null;
+  }
+
+  /**
+   * Raycast a 2D comb drag `[nx0, ny0] -> [nx1, ny1]` (normalized [0..1] canvas coords)
+   * against the mascot's clay meshes and project the endpoints into the canonical
+   * `(yaw, pitch)` view plane `[0..1]`. Returns `null` if the drag misses the mascot.
+   */
+  raycastMascotStroke(
+    nx0: number,
+    ny0: number,
+    nx1: number,
+    ny1: number,
+    yaw: number,
+    pitch: number,
+  ): { u0: number; v0: number; u1: number; v1: number } | null {
+    if (
+      this.disposed ||
+      !this.figurinePivot.visible ||
+      !this.activeMascotGroup ||
+      this.activeCarvableMeshes.length === 0
+    ) {
+      return null;
+    }
+
+    this.figurinePivot.updateMatrixWorld(true);
+    this.camera.updateMatrixWorld(true);
+
+    const ndc = new THREE.Vector2();
+    const castAt = (nx: number, ny: number): THREE.Intersection | null => {
+      ndc.set(nx * 2 - 1, 1 - ny * 2);
+      this.raycaster.setFromCamera(ndc, this.camera);
+      const hits = this.raycaster.intersectObjects(this.activeCarvableMeshes, false);
+      return hits.length > 0 ? hits[0] : null;
+    };
+
+    const startHit = castAt(nx0, ny0);
+    const endHit = castAt(nx1, ny1);
+    let refHit: THREE.Intersection | null = startHit ?? endHit;
+
+    if (!refHit) {
+      for (const f of [0.25, 0.5, 0.75]) {
+        const hit = castAt(nx0 + (nx1 - nx0) * f, ny0 + (ny1 - ny0) * f);
+        if (hit) {
+          refHit = hit;
+          break;
+        }
+      }
+    }
+
+    if (!refHit) return null;
+
+    const camForward = new THREE.Vector3();
+    this.camera.getWorldDirection(camForward);
+    const fallbackPlane = new THREE.Plane().setFromNormalAndCoplanarPoint(camForward, refHit.point);
+
+    const resolveWorldEndpoint = (
+      nx: number,
+      ny: number,
+      directHit: THREE.Intersection | null,
+    ): THREE.Vector3 => {
+      if (directHit) return directHit.point.clone();
+      ndc.set(nx * 2 - 1, 1 - ny * 2);
+      this.raycaster.setFromCamera(ndc, this.camera);
+      const out = new THREE.Vector3();
+      return this.raycaster.ray.intersectPlane(fallbackPlane, out) ? out : refHit.point.clone();
+    };
+
+    const startWorld = resolveWorldEndpoint(nx0, ny0, startHit);
+    const endWorld = resolveWorldEndpoint(nx1, ny1, endHit);
+
+    const invMascotWorld = this.activeMascotGroup.matrixWorld.clone().invert();
+    const qView = new THREE.Quaternion().setFromEuler(new THREE.Euler(pitch, yaw, 0, 'XYZ'));
+    const toViewUV = (worldPt: THREE.Vector3): [number, number] => {
+      const localPt = worldPt.clone().applyMatrix4(invMascotWorld);
+      const viewPt = localPt.applyQuaternion(qView);
+      const u = viewPt.x / (2 * CARVE_VIEW_HALF_EXTENT) + 0.5;
+      const v = 0.5 - (viewPt.y - CARVE_VIEW_CENTER_Y) / (2 * CARVE_VIEW_HALF_EXTENT);
+      return [u, v];
+    };
+
+    const [u0, v0] = toViewUV(startWorld);
+    const [u1, v1] = toViewUV(endWorld);
+    return { u0, v0, u1, v1 };
   }
 
   /** Project whistle position to normalized [0..1] canvas coords for hit-testing whistle clicks. */

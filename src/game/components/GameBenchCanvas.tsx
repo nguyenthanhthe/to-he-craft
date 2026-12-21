@@ -579,14 +579,21 @@ export function GameBenchCanvas({
       // Live 3-tooth bamboo comb preview stroke in Style + Comb tab
       const p = ptrRef.current;
       if (curPhase === 'style' && combRef.current && p.isCarving) {
+        const dx = p.carveCurX - p.carveStartX;
+        const dy = p.carveCurY - p.carveStartY;
+        const len = Math.hypot(dx, dy);
+        const px = len > 0.5 ? -dy / len : 0;
+        const py = len > 0.5 ? dx / len : 1;
         ctx.save();
         ctx.strokeStyle = 'rgba(28, 20, 13, 0.55)';
         ctx.lineCap = 'round';
         ctx.lineWidth = 2.4;
-        for (const offset of [-4, 0, 4]) {
+        for (const offset of [-5, 0, 5]) {
+          const ox = px * offset;
+          const oy = py * offset;
           ctx.beginPath();
-          ctx.moveTo(p.carveStartX, p.carveStartY + offset);
-          ctx.lineTo(p.carveCurX, p.carveCurY + offset);
+          ctx.moveTo(p.carveStartX + ox, p.carveStartY + oy);
+          ctx.lineTo(p.carveCurX + ox, p.carveCurY + oy);
           ctx.stroke();
         }
         ctx.restore();
@@ -835,18 +842,39 @@ export function GameBenchCanvas({
     if (curPhase === 'style' && p.isCarving && combRef.current) {
       p.isCarving = false;
       if (Math.hypot(x - p.carveStartX, y - p.carveStartY) >= 12) {
-        const gx = w * 0.25;
-        const gy = h * 0.22;
-        const gw = w * 0.50;
-        const gh = h * 0.52;
-        const stroke = normalizeGrooveStroke(
-          (p.carveStartX - gx) / gw,
-          (p.carveStartY - gy) / gh,
-          (x - gx) / gw,
-          (y - gy) / gh,
-        );
-        onAddGroove(stroke);
-        playGameSfx('sfx-comb-carve', 0.7);
+        const studio = studioRef.current;
+        if (studio && !webglFailedRef.current) {
+          const safeW = Math.max(1, w);
+          const safeH = Math.max(1, h);
+          const yaw = viewRef.current.yaw;
+          const pitch = viewRef.current.pitch;
+          const hit = studio.raycastMascotStroke(
+            p.carveStartX / safeW,
+            p.carveStartY / safeH,
+            x / safeW,
+            y / safeH,
+            yaw,
+            pitch,
+          );
+          if (hit) {
+            const stroke = normalizeGrooveStroke(hit.u0, hit.v0, hit.u1, hit.v1, yaw, pitch);
+            onAddGroove(stroke);
+            playGameSfx('sfx-comb-carve', 0.7);
+          }
+        } else {
+          const gx = w * 0.25;
+          const gy = h * 0.22;
+          const gw = w * 0.50;
+          const gh = h * 0.52;
+          const stroke = normalizeGrooveStroke(
+            (p.carveStartX - gx) / gw,
+            (p.carveStartY - gy) / gh,
+            (x - gx) / gw,
+            (y - gy) / gh,
+          );
+          onAddGroove(stroke);
+          playGameSfx('sfx-comb-carve', 0.7);
+        }
       }
       wakeRef.current?.();
       return;

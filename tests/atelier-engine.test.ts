@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import * as THREE from 'three';
 
 import {
   FOLK_ORDER_PRESETS,
@@ -79,14 +80,22 @@ import {
   FOLK_BASE_IDS,
   MAX_DNA_BYTES,
   createDefaultDna,
+  dequantizeGroovePitch,
+  dequantizeGrooveYaw,
+  getGrooveViewAngles,
   mulberry32,
   normalizeGrooveStroke,
   parseFigurineDna,
+  quantizeGroovePitch,
+  quantizeGrooveYaw,
   serializeFigurineDna,
   validateStrictDnaPayload,
   type AccessoryId,
   type GrooveStroke,
 } from '@/atelier/engine/figurineDna';
+import { buildCarvedGrooves3D } from '@/game/engine/tohe3d/accessories3d';
+import { buildMascot3D } from '@/game/engine/tohe3d/mascots3d';
+import type { ClayMaterialSet } from '@/game/engine/tohe3d/clayMaterials';
 import {
   CLAY_NODE_COUNT,
   PARTICLE_POOL_SIZE,
@@ -1738,4 +1747,174 @@ test('test_mascot_accessory_anchors_60_grid_and_hat_invariants', () => {
     }
   }
   assert.equal(totalChecked, 60);
+});
+
+test('test_groove_stroke_6tuple_dna_validation_and_angle_quantization', () => {
+  // 1. Worst-case 6 strokes x 6 integers (all 255) stays strictly within MAX_DNA_BYTES (400B)
+  const maxSixTupleGrooves: GrooveStroke[] = [
+    [255, 255, 255, 255, 255, 255],
+    [255, 255, 255, 255, 255, 255],
+    [255, 255, 255, 255, 255, 255],
+    [255, 255, 255, 255, 255, 255],
+    [255, 255, 255, 255, 255, 255],
+    [255, 255, 255, 255, 255, 255],
+  ];
+  const maxDna = createDefaultDna({
+    baseId: 'dragonfly',
+    p1: 'nhonoi',
+    p2: 'cham',
+    mix: 100,
+    squash: -30,
+    faceId: 'proud',
+    accId: 'ushanka',
+    grooves: maxSixTupleGrooves,
+    lang: 'ru',
+    tier: 'respectful',
+    seed: 4294967295,
+  });
+
+  const serialized = serializeFigurineDna(maxDna);
+  const byteLen = Buffer.byteLength(serialized, 'utf8');
+  assert.ok(byteLen <= MAX_DNA_BYTES, `6x6 groove DNA must be <= ${MAX_DNA_BYTES}B, got ${byteLen}B`);
+  assert.deepEqual(parseFigurineDna(JSON.parse(serialized)), maxDna);
+
+  const strictMax = validateStrictDnaPayload(maxDna);
+  assert.equal(strictMax.ok, true);
+  if (strictMax.ok) {
+    assert.deepEqual(strictMax.dna.grooves, maxSixTupleGrooves);
+  }
+
+  const wallMax = validateWallPostBody({ code: 'ULIS26', dna: maxDna });
+  assert.equal(wallMax.ok, true);
+  if (wallMax.ok) {
+    assert.deepEqual(wallMax.dna.grooves, maxSixTupleGrooves);
+  }
+
+  // 2. Mixed legacy 4-integer and new 6-integer strokes validate cleanly
+  const mixedGrooves: GrooveStroke[] = [
+    [54, 130, 112, 154],
+    normalizeGrooveStroke(0.3, 0.4, 0.7, 0.6, Math.PI, -0.24),
+  ];
+  const mixedDna = createDefaultDna({ grooves: mixedGrooves });
+  assert.equal(validateStrictDnaPayload(mixedDna).ok, true);
+  assert.equal(validateWallPostBody({ code: 'ULIS26', dna: mixedDna }).ok, true);
+  assert.deepEqual(parseFigurineDna(mixedDna).grooves, mixedGrooves);
+
+  // 3. Invalid tuple lengths (3, 5, 7) and out-of-range coordinates are rejected
+  assert.equal(validateStrictDnaPayload({ ...mixedDna, grooves: [[10, 20, 30]] }).ok, false);
+  assert.equal(validateStrictDnaPayload({ ...mixedDna, grooves: [[10, 20, 30, 40, 50]] }).ok, false);
+  assert.equal(validateStrictDnaPayload({ ...mixedDna, grooves: [[10, 20, 30, 40, 50, 60, 70]] }).ok, false);
+  assert.equal(validateStrictDnaPayload({ ...mixedDna, grooves: [[10, 20, 30, 40, 256, 128]] }).ok, false);
+  assert.equal(validateWallPostBody({ code: 'ULIS26', dna: { ...mixedDna, grooves: [[10, 20, 30, 40, 50]] } }).ok, false);
+  assert.equal(parseFigurineDna({ ...mixedDna, grooves: [[10, 20, 30, 40, 50]] }).grooves.length, 0);
+
+  // 4. Yaw & pitch round-trip quantization accuracy
+  assert.equal(quantizeGrooveYaw(0), 0);
+  assert.equal(dequantizeGrooveYaw(0), 0);
+  assert.equal(quantizeGroovePitch(0), 128);
+  assert.equal(dequantizeGroovePitch(128), 0);
+
+  const maxYawErr = Math.PI / 256 + 1e-9;
+  for (const yaw of [-Math.PI, -2.35, -Math.PI * 0.5, -0.14, 0, 0.14, Math.PI * 0.5, Math.PI, Math.PI * 3]) {
+    const q = quantizeGrooveYaw(yaw);
+    assert.ok(Number.isInteger(q) && q >= 0 && q <= 255, `yawQ out of range: ${q}`);
+    const decoded = dequantizeGrooveYaw(q);
+    const angularDiff = Math.abs(Math.atan2(Math.sin(decoded - yaw), Math.cos(decoded - yaw)));
+    assert.ok(angularDiff <= maxYawErr, `yaw round-trip error ${angularDiff} > ${maxYawErr} for yaw=${yaw}`);
+  }
+
+  const maxPitchErr = (Math.PI * 0.5) / 254 + 1e-9;
+  for (const pitch of [-Math.PI * 0.5, -0.28, -0.1, 0, 0.15, 0.28, Math.PI * 0.5]) {
+    const q = quantizeGroovePitch(pitch);
+    assert.ok(Number.isInteger(q) && q >= 0 && q <= 255, `pitchQ out of range: ${q}`);
+    const decoded = dequantizeGroovePitch(q);
+    assert.ok(Math.abs(decoded - pitch) <= maxPitchErr, `pitch round-trip error too large for pitch=${pitch}`);
+  }
+
+  // Legacy 4-int defaults to front view (0, 0)
+  assert.deepEqual(getGrooveViewAngles([54, 130, 112, 154]), { yaw: 0, pitch: 0 });
+  const rotatedStroke = normalizeGrooveStroke(0.4, 0.4, 0.6, 0.6, Math.PI, 0.25);
+  assert.equal(rotatedStroke.length, 6);
+  const decodedAngles = getGrooveViewAngles(rotatedStroke);
+  assert.ok(Math.abs(Math.atan2(Math.sin(decodedAngles.yaw - Math.PI), Math.cos(decodedAngles.yaw - Math.PI))) <= maxYawErr);
+  assert.ok(Math.abs(decodedAngles.pitch - 0.25) <= maxPitchErr);
+});
+
+test('test_3d_raycasted_carved_grooves_rotated_wings_and_depth_split', () => {
+  const makeMockMats = (): ClayMaterialSet => {
+    const phys = (hex: string) => new THREE.MeshPhysicalMaterial({ color: hex, roughness: 0.48 });
+    const std = (hex: string) => new THREE.MeshStandardMaterial({ color: hex, roughness: 0.5 });
+    return {
+      primary: phys('#E11D48'),
+      accent: phys('#F59E0B'),
+      cream: phys('#FFF5E2'),
+      blush: phys('#F27885'),
+      gold: std('#F3B63A'),
+      crimson: phys('#D63228'),
+      jade: phys('#2D9A61'),
+      navy: phys('#243354'),
+      charcoal: phys('#2B2626'),
+      eye: phys('#171210'),
+      bamboo: std('#C89B5B'),
+      straw: std('#DFBF7C'),
+      wood: std('#B88450'),
+      fur: std('#FAF0DC'),
+      paper: std('#FFF9EC'),
+      dispose: () => {},
+    };
+  };
+
+  const mats = makeMockMats();
+
+  // 1. Back-view carving (yaw = PI) on carp lands on negative-Z back surface, not +Z front
+  const carp = buildMascot3D('carp', 'smile', mats);
+  const backStroke = normalizeGrooveStroke(0.42, 0.48, 0.58, 0.56, Math.PI, 0);
+  const backGroup = buildCarvedGrooves3D([backStroke], carp.sockets, mats, carp.group);
+  assert.ok(backGroup.children.length >= 3, `Expected >= 3 back-face ribbons, got ${backGroup.children.length}`);
+  for (const child of backGroup.children) {
+    const mesh = child as THREE.Mesh;
+    assert.equal(mesh.castShadow, false);
+    assert.equal(mesh.receiveShadow, true);
+    const mat = mesh.material as THREE.MeshStandardMaterial;
+    assert.equal(mat.polygonOffset, true);
+    const pos = mesh.geometry.attributes.position as THREE.BufferAttribute;
+    for (let i = 0; i < pos.count; i += 1) {
+      assert.ok(pos.getZ(i) < 0, `Back-carved vertex must have z < 0, got ${pos.getZ(i)}`);
+    }
+  }
+
+  // 2. Wing carving on dragonfly lands on the outer wing (|x| > 0.5, outside bodyRadius 0.32)
+  const dragonfly = buildMascot3D('dragonfly', 'smile', mats);
+  const wingStroke = normalizeGrooveStroke(0.68, 0.44, 0.84, 0.44, 0, 0);
+  const wingGroup = buildCarvedGrooves3D([wingStroke], dragonfly.sockets, mats, dragonfly.group);
+  assert.ok(wingGroup.children.length >= 3, `Expected >= 3 wing ribbons, got ${wingGroup.children.length}`);
+  let maxWingX = 0;
+  for (const child of wingGroup.children) {
+    const pos = (child as THREE.Mesh).geometry.attributes.position as THREE.BufferAttribute;
+    for (let i = 0; i < pos.count; i += 1) {
+      maxWingX = Math.max(maxWingX, pos.getX(i));
+    }
+  }
+  assert.ok(maxWingX > 0.65, `Dragonfly wing groove must reach outer wing (maxWingX=${maxWingX})`);
+
+  // 3. Depth discontinuity splits a tooth ribbon into separate segments instead of bridging space
+  const splitGroup = new THREE.Group();
+  const frontPart = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.45, 0.1), mats.primary);
+  frontPart.position.set(-0.22, 0.12, 0.45);
+  const backPart = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.45, 0.1), mats.accent);
+  backPart.position.set(0.22, 0.12, -0.25);
+  splitGroup.add(frontPart, backPart);
+  const acrossStroke = normalizeGrooveStroke(0.38, 0.50, 0.62, 0.50, 0, 0);
+  const splitRibbons = buildCarvedGrooves3D([acrossStroke], carp.sockets, mats, splitGroup);
+  // 3 teeth x 2 split segments across the 0.70 depth jump = 6 separate ribbon meshes
+  assert.equal(splitRibbons.children.length, 6, `Expected 6 split ribbons across depth jump, got ${splitRibbons.children.length}`);
+
+  // 4. Stroke completely missing the mascot produces 0 ribbons
+  const missStroke = normalizeGrooveStroke(0.02, 0.02, 0.10, 0.06, 0, 0);
+  const missGroup = buildCarvedGrooves3D([missStroke], carp.sockets, mats, carp.group);
+  assert.equal(missGroup.children.length, 0);
+
+  // 5. Legacy 4-integer preset stroke still produces front-face ribbons
+  const legacyGroup = buildCarvedGrooves3D([[54, 130, 112, 154]], carp.sockets, mats, carp.group);
+  assert.ok(legacyGroup.children.length >= 3, `Expected >= 3 legacy front ribbons, got ${legacyGroup.children.length}`);
 });

@@ -40,7 +40,9 @@ export type AtelierLangId = (typeof ATELIER_LANG_IDS)[number];
 export const POLITENESS_TIERS = ['blunt', 'friendly', 'respectful'] as const;
 export type PolitenessTier = (typeof POLITENESS_TIERS)[number];
 
-export type GrooveStroke = [number, number, number, number];
+export type GrooveStroke =
+  | [number, number, number, number]
+  | [number, number, number, number, number, number];
 
 export interface FigurineDNA {
   v: 1;
@@ -61,12 +63,21 @@ export const MAX_DNA_BYTES = 400;
 export const MAX_GROOVES = 6;
 
 const grooveCoordSchema = z.number().int().min(0).max(255);
-const grooveStrokeSchema = z.tuple([
+const grooveStroke4Schema = z.tuple([
   grooveCoordSchema,
   grooveCoordSchema,
   grooveCoordSchema,
   grooveCoordSchema,
 ]);
+const grooveStroke6Schema = z.tuple([
+  grooveCoordSchema,
+  grooveCoordSchema,
+  grooveCoordSchema,
+  grooveCoordSchema,
+  grooveCoordSchema,
+  grooveCoordSchema,
+]);
+const grooveStrokeSchema = z.union([grooveStroke4Schema, grooveStroke6Schema]);
 
 export const FigurineDnaSchema = z
   .object({
@@ -124,17 +135,76 @@ export function createDefaultDna(overrides?: Partial<FigurineDNA>): FigurineDNA 
   return parseFigurineDna({ ...base, ...overrides });
 }
 
-/** Quantize normalized [0..1] figurine-box coordinates into compact [0..255] integers. */
+const TWO_PI = Math.PI * 2;
+const GROOVE_PITCH_MAX = Math.PI * 0.5;
+const GROOVE_PITCH_CENTER = 128;
+const GROOVE_PITCH_HALF_SPAN = 127;
+
+/** Quantize turntable yaw (radians, wrapped mod 2π) into [0..255] with 0 exact at 0. */
+export function quantizeGrooveYaw(yaw: number): number {
+  const safe = Number.isFinite(yaw) ? yaw : 0;
+  const wrapped = ((safe % TWO_PI) + TWO_PI) % TWO_PI;
+  return Math.round((wrapped / TWO_PI) * 256) % 256;
+}
+
+/** Dequantize [0..255] yaw back into (-π, π] radians. */
+export function dequantizeGrooveYaw(q: number): number {
+  const clamped = Math.max(0, Math.min(255, Math.round(Number.isFinite(q) ? q : 0)));
+  const angle = (clamped / 256) * TWO_PI;
+  return angle > Math.PI ? angle - TWO_PI : angle;
+}
+
+/** Quantize turntable pitch (radians, clamped to [-π/2, π/2]) into [1..255] with 0 exact at 128. */
+export function quantizeGroovePitch(pitch: number): number {
+  const safe = Number.isFinite(pitch) ? pitch : 0;
+  const clamped = Math.max(-GROOVE_PITCH_MAX, Math.min(GROOVE_PITCH_MAX, safe));
+  return Math.max(
+    0,
+    Math.min(255, Math.round(GROOVE_PITCH_CENTER + (clamped / GROOVE_PITCH_MAX) * GROOVE_PITCH_HALF_SPAN)),
+  );
+}
+
+/** Dequantize [0..255] pitch back into [-π/2, π/2] radians. */
+export function dequantizeGroovePitch(q: number): number {
+  const clamped = Math.max(0, Math.min(255, Math.round(Number.isFinite(q) ? q : GROOVE_PITCH_CENTER)));
+  const raw = ((clamped - GROOVE_PITCH_CENTER) / GROOVE_PITCH_HALF_SPAN) * GROOVE_PITCH_MAX;
+  return Math.max(-GROOVE_PITCH_MAX, Math.min(GROOVE_PITCH_MAX, raw));
+}
+
+/** Decode view angles from a 4-int (front-only default) or 6-int groove stroke. */
+export function getGrooveViewAngles(stroke: GrooveStroke): { yaw: number; pitch: number } {
+  if (stroke.length === 6) {
+    return {
+      yaw: dequantizeGrooveYaw(stroke[4]),
+      pitch: dequantizeGroovePitch(stroke[5]),
+    };
+  }
+  return { yaw: 0, pitch: 0 };
+}
+
+/** Quantize normalized [0..1] figurine-box coordinates (and optional 3D yaw/pitch) into compact [0..255] integers. */
 export function normalizeGrooveStroke(
   x0: number,
   y0: number,
   x1: number,
   y1: number,
+  yaw?: number,
+  pitch?: number,
 ): GrooveStroke {
   const q = (v: number): number => {
     const clamped = Math.max(0, Math.min(1, Number.isFinite(v) ? v : 0));
     return Math.round(clamped * 255);
   };
+  if (yaw !== undefined || pitch !== undefined) {
+    return [
+      q(x0),
+      q(y0),
+      q(x1),
+      q(y1),
+      quantizeGrooveYaw(yaw ?? 0),
+      quantizeGroovePitch(pitch ?? 0),
+    ];
+  }
   return [q(x0), q(y0), q(x1), q(y1)];
 }
 
@@ -169,7 +239,7 @@ export function parseFigurineDna(raw: unknown): FigurineDNA {
   const cleanGrooves: GrooveStroke[] = [];
   for (const stroke of rawGrooves) {
     if (cleanGrooves.length >= MAX_GROOVES) break;
-    if (Array.isArray(stroke) && stroke.length === 4) {
+    if (Array.isArray(stroke) && (stroke.length === 4 || stroke.length === 6)) {
       const nums = stroke.map((v) =>
         typeof v === 'number' && Number.isFinite(v)
           ? Math.max(0, Math.min(255, Math.round(v)))
@@ -245,7 +315,11 @@ export function validateStrictDnaPayload(
     squash: parsed.data.squash,
     faceId: parsed.data.faceId,
     accId: parsed.data.accId,
-    grooves: parsed.data.grooves.map((g): GrooveStroke => [g[0], g[1], g[2], g[3]]),
+    grooves: parsed.data.grooves.map((g): GrooveStroke =>
+      g.length === 6
+        ? [g[0], g[1], g[2], g[3], g[4], g[5]]
+        : [g[0], g[1], g[2], g[3]],
+    ),
     lang: parsed.data.lang,
     tier: parsed.data.tier,
     seed: parsed.data.seed,

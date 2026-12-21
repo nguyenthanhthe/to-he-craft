@@ -9,8 +9,12 @@
  *  - Continuous authentic bamboo skewer with node rings + crimson clay whistle + wooden stand.
  */
 import * as THREE from 'three';
-import type { AccessoryId, GrooveStroke } from '@/atelier/engine/figurineDna';
-import type { ClayMaterialSet } from './clayMaterials';
+import {
+  getGrooveViewAngles,
+  type AccessoryId,
+  type GrooveStroke,
+} from '@/atelier/engine/figurineDna';
+import { getGrooveTroughTextures, type ClayMaterialSet } from './clayMaterials';
 
 export interface MascotSockets {
   /** Top-center of the mascot's skull where headwear rests snugly. */
@@ -484,72 +488,330 @@ export function buildAccessory3D(
   return root;
 }
 
+/** Canonical mascot-space view-plane framing for 6-integer 3D raycasted comb strokes. */
+export const CARVE_VIEW_CENTER_Y = 0.12;
+export const CARVE_VIEW_HALF_EXTENT = 1.45;
+
+const GROOVE_TOOTH_SPACING = 0.042;
+const GROOVE_RIBBON_HALF_WIDTH = 0.019;
+const GROOVE_SURFACE_LIFT = 0.0022;
+const GROOVE_DEPTH_JUMP_THRESHOLD = 0.14;
+const GROOVE_NORMAL_DOT_THRESHOLD = 0.25;
+const GROOVE_RAY_ORIGIN_Z = 3.2;
+
 /**
- * Project quantized bamboo-comb strokes (`[x0, y0, x1, y1]` in 0..255) directly onto
- * the 3D figurine's curved ellipsoidal clay torso as 3 parallel carved grooves!
+ * Collect only carvable clay meshes inside a mascot group (excludes glossy sesame eyes
+ * and unlit white eye-glint spheres).
+ */
+export function collectCarvableClayMeshes(
+  mascotGroup: THREE.Group,
+  mats: ClayMaterialSet,
+): THREE.Mesh[] {
+  const meshes: THREE.Mesh[] = [];
+  mascotGroup.traverse((child) => {
+    const mesh = child as THREE.Mesh;
+    if (!mesh.isMesh || !mesh.visible) return;
+    const mat = mesh.material;
+    if (!mat || Array.isArray(mat)) return;
+    if (mat === mats.eye) return;
+    if (mat instanceof THREE.MeshBasicMaterial) return;
+    meshes.push(mesh);
+  });
+  return meshes;
+}
+
+interface RibbonSample {
+  point: THREE.Vector3;
+  normal: THREE.Vector3;
+  depth: number;
+  color: THREE.Color;
+}
+
+function getMeshClayColor(mesh: THREE.Object3D, fallback: THREE.Color): THREE.Color {
+  const mat = (mesh as THREE.Mesh).material;
+  if (mat && !Array.isArray(mat) && 'color' in mat && (mat as THREE.MeshStandardMaterial).color instanceof THREE.Color) {
+    return (mat as THREE.MeshStandardMaterial).color;
+  }
+  return fallback;
+}
+
+function splitToothSamplesIntoSegments(
+  samples: ReadonlyArray<RibbonSample | null>,
+  maxStepDist: number,
+): RibbonSample[][] {
+  const segments: RibbonSample[][] = [];
+  let current: RibbonSample[] = [];
+
+  for (const sample of samples) {
+    if (!sample) {
+      if (current.length >= 2) segments.push(current);
+      current = [];
+      continue;
+    }
+
+    if (current.length > 0) {
+      const prev = current[current.length - 1];
+      const depthJump = Math.abs(sample.depth - prev.depth);
+      const spatialJump = sample.point.distanceTo(prev.point);
+      const normalDot = sample.normal.dot(prev.normal);
+      if (
+        depthJump > GROOVE_DEPTH_JUMP_THRESHOLD ||
+        spatialJump > maxStepDist ||
+        normalDot < GROOVE_NORMAL_DOT_THRESHOLD
+      ) {
+        if (current.length >= 2) segments.push(current);
+        current = [sample];
+        continue;
+      }
+    }
+
+    current.push(sample);
+  }
+
+  if (current.length >= 2) segments.push(current);
+  return segments;
+}
+
+function buildSurfaceRibbonGeometry(
+  segment: readonly RibbonSample[],
+  fallbackTangent: THREE.Vector3,
+): THREE.BufferGeometry {
+  const n = segment.length;
+  const positions = new Float32Array(n * 2 * 3);
+  const normals = new Float32Array(n * 2 * 3);
+  const uvs = new Float32Array(n * 2 * 2);
+  const indices = new Uint16Array((n - 1) * 6);
+
+  // Arc-length parameterization along v for even end-cap tapering on curved surfaces
+  const arcLen = new Float32Array(n);
+  let totalLen = 0;
+  for (let i = 1; i < n; i += 1) {
+    totalLen += segment[i].point.distanceTo(segment[i - 1].point);
+    arcLen[i] = totalLen;
+  }
+  const invTotalLen = totalLen > 1e-6 ? 1 / totalLen : 1 / Math.max(1, n - 1);
+
+  const tangent = new THREE.Vector3();
+  const binormal = new THREE.Vector3();
+  const center = new THREE.Vector3();
+  const left = new THREE.Vector3();
+  const right = new THREE.Vector3();
+
+  for (let i = 0; i < n; i += 1) {
+    const sample = segment[i];
+    const normal = sample.normal;
+
+    if (i === 0) {
+      tangent.subVectors(segment[1].point, segment[0].point);
+    } else if (i === n - 1) {
+      tangent.subVectors(segment[n - 1].point, segment[n - 2].point);
+    } else {
+      tangent.subVectors(segment[i + 1].point, segment[i - 1].point);
+    }
+
+    // Project tangent onto the local surface tangent plane
+    tangent.addScaledVector(normal, -tangent.dot(normal));
+    if (tangent.lengthSq() < 1e-8) {
+      tangent.copy(fallbackTangent).addScaledVector(normal, -fallbackTangent.dot(normal));
+    }
+    if (tangent.lengthSq() < 1e-8) {
+      const refAxis = Math.abs(normal.y) < 0.9 ? new THREE.Vector3(0, 1, 0) : new THREE.Vector3(1, 0, 0);
+      tangent.crossVectors(normal, refAxis);
+    }
+    tangent.normalize();
+
+    // B = N x T => T x B = +N so quad winding (L_i, L_{i+1}, R_i) faces outward along +N
+    binormal.crossVectors(normal, tangent).normalize();
+
+    center.copy(sample.point).addScaledVector(normal, GROOVE_SURFACE_LIFT);
+    left.copy(center).addScaledVector(binormal, -GROOVE_RIBBON_HALF_WIDTH);
+    right.copy(center).addScaledVector(binormal, GROOVE_RIBBON_HALF_WIDTH);
+
+    const vCoord = totalLen > 1e-6 ? arcLen[i] * invTotalLen : i / (n - 1);
+    const vIdx = i * 2;
+    positions[vIdx * 3] = left.x;
+    positions[vIdx * 3 + 1] = left.y;
+    positions[vIdx * 3 + 2] = left.z;
+    positions[(vIdx + 1) * 3] = right.x;
+    positions[(vIdx + 1) * 3 + 1] = right.y;
+    positions[(vIdx + 1) * 3 + 2] = right.z;
+
+    normals[vIdx * 3] = normal.x;
+    normals[vIdx * 3 + 1] = normal.y;
+    normals[vIdx * 3 + 2] = normal.z;
+    normals[(vIdx + 1) * 3] = normal.x;
+    normals[(vIdx + 1) * 3 + 1] = normal.y;
+    normals[(vIdx + 1) * 3 + 2] = normal.z;
+
+    uvs[vIdx * 2] = 0;
+    uvs[vIdx * 2 + 1] = vCoord;
+    uvs[(vIdx + 1) * 2] = 1;
+    uvs[(vIdx + 1) * 2 + 1] = vCoord;
+  }
+
+  for (let i = 0; i < n - 1; i += 1) {
+    const base = i * 2;
+    const tri = i * 6;
+    indices[tri] = base;
+    indices[tri + 1] = base + 2;
+    indices[tri + 2] = base + 1;
+    indices[tri + 3] = base + 1;
+    indices[tri + 4] = base + 2;
+    indices[tri + 5] = base + 3;
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  geo.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
+  geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+  geo.setIndex(new THREE.BufferAttribute(indices, 1));
+  return geo;
+}
+
+/**
+ * Raycast quantized bamboo-comb strokes (legacy 4-int front strokes or 6-int rotated strokes
+ * `[x0, y0, x1, y1, yawQ, pitchQ]`) directly onto the mascot's 3D clay meshes and build
+ * flush, surface-conforming recessed clay ribbon channels!
  */
 export function buildCarvedGrooves3D(
   grooves: readonly GrooveStroke[],
   sockets: MascotSockets,
   mats: ClayMaterialSet,
+  mascotGroup?: THREE.Group,
 ): THREE.Group {
   const group = new THREE.Group();
   group.name = 'carved-grooves-3d';
-  if (grooves.length === 0) return group;
+  if (grooves.length === 0 || !mascotGroup) return group;
 
-  const [cx, cy, cz] = sockets.bodyCenter;
-  const [rx, ry, rz] = sockets.bodyRadius;
+  const carvableMeshes = collectCarvableClayMeshes(mascotGroup, mats);
+  if (carvableMeshes.length === 0) return group;
 
-  const darkMat = new THREE.MeshStandardMaterial({
-    color: mats.primary.color.clone().multiplyScalar(0.55),
-    roughness: 0.72,
-    metalness: 0.0,
-  });
-  const lipMat = new THREE.MeshStandardMaterial({
-    color: mats.primary.color.clone().lerp(new THREE.Color('#FFF8EC'), 0.38),
-    roughness: 0.36,
-    metalness: 0.0,
-  });
+  mascotGroup.updateMatrixWorld(true);
+  const mascotWorldMatrix = mascotGroup.matrixWorld.clone();
+  const invMascotWorldMatrix = mascotWorldMatrix.clone().invert();
 
-  const projectToBody = (u: number, v: number): THREE.Vector3 => {
-    // Map normalized [0..1] into [-0.72..0.72] across the front of the body ellipsoid
-    const nx = (u - 0.5) * 1.44;
-    const ny = (0.5 - v) * 1.44;
-    const r2 = nx * nx + ny * ny;
-    const clampScale = r2 > 0.88 ? Math.sqrt(0.88 / r2) : 1;
-    const ex = nx * clampScale;
-    const ey = ny * clampScale;
-    const ez = Math.sqrt(Math.max(0.08, 1 - ex * ex - ey * ey));
-    return new THREE.Vector3(cx + ex * rx, cy + ey * ry, cz + ez * rz + 0.008);
+  const troughTextures = getGrooveTroughTextures();
+  const matCache = new Map<string, THREE.MeshStandardMaterial>();
+  const getRibbonMaterial = (baseColor: THREE.Color): THREE.MeshStandardMaterial => {
+    const key = baseColor.getHexString();
+    const cached = matCache.get(key);
+    if (cached) return cached;
+
+    const mat = new THREE.MeshStandardMaterial({
+      color: troughTextures ? baseColor.clone() : baseColor.clone().multiplyScalar(0.58),
+      map: troughTextures?.aoColorMap ?? null,
+      normalMap: troughTextures?.normalMap ?? null,
+      normalScale: new THREE.Vector2(1.4, 1.4),
+      roughness: Math.min(0.86, mats.primary.roughness + 0.14),
+      metalness: 0.0,
+      transparent: Boolean(troughTextures),
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
+      side: THREE.FrontSide,
+    });
+    matCache.set(key, mat);
+    return mat;
   };
 
-  for (const [qx0, qy0, qx1, qy1] of grooves) {
-    const u0 = qx0 / 255;
-    const v0 = qy0 / 255;
-    const u1 = qx1 / 255;
-    const v1 = qy1 / 255;
-    const du = u1 - u0;
-    const dv = v1 - v0;
-    const len = Math.hypot(du, dv) || 1;
-    const pu = -dv / len;
-    const pv = du / len;
+  const raycaster = new THREE.Raycaster();
+  const [cx, cy] = sockets.bodyCenter;
+  const [rx, ry] = sockets.bodyRadius;
 
-    // 3 parallel bamboo-comb teeth
-    for (const toothOffset of [-0.042, 0, 0.042]) {
-      const pts: THREE.Vector3[] = [];
-      for (let s = 0; s <= 7; s += 1) {
-        const f = s / 7;
-        pts.push(projectToBody(u0 + du * f + pu * toothOffset, v0 + dv * f + pv * toothOffset));
+  const originLocal = new THREE.Vector3();
+  const dirLocal = new THREE.Vector3();
+  const originWorld = new THREE.Vector3();
+  const dirWorld = new THREE.Vector3();
+  const strokeDirLocal = new THREE.Vector3();
+
+  for (const stroke of grooves) {
+    const u0 = stroke[0] / 255;
+    const v0 = stroke[1] / 255;
+    const u1 = stroke[2] / 255;
+    const v1 = stroke[3] / 255;
+    const { yaw, pitch } = getGrooveViewAngles(stroke);
+
+    const isFull3D = stroke.length === 6;
+    const toViewXY = (u: number, v: number): [number, number] =>
+      isFull3D
+        ? [(u - 0.5) * 2 * CARVE_VIEW_HALF_EXTENT, CARVE_VIEW_CENTER_Y + (0.5 - v) * 2 * CARVE_VIEW_HALF_EXTENT]
+        : [cx + (u - 0.5) * 1.44 * rx, cy + (0.5 - v) * 1.44 * ry];
+
+    const [vx0, vy0] = toViewXY(u0, v0);
+    const [vx1, vy1] = toViewXY(u1, v1);
+    const dvx = vx1 - vx0;
+    const dvy = vy1 - vy0;
+    const strokeLen = Math.hypot(dvx, dvy);
+    if (strokeLen < 0.01) continue;
+
+    // Perpendicular unit vector in view space for the 3 parallel comb teeth
+    const pvx = -dvy / strokeLen;
+    const pvy = dvx / strokeLen;
+
+    // Inverse of figurinePivot's (pitch, yaw) rotation transforms view rays into mascot-local space
+    const qInv = new THREE.Quaternion().setFromEuler(new THREE.Euler(pitch, yaw, 0, 'XYZ')).invert();
+    strokeDirLocal.set(dvx / strokeLen, dvy / strokeLen, 0).applyQuaternion(qInv).normalize();
+
+    const sampleCount = Math.max(10, Math.min(28, Math.ceil(strokeLen / 0.035)));
+    const maxStepDist = Math.max(0.18, (strokeLen / sampleCount) * 3.5);
+
+    for (const toothIdx of [-1, 0, 1]) {
+      const offX = pvx * GROOVE_TOOTH_SPACING * toothIdx;
+      const offY = pvy * GROOVE_TOOTH_SPACING * toothIdx;
+      const toothSamples: Array<RibbonSample | null> = [];
+
+      for (let s = 0; s <= sampleCount; s += 1) {
+        const f = s / sampleCount;
+        const vx = vx0 + dvx * f + offX;
+        const vy = vy0 + dvy * f + offY;
+
+        originLocal.set(vx, vy, GROOVE_RAY_ORIGIN_Z).applyQuaternion(qInv);
+        dirLocal.set(0, 0, -1).applyQuaternion(qInv).normalize();
+
+        originWorld.copy(originLocal).applyMatrix4(mascotWorldMatrix);
+        dirWorld.copy(dirLocal).transformDirection(mascotWorldMatrix).normalize();
+
+        raycaster.set(originWorld, dirWorld);
+        const hits = raycaster.intersectObjects(carvableMeshes, false);
+        if (hits.length === 0) {
+          toothSamples.push(null);
+          continue;
+        }
+
+        const hit = hits[0];
+        const pointLocal = hit.point.clone().applyMatrix4(invMascotWorldMatrix);
+        const normalLocal = hit.face
+          ? hit.face.normal
+              .clone()
+              .transformDirection(hit.object.matrixWorld)
+              .transformDirection(invMascotWorldMatrix)
+              .normalize()
+          : dirLocal.clone().negate();
+
+        // Ensure normal faces outward toward the ray origin
+        if (normalLocal.dot(dirLocal) > 0) {
+          normalLocal.negate();
+        }
+
+        toothSamples.push({
+          point: pointLocal,
+          normal: normalLocal,
+          depth: hit.distance,
+          color: getMeshClayColor(hit.object, mats.primary.color),
+        });
       }
-      const curve = new THREE.CatmullRomCurve3(pts);
-      const recess = new THREE.Mesh(new THREE.TubeGeometry(curve, 12, 0.011, 6, false), darkMat);
-      group.add(recess);
 
-      // Subtle sunlit upper catchlight ridge beside the tooth channel
-      const lipPts = pts.map((p) => new THREE.Vector3(p.x, p.y + 0.011, p.z + 0.004));
-      const lipCurve = new THREE.CatmullRomCurve3(lipPts);
-      const lip = new THREE.Mesh(new THREE.TubeGeometry(lipCurve, 10, 0.006, 5, false), lipMat);
-      group.add(lip);
+      const segments = splitToothSamplesIntoSegments(toothSamples, maxStepDist);
+      for (const segment of segments) {
+        const midSample = segment[Math.floor(segment.length * 0.5)];
+        const geo = buildSurfaceRibbonGeometry(segment, strokeDirLocal);
+        const ribbon = new THREE.Mesh(geo, getRibbonMaterial(midSample.color));
+        ribbon.castShadow = false;
+        ribbon.receiveShadow = true;
+        ribbon.renderOrder = 2;
+        group.add(ribbon);
+      }
     }
   }
 

@@ -31,6 +31,12 @@ let cachedBambooTex: THREE.CanvasTexture | null = null;
 let cachedWovenTrayTex: THREE.CanvasTexture | null = null;
 let cachedStrawTex: THREE.CanvasTexture | null = null;
 let cachedWoodTex: THREE.CanvasTexture | null = null;
+let cachedGrooveTrough: GrooveTroughTextures | null = null;
+
+export interface GrooveTroughTextures {
+  normalMap: THREE.CanvasTexture;
+  aoColorMap: THREE.CanvasTexture;
+}
 
 function mulberry(seed: number): () => number {
   let a = seed >>> 0;
@@ -235,6 +241,115 @@ export function getWoodTableTexture(): THREE.CanvasTexture {
   tex.repeat.set(2, 2);
   cachedWoodTex = tex;
   return tex;
+}
+
+function smoothstep(edge0: number, edge1: number, x: number): number {
+  const t = Math.max(0, Math.min(1, (x - edge0) / Math.max(1e-6, edge1 - edge0)));
+  return t * t * (3 - 2 * t);
+}
+
+function sampleGrooveHeight(u: number, v: number): number {
+  const ax = Math.abs((u - 0.5) * 2);
+  const endFade = smoothstep(0, 0.14, v) * smoothstep(0, 0.14, 1 - v);
+  let profile = 0;
+  if (ax < 0.62) {
+    const t = ax / 0.62;
+    profile -= 0.88 * Math.pow(Math.cos(t * Math.PI * 0.5), 1.5);
+  }
+  if (ax > 0.52 && ax < 0.94) {
+    const lipT = (ax - 0.52) / 0.42;
+    profile += 0.24 * Math.sin(lipT * Math.PI);
+  }
+  return profile * endFade;
+}
+
+/**
+ * Procedural tangent-space normal map + warm ambient-occlusion/alpha map for flush
+ * recessed bamboo-comb clay grooves with soft displaced clay lips and tapered ends.
+ * Returns null gracefully when `document` is unavailable (e.g. headless Node tests).
+ */
+export function getGrooveTroughTextures(): GrooveTroughTextures | null {
+  if (cachedGrooveTrough) return cachedGrooveTrough;
+  if (typeof document === 'undefined') return null;
+
+  const w = 64;
+  const h = 64;
+
+  const normalCanvas = document.createElement('canvas');
+  normalCanvas.width = w;
+  normalCanvas.height = h;
+  const nctx = normalCanvas.getContext('2d');
+
+  const aoCanvas = document.createElement('canvas');
+  aoCanvas.width = w;
+  aoCanvas.height = h;
+  const actx = aoCanvas.getContext('2d');
+
+  if (nctx && actx) {
+    const nImg = nctx.createImageData(w, h);
+    const aImg = actx.createImageData(w, h);
+    const eps = 1 / w;
+    const slopeStrength = 0.62;
+
+    for (let py = 0; py < h; py += 1) {
+      // Three.js CanvasTexture defaults to flipY = true, so py=0 is v=1
+      const v = 1 - py / (h - 1);
+      const endFade = smoothstep(0, 0.14, v) * smoothstep(0, 0.14, 1 - v);
+      for (let px = 0; px < w; px += 1) {
+        const u = px / (w - 1);
+        const ax = Math.abs((u - 0.5) * 2);
+
+        const dhdu =
+          (sampleGrooveHeight(Math.min(1, u + eps), v) - sampleGrooveHeight(Math.max(0, u - eps), v)) /
+          (2 * eps);
+        const dhdv =
+          (sampleGrooveHeight(u, Math.min(1, v + eps)) - sampleGrooveHeight(u, Math.max(0, v - eps))) /
+          (2 * eps);
+
+        let nx = -dhdu * slopeStrength;
+        let ny = -dhdv * slopeStrength;
+        let nz = 1;
+        const invLen = 1 / Math.hypot(nx, ny, nz);
+        nx *= invLen;
+        ny *= invLen;
+        nz *= invLen;
+
+        const idx = (py * w + px) * 4;
+        nImg.data[idx] = Math.round(128 + nx * 127);
+        nImg.data[idx + 1] = Math.round(128 + ny * 127);
+        nImg.data[idx + 2] = Math.round(128 + nz * 127);
+        nImg.data[idx + 3] = 255;
+
+        // Warm recessed AO in the concave center, subtle sunlit clay lip on both flanks
+        const troughDepth = ax < 0.62 ? Math.pow(Math.cos((ax / 0.62) * Math.PI * 0.5), 1.45) : 0;
+        const lipLift = ax > 0.56 && ax < 0.92 ? Math.sin(((ax - 0.56) / 0.36) * Math.PI) : 0;
+        const aoR = Math.min(255, Math.round(255 * (1 - troughDepth * 0.54 * endFade + lipLift * 0.08 * endFade)));
+        const aoG = Math.min(255, Math.round(255 * (1 - troughDepth * 0.60 * endFade + lipLift * 0.06 * endFade)));
+        const aoB = Math.min(255, Math.round(255 * (1 - troughDepth * 0.64 * endFade + lipLift * 0.03 * endFade)));
+        const edgeAlpha = 1 - smoothstep(0.76, 1.0, ax);
+        const alpha = Math.round(255 * Math.min(1, edgeAlpha * endFade * 0.94));
+
+        aImg.data[idx] = aoR;
+        aImg.data[idx + 1] = aoG;
+        aImg.data[idx + 2] = aoB;
+        aImg.data[idx + 3] = alpha;
+      }
+    }
+    nctx.putImageData(nImg, 0, 0);
+    actx.putImageData(aImg, 0, 0);
+  }
+
+  const normalMap = new THREE.CanvasTexture(normalCanvas);
+  normalMap.wrapS = THREE.ClampToEdgeWrapping;
+  normalMap.wrapT = THREE.ClampToEdgeWrapping;
+
+  const aoColorMap = new THREE.CanvasTexture(aoCanvas);
+  aoColorMap.colorSpace = THREE.SRGBColorSpace;
+  aoColorMap.wrapS = THREE.ClampToEdgeWrapping;
+  aoColorMap.wrapT = THREE.ClampToEdgeWrapping;
+
+  cachedGrooveTrough = { normalMap, aoColorMap };
+  return cachedGrooveTrough;
 }
 
 /**
