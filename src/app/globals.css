@@ -443,13 +443,28 @@ p {
     height: 6px;
   }
 
-  /* Thanh âm lượng trong popover SoundControl */
+  /* Thanh âm lượng trong popover SoundControl & thanh trượt range toàn cục */
   .eq-volume-range {
     appearance: none;
     -webkit-appearance: none;
     border-radius: 9999px;
     background-color: var(--border-subtle);
-    outline: none;
+    outline: 2px solid transparent;
+    outline-offset: 2px;
+  }
+
+  .eq-volume-range:focus-visible,
+  input[type="range"]:focus-visible {
+    outline: 2px solid var(--focus-ring);
+    outline-offset: 3px;
+  }
+
+  @media (forced-colors: active) {
+    .eq-volume-range:focus-visible,
+    input[type="range"]:focus-visible {
+      outline: 2px solid Highlight;
+      outline-offset: 3px;
+    }
   }
 
   .eq-volume-range::-webkit-slider-thumb {
