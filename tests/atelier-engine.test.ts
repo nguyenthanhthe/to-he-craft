@@ -2277,3 +2277,46 @@ test('test_telemetry_server_ids_and_append_only_inserts', async () => {
   );
   assert.ok(executedSql.length > 0);
 });
+
+test('test_webgl_hardening_snapshots_and_context_loss_fallback', () => {
+  const root = process.cwd();
+  const sceneSrc = fs.readFileSync(
+    path.join(root, 'src', 'game', 'engine', 'tohe3d', 'ToHe3DScene.ts'),
+    'utf8',
+  );
+  const benchSrc = fs.readFileSync(
+    path.join(root, 'src', 'game', 'components', 'GameBenchCanvas.tsx'),
+    'utf8',
+  );
+
+  // 1. Live WebGLRenderer defaults alpha to false, disables preserveDrawingBuffer, and preserves fidelity settings
+  assert.match(sceneSrc, /constructor\(\s*canvas:\s*HTMLCanvasElement,\s*options\?:\s*\{\s*alpha\?:\s*boolean\s*\}\s*\)/);
+  assert.match(sceneSrc, /const alpha = options\?\.alpha \?\? false;/);
+  assert.match(sceneSrc, /antialias:\s*true/);
+  assert.match(sceneSrc, /preserveDrawingBuffer:\s*false/);
+  assert.doesNotMatch(sceneSrc, /preserveDrawingBuffer:\s*true/);
+  assert.match(sceneSrc, /THREE\.PCFSoftShadowMap/);
+  assert.match(sceneSrc, /shadow\.mapSize\.set\(1024,\s*1024\)/);
+  assert.match(sceneSrc, /Math\.min\(2,\s*Math\.max\(1,\s*dpr\)\)/);
+
+  // 2. Offscreen shared snapshot studio retains alpha: true for AR Photo Booth & Postcard transparent cutouts
+  assert.match(sceneSrc, /new ToHe3DStudio\(sharedOffscreenCanvas,\s*\{\s*alpha:\s*true\s*\}\)/);
+
+  // 3. captureSnapshotDataUrl renders a fresh frame immediately before ctx.drawImage in the same call stack
+  const snapStart = sceneSrc.indexOf('captureSnapshotDataUrl(');
+  assert.ok(snapStart !== -1, 'captureSnapshotDataUrl method must exist on ToHe3DStudio');
+  const snapBody = sceneSrc.slice(snapStart, snapStart + 900);
+  const renderIdx = snapBody.indexOf('this.renderer.render(this.scene, this.camera)');
+  const drawIdx = snapBody.indexOf('ctx.drawImage(');
+  assert.ok(renderIdx !== -1 && drawIdx !== -1 && renderIdx < drawIdx, 'captureSnapshotDataUrl must render immediately before drawImage');
+
+  // 4. GameBenchCanvas attaches and cleans up webglcontextlost handler with 2D fallback
+  assert.match(benchSrc, /glCanvas\.addEventListener\('webglcontextlost',\s*handleContextLost/);
+  assert.match(benchSrc, /glCanvas\.removeEventListener\('webglcontextlost',\s*handleContextLost/);
+  assert.match(benchSrc, /event\.preventDefault\(\)/);
+  assert.match(benchSrc, /studioRef\.current\?\.dispose\(\)/);
+  assert.match(benchSrc, /webglFailedRef\.current\s*=\s*true/);
+  assert.match(benchSrc, /setIs3DActive\(false\)/);
+  assert.match(benchSrc, /preloadGameSprites\(\(\)\s*=>\s*wakeRef\.current\?\.\(\)\)/);
+});
+

@@ -238,6 +238,18 @@ export function GameBenchCanvas({
   useEffect(() => {
     const glCanvas = glCanvasRef.current;
     if (!glCanvas) return;
+
+    const handleContextLost = (event: Event) => {
+      event.preventDefault();
+      studioRef.current?.dispose();
+      studioRef.current = null;
+      webglFailedRef.current = true;
+      setIs3DActive(false);
+      preloadGameSprites(() => wakeRef.current?.());
+      wakeRef.current?.();
+    };
+    glCanvas.addEventListener('webglcontextlost', handleContextLost, false);
+
     try {
       const studio = new ToHe3DStudio(glCanvas);
       studioRef.current = studio;
@@ -253,6 +265,7 @@ export function GameBenchCanvas({
       preloadGameSprites(() => wakeRef.current?.());
     }
     return () => {
+      glCanvas.removeEventListener('webglcontextlost', handleContextLost, false);
       studioRef.current?.dispose();
       studioRef.current = null;
     };

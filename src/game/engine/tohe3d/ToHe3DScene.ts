@@ -114,12 +114,27 @@ export class ToHe3DStudio {
   private bgTextures: Partial<Record<FestivalTimeOfDay, THREE.CanvasTexture>> = {};
   private disposed = false;
 
-  constructor(canvas: HTMLCanvasElement) {
+  constructor(canvas: HTMLCanvasElement, options?: { alpha?: boolean }) {
+    const alpha = options?.alpha ?? false;
+    // Three.js r157+ forces `alpha: true` when creating the WebGL2 context internally;
+    // pass a pre-created context when `alpha` is false so the compositor skips alpha blending.
+    const context = alpha
+      ? undefined
+      : (canvas.getContext('webgl2', {
+          alpha: false,
+          antialias: true,
+          depth: true,
+          stencil: false,
+          premultipliedAlpha: true,
+          preserveDrawingBuffer: false,
+          powerPreference: 'high-performance',
+        }) ?? undefined);
     this.renderer = new THREE.WebGLRenderer({
       canvas,
+      context,
       antialias: true,
-      alpha: true,
-      preserveDrawingBuffer: true,
+      alpha,
+      preserveDrawingBuffer: false,
       powerPreference: 'high-performance',
     });
     this.renderer.shadowMap.enabled = true;
@@ -830,6 +845,27 @@ export class ToHe3DStudio {
     this.renderer.render(this.scene, this.camera);
   }
 
+  captureSnapshotDataUrl(size = 512): string | null {
+    if (this.disposed || typeof document === 'undefined') return null;
+    const src = this.renderer.domElement;
+    if (src.width === 0 || src.height === 0) return null;
+
+    const out = document.createElement('canvas');
+    out.width = size;
+    out.height = size;
+    const ctx = out.getContext('2d');
+    if (!ctx) return null;
+
+    // Render one fresh frame immediately before readback so preserveDrawingBuffer can stay false
+    this.renderer.render(this.scene, this.camera);
+
+    const side = Math.min(src.width, src.height);
+    const sx = (src.width - side) * 0.5;
+    const sy = (src.height - side) * 0.5;
+    ctx.drawImage(src, sx, sy, side, side, 0, 0, size, size);
+    return out.toDataURL('image/webp', 0.9);
+  }
+
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
@@ -870,7 +906,7 @@ export function renderToHe3DSnapshot(
   try {
     if (!sharedOffscreenCanvas || !sharedOffscreenStudio) {
       sharedOffscreenCanvas = document.createElement('canvas');
-      sharedOffscreenStudio = new ToHe3DStudio(sharedOffscreenCanvas);
+      sharedOffscreenStudio = new ToHe3DStudio(sharedOffscreenCanvas, { alpha: true });
     }
     sharedOffscreenStudio.resize(size, size, 1);
 
