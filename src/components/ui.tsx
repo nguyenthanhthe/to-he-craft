@@ -39,18 +39,30 @@ const BUTTON_VARIANTS: Record<ButtonVariant, string> = {
     'border-[#E11D48] border-b-[#BE123C] bg-[#E11D48] text-white hover:bg-[#BE123C] hover:border-[#9F1239]',
 };
 
+type ButtonSize = 'default' | 'compact';
+
+const BUTTON_SIZES: Record<ButtonSize, string> = {
+  default: 'min-h-11 gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold leading-snug',
+  compact: 'target-min-24 min-h-6 min-w-6 gap-1 rounded-lg px-1.5 py-0.5 text-xs font-semibold leading-tight',
+};
+
 export function Button({
   variant = 'primary',
+  size = 'default',
   type = 'button',
   className,
   children,
   ...props
-}: ButtonHTMLAttributes<HTMLButtonElement> & { variant?: ButtonVariant }) {
+}: ButtonHTMLAttributes<HTMLButtonElement> & {
+  variant?: ButtonVariant;
+  size?: ButtonSize;
+}) {
   return (
     <button
       type={type}
       className={cn(
-        'tactile-btn min-h-11 gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold leading-snug motion-reduce:transition-none motion-reduce:active:translate-y-0',
+        'tactile-btn motion-reduce:transition-none motion-reduce:active:translate-y-0',
+        BUTTON_SIZES[size],
         BUTTON_VARIANTS[variant],
         className,
       )}

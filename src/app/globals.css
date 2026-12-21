@@ -297,6 +297,15 @@ p {
     opacity: 0.45;
   }
 
+  .target-min-24 {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 1.5rem;
+    min-height: 1.5rem;
+    touch-action: manipulation;
+  }
+
   .cefr-badge-a2 {
     border: 1px solid #A7F3D0;
     background-color: #ECFDF5;

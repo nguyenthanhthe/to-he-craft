@@ -594,12 +594,17 @@ function RoomScreen({
 
         <div className="flex flex-wrap items-center gap-2">
           {!snapshot.connected && (
-            <span className="inline-flex items-center gap-1.5 rounded-lg border border-[#FECDD3] bg-[#FFF1F2] px-2.5 py-1 text-[11px] font-bold text-[#9F1239]">
+            <span className="inline-flex items-center gap-1.5 rounded-lg border border-[#FECDD3] bg-[#FFF1F2] px-2.5 py-0.5 text-[11px] font-bold text-[#9F1239]">
               <WifiOff className="size-3.5" aria-hidden="true" />
               Mất kết nối Host
-              <button type="button" onClick={handleLeaveOrClose} className="ml-1 underline">
+              <Button
+                variant="ghost"
+                size="compact"
+                onClick={handleLeaveOrClose}
+                className="ml-1 border-0 text-[11px] font-bold text-[#9F1239] underline hover:bg-[#FFE4E6] hover:text-[#881337]"
+              >
                 Rời phòng
-              </button>
+              </Button>
             </span>
           )}
 

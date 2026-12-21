@@ -2455,7 +2455,7 @@ export function LobbyScreen({ onOpenRoom }: { onOpenRoom?: () => void } = {}) {
                   <span className="font-semibold text-[#065F46]"> · Xong</span>
                 )}
               </p>
-              <div className="flex flex-wrap items-center justify-center gap-1" aria-label="Chọn nhanh câu đố">
+              <div className="flex flex-wrap items-center justify-center gap-0" aria-label="Chọn nhanh câu đố">
                 {currentStepMeta.ids.map((id, idx) => (
                   <button
                     key={id}
@@ -2463,15 +2463,20 @@ export function LobbyScreen({ onOpenRoom }: { onOpenRoom?: () => void } = {}) {
                     onClick={() => handleJumpStep(idx)}
                     aria-label={`Chuyển đến câu ${idx + 1}`}
                     aria-current={idx === currentStepMeta.index ? 'step' : undefined}
-                    className={cn(
-                      'h-1.5 cursor-pointer rounded-full transition-[width,background-color] duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1D4ED8]',
-                      idx === currentStepMeta.index
-                        ? 'w-5 bg-[#1D4ED8]'
-                        : currentStepMeta.solvedIds.includes(id)
-                          ? 'w-2 bg-[#059669]'
-                          : 'w-2 bg-[#CBD5E1] hover:bg-[#94A3B8]',
-                    )}
-                  />
+                    className="target-min-24 group cursor-pointer rounded-full focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1D4ED8]"
+                  >
+                    <span
+                      aria-hidden="true"
+                      className={cn(
+                        'block h-1.5 rounded-full transition-[width,background-color] duration-150',
+                        idx === currentStepMeta.index
+                          ? 'w-5 bg-[#1D4ED8]'
+                          : currentStepMeta.solvedIds.includes(id)
+                            ? 'w-2 bg-[#059669]'
+                            : 'w-2 bg-[#CBD5E1] group-hover:bg-[#94A3B8]',
+                      )}
+                    />
+                  </button>
                 ))}
               </div>
             </div>
@@ -3426,13 +3431,17 @@ export function LobbyScreen({ onOpenRoom }: { onOpenRoom?: () => void } = {}) {
 
       <footer className="space-y-2 pt-1 text-xs text-[var(--text-secondary)]">
         {/* Liên kết phụ chỉ hiện trên mobile — header thu gọn không chứa chúng */}
-        <nav aria-label="Liên kết phụ (mobile)" className="flex flex-wrap items-center gap-x-4 gap-y-1 sm:hidden">
+        <nav aria-label="Liên kết phụ (mobile)" className="flex flex-wrap items-center gap-x-4 gap-y-1.5 sm:hidden">
           {[
             { href: '/account', label: 'Tài khoản' },
             { href: '/profiles', label: 'Hồ sơ' },
             { href: '/stage', label: 'Mẹt Hội Trường' },
           ].map(({ href, label }) => (
-            <Link key={href} href={href} className="font-semibold text-[#334155] underline decoration-[#CBD5E1] underline-offset-2 hover:text-[#1D4ED8]">
+            <Link
+              key={href}
+              href={href}
+              className="target-min-24 rounded-md font-semibold text-[#334155] underline decoration-[#CBD5E1] underline-offset-2 hover:text-[#1D4ED8] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1D4ED8]"
+            >
               {label}
             </Link>
           ))}
