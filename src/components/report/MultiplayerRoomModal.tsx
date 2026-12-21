@@ -1,7 +1,7 @@
 'use client';
 
 import { encode } from 'uqr';
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import {
   AlertTriangle,
   Check,
@@ -21,7 +21,7 @@ import {
   Users,
   WifiOff,
 } from 'lucide-react';
-import { Button, Input, Modal, Select } from '@/components/ui';
+import { Button, Field, Input, Modal, Select } from '@/components/ui';
 import {
   ULIS_FACULTY_TRACKS,
   type FacultyTrackId,
@@ -174,6 +174,7 @@ function EntryScreen({ initialPin }: { initialPin: string }) {
   useProfileHydrate();
   const [pin, setPin] = useState(initialPin);
   const [error, setError] = useState<string | null>(null);
+  const pinErrorId = useId();
 
   const handleCreate = () => {
     playButtonPress();
@@ -217,23 +218,26 @@ function EntryScreen({ initialPin }: { initialPin: string }) {
           <span className="inline-flex items-center gap-1.5 font-mono text-[11px] font-bold uppercase tracking-wider text-[#1D4ED8]">
             <Users className="size-3.5" aria-hidden="true" /> Học viên · Tham gia
           </span>
-          <Input
-            value={pin}
-            onChange={(e) => {
-              setPin(e.target.value.replace(/\D/g, '').slice(0, 6));
-              setError(null);
-            }}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter') {
-                e.preventDefault();
-                handleJoin();
-              }
-            }}
-            inputMode="numeric"
-            placeholder="Nhập mã PIN (6 số)"
-            aria-label="Mã PIN phòng học"
-            className="text-center font-mono text-lg font-bold tracking-widest"
-          />
+          <Field label="Mã PIN phòng học" srOnlyLabel>
+            <Input
+              value={pin}
+              onChange={(e) => {
+                setPin(e.target.value.replace(/\D/g, '').slice(0, 6));
+                setError(null);
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  handleJoin();
+                }
+              }}
+              inputMode="numeric"
+              placeholder="Nhập mã PIN (6 số)"
+              invalid={Boolean(error)}
+              errorId={pinErrorId}
+              className="text-center font-mono text-lg font-bold tracking-widest"
+            />
+          </Field>
           <Button onClick={handleJoin} className="min-h-10 w-full text-xs">
             Vào phòng ngay
           </Button>
@@ -241,7 +245,11 @@ function EntryScreen({ initialPin }: { initialPin: string }) {
       </div>
 
       {error && (
-        <p role="alert" className="rounded-xl bg-[#FFF1F2] px-3 py-2 text-xs font-semibold text-[#9F1239]">
+        <p
+          id={pinErrorId}
+          role="alert"
+          className="rounded-xl bg-[#FFF1F2] px-3 py-2 text-xs font-semibold text-[#9F1239]"
+        >
           {error}
         </p>
       )}

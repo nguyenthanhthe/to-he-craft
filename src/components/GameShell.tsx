@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { useState, useSyncExternalStore } from 'react';
 import { ArrowLeft, Radio } from 'lucide-react';
 import { useGameStore } from '@/store/game-store';
+import { StoreHydrator } from '@/store/StoreHydrator';
 import { useProfileHydrate } from '@/store/profile-store';
 import { LobbyScreen } from '@/components/lobby/LobbyScreen';
 import { BattleScreen } from '@/components/battle/BattleScreen';
@@ -109,6 +110,7 @@ export function GameShell({
 
   return (
     <div className="min-h-[100dvh] overflow-x-clip bg-[#F7F5EE] pb-[max(1rem,env(safe-area-inset-bottom))] text-[#0F172A]">
+      <StoreHydrator />
       <header className="sticky top-0 z-30 border-b border-[#E2DFD5] bg-white/95 backdrop-blur-sm">
         <div
           className={cn(

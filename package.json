@@ -16,6 +16,9 @@
         "build:plain": "next build",
         "start": "next start",
         "lint": "eslint",
+        "optimize:stitch": "node scripts/optimize-stitch.mjs",
+        "check:stitch": "node scripts/optimize-stitch.mjs --check",
+        "check:stitch:exact": "node scripts/optimize-stitch.mjs --check-bit-exact",
         "test": "node scripts/run-atelier-tests.mjs"
     },
     "dependencies": {
