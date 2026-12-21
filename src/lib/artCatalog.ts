@@ -35,10 +35,10 @@ export const TOHE_HERO_ART = {
 } as const;
 
 export const TOHE_PIGMENT_STEPS = [
-  { level: 'A2', label: 'Bột Gạo', meaning: 'Thân mật · Nền mộc', hex: '#94A3B8', bg: '#F1F5F9' },
-  { level: 'B1', label: 'Lá Chàm', meaning: 'Trung tính · Đúng mực', hex: '#059669', bg: '#ECFDF5' },
-  { level: 'B2', label: 'Hoa Hòe', meaning: 'Rõ nét · Chuyên nghiệp', hex: '#D97706', bg: '#FFFBEB' },
-  { level: 'C1', label: 'Quả Gấc', meaning: 'Tinh tế · Chuyên sâu', hex: '#E11D48', bg: '#FFF1F2' },
+  { level: 'A2', label: 'Bột Gạo', meaning: 'Thân mật · Nền mộc', hex: '#475569', bg: '#F1F5F9' },
+  { level: 'B1', label: 'Lá Chàm', meaning: 'Trung tính · Đúng mực', hex: '#047857', bg: '#ECFDF5' },
+  { level: 'B2', label: 'Hoa Hòe', meaning: 'Rõ nét · Chuyên nghiệp', hex: '#92400E', bg: '#FFFBEB' },
+  { level: 'C1', label: 'Quả Gấc', meaning: 'Tinh tế · Chuyên sâu', hex: '#BE123C', bg: '#FFF1F2' },
   { level: 'C2', label: 'Lam Cổ', meaning: 'Trang trọng · Bậc thầy', hex: '#1D4ED8', bg: '#EFF6FF' },
 ] as const;
 
@@ -73,7 +73,7 @@ export const TOHE_FIGURINES: Record<FacultyTrackId, ToHeFigurineMeta> = {
     craftSubtitle: 'Khoa Hàn · Kính ngữ & Nunchi',
     culturalMotif: 'Áo Hanbok lá chàm & cúi chào chuẩn mực',
     pigmentName: 'Xanh Lá Chàm',
-    accentHex: '#059669',
+    accentHex: '#047857',
     tintBg: '#ECFDF5',
     borderHex: '#A7F3D0',
     defaultCampaignId: 'kr-sunbae-etiquette',
@@ -91,7 +91,7 @@ export const TOHE_FIGURINES: Record<FacultyTrackId, ToHeFigurineMeta> = {
     craftSubtitle: 'Khoa Nhật · Honne & Tatemae',
     culturalMotif: 'Áo Haori chàm & quạt gấc hoa anh đào',
     pigmentName: 'Đỏ Quả Gấc',
-    accentHex: '#E11D48',
+    accentHex: '#BE123C',
     tintBg: '#FFF1F2',
     borderHex: '#FECDD3',
     defaultCampaignId: 'jp-honne-tatemae',
@@ -127,7 +127,7 @@ export const TOHE_FIGURINES: Record<FacultyTrackId, ToHeFigurineMeta> = {
     craftSubtitle: 'Khoa Trung · Thể diện & Mianzi',
     culturalMotif: 'Áo Đường trang chàm & chén trà tử sa',
     pigmentName: 'Vàng Hoa Hòe',
-    accentHex: '#D97706',
+    accentHex: '#92400E',
     tintBg: '#FFFBEB',
     borderHex: '#FDE68A',
     defaultCampaignId: 'cn-kr-etiquette',
