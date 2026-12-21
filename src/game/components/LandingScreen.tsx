@@ -7,7 +7,9 @@
  * warm Dó paper menu card, honey bamboo chips and a vermilion lacquer Play CTA.
  * Every visible string comes from `getUiStrings(lang)` / `getUiStringsV6(lang)`.
  */
-import { motion, useReducedMotion } from 'framer-motion';
+import { motion } from 'framer-motion';
+import { MotionControl } from '@/components/MotionControl';
+import { useMotionPreferences } from '@/components/MotionPreferencesProvider';
 import {
   Award,
   BookMarked,
@@ -88,7 +90,7 @@ export function LandingScreen({
   onOpenPhrasebook,
   onOpenFeedback,
 }: LandingScreenProps) {
-  const prefersReduced = useReducedMotion();
+  const { reducedMotion: prefersReduced } = useMotionPreferences();
   const ui = getUiStrings(lang);
   const ui6 = getUiStringsV6(lang);
   const rank = getArtisanRank(coins);
@@ -224,6 +226,11 @@ export function LandingScreen({
               <MessageSquareHeart className="size-4 text-[#C93B2B]" aria-hidden="true" />
               <span className="hidden md:inline">{ui6.feedbackBtn}</span>
             </button>
+            <MotionControl
+              variant="bamboo"
+              locale={lang === 'vi' ? 'vi' : 'en'}
+              compactOnMobile
+            />
             <button
               type="button"
               data-testid="landing-mute-btn"

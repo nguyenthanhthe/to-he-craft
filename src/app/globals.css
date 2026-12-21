@@ -413,13 +413,34 @@ p {
     .animate-score-in,
     .animate-wave-bar,
     .spotlight-ring-glow,
-    .portrait-sparkle-pop {
+    .portrait-sparkle-pop,
+    .animate-spin,
+    .animate-pulse,
+    .animate-bounce {
       animation: none !important;
     }
 
     .eq-idle {
       height: 6px;
     }
+  }
+
+  html[data-reduced-motion="true"] .animate-shake,
+  html[data-reduced-motion="true"] .animate-pulse-glow,
+  html[data-reduced-motion="true"] .animate-live-beacon,
+  html[data-reduced-motion="true"] .eq-playing,
+  html[data-reduced-motion="true"] .animate-score-in,
+  html[data-reduced-motion="true"] .animate-wave-bar,
+  html[data-reduced-motion="true"] .spotlight-ring-glow,
+  html[data-reduced-motion="true"] .portrait-sparkle-pop,
+  html[data-reduced-motion="true"] .animate-spin,
+  html[data-reduced-motion="true"] .animate-pulse,
+  html[data-reduced-motion="true"] .animate-bounce {
+    animation: none !important;
+  }
+
+  html[data-reduced-motion="true"] .eq-idle {
+    height: 6px;
   }
 
   /* Thanh âm lượng trong popover SoundControl */
@@ -762,6 +783,23 @@ p {
     .paper-icon-btn:active {
       transform: none;
     }
+  }
+
+  html[data-reduced-motion="true"] .teak-btn,
+  html[data-reduced-motion="true"] .lacquer-btn,
+  html[data-reduced-motion="true"] .bamboo-chip,
+  html[data-reduced-motion="true"] .paper-icon-btn,
+  html[data-reduced-motion="true"] .stall-atmo-morning,
+  html[data-reduced-motion="true"] .stall-atmo-golden,
+  html[data-reduced-motion="true"] .stall-atmo-lantern {
+    transition: none !important;
+  }
+
+  html[data-reduced-motion="true"] .teak-btn:active:not(:disabled),
+  html[data-reduced-motion="true"] .lacquer-btn:active:not(:disabled),
+  html[data-reduced-motion="true"] .bamboo-chip:active:not(:disabled),
+  html[data-reduced-motion="true"] .paper-icon-btn:active {
+    transform: none;
   }
 
   .no-scrollbar {

@@ -1419,7 +1419,7 @@ export function GameStallScreen({
                     <span
                       className={cn(
                         'inline-flex items-center gap-1',
-                        rushSecs <= 10 ? 'animate-pulse text-[#C93B2B]' : 'text-[#1C140D]',
+                        rushSecs <= 10 ? 'animate-pulse motion-reduce:animate-none text-[#C93B2B]' : 'text-[#1C140D]',
                       )}
                     >
                       <Timer className="size-3.5" aria-hidden="true" />
@@ -2368,7 +2368,7 @@ export function GameStallScreen({
                           aria-pressed={micListening}
                           className={cn(
                             'teak-btn inline-flex min-h-9 shrink-0 items-center gap-1.5 rounded-xl px-3 text-[11px] font-bold',
-                            micListening && 'is-active animate-pulse',
+                            micListening && 'is-active animate-pulse motion-reduce:animate-none',
                           )}
                         >
                           {micListening ? <MicOff className="size-3.5" aria-hidden="true" /> : <Mic className="size-3.5" aria-hidden="true" />}

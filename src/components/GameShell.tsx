@@ -9,6 +9,7 @@ import { LobbyScreen } from '@/components/lobby/LobbyScreen';
 import { BattleScreen } from '@/components/battle/BattleScreen';
 import { ResultScreen } from '@/components/result/ResultScreen';
 import { MultiplayerRoomModal } from '@/components/report/MultiplayerRoomModal';
+import { MotionControl } from '@/components/MotionControl';
 import { SoundControl } from '@/components/SoundControl';
 import { SITE_CONFIG } from '@/lib/siteConfig';
 import { ROUTES } from '@/lib/routes';
@@ -177,6 +178,7 @@ export function GameShell({
               )}
             </button>
 
+            <MotionControl variant="header" locale="vi" compactOnMobile />
             <SoundControl />
           </nav>
         </div>

@@ -195,7 +195,7 @@ export function PostcardModal({
           <div className="mx-auto aspect-[4/5] w-full max-w-[320px] overflow-hidden rounded-2xl border border-[#DFD2B8] bg-[#FAF6EE] shadow-[0_3px_0_#CBB896,0_16px_30px_-18px_rgba(60,36,14,0.5)]">
             {!isReady ? (
               <div className="flex h-full w-full flex-col items-center justify-center gap-2 text-[#5B4A3A]">
-                <Loader2 className="size-7 animate-spin text-[#C93B2B]" aria-hidden="true" />
+                <Loader2 className="size-7 animate-spin motion-reduce:animate-none text-[#C93B2B]" aria-hidden="true" />
                 <span className="text-xs font-semibold">{ui.postcardPrinting}</span>
               </div>
             ) : (

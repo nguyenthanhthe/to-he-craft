@@ -40,6 +40,7 @@ import { playGameSfx } from '@/game/audio/soundEngine';
 import type { GameLangId } from '@/game/data/lexicon';
 import { getUiStrings } from '@/game/data/uiStrings';
 import type { GlossLang } from '@/game/store/game-ui-store';
+import { useMotionPreferences } from '@/components/MotionPreferencesProvider';
 import { cn } from '@/lib/utils';
 
 export interface PhotoBoothModalProps {
@@ -73,6 +74,7 @@ export function PhotoBoothModal({
   glossLine,
   onClose,
 }: PhotoBoothModalProps) {
+  const { reducedMotion } = useMotionPreferences();
   const ui = getUiStrings(lang);
   const shownGloss = glossLang === 'off' ? '' : glossLine;
   const dialogRef = useRef<HTMLDialogElement | null>(null);
@@ -360,9 +362,52 @@ export function PhotoBoothModal({
     [cameraState, dna, facingMode, shownGloss, nativeLine],
   );
 
-  // Live 30-60fps viewfinder render loop + optional MediaPipe HandLandmarker tracking
+  const renderSingleFrame = useCallback(
+    (timeSec = 0) => {
+      const canvas = canvasRef.current;
+      if (!canvas) return;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return;
+      const rect = canvas.getBoundingClientRect();
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const cw = Math.max(240, Math.floor(rect.width));
+      const ch = Math.max(300, Math.floor(rect.height));
+      if (canvas.width !== Math.floor(cw * dpr) || canvas.height !== Math.floor(ch * dpr)) {
+        canvas.width = Math.floor(cw * dpr);
+        canvas.height = Math.floor(ch * dpr);
+      }
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      drawCompositeFrame(ctx, cw, ch, timeSec);
+    },
+    [drawCompositeFrame],
+  );
+
+  // Live 30-60fps viewfinder render loop + optional MediaPipe HandLandmarker tracking.
+  // When reduced motion is active, render static composite frames on demand instead of scheduling a continuous rAF loop.
   useEffect(() => {
     if (!open || snapshotUrl) return;
+    if (reducedMotion) {
+      renderSingleFrame(0);
+      const bg = fallbackBgRef.current;
+      const handleRedraw = () => renderSingleFrame(0);
+      if (bg && !bg.complete) {
+        bg.addEventListener('load', handleRedraw, { once: true });
+      }
+      const vid = videoRef.current;
+      if (vid) {
+        vid.addEventListener('loadeddata', handleRedraw, { once: true });
+      }
+      let cancelled = false;
+      void ensureFigurineSpritesReady(dna, 1200).then(() => {
+        if (!cancelled) renderSingleFrame(0);
+      });
+      return () => {
+        cancelled = true;
+        bg?.removeEventListener('load', handleRedraw);
+        vid?.removeEventListener('loadeddata', handleRedraw);
+      };
+    }
+
     const canvas = canvasRef.current;
     if (!canvas) return;
     const ctx = canvas.getContext('2d');
@@ -414,16 +459,7 @@ export function PhotoBoothModal({
         }
       }
 
-      const rect = canvas.getBoundingClientRect();
-      const dpr = Math.min(window.devicePixelRatio || 1, 2);
-      const cw = Math.max(240, Math.floor(rect.width));
-      const ch = Math.max(300, Math.floor(rect.height));
-      if (canvas.width !== Math.floor(cw * dpr) || canvas.height !== Math.floor(ch * dpr)) {
-        canvas.width = Math.floor(cw * dpr);
-        canvas.height = Math.floor(ch * dpr);
-      }
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      drawCompositeFrame(ctx, cw, ch, nowTs / 1000);
+      renderSingleFrame(nowTs / 1000);
 
       rafId = window.requestAnimationFrame(tick);
     };
@@ -433,7 +469,7 @@ export function PhotoBoothModal({
       disposed = true;
       if (rafId) window.cancelAnimationFrame(rafId);
     };
-  }, [open, snapshotUrl, facingMode, drawCompositeFrame]);
+  }, [open, snapshotUrl, facingMode, reducedMotion, dna, scale, tiltDeg, renderSingleFrame]);
 
   // Manage native <dialog>.showModal() for built-in focus trap, inert background & focus restore!
   useEffect(() => {
@@ -480,6 +516,9 @@ export function PhotoBoothModal({
     const ny = (e.clientY - r.top) / Math.max(1, r.height);
     posRef.current.x = Math.max(0.16, Math.min(0.84, nx + d.dx));
     posRef.current.y = Math.max(0.18, Math.min(0.82, ny + d.dy));
+    if (reducedMotion) {
+      renderSingleFrame(0);
+    }
   };
 
   const handlePointerUp = (e: React.PointerEvent<HTMLCanvasElement>) => {
@@ -591,7 +630,7 @@ export function PhotoBoothModal({
                   <span className="inline-flex items-center gap-1 rounded-full border border-[#DFD2B8] bg-[#FFFDF8]/95 px-2.5 py-1 text-[10.5px] font-bold text-[#1C140D] shadow-[0_1px_0_#CBB896]">
                     {cameraState === 'starting' ? (
                       <>
-                        <Loader2 className="size-3 animate-spin text-[#C93B2B]" aria-hidden="true" />
+                        <Loader2 className="size-3 animate-spin motion-reduce:animate-none text-[#C93B2B]" aria-hidden="true" />
                         <span>{ui.arStartingCam}</span>
                       </>
                     ) : cameraState === 'live' ? (

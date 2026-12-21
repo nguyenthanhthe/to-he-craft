@@ -42,6 +42,7 @@ import {
   ULIS_LANGUAGES,
 } from '@/atelier/data/atelierCatalog';
 import { getAtelierCopy } from '@/atelier/data/i18n';
+import { MotionControl } from '@/components/MotionControl';
 import {
   ACCESSORY_IDS,
   createDefaultDna,
@@ -984,7 +985,7 @@ export function StageWallView() {
 
       {/* Top HUD Row: Stitch Lacquer & Lantern Title Plaque + Live Voice Arrival Spotlight */}
       <div className="pointer-events-none absolute left-4 right-4 top-4 z-20 flex items-start justify-between gap-3 sm:left-6 sm:top-5 lg:right-[328px]">
-        <header className="min-w-0 max-w-full sm:max-w-md sm:shrink-0">
+        <header className="min-w-0 max-w-full sm:max-w-xl sm:shrink-0">
           <div className="teak-panel pointer-events-auto inline-flex max-w-full items-center gap-2.5 rounded-2xl border border-[#C89F65]/45 px-3.5 py-2 text-[#FFDDAF]">
             <ToHeStickIcon size={28} animate={false} className="shrink-0" />
             <div className="min-w-0">
@@ -1012,6 +1013,7 @@ export function StageWallView() {
                 {copy.stagePageSub}
               </p>
             </div>
+            <MotionControl variant="bamboo" locale={locale} compactOnMobile className="ml-1 shrink-0" />
           </div>
         </header>
 

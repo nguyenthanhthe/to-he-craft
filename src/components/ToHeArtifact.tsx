@@ -9,8 +9,9 @@
  *   "Nặn Tò He = Nặn Sắc Thái Từ Vựng".
  */
 
-import { motion, useMotionValue, useReducedMotion, useSpring, useTransform } from 'framer-motion';
+import { motion, useMotionValue, useSpring, useTransform } from 'framer-motion';
 import { useEffect, useRef, useState } from 'react';
+import { useMotionPreferences } from '@/components/MotionPreferencesProvider';
 import { TOHE_FIGURINES, type ToHeFigurineMeta } from '@/lib/artCatalog';
 import type { FacultyTrackId } from '@/data/ulisMultilangData';
 import { cn } from '@/lib/utils';
@@ -51,7 +52,7 @@ export function ToHeArtifact({
   alt,
 }: ToHeArtifactProps) {
   const meta: ToHeFigurineMeta = TOHE_FIGURINES[trackId] ?? TOHE_FIGURINES.en;
-  const prefersReduced = useReducedMotion();
+  const { reducedMotion: prefersReduced } = useMotionPreferences();
   const [finePointer, setFinePointer] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
 
@@ -119,13 +120,22 @@ export function ToHeArtifact({
               }
             : undefined
         }
-        animate={prefersReduced ? undefined : STATE_ANIMATIONS[state]}
-        transition={{
-          type: 'spring',
-          stiffness: 300,
-          damping: 22,
-          duration: state === 'celebrate' ? 0.55 : 0.24,
-        }}
+        animate={prefersReduced ? STATE_ANIMATIONS.idle : STATE_ANIMATIONS[state]}
+        transition={
+          prefersReduced
+            ? { duration: 0 }
+            : state === 'idle'
+              ? {
+                  type: 'spring',
+                  stiffness: 300,
+                  damping: 22,
+                }
+              : {
+                  type: 'tween',
+                  ease: 'easeInOut',
+                  duration: state === 'celebrate' ? 0.55 : 0.28,
+                }
+        }
         className="relative flex h-full w-full items-center justify-center"
       >
         <picture className="block h-full w-full">
@@ -167,13 +177,13 @@ export function ToHeSealStamp({
   tone?: 'crimson' | 'emerald';
   className?: string;
 }) {
-  const prefersReduced = useReducedMotion();
+  const { reducedMotion: prefersReduced } = useMotionPreferences();
   const isEmerald = tone === 'emerald';
   return (
     <motion.span
       initial={prefersReduced ? false : { scale: 1.45, rotate: -14, opacity: 0 }}
       animate={{ scale: 1, rotate: -6, opacity: 1 }}
-      transition={{ type: 'spring', stiffness: 380, damping: 20 }}
+      transition={prefersReduced ? { duration: 0 } : { type: 'spring', stiffness: 380, damping: 20 }}
       className={cn(
         'inline-flex items-center gap-1 rounded-md border-2 px-2 py-0.5 font-serif text-[11px] font-bold tracking-tight select-none',
         isEmerald

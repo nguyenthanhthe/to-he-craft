@@ -1,6 +1,7 @@
 'use client';
 
-import { motion, useReducedMotion } from 'framer-motion';
+import { motion } from 'framer-motion';
+import { useMotionPreferences } from '@/components/MotionPreferencesProvider';
 import { cn } from '@/lib/utils';
 
 export interface ToHeIconProps {
@@ -15,7 +16,7 @@ export interface ToHeIconProps {
  * Chuyển động: Lắc lư tự nhiên theo gốc que, hạt bột nảy nhẹ theo nhịp.
  */
 export function ToHeStickIcon({ size = 32, className, animate = true }: ToHeIconProps) {
-  const prefersReduced = useReducedMotion();
+  const { reducedMotion: prefersReduced } = useMotionPreferences();
   const shouldAnimate = animate && !prefersReduced;
   return (
     <motion.svg
@@ -36,7 +37,7 @@ export function ToHeStickIcon({ size = 32, className, animate = true }: ToHeIcon
                 rotate: [-3, 3, -3],
                 transition: { repeat: Infinity, duration: 2.4, ease: 'easeInOut' },
               }
-            : undefined
+            : { rotate: 0, transition: { duration: 0 } }
         }
       >
         {/* Que tre (Bamboo stick) */}
@@ -77,7 +78,7 @@ export function ToHeStickIcon({ size = 32, className, animate = true }: ToHeIcon
                   scale: [1, 1.15, 1],
                   transition: { repeat: Infinity, duration: 1.6, ease: 'easeInOut' },
                 }
-              : undefined
+              : { scale: 1, transition: { duration: 0 } }
           }
         />
         <circle cx="30.5" cy="5.8" r="1.2" fill="#FFFFFF" opacity="0.8" />
@@ -92,7 +93,7 @@ export function ToHeStickIcon({ size = 32, className, animate = true }: ToHeIcon
  * Chuyển động: Xoay tròn theo quỹ đạo ngũ hành, các hạt phồng nở nhịp nhàng.
  */
 export function ToHeDoughOrbitIcon({ size = 32, className, animate = true }: ToHeIconProps) {
-  const prefersReduced = useReducedMotion();
+  const { reducedMotion: prefersReduced } = useMotionPreferences();
   const shouldAnimate = animate && !prefersReduced;
   return (
     <motion.svg
@@ -120,7 +121,7 @@ export function ToHeDoughOrbitIcon({ size = 32, className, animate = true }: ToH
                 rotate: [0, 360],
                 transition: { repeat: Infinity, duration: 8, ease: 'linear' },
               }
-            : undefined
+            : { rotate: 0, transition: { duration: 0 } }
         }
       >
         {/* 1. Bột Đỏ gấc (Rose) */}
@@ -153,7 +154,7 @@ export function ToHeDoughOrbitIcon({ size = 32, className, animate = true }: ToH
  * Chuyển động: Thân cá uốn lượn nhịp nhàng, đuôi cá quẫy sóng.
  */
 export function ToHeCarpIcon({ size = 32, className, animate = true }: ToHeIconProps) {
-  const prefersReduced = useReducedMotion();
+  const { reducedMotion: prefersReduced } = useMotionPreferences();
   const shouldAnimate = animate && !prefersReduced;
   return (
     <motion.svg
@@ -179,7 +180,7 @@ export function ToHeCarpIcon({ size = 32, className, animate = true }: ToHeIconP
                 y: [-1.5, 1.5, -1.5],
                 transition: { repeat: Infinity, duration: 2, ease: 'easeInOut' },
               }
-            : undefined
+            : { rotate: 0, y: 0, transition: { duration: 0 } }
         }
       >
         {/* Vây đuôi cá chép quẫy sóng */}
@@ -196,7 +197,10 @@ export function ToHeCarpIcon({ size = 32, className, animate = true }: ToHeIconP
                   ],
                   transition: { repeat: Infinity, duration: 1.4, ease: 'easeInOut' },
                 }
-              : undefined
+              : {
+                  d: 'M32 36 C27 46 20 48 18 52 C24 49 32 46 32 42 C32 46 40 49 46 52 C44 48 37 46 32 36 Z',
+                  transition: { duration: 0 },
+                }
           }
         />
 
@@ -233,7 +237,7 @@ export function ToHeCarpIcon({ size = 32, className, animate = true }: ToHeIconP
  * Chuyển động: Cánh vỗ nhẹ, chỏm mào đung đưa uyển chuyển.
  */
 export function ToHePeacockIcon({ size = 32, className, animate = true }: ToHeIconProps) {
-  const prefersReduced = useReducedMotion();
+  const { reducedMotion: prefersReduced } = useMotionPreferences();
   const shouldAnimate = animate && !prefersReduced;
   return (
     <motion.svg
@@ -257,7 +261,7 @@ export function ToHePeacockIcon({ size = 32, className, animate = true }: ToHeIc
                 scale: [0.97, 1.03, 0.97],
                 transition: { repeat: Infinity, duration: 2.8, ease: 'easeInOut' },
               }
-            : undefined
+            : { scale: 1, transition: { duration: 0 } }
         }
       >
         <path d="M32 38 L14 16" stroke="#059669" strokeWidth="2" strokeLinecap="round" />
@@ -297,7 +301,7 @@ export function ToHePeacockIcon({ size = 32, className, animate = true }: ToHeIc
                 rotate: [-6, 6, -6],
                 transition: { repeat: Infinity, duration: 1.8, ease: 'easeInOut' },
               }
-            : undefined
+            : { rotate: 0, transition: { duration: 0 } }
         }
         style={{ transformOrigin: '32px 15px' }}
       >
@@ -320,7 +324,7 @@ export function ToHePeacockIcon({ size = 32, className, animate = true }: ToHeIc
  * Chuyển động: Cánh hoa nở nhẹ nhàng (breathe bloom cycle), lá đung đưa.
  */
 export function ToHeRoseIcon({ size = 32, className, animate = true }: ToHeIconProps) {
-  const prefersReduced = useReducedMotion();
+  const { reducedMotion: prefersReduced } = useMotionPreferences();
   const shouldAnimate = animate && !prefersReduced;
   return (
     <motion.svg
@@ -346,7 +350,7 @@ export function ToHeRoseIcon({ size = 32, className, animate = true }: ToHeIconP
                 rotate: [-3, 3, -3],
                 transition: { repeat: Infinity, duration: 2.2, ease: 'easeInOut' },
               }
-            : undefined
+            : { rotate: 0, transition: { duration: 0 } }
         }
         style={{ transformOrigin: '32px 44px' }}
       />
@@ -359,7 +363,7 @@ export function ToHeRoseIcon({ size = 32, className, animate = true }: ToHeIconP
                 rotate: [3, -3, 3],
                 transition: { repeat: Infinity, duration: 2.2, ease: 'easeInOut' },
               }
-            : undefined
+            : { rotate: 0, transition: { duration: 0 } }
         }
         style={{ transformOrigin: '32px 48px' }}
       />
@@ -375,7 +379,7 @@ export function ToHeRoseIcon({ size = 32, className, animate = true }: ToHeIconP
                 scale: [0.96, 1.04, 0.96],
                 transition: { repeat: Infinity, duration: 2.5, ease: 'easeInOut' },
               }
-            : undefined
+            : { scale: 1, transition: { duration: 0 } }
         }
         style={{ transformOrigin: '32px 24px' }}
       >

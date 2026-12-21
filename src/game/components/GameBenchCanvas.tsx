@@ -1034,7 +1034,7 @@ export function GameBenchCanvas({
       {/* Stage Express upward-flick hint */}
       {allowFlickToPlant && phase === 'style' && !combActive && !dragAcc && (
         <div className="pointer-events-none absolute bottom-2.5 left-1/2 z-20 inline-flex -translate-x-1/2 items-center gap-1.5 whitespace-nowrap rounded-full bg-[#C93B2B] px-3.5 py-1.5 text-xs font-bold text-white shadow-lg">
-          <ArrowUp className="size-3.5 shrink-0 animate-bounce" aria-hidden="true" />
+          <ArrowUp className="size-3.5 shrink-0 animate-bounce motion-reduce:animate-none" aria-hidden="true" />
           <span>{ui.flickUpHint}</span>
         </div>
       )}
