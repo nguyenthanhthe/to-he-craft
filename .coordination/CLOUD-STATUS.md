@@ -1,3 +1,9 @@
+## 21/12: hàng PR Studio và chạy Loop theo từng mục tiêu
+
+- [Sổ vận hành Studio](HANDOFF.md) ghi chung quy tắc dự án. [Kết quả rà](PR-QUEUE.md): 25 diff đọc tuần tự; #5, #6, #7, #8, #12, #14, #15, #22 đã đóng, không merge. Các PR còn lại giữ để kiểm hoặc trích phần cần thiết. Không deploy.
+- Studio S0 có commit local `0a26a26`; đang được rà riêng. Không đổi baseline Stitch thành commit local chưa công bố.
+- Đã xác minh workspace liên kết đúng repo. Batch gọi bốn mục tiêu bị API từ chối; bốn lần gửi riêng được chấp nhận vào hàng đợi. Người dùng cũng bấm Start tại giao diện. Không gửi vòng lặp trùng khi trạng thái chưa rõ; kiểm đầu ra có thể xác minh, không tính lệnh đã gửi là một vòng xong.
+
 # Cloud checkpoint
 
 - GitHub, Windows main, and Stitch source baseline are now `3455ad97277ec0bf8352986f1e691e82e5d9dec0`, including reviewed #29, #2, #3, #32 and #11. Source sync read-back succeeded at 20:23 ICT. Production unchanged.
