@@ -4,7 +4,6 @@ import type { ReactNode } from 'react';
 import './globals.css';
 import type { Bcp47Tag } from '@/lib/bcp47';
 import { SITE_CONFIG } from '@/lib/siteConfig';
-import { StoreHydrator } from '@/store/StoreHydrator';
 
 const jakarta = Plus_Jakarta_Sans({
   variable: '--font-sans',
@@ -30,11 +29,11 @@ export const sharedViewport: Viewport = {
   colorScheme: 'light',
 };
 
-const pageTitle = 'Tò He Craft — Vietnamese Folk Clay & 7-Language Studio';
+const pageTitle = 'Tò He Studio — Nặn Tò He bột gạo Việt Nam';
 const pageDescription =
-  'Interactive Vietnamese folk Tò He rice-dough sculpting game: blend natural plant dyes, shape 10 handcrafted figurines, hear 217 native voices across 7 languages, and snap AR Photo Booth keepsakes.';
+  'Tò He Studio: nặn Tò He bột gạo Việt Nam trong xưởng 3D trực tiếp — trộn màu tự nhiên, tạo hình 10 mẫu Tò He, chạm khắc, phủ men và trao tặng.';
 
-export function buildRootMetadata(ogLocale: 'en_US' | 'vi_VN' = 'en_US'): Metadata {
+export function buildRootMetadata(ogLocale: 'en_US' | 'vi_VN' = 'vi_VN'): Metadata {
   return {
     metadataBase: new URL(SITE_CONFIG.url),
     title: pageTitle,
@@ -46,7 +45,7 @@ export function buildRootMetadata(ogLocale: 'en_US' | 'vi_VN' = 'en_US'): Metada
       type: 'website',
       locale: ogLocale,
       url: SITE_CONFIG.url,
-      siteName: SITE_CONFIG.name,
+      siteName: 'Tò He Studio',
       title: pageTitle,
       description: pageDescription,
     },
@@ -65,10 +64,7 @@ export function AppDocumentShell({
       lang={lang}
       className={`${jakarta.variable} ${fraunces.variable} ${jetbrainsMono.variable} h-full antialiased`}
     >
-      <body className="min-h-full flex flex-col">
-        <StoreHydrator />
-        {children}
-      </body>
+      <body className="min-h-full flex flex-col">{children}</body>
     </html>
   );
 }

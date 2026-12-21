@@ -1,8 +1,9 @@
 'use client';
 
 import { X } from 'lucide-react';
-import { useEffect, useId, useRef } from 'react';
+import { createContext, useContext, useEffect, useId, useRef } from 'react';
 import type {
+  AriaAttributes,
   ButtonHTMLAttributes,
   HTMLAttributes,
   InputHTMLAttributes,
@@ -297,20 +298,196 @@ export function Tabs<T extends string>({
 
 /* ------------------------------- Inputs ------------------------------- */
 
+interface FieldContextValue {
+  inputId: string;
+  hintId?: string;
+  errorId?: string;
+  required?: boolean;
+  invalid?: boolean;
+}
+
+const FieldContext = createContext<FieldContextValue | null>(null);
+
+export interface FieldProps {
+  label: ReactNode;
+  id?: string;
+  hint?: ReactNode;
+  error?: string | null;
+  required?: boolean;
+  srOnlyLabel?: boolean;
+  className?: string;
+  labelClassName?: string;
+  errorClassName?: string;
+  children: ReactNode;
+}
+
+export function Field({
+  label,
+  id,
+  hint,
+  error,
+  required,
+  srOnlyLabel,
+  className,
+  labelClassName,
+  errorClassName,
+  children,
+}: FieldProps) {
+  const autoId = useId();
+  const inputId = id ?? autoId;
+  const hintId = hint ? `${inputId}-hint` : undefined;
+  const errorId = error ? `${inputId}-error` : undefined;
+
+  return (
+    <FieldContext.Provider
+      value={{
+        inputId,
+        hintId,
+        errorId,
+        required,
+        invalid: Boolean(error),
+      }}
+    >
+      <div className={cn(!srOnlyLabel && 'space-y-1', className)}>
+        <label
+          htmlFor={inputId}
+          className={cn(
+            srOnlyLabel ? 'sr-only' : 'block text-sm font-semibold text-[#0F172A]',
+            labelClassName,
+          )}
+        >
+          {label}
+          {required && !srOnlyLabel && (
+            <span className="ml-0.5 text-[#E11D48]" aria-hidden="true">
+              *
+            </span>
+          )}
+        </label>
+        {children}
+        {hint && (
+          <p id={hintId} className="text-xs text-[#475569]">
+            {hint}
+          </p>
+        )}
+        {error && (
+          <p
+            id={errorId}
+            role="alert"
+            className={cn('text-xs font-medium text-[#E11D48]', errorClassName)}
+          >
+            {error}
+          </p>
+        )}
+      </div>
+    </FieldContext.Provider>
+  );
+}
+
+export interface FieldControlExtraProps {
+  invalid?: boolean;
+  errorId?: string;
+}
+
+function mergeDescribedBy(...ids: Array<string | undefined | null | false>): string | undefined {
+  const tokens: string[] = [];
+  for (const id of ids) {
+    if (!id) continue;
+    for (const token of id.split(/\s+/)) {
+      if (token && !tokens.includes(token)) {
+        tokens.push(token);
+      }
+    }
+  }
+  return tokens.length > 0 ? tokens.join(' ') : undefined;
+}
+
+function useResolvedFieldControlProps({
+  id,
+  invalid,
+  errorId,
+  required,
+  'aria-required': ariaRequired,
+  'aria-invalid': ariaInvalid,
+  'aria-describedby': ariaDescribedBy,
+}: {
+  id?: string;
+  invalid?: boolean;
+  errorId?: string;
+  required?: boolean;
+  'aria-required'?: AriaAttributes['aria-required'];
+  'aria-invalid'?: AriaAttributes['aria-invalid'];
+  'aria-describedby'?: string;
+}) {
+  const autoId = useId();
+  const field = useContext(FieldContext);
+
+  const resolvedId = id ?? field?.inputId ?? autoId;
+  const isInvalid =
+    invalid !== undefined
+      ? invalid
+      : ariaInvalid !== undefined
+        ? ariaInvalid === true || ariaInvalid === 'true'
+        : Boolean(field?.invalid);
+  const resolvedAriaInvalid =
+    ariaInvalid !== undefined
+      ? ariaInvalid
+      : invalid !== undefined
+        ? invalid || undefined
+        : field?.invalid
+          ? true
+          : undefined;
+  const resolvedAriaRequired =
+    ariaRequired !== undefined
+      ? ariaRequired
+      : required || field?.required
+        ? true
+        : undefined;
+  const resolvedDescribedBy = mergeDescribedBy(
+    ariaDescribedBy,
+    field?.hintId,
+    field?.errorId,
+    isInvalid ? errorId : undefined,
+  );
+
+  return {
+    id: resolvedId,
+    isInvalid,
+    'aria-required': resolvedAriaRequired,
+    'aria-invalid': resolvedAriaInvalid,
+    'aria-describedby': resolvedDescribedBy,
+  };
+}
+
 export function Input({
   className,
   id,
+  invalid,
+  errorId,
+  required,
+  'aria-required': ariaRequired,
+  'aria-invalid': ariaInvalid,
+  'aria-describedby': ariaDescribedBy,
   ...props
-}: InputHTMLAttributes<HTMLInputElement>) {
-  const autoId = useId();
+}: InputHTMLAttributes<HTMLInputElement> & FieldControlExtraProps) {
+  const { isInvalid, ...fieldProps } = useResolvedFieldControlProps({
+    id,
+    invalid,
+    errorId,
+    required,
+    'aria-required': ariaRequired,
+    'aria-invalid': ariaInvalid,
+    'aria-describedby': ariaDescribedBy,
+  });
   return (
     <input
-      id={id ?? autoId}
+      required={required}
       className={cn(
         'min-h-11 w-full rounded-xl border border-[#CBD5E1] bg-white px-3.5 py-2.5 text-base text-[#0F172A] placeholder:text-[#64748B] outline-none transition-colors duration-150 focus:border-[#1D4ED8] focus:ring-2 focus:ring-[#1D4ED8]/20 sm:text-sm',
+        isInvalid && 'border-[#E11D48] focus:border-[#E11D48] focus:ring-[#E11D48]/20',
         className,
       )}
       {...props}
+      {...fieldProps}
     />
   );
 }
@@ -318,17 +495,33 @@ export function Input({
 export function Textarea({
   className,
   id,
+  invalid,
+  errorId,
+  required,
+  'aria-required': ariaRequired,
+  'aria-invalid': ariaInvalid,
+  'aria-describedby': ariaDescribedBy,
   ...props
-}: TextareaHTMLAttributes<HTMLTextAreaElement>) {
-  const autoId = useId();
+}: TextareaHTMLAttributes<HTMLTextAreaElement> & FieldControlExtraProps) {
+  const { isInvalid, ...fieldProps } = useResolvedFieldControlProps({
+    id,
+    invalid,
+    errorId,
+    required,
+    'aria-required': ariaRequired,
+    'aria-invalid': ariaInvalid,
+    'aria-describedby': ariaDescribedBy,
+  });
   return (
     <textarea
-      id={id ?? autoId}
+      required={required}
       className={cn(
         'w-full resize-none rounded-xl border border-[#CBD5E1] bg-white px-3.5 py-2.5 text-base text-[#0F172A] placeholder:text-[#64748B] outline-none transition-colors duration-150 focus:border-[#1D4ED8] focus:ring-2 focus:ring-[#1D4ED8]/20 sm:text-sm',
+        isInvalid && 'border-[#E11D48] focus:border-[#E11D48] focus:ring-[#E11D48]/20',
         className,
       )}
       {...props}
+      {...fieldProps}
     />
   );
 }
@@ -337,17 +530,33 @@ export function Select({
   className,
   children,
   id,
+  invalid,
+  errorId,
+  required,
+  'aria-required': ariaRequired,
+  'aria-invalid': ariaInvalid,
+  'aria-describedby': ariaDescribedBy,
   ...props
-}: SelectHTMLAttributes<HTMLSelectElement>) {
-  const autoId = useId();
+}: SelectHTMLAttributes<HTMLSelectElement> & FieldControlExtraProps) {
+  const { isInvalid, ...fieldProps } = useResolvedFieldControlProps({
+    id,
+    invalid,
+    errorId,
+    required,
+    'aria-required': ariaRequired,
+    'aria-invalid': ariaInvalid,
+    'aria-describedby': ariaDescribedBy,
+  });
   return (
     <select
-      id={id ?? autoId}
+      required={required}
       className={cn(
         'min-h-11 w-full cursor-pointer rounded-xl border border-[#CBD5E1] bg-white px-3.5 py-2.5 text-base text-[#0F172A] outline-none transition-colors duration-150 focus:border-[#1D4ED8] focus:ring-2 focus:ring-[#1D4ED8]/20 sm:text-sm',
+        isInvalid && 'border-[#E11D48] focus:border-[#E11D48] focus:ring-[#E11D48]/20',
         className,
       )}
       {...props}
+      {...fieldProps}
     >
       {children}
     </select>
