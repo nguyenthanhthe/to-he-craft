@@ -72,7 +72,11 @@ const SNAP_DAMPING = 14.5;
 const MIN_RADIUS = 0.56;
 const MAX_RADIUS = 1.48;
 
-export function createClaySim(): ClaySimState {
+function clampKneadProgress(progress: number): number {
+  return Number.isFinite(progress) ? Math.max(0, Math.min(1, progress)) : 0;
+}
+
+export function createClaySim(kneadProgress = 0): ClaySimState {
   const nodes: ClayNode[] = Array.from({ length: CLAY_NODE_COUNT }, (_, i) => ({
     angle: (i / CLAY_NODE_COUNT) * Math.PI * 2,
     radius: 1,
@@ -110,7 +114,7 @@ export function createClaySim(): ClaySimState {
     trailCursor: 0,
     swirlAngle: 0,
     swirlVel: 0,
-    kneadProgress: 0,
+    kneadProgress: clampKneadProgress(kneadProgress),
     centerX: 0,
     centerY: 0,
     centerVx: 0,
@@ -123,7 +127,7 @@ export function createClaySim(): ClaySimState {
   };
 }
 
-export function resetClaySim(sim: ClaySimState): void {
+export function resetClaySim(sim: ClaySimState, kneadProgress = 0): void {
   for (let i = 0; i < sim.nodes.length; i += 1) {
     sim.nodes[i].radius = 1;
     sim.nodes[i].radialVel = 0;
@@ -137,7 +141,7 @@ export function resetClaySim(sim: ClaySimState): void {
   sim.trailCursor = 0;
   sim.swirlAngle = 0;
   sim.swirlVel = 0;
-  sim.kneadProgress = 0;
+  sim.kneadProgress = clampKneadProgress(kneadProgress);
   sim.centerX = 0;
   sim.centerY = 0;
   sim.centerVx = 0;

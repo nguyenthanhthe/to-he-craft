@@ -4,6 +4,8 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import './craft-session.test';
+import './studio-entry.test';
 
 import {
   FOLK_ORDER_PRESETS,
@@ -2345,6 +2347,10 @@ test('test_webgl_snapshot_and_context_recovery_contracts', () => {
     path.resolve(process.cwd(), 'src/game/components/GameBenchCanvas.tsx'),
     'utf8',
   );
+  const rendererSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/game/engine/benchRenderer.ts'),
+    'utf8',
+  );
 
   // Live studio defaults to alpha: false and preserveDrawingBuffer: false; offscreen uses alpha: true
   assert.match(sceneSrc, /alpha:\s*options\.alpha\s*\?\?\s*false/);
@@ -2359,11 +2365,26 @@ test('test_webgl_snapshot_and_context_recovery_contracts', () => {
   const drawIdx = snapBody.indexOf('ctx.drawImage(');
   assert.ok(renderIdx > 0 && drawIdx > renderIdx, 'captureSnapshotDataUrl must render before drawImage');
 
-  // GameBenchCanvas registers and cleans up webglcontextlost & webglcontextrestored listeners
-  assert.match(benchSrc, /addEventListener\(['"]webglcontextlost['"]/);
-  assert.match(benchSrc, /addEventListener\(['"]webglcontextrestored['"]/);
-  assert.match(benchSrc, /removeEventListener\(['"]webglcontextlost['"]/);
-  assert.match(benchSrc, /removeEventListener\(['"]webglcontextrestored['"]/);
-  assert.match(benchSrc, /event\.preventDefault\(\)/);
+  // GameBenchCanvas uses createBenchRendererSession with adaptive quality options & DPR clamping
+  assert.match(benchSrc, /createBenchRendererSession\(/);
+  assert.match(benchSrc, /qualityTier:\s*detectWebGLQualityTier\(\)/);
+  assert.match(benchSrc, /clampStudioDpr\(/);
+
+  // benchRenderer registers and cleans up webglcontextlost & webglcontextrestored listeners
+  assert.match(rendererSrc, /addEventListener\(['"]webglcontextlost['"]/);
+  assert.match(rendererSrc, /addEventListener\(['"]webglcontextrestored['"]/);
+  assert.match(rendererSrc, /removeEventListener\(['"]webglcontextlost['"]/);
+  assert.match(rendererSrc, /removeEventListener\(['"]webglcontextrestored['"]/);
+  assert.match(rendererSrc, /event\.preventDefault\?\.\(\)/);
 });
 
+test('clay sim preserves saved progress when re-seeded, but explicit reset still starts at zero', () => {
+  const sim = createClaySim(0.14);
+  assert.equal(sim.kneadProgress, 0.14, 'small saved mix must not be rounded away on bench mount');
+  sim.swirlVel = 2;
+  resetClaySim(sim, 0.64);
+  assert.equal(sim.kneadProgress, 0.64, 'restoring a nonzero generation keeps its saved mix');
+  assert.equal(sim.swirlVel, 0, 'transient gesture state still resets');
+  resetClaySim(sim);
+  assert.equal(sim.kneadProgress, 0, 'legacy zero reset remains the default');
+});
