@@ -16,11 +16,13 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowRight,
   Award,
+  Bookmark,
   BookMarked,
   BookOpen,
   CalendarCheck,
   Camera,
   Check,
+  Circle,
   Coins,
   Crown,
   Dices,
@@ -40,6 +42,7 @@ import {
   MoonStar,
   Music,
   Palette,
+  RotateCcw,
   Scissors,
   Send,
   Shapes,
@@ -63,6 +66,7 @@ import {
   FACE_IDS,
   FOLK_BASE_IDS,
   MAX_GROOVES,
+  MAX_SCULPT_STROKES,
   type AccessoryId,
   type AtelierLangId,
   type FaceId,
@@ -70,7 +74,10 @@ import {
   type FolkBaseId,
   type GrooveStroke,
   type PolitenessTier,
+  type SculptBrushStroke,
+  type SculptBrushTool,
 } from '@/atelier/engine/figurineDna';
+import { getSculptUiStrings } from '@/game/data/uiStringsSculpt';
 import {
   getRecipeKey,
   mixPigments,
@@ -329,6 +336,7 @@ export function GameStallScreen({
 }: GameStallScreenProps) {
   const ui = getUiStrings(lang);
   const ui6 = getUiStringsV6(lang);
+  const sculptUi = getSculptUiStrings(lang);
   const langProfile = GAME_LANG_PROFILES[lang];
   const isRush = playMode === 'rush';
   const isScored = playMode === 'orders' || playMode === 'daily';
@@ -373,6 +381,12 @@ export function GameStallScreen({
   const [kneadResult, setKneadResult] = useState<KneadEvaluation | null>(null);
   const [mascotPicked, setMascotPicked] = useState<boolean>(isFree);
   const [sculpt, setSculpt] = useState<SculptChallengeState | null>(null);
+  const [brushTool, setBrushTool] = useState<SculptBrushTool>('pull');
+  const [brushSize, setBrushSize] = useState<number>(42);
+  const [brushStrength, setBrushStrength] = useState<number>(65);
+  const [brushMirror, setBrushMirror] = useState<boolean>(true);
+  const [orbitMode, setOrbitMode] = useState<boolean>(false);
+  const strokeBatchSizesRef = useRef<number[]>([]);
   const [dna, setDna] = useState<FigurineDNA>(() =>
     isFree
       ? createDefaultDna({
@@ -752,11 +766,115 @@ export function GameStallScreen({
     unlockAndStartBgm();
     playGameSfx('sfx-clay-pop', 0.72);
     pushUndo();
-    setDna((prev) => ({ ...prev, baseId, mix: Math.max(prev.mix, 100) }));
+    strokeBatchSizesRef.current = [];
+    setDna((prev) => ({
+      ...prev,
+      v: 1,
+      baseId,
+      mound: undefined,
+      strokes: undefined,
+      mix: Math.max(prev.mix, 100),
+    }));
     setMascotPicked(true);
-    if (!sculpt || sculpt.baseId !== baseId) setSculpt(createSculptChallenge(baseId));
+    if (!isFree && (!sculpt || sculpt.baseId !== baseId)) setSculpt(createSculptChallenge(baseId));
     setPopTick((t) => t + 1);
     announceWord(langProfile.bases[baseId], lang, mixPigments(dna.p1, dna.p2, 1).hex, true);
+  };
+
+  const handleSelectBlankMound = () => {
+    if (!isFree) return;
+    unlockAndStartBgm();
+    playGameSfx('sfx-clay-pop', 0.72);
+    pushUndo();
+    strokeBatchSizesRef.current = [];
+    setDna((prev) => ({
+      ...prev,
+      v: 2,
+      mound: true,
+      strokes: undefined,
+      mix: Math.max(prev.mix, 100),
+    }));
+    setMascotPicked(true);
+    setPopTick((t) => t + 1);
+  };
+
+  const handleCommitBrushStrokes = useCallback(
+    (incoming: SculptBrushStroke[]) => {
+      if (!isFree || incoming.length === 0) return;
+      pushUndo();
+      setDna((prev) => {
+        const existing = prev.strokes ?? [];
+        const remaining = MAX_SCULPT_STROKES - existing.length;
+        if (remaining <= 0) {
+          return prev;
+        }
+        const added = incoming.slice(0, remaining);
+        strokeBatchSizesRef.current.push(added.length);
+        const nextStrokes = [...existing, ...added];
+        return {
+          ...prev,
+          v: 2,
+          strokes: nextStrokes,
+        };
+      });
+      if ((dna.strokes?.length ?? 0) + incoming.length >= MAX_SCULPT_STROKES) {
+        pushToast(sculptUi.strokeLimitToast, 'gold');
+      }
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [isFree, dna.strokes?.length, sculptUi.strokeLimitToast, pushToast],
+  );
+
+  const handleUndoBrushStroke = () => {
+    const curStrokes = dna.strokes ?? [];
+    if (curStrokes.length === 0) return;
+    playGameSfx('sfx-bamboo-tap', 0.52);
+    pushUndo();
+    const popCount = strokeBatchSizesRef.current.pop() ?? 1;
+    const nextStrokes = curStrokes.slice(0, Math.max(0, curStrokes.length - popCount));
+    setDna((prev) => {
+      const keepV2 = Boolean(prev.mound) || nextStrokes.length > 0;
+      return {
+        ...prev,
+        v: keepV2 ? 2 : 1,
+        strokes: nextStrokes.length > 0 ? nextStrokes : undefined,
+      };
+    });
+  };
+
+  const handleResetClay = () => {
+    if ((dna.strokes?.length ?? 0) === 0 && dna.squash === 0) return;
+    playGameSfx('sfx-clay-pop', 0.58);
+    pushUndo();
+    strokeBatchSizesRef.current = [];
+    setDna((prev) => ({
+      ...prev,
+      v: prev.mound ? 2 : 1,
+      squash: 0,
+      strokes: undefined,
+    }));
+    setPopTick((t) => t + 1);
+  };
+
+  const handleSaveFreeToShelf = () => {
+    unlockAndStartBgm();
+    playGameSfx('sfx-whistle-tote', 0.72);
+    fireHeritageConfetti('normal');
+    const winCard = langProfile.handoverCards[1];
+    onSaveResult({
+      dna: { ...dna, mix: Math.max(dna.mix, 100) },
+      lang,
+      orderId: 'free-sculpt',
+      stars: 3,
+      nativeLine: winCard.native,
+      phonetic: winCard.phonetic,
+      glossVi: winCard.meaningVi,
+      glossEn: winCard.meaningEn,
+      culturalTitleVi: dna.mound ? sculptUi.blankMoundLabel : culturalStory.titleVi,
+      culturalTitleEn: dna.mound ? sculptUi.blankMoundLabel : culturalStory.titleEn,
+    });
+    pushToast(sculptUi.savedToShelfToast, 'green');
+    setCelebrationTick((t) => t + 1);
   };
 
   const handleSculptStroke = (accuracy01: number) => {
@@ -1406,6 +1524,19 @@ export function GameStallScreen({
             onKneadMetrics={setKneadMetrics}
             onAddGroove={addGroove}
             onFlickPlant={handlePlantToStage}
+            freeBrushMode={isFree && phase === 'sculpt'}
+            brushTool={brushTool}
+            brushSize={brushSize}
+            brushStrength={brushStrength}
+            brushMirror={brushMirror}
+            orbitMode={orbitMode}
+            onBrushToolChange={(tool) => {
+              setBrushTool(tool);
+              setOrbitMode(false);
+            }}
+            onToggleMirror={() => setBrushMirror((v) => !v)}
+            onToggleOrbit={() => setOrbitMode((v) => !v)}
+            onCommitBrushStrokes={handleCommitBrushStrokes}
           />
         </section>
 
@@ -1639,7 +1770,7 @@ export function GameStallScreen({
                 </h2>
                 <p className="truncate text-[11px] text-[#5C4A38]">{ui.freeModeSub(langProfile.nameNative)}</p>
               </div>
-              {playMode === 'free' && (
+              {playMode === 'free' && phase !== 'sculpt' && (
                 <button
                   type="button"
                   onClick={handleRandomizeFree}
@@ -1895,90 +2026,244 @@ export function GameStallScreen({
                 </button>
               </div>
             ) : phase === 'sculpt' ? (
-              /* STAGE 2: MASCOT + TACTILE SCULPT */
-              <div className="flex min-h-0 flex-1 flex-col gap-2 lg:gap-3">
-                <div className="flex items-center justify-between gap-2">
-                  <h3 className="font-serif text-sm font-extrabold lg:text-base">{ui6.sculptHeaderTitle}</h3>
-                  {mascotPicked && sculpt && (
-                    <span className="inline-flex items-center gap-1.5 font-mono text-[11px] font-bold text-[#5C4A38]" data-testid="sculpt-progress">
-                      {Array.from({ length: SCULPT_TOTAL_STEPS }).map((_, i) => (
+              isFree ? (
+                /* FREE SCULPT STAGE 2: DIRECT 3D CLAY BRUSHES STUDIO */
+                <div className="flex min-h-0 flex-1 flex-col gap-2.5 lg:gap-3" data-testid="free-sculpt-brushes-panel">
+                  {/* 1. Header Row */}
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <h3 className="font-serif text-base font-extrabold text-[#1C140D] lg:text-lg">
+                        {sculptUi.panelTitle}
+                      </h3>
+                      {(dna.strokes?.length ?? 0) > 0 && (
                         <span
-                          key={i}
-                          className={cn('size-2.5 rounded-full', i < sculpt.stepIndex ? 'bg-[#2E7D4F]' : 'bg-[#DFD2B8]')}
-                        />
-                      ))}
-                      <span>{ui6.sculptStepProgress(sculpt.stepIndex, SCULPT_TOTAL_STEPS)}</span>
-                    </span>
-                  )}
-                </div>
-
-                <div className="grid min-h-0 flex-1 auto-rows-max content-start grid-cols-3 gap-1.5 overflow-y-auto p-0.5 sm:grid-cols-4 lg:grid-cols-3 lg:gap-2">
-                  {FOLK_BASES.map((b) => {
-                    const active = mascotPicked && dna.baseId === b.id;
-                    const locked = !effectiveUnlocked.includes(b.id);
-                    const rule = UNLOCKABLE_MASCOTS.find((r) => r.baseId === b.id);
-                    const w = langProfile.bases[b.id];
-                    return (
-                      <button
-                        key={b.id}
-                        type="button"
-                        data-base-id={b.id}
-                        disabled={locked}
-                        aria-pressed={active}
-                        onClick={() => handleSelectBase(b.id)}
-                        title={locked && rule ? ui6.lockedMascotHint(rule.unlockCoins) : w.native}
-                        className={cn(tileCls(active), 'relative !min-h-[4.4rem] flex-col !items-center !gap-0.5 !py-1.5 text-center lg:!min-h-20', locked && 'cursor-not-allowed opacity-60')}
-                      >
-                        <img src={CLAY_THUMB_PATH[b.id]} alt="" className={cn('size-9 shrink-0 object-contain lg:size-11', locked && 'opacity-70 grayscale')} />
-                        <span className="block max-w-full shrink-0 truncate text-[10px] font-bold leading-tight lg:text-xs">{w.native}</span>
-                        {locked && rule ? (
-                          <span className="inline-flex max-w-full shrink-0 items-center gap-0.5 truncate text-[9px] font-bold leading-tight text-[#916033]">
-                            <Lock className="size-2.5 shrink-0" aria-hidden="true" />
-                            <span className="truncate">{ui6.lockedMascotHint(rule.unlockCoins)}</span>
-                          </span>
-                        ) : (
-                          <span className="hidden max-w-full shrink-0 truncate font-mono text-[9px] leading-tight text-[#6B5440] lg:block">{wordSub(w)}</span>
-                        )}
-                      </button>
-                    );
-                  })}
-                </div>
-
-                <div className="paper-inset flex items-center gap-2 rounded-xl px-3 py-2 text-xs font-semibold text-[#3A2A1C]">
-                  <Hand className="size-4 shrink-0 text-[#916033]" aria-hidden="true" />
-                  <span className="min-w-0 flex-1">
-                    {!mascotPicked
-                      ? ui6.sculptPickMascotFirst
-                      : sculptDone
-                        ? sculpt?.quality === 'masterpiece'
-                          ? ui6.sculptDoneMaster
-                          : sculpt?.quality === 'great'
-                            ? ui6.sculptDoneGreat
-                            : ui6.sculptDoneGood
-                        : ui6.sculptGestureHints[dna.baseId]}
-                  </span>
-                  {mascotPicked && sculpt && !sculptDone && (
+                          data-testid="sculpt-stroke-count"
+                          className="rounded-full bg-[#F3E7D0] px-2 py-0.5 font-mono text-[10px] font-bold text-[#5C4A38] tabular-nums"
+                        >
+                          {dna.strokes?.length ?? 0}/{MAX_SCULPT_STROKES}
+                        </span>
+                      )}
+                    </div>
                     <button
                       type="button"
-                      data-testid="sculpt-tap-assist"
-                      onClick={() => {
-                        unlockAndStartBgm();
-                        handleSculptStroke(SCULPT_TAP_ASSIST_ACCURACY);
-                      }}
-                      className="teak-btn inline-flex min-h-9 shrink-0 items-center gap-1 rounded-xl px-2.5 text-[11px] font-bold"
+                      data-testid="sculpt-shuffle-btn"
+                      onClick={handleRandomizeFree}
+                      className="teak-btn inline-flex min-h-8 shrink-0 items-center gap-1 rounded-lg px-2.5 text-xs font-bold"
                     >
-                      <Wand2 className="size-3.5" aria-hidden="true" />
-                      <span>{ui6.sculptTapAssistBtn}</span>
+                      <Dices className="size-3.5" aria-hidden="true" />
+                      <span>{ui.shuffleBtn}</span>
                     </button>
-                  )}
-                </div>
+                  </div>
 
-                <button type="button" data-testid="to-style-btn" onClick={goToStyle} disabled={!phaseUnlocked('style')} className={ctaCls}>
-                  {!phaseUnlocked('style') && <Lock className="size-4" aria-hidden="true" />}
-                  <span>{ui6.toStyleCta}</span>
-                  <ArrowRight className="size-4" aria-hidden="true" />
-                </button>
-              </div>
+                  {/* 2. Recessed Sand Well: Brush Size, Strength, Undo Stroke & Reset Clay */}
+                  <div className="paper-inset flex flex-col gap-2.5 rounded-xl p-3">
+                    <div className="flex flex-col gap-1">
+                      <div className="flex items-center justify-between text-xs font-bold text-[#1C140D]">
+                        <label htmlFor="sculpt-brush-size">{sculptUi.brushSizeLabel}</label>
+                        <span className="font-mono text-[11px] font-semibold text-[#5C4A38] tabular-nums">
+                          {brushSize}%
+                        </span>
+                      </div>
+                      <input
+                        id="sculpt-brush-size"
+                        data-testid="brush-size-slider"
+                        type="range"
+                        min={5}
+                        max={100}
+                        value={brushSize}
+                        onChange={(e) => setBrushSize(Number(e.target.value))}
+                        className="h-2 w-full cursor-pointer accent-[#C83E2B]"
+                      />
+                    </div>
+
+                    <div className="flex flex-col gap-1">
+                      <div className="flex items-center justify-between text-xs font-bold text-[#1C140D]">
+                        <label htmlFor="sculpt-brush-strength">{sculptUi.strengthLabel}</label>
+                        <span className="font-mono text-[11px] font-semibold text-[#5C4A38] tabular-nums">
+                          {brushStrength}%
+                        </span>
+                      </div>
+                      <input
+                        id="sculpt-brush-strength"
+                        data-testid="brush-strength-slider"
+                        type="range"
+                        min={5}
+                        max={100}
+                        value={brushStrength}
+                        onChange={(e) => setBrushStrength(Number(e.target.value))}
+                        className="h-2 w-full cursor-pointer accent-[#C83E2B]"
+                      />
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-2 pt-0.5">
+                      <button
+                        type="button"
+                        data-testid="undo-stroke-btn"
+                        disabled={(dna.strokes?.length ?? 0) === 0}
+                        onClick={handleUndoBrushStroke}
+                        className="teak-btn inline-flex min-h-9 cursor-pointer items-center justify-center gap-1.5 rounded-xl px-2.5 text-xs font-bold disabled:cursor-not-allowed disabled:opacity-45"
+                      >
+                        <Undo2 className="size-3.5 shrink-0" aria-hidden="true" />
+                        <span className="truncate">{sculptUi.undoStrokeBtn}</span>
+                      </button>
+                      <button
+                        type="button"
+                        data-testid="reset-clay-btn"
+                        disabled={(dna.strokes?.length ?? 0) === 0 && dna.squash === 0}
+                        onClick={handleResetClay}
+                        className="teak-btn inline-flex min-h-9 cursor-pointer items-center justify-center gap-1.5 rounded-xl px-2.5 text-xs font-bold disabled:cursor-not-allowed disabled:opacity-45"
+                      >
+                        <RotateCcw className="size-3.5 shrink-0" aria-hidden="true" />
+                        <span className="truncate">{sculptUi.resetClayBtn}</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* 3. Starting Clay: Blank Mound + 10 Folk Mascots */}
+                  <div className="flex min-h-0 flex-1 flex-col gap-1.5">
+                    <h4 className="text-xs font-bold text-[#5C4A38]">{sculptUi.startingClayHeading}</h4>
+                    <div className="grid min-h-0 flex-1 auto-rows-max content-start grid-cols-4 gap-1.5 overflow-y-auto p-0.5">
+                      <button
+                        type="button"
+                        data-base-id="mound"
+                        aria-pressed={Boolean(dna.mound)}
+                        onClick={handleSelectBlankMound}
+                        className={cn(
+                          tileCls(Boolean(dna.mound)),
+                          '!min-h-[4.25rem] flex-col !items-center !justify-center !gap-1 !px-1 !py-1.5 text-center',
+                        )}
+                      >
+                        <span className="inline-flex size-8 items-center justify-center rounded-full border-2 border-current/70 bg-[#FAF1E1] text-[#59413D]">
+                          <Circle className="size-4" aria-hidden="true" />
+                        </span>
+                        <span className="block max-w-full truncate text-[10px] font-bold leading-tight">
+                          {sculptUi.blankMoundLabel}
+                        </span>
+                      </button>
+
+                      {FOLK_BASES.map((b) => {
+                        const active = !dna.mound && mascotPicked && dna.baseId === b.id;
+                        const w = langProfile.bases[b.id];
+                        return (
+                          <button
+                            key={b.id}
+                            type="button"
+                            data-base-id={b.id}
+                            aria-pressed={active}
+                            onClick={() => handleSelectBase(b.id)}
+                            title={w.native}
+                            className={cn(
+                              tileCls(active),
+                              '!min-h-[4.25rem] flex-col !items-center !justify-center !gap-1 !px-1 !py-1.5 text-center',
+                            )}
+                          >
+                            <img src={CLAY_THUMB_PATH[b.id]} alt="" className="size-8 shrink-0 object-contain" />
+                            <span className="block max-w-full truncate text-[10px] font-bold leading-tight">
+                              {w.native}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* 4. Bottom Primary Vermilion Lacquer CTA */}
+                  <button
+                    type="button"
+                    data-testid="to-style-btn"
+                    onClick={goToStyle}
+                    className={ctaCls}
+                  >
+                    <span>{sculptUi.finishAndStyleCta}</span>
+                    <ArrowRight className="size-4" aria-hidden="true" />
+                  </button>
+                </div>
+              ) : (
+                /* STAGE 2 (GUIDED MODES): MASCOT + TACTILE SCULPT */
+                <div className="flex min-h-0 flex-1 flex-col gap-2 lg:gap-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="font-serif text-sm font-extrabold lg:text-base">{ui6.sculptHeaderTitle}</h3>
+                    {mascotPicked && sculpt && (
+                      <span className="inline-flex items-center gap-1.5 font-mono text-[11px] font-bold text-[#5C4A38]" data-testid="sculpt-progress">
+                        {Array.from({ length: SCULPT_TOTAL_STEPS }).map((_, i) => (
+                          <span
+                            key={i}
+                            className={cn('size-2.5 rounded-full', i < sculpt.stepIndex ? 'bg-[#2E7D4F]' : 'bg-[#DFD2B8]')}
+                          />
+                        ))}
+                        <span>{ui6.sculptStepProgress(sculpt.stepIndex, SCULPT_TOTAL_STEPS)}</span>
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="grid min-h-0 flex-1 auto-rows-max content-start grid-cols-3 gap-1.5 overflow-y-auto p-0.5 sm:grid-cols-4 lg:grid-cols-3 lg:gap-2">
+                    {FOLK_BASES.map((b) => {
+                      const active = mascotPicked && dna.baseId === b.id;
+                      const locked = !effectiveUnlocked.includes(b.id);
+                      const rule = UNLOCKABLE_MASCOTS.find((r) => r.baseId === b.id);
+                      const w = langProfile.bases[b.id];
+                      return (
+                        <button
+                          key={b.id}
+                          type="button"
+                          data-base-id={b.id}
+                          disabled={locked}
+                          aria-pressed={active}
+                          onClick={() => handleSelectBase(b.id)}
+                          title={locked && rule ? ui6.lockedMascotHint(rule.unlockCoins) : w.native}
+                          className={cn(tileCls(active), 'relative !min-h-[4.4rem] flex-col !items-center !gap-0.5 !py-1.5 text-center lg:!min-h-20', locked && 'cursor-not-allowed opacity-60')}
+                        >
+                          <img src={CLAY_THUMB_PATH[b.id]} alt="" className={cn('size-9 shrink-0 object-contain lg:size-11', locked && 'opacity-70 grayscale')} />
+                          <span className="block max-w-full shrink-0 truncate text-[10px] font-bold leading-tight lg:text-xs">{w.native}</span>
+                          {locked && rule ? (
+                            <span className="inline-flex max-w-full shrink-0 items-center gap-0.5 truncate text-[9px] font-bold leading-tight text-[#916033]">
+                              <Lock className="size-2.5 shrink-0" aria-hidden="true" />
+                              <span className="truncate">{ui6.lockedMascotHint(rule.unlockCoins)}</span>
+                            </span>
+                          ) : (
+                            <span className="hidden max-w-full shrink-0 truncate font-mono text-[9px] leading-tight text-[#6B5440] lg:block">{wordSub(w)}</span>
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <div className="paper-inset flex items-center gap-2 rounded-xl px-3 py-2 text-xs font-semibold text-[#3A2A1C]">
+                    <Hand className="size-4 shrink-0 text-[#916033]" aria-hidden="true" />
+                    <span className="min-w-0 flex-1">
+                      {!mascotPicked
+                        ? ui6.sculptPickMascotFirst
+                        : sculptDone
+                          ? sculpt?.quality === 'masterpiece'
+                            ? ui6.sculptDoneMaster
+                            : sculpt?.quality === 'great'
+                              ? ui6.sculptDoneGreat
+                              : ui6.sculptDoneGood
+                          : ui6.sculptGestureHints[dna.baseId]}
+                    </span>
+                    {mascotPicked && sculpt && !sculptDone && (
+                      <button
+                        type="button"
+                        data-testid="sculpt-tap-assist"
+                        onClick={() => {
+                          unlockAndStartBgm();
+                          handleSculptStroke(SCULPT_TAP_ASSIST_ACCURACY);
+                        }}
+                        className="teak-btn inline-flex min-h-9 shrink-0 items-center gap-1 rounded-xl px-2.5 text-[11px] font-bold"
+                      >
+                        <Wand2 className="size-3.5" aria-hidden="true" />
+                        <span>{ui6.sculptTapAssistBtn}</span>
+                      </button>
+                    )}
+                  </div>
+
+                  <button type="button" data-testid="to-style-btn" onClick={goToStyle} disabled={!phaseUnlocked('style')} className={ctaCls}>
+                    {!phaseUnlocked('style') && <Lock className="size-4" aria-hidden="true" />}
+                    <span>{ui6.toStyleCta}</span>
+                    <ArrowRight className="size-4" aria-hidden="true" />
+                  </button>
+                </div>
+              )
             ) : phase === 'style' ? (
               /* STAGE 3: STYLE (drag props, comb, plumpness, glaze, mood) */
               <div className="flex min-h-0 flex-1 flex-col gap-2 lg:gap-3">
@@ -2201,6 +2486,15 @@ export function GameStallScreen({
               <div className="flex min-h-0 flex-1 flex-col gap-2 lg:gap-3">
                 {!isScored ? (
                   <div className="flex flex-col gap-2 py-1">
+                    <button
+                      type="button"
+                      data-testid="save-to-shelf-btn"
+                      onClick={handleSaveFreeToShelf}
+                      className="lacquer-btn inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-xl px-4 text-xs font-extrabold"
+                    >
+                      <Bookmark className="size-4" aria-hidden="true" />
+                      <span>{sculptUi.saveToShelfBtn}</span>
+                    </button>
                     <div className="grid grid-cols-2 gap-2">
                       <button
                         type="button"
@@ -2217,7 +2511,7 @@ export function GameStallScreen({
                       <button
                         type="button"
                         onClick={handleOpenPostcard}
-                        className="lacquer-btn inline-flex min-h-11 items-center justify-center gap-1.5 rounded-xl px-3 text-xs font-extrabold"
+                        className="teak-btn inline-flex min-h-11 items-center justify-center gap-1.5 rounded-xl px-3 text-xs font-bold"
                       >
                         <Download className="size-4" aria-hidden="true" />
                         <span>{ui.savePostcardFullBtn}</span>

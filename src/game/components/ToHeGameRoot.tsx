@@ -24,6 +24,8 @@ import { GAME_LANG_PROFILES, type GameLangId } from '@/game/data/lexicon';
 import { getCulturalBridge } from '@/game/data/culturalBridges';
 import { getUiStrings } from '@/game/data/uiStrings';
 import { getUiStringsV6 } from '@/game/data/uiStringsV6';
+import { getSculptUiStrings } from '@/game/data/uiStringsSculpt';
+import { renderToHe3DSnapshot } from '@/game/engine/tohe3d/ToHe3DScene';
 import { useToHeGameStore, type CollectedToHe } from '@/game/store/game-ui-store';
 import { CULTURAL_ACCESSORIES, FOLK_BASES } from '@/atelier/data/atelierCatalog';
 import { mixPigments } from '@/atelier/engine/pigmentRecipes';
@@ -64,6 +66,24 @@ const CLAY_THUMB: Record<string, string> = {
   teu: '/game-art/clay-teu.webp',
   monkey: '/game-art/clay-monkey.webp',
 };
+
+function ShelfSculptThumb({ item }: { item: CollectedToHe }) {
+  const isSculpted =
+    item.dna.v === 2 && (Boolean(item.dna.mound) || (item.dna.strokes?.length ?? 0) > 0);
+  const dataUrl = useMemo(() => {
+    if (!isSculpted) return null;
+    const snap = renderToHe3DSnapshot(item.dna, { size: 128, transparentBg: true, yaw: 0.16 });
+    return snap ? snap.toDataURL('image/png') : null;
+  }, [isSculpted, item.dna]);
+
+  return (
+    <img
+      src={dataUrl ?? CLAY_THUMB[item.dna.baseId] ?? CLAY_THUMB.carp}
+      alt=""
+      className="h-full w-full object-contain"
+    />
+  );
+}
 
 export function ToHeGameRoot() {
   const searchStr = useSyncExternalStore(emptySubscribe, readUrlSearch, () => '');
@@ -359,11 +379,7 @@ export function ToHeGameRoot() {
                       className="paper-inset flex flex-col items-center gap-1.5 rounded-xl p-2.5 text-center"
                     >
                       <div className="relative flex size-16 items-center justify-center rounded-xl bg-[#F3E7D0] p-1">
-                        <img
-                          src={CLAY_THUMB[item.dna.baseId] ?? CLAY_THUMB.carp}
-                          alt=""
-                          className="h-full w-full object-contain"
-                        />
+                        <ShelfSculptThumb item={item} />
                         <span
                           className="absolute bottom-1 right-1 size-3.5 rounded-full border border-white"
                           style={{ backgroundColor: blend.hex }}
@@ -378,7 +394,9 @@ export function ToHeGameRoot() {
                         )}
                       </div>
                       <span className="max-w-full truncate text-xs font-bold text-[#1C140D]">
-                        {viewProfile.bases[item.dna.baseId].native}
+                        {item.dna.mound
+                          ? getSculptUiStrings(lang).blankMoundLabel
+                          : viewProfile.bases[item.dna.baseId].native}
                       </span>
                       <span className="line-clamp-1 text-[10px] font-semibold text-[#6B5440]">
                         {itemBridge.title}

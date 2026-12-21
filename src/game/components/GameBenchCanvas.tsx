@@ -14,7 +14,20 @@
  *    fallback if WebGL is unavailable).
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ArrowUp, Hand, RotateCw, Sparkles, Volume2, Wand2 } from 'lucide-react';
+import {
+  ArrowDownToDot,
+  ArrowUp,
+  ArrowUpFromDot,
+  Droplets,
+  FlipHorizontal2,
+  Hand,
+  Minimize2,
+  Orbit,
+  RotateCw,
+  Sparkles,
+  Volume2,
+  Wand2,
+} from 'lucide-react';
 import {
   applyAutoKneadBurst,
   applyPointerImpulse,
@@ -30,10 +43,14 @@ import {
   type FlickLaunchState,
 } from '@/atelier/engine/clayPhysics';
 import {
+  encodeSculptStroke,
+  MAX_SCULPT_STROKES,
   normalizeGrooveStroke,
   type AccessoryId,
   type FigurineDNA,
   type GrooveStroke,
+  type SculptBrushStroke,
+  type SculptBrushTool,
 } from '@/atelier/engine/figurineDna';
 import { mixPigments } from '@/atelier/engine/pigmentRecipes';
 import { foldGain } from '@/game/engine/foldMath';
@@ -52,6 +69,10 @@ import {
   getSculptStrokeCanvasPoints,
 } from '@/game/engine/accessoryAnchors';
 import { ToHe3DStudio, type DragPreview3D } from '@/game/engine/tohe3d/ToHe3DScene';
+import {
+  brushSizePctToRadius,
+  brushStrengthPctToFactor,
+} from '@/game/engine/tohe3d/sculptEngine';
 import type {
   CraftPhase,
   FestivalTimeOfDay,
@@ -62,6 +83,7 @@ import { playGameSfx, playNativeVoice, unlockAndStartBgm } from '@/game/audio/so
 import type { GameLangId, WordEntry } from '@/game/data/lexicon';
 import { getUiStrings } from '@/game/data/uiStrings';
 import { getUiStringsV6 } from '@/game/data/uiStringsV6';
+import { getSculptUiStrings } from '@/game/data/uiStringsSculpt';
 import type { GlossLang } from '@/game/store/game-ui-store';
 import { cn } from '@/lib/utils';
 
@@ -106,12 +128,24 @@ interface GameBenchCanvasProps {
   onKneadMetrics?: (metrics: KneadMetrics) => void;
   onAddGroove: (stroke: GrooveStroke) => void;
   onFlickPlant?: () => void;
+  /** Free Sculpt direct 3D clay brush mode */
+  freeBrushMode?: boolean;
+  brushTool?: SculptBrushTool;
+  brushSize?: number;
+  brushStrength?: number;
+  brushMirror?: boolean;
+  orbitMode?: boolean;
+  onBrushToolChange?: (tool: SculptBrushTool) => void;
+  onToggleMirror?: () => void;
+  onToggleOrbit?: () => void;
+  onCommitBrushStrokes?: (strokes: SculptBrushStroke[]) => void;
   className?: string;
 }
 
 const KNEAD_GAIN = 0.4;
 const KNEAD_SAMPLE_PX = 6;
 const KNEAD_REPORT_MS = 120;
+const MAX_DABS_PER_DRAG = 4;
 
 export function GameBenchCanvas({
   phase,
@@ -137,10 +171,21 @@ export function GameBenchCanvas({
   onKneadMetrics,
   onAddGroove,
   onFlickPlant,
+  freeBrushMode = false,
+  brushTool = 'pull',
+  brushSize = 42,
+  brushStrength = 65,
+  brushMirror = true,
+  orbitMode = false,
+  onBrushToolChange,
+  onToggleMirror,
+  onToggleOrbit,
+  onCommitBrushStrokes,
   className,
 }: GameBenchCanvasProps) {
   const ui = getUiStrings(lang);
   const ui6 = getUiStringsV6(lang);
+  const sculptUi = getSculptUiStrings(lang);
   const glCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const overlayCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -162,6 +207,30 @@ export function GameBenchCanvas({
   const dragReleasedRef = useRef<AccDragState | null>(null);
   const onAccDropRef = useRef(onAccDrop);
   const onKneadMetricsRef = useRef(onKneadMetrics);
+  const onCommitBrushStrokesRef = useRef(onCommitBrushStrokes);
+
+  const freeBrushRef = useRef({
+    active: freeBrushMode,
+    tool: brushTool,
+    size: brushSize,
+    strength: brushStrength,
+    mirror: brushMirror,
+    orbit: orbitMode,
+  });
+
+  // Active brush drag gesture state & multi-touch two-finger orbit tracker
+  const brushDragRef = useRef<{
+    active: boolean;
+    strokes: SculptBrushStroke[];
+    lastLocalPt: { x: number; y: number; z: number } | null;
+    lastSfxAt: number;
+  }>({ active: false, strokes: [], lastLocalPt: null, lastSfxAt: 0 });
+  const touchPointersRef = useRef<Map<number, { x: number; y: number }>>(new Map());
+  const pinchOrbitRef = useRef<{ active: boolean; lastMidX: number; lastMidY: number }>({
+    active: false,
+    lastMidX: 0,
+    lastMidY: 0,
+  });
 
   const lastReportedMixRef = useRef<number>(dna.mix);
   const whistlePulseRef = useRef<number>(0);
@@ -232,7 +301,23 @@ export function GameBenchCanvas({
   useEffect(() => {
     onAccDropRef.current = onAccDrop;
     onKneadMetricsRef.current = onKneadMetrics;
+    onCommitBrushStrokesRef.current = onCommitBrushStrokes;
   });
+
+  useEffect(() => {
+    freeBrushRef.current = {
+      active: freeBrushMode,
+      tool: brushTool,
+      size: brushSize,
+      strength: brushStrength,
+      mirror: brushMirror,
+      orbit: orbitMode,
+    };
+    if (!freeBrushMode || orbitMode) {
+      studioRef.current?.setBrushPreview(null);
+    }
+    wakeRef.current?.();
+  }, [freeBrushMode, brushTool, brushSize, brushStrength, brushMirror, orbitMode]);
 
   // Mount Three.js 3D Clay Studio once
   useEffect(() => {
@@ -494,14 +579,16 @@ export function GameBenchCanvas({
 
       const v = viewRef.current;
       v.dentStrength = Math.max(0, v.dentStrength - dt * 3.8);
-      if (!ptrRef.current.isOrbiting) {
+      if (!ptrRef.current.isOrbiting && !pinchOrbitRef.current.active) {
         v.yaw += v.yawVel * dt;
         v.yawVel *= Math.exp(-3.4 * dt);
-        // Gentle elastic settle toward flattering 3/4 showcase when idle & near front
-        if (Math.abs(v.yawVel) < 0.08 && Math.abs(v.yaw) < 0.35) {
-          v.yaw += (0.14 - v.yaw) * Math.min(1, dt * 1.6);
+        // Gentle elastic settle toward flattering 3/4 showcase when idle & near front (disabled in Free Brush so user's sculpted angle stays put)
+        if (!freeBrushRef.current.active) {
+          if (Math.abs(v.yawVel) < 0.08 && Math.abs(v.yaw) < 0.35) {
+            v.yaw += (0.14 - v.yaw) * Math.min(1, dt * 1.6);
+          }
+          v.pitch += (0 - v.pitch) * Math.min(1, dt * 3.0);
         }
-        v.pitch += (0 - v.pitch) * Math.min(1, dt * 3.0);
       }
 
       if (launchRef.current.offset !== 0 || launchRef.current.vel !== 0) {
@@ -521,6 +608,7 @@ export function GameBenchCanvas({
             dna: curDna,
             timeOfDay: atmo,
             glaze: glazeRef.current,
+            freeBrushMode: freeBrushRef.current.active,
             swirlAngle: simRef.current.swirlAngle,
             dentX: v.dentX,
             dentY: v.dentY,
@@ -645,14 +733,105 @@ export function GameBenchCanvas({
     return { x: e.clientX - r.left, y: e.clientY - r.top, w: r.width, h: r.height };
   };
 
+  const applyBrushHitAt = (nx: number, ny: number, isInitial: boolean): boolean => {
+    const studio = studioRef.current;
+    const fb = freeBrushRef.current;
+    if (!studio || !fb.active || fb.orbit) return false;
+
+    const hit = studio.raycastClay(nx, ny);
+    const radius = brushSizePctToRadius(fb.size);
+    const strength = brushStrengthPctToFactor(fb.strength);
+
+    if (!hit) {
+      studio.setBrushPreview(null);
+      return false;
+    }
+
+    studio.setBrushPreview({
+      pointLocal: hit.pointLocal,
+      normalLocal: hit.normalLocal,
+      radius,
+      strength,
+      tool: fb.tool,
+      mirror: fb.mirror,
+    });
+
+    const bd = brushDragRef.current;
+    if (!bd.active) return true;
+
+    const existingCount = dnaRef.current.strokes?.length ?? 0;
+    if (existingCount + bd.strokes.length >= MAX_SCULPT_STROKES || bd.strokes.length >= MAX_DABS_PER_DRAG) {
+      return true;
+    }
+
+    if (!isInitial && bd.lastLocalPt) {
+      const moved = Math.hypot(
+        hit.pointLocal.x - bd.lastLocalPt.x,
+        hit.pointLocal.y - bd.lastLocalPt.y,
+        hit.pointLocal.z - bd.lastLocalPt.z,
+      );
+      if (moved < Math.max(0.13, radius * 0.44)) {
+        return true;
+      }
+    }
+
+    const stroke = encodeSculptStroke({
+      tool: fb.tool,
+      mirror: fb.mirror,
+      x: hit.pointLocal.x,
+      y: hit.pointLocal.y,
+      z: hit.pointLocal.z,
+      nx: hit.normalLocal.x,
+      ny: hit.normalLocal.y,
+      nz: hit.normalLocal.z,
+      radius,
+      strength,
+    });
+
+    if (studio.applyLiveSculptStroke(stroke)) {
+      bd.strokes.push(stroke);
+      bd.lastLocalPt = { x: hit.pointLocal.x, y: hit.pointLocal.y, z: hit.pointLocal.z };
+      const now = performance.now();
+      if (now - bd.lastSfxAt >= 120) {
+        bd.lastSfxAt = now;
+        playGameSfx('sfx-clay-squish', 0.42, 85);
+      }
+    }
+    return true;
+  };
+
   const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
-    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    const fb = freeBrushRef.current;
+    const isRightButtonOrbit = e.pointerType === 'mouse' && e.button === 2 && fb.active;
+    if (e.pointerType === 'mouse' && e.button !== 0 && !isRightButtonOrbit) return;
     unlockAndStartBgm();
     const { x, y, w, h } = toLocal(e);
     const curPhase = phaseRef.current;
 
+    // Two-finger touch drag -> smooth 360° orbit in Free Sculpt without accidental clay dents
+    if (e.pointerType === 'touch' && fb.active) {
+      touchPointersRef.current.set(e.pointerId, { x, y });
+      if (touchPointersRef.current.size >= 2) {
+        // Cancel any in-progress single-finger brush drag so two-finger orbit never dents clay
+        if (brushDragRef.current.active) {
+          brushDragRef.current = { active: false, strokes: [], lastLocalPt: null, lastSfxAt: 0 };
+        }
+        ptrRef.current.active = false;
+        ptrRef.current.isOrbiting = false;
+        const pts = Array.from(touchPointersRef.current.values());
+        pinchOrbitRef.current = {
+          active: true,
+          lastMidX: (pts[0].x + pts[1].x) * 0.5,
+          lastMidY: (pts[0].y + pts[1].y) * 0.5,
+        };
+        studioRef.current?.setBrushPreview(null);
+        wakeRef.current?.();
+        return;
+      }
+    }
+
     // 1. Tap the 3D crimson "tò te" whistle for a joyful two-note flute call!
-    if (!combRef.current) {
+    if (!combRef.current && !fb.active) {
       const wPos = studioRef.current?.getWhistleNormalized(curPhase) ?? { nx: 0.72, ny: 0.78 };
       if (Math.hypot(x - wPos.nx * w, y - wPos.ny * h) <= Math.max(36, Math.min(w, h) * 0.11)) {
         whistlePulseRef.current = 1;
@@ -664,6 +843,12 @@ export function GameBenchCanvas({
 
     e.currentTarget.setPointerCapture?.(e.pointerId);
     const now = performance.now();
+    const wantOrbit =
+      isRightButtonOrbit ||
+      (fb.active && fb.orbit) ||
+      (curPhase === 'style' && !combRef.current) ||
+      curPhase === 'serve';
+
     ptrRef.current = {
       active: true,
       id: e.pointerId,
@@ -682,8 +867,24 @@ export function GameBenchCanvas({
       carveCurY: y,
       isCarving: curPhase === 'style' && combRef.current,
       isKneading: curPhase === 'dye' && dyeReadyRef.current,
-      isOrbiting: (curPhase === 'style' && !combRef.current) || curPhase === 'serve',
+      isOrbiting: wantOrbit,
     };
+
+    if (fb.active && !wantOrbit) {
+      const nx = x / Math.max(1, w);
+      const ny = y / Math.max(1, h);
+      const hit = studioRef.current?.raycastClay(nx, ny);
+      if (hit) {
+        brushDragRef.current = { active: true, strokes: [], lastLocalPt: null, lastSfxAt: 0 };
+        applyBrushHitAt(nx, ny, true);
+      } else {
+        // Dragging empty background space outside clay orbits smoothly even in brush mode
+        ptrRef.current.isOrbiting = true;
+        studioRef.current?.setBrushPreview(null);
+      }
+      wakeRef.current?.();
+      return;
+    }
 
     if (curPhase === 'dye' && dyeReadyRef.current) {
       const nx = ((x / Math.max(1, w)) - 0.5) * 2.2;
@@ -707,12 +908,49 @@ export function GameBenchCanvas({
   };
 
   const handlePointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
-    const p = ptrRef.current;
-    if (!p.active || p.id !== e.pointerId) return;
     const { x, y, w, h } = toLocal(e);
+    const fb = freeBrushRef.current;
+
+    // Two-finger touch orbit
+    if (e.pointerType === 'touch' && touchPointersRef.current.has(e.pointerId)) {
+      touchPointersRef.current.set(e.pointerId, { x, y });
+      if (pinchOrbitRef.current.active && touchPointersRef.current.size >= 2) {
+        const pts = Array.from(touchPointersRef.current.values());
+        const midX = (pts[0].x + pts[1].x) * 0.5;
+        const midY = (pts[0].y + pts[1].y) * 0.5;
+        const dx = midX - pinchOrbitRef.current.lastMidX;
+        const dy = midY - pinchOrbitRef.current.lastMidY;
+        viewRef.current.yaw += (dx / Math.max(1, w)) * 5.2;
+        viewRef.current.yawVel = 0;
+        viewRef.current.pitch = Math.max(-0.48, Math.min(0.48, viewRef.current.pitch + (dy / Math.max(1, h)) * 1.8));
+        pinchOrbitRef.current.lastMidX = midX;
+        pinchOrbitRef.current.lastMidY = midY;
+        wakeRef.current?.();
+        return;
+      }
+    }
+
+    const p = ptrRef.current;
+    if (!p.active || p.id !== e.pointerId) {
+      // Hover brush preview ring in Free Sculpt when not dragging
+      if (fb.active && !fb.orbit && !pinchOrbitRef.current.active) {
+        applyBrushHitAt(x / Math.max(1, w), y / Math.max(1, h), false);
+        wakeRef.current?.();
+      }
+      return;
+    }
+
     const curPhase = phaseRef.current;
     const dx = x - p.lastX;
     const dy = y - p.lastY;
+
+    if (fb.active && brushDragRef.current.active) {
+      applyBrushHitAt(x / Math.max(1, w), y / Math.max(1, h), false);
+      p.lastX = x;
+      p.lastY = y;
+      wakeRef.current?.();
+      return;
+    }
 
     if (curPhase === 'dye' && p.isKneading) {
       const nx = ((x / Math.max(1, w)) - 0.5) * 2.2;
@@ -785,8 +1023,9 @@ export function GameBenchCanvas({
     } else if (p.isOrbiting) {
       // Smooth 360° interactive 3D turntable rotation!
       viewRef.current.yaw += (dx / Math.max(1, w)) * 5.2;
-      viewRef.current.yawVel = (dx / Math.max(1, w)) * 18;
-      viewRef.current.pitch = Math.max(-0.28, Math.min(0.28, viewRef.current.pitch + (dy / Math.max(1, h)) * 1.4));
+      viewRef.current.yawVel = fb.active ? 0 : (dx / Math.max(1, w)) * 18;
+      const pitchLimit = fb.active ? 0.52 : 0.28;
+      viewRef.current.pitch = Math.max(-pitchLimit, Math.min(pitchLimit, viewRef.current.pitch + (dy / Math.max(1, h)) * 1.6));
     }
 
     p.lastX = x;
@@ -795,6 +1034,13 @@ export function GameBenchCanvas({
   };
 
   const handlePointerUp = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (e.pointerType === 'touch') {
+      touchPointersRef.current.delete(e.pointerId);
+      if (touchPointersRef.current.size < 2) {
+        pinchOrbitRef.current.active = false;
+      }
+    }
+
     const p = ptrRef.current;
     if (!p.active || p.id !== e.pointerId) return;
     p.active = false;
@@ -802,6 +1048,16 @@ export function GameBenchCanvas({
     e.currentTarget.releasePointerCapture?.(e.pointerId);
     const { x, y, w, h } = toLocal(e);
     const curPhase = phaseRef.current;
+
+    if (brushDragRef.current.active) {
+      const committed = brushDragRef.current.strokes;
+      brushDragRef.current = { active: false, strokes: [], lastLocalPt: null, lastSfxAt: 0 };
+      if (committed.length > 0) {
+        onCommitBrushStrokesRef.current?.(committed);
+      }
+      wakeRef.current?.();
+      return;
+    }
 
     if (p.isKneading) {
       p.isKneading = false;
@@ -865,11 +1121,20 @@ export function GameBenchCanvas({
 
   /** Dedicated cancel path: never commits grooves, sculpt strokes or flicks. */
   const handlePointerCancel = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (e.pointerType === 'touch') {
+      touchPointersRef.current.delete(e.pointerId);
+      if (touchPointersRef.current.size < 2) {
+        pinchOrbitRef.current.active = false;
+      }
+    }
     const p = ptrRef.current;
     if (p.id !== e.pointerId) return;
     p.active = false;
     p.isCarving = false;
     p.isOrbiting = false;
+    if (brushDragRef.current.active) {
+      brushDragRef.current = { active: false, strokes: [], lastLocalPt: null, lastSfxAt: 0 };
+    }
     if (p.isKneading) {
       p.isKneading = false;
       kneadSampleRef.current.hasDir = false;
@@ -925,12 +1190,113 @@ export function GameBenchCanvas({
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
         onPointerCancel={handlePointerCancel}
+        onPointerLeave={() => {
+          studioRef.current?.setBrushPreview(null);
+          wakeRef.current?.();
+        }}
+        onContextMenu={(e) => {
+          if (freeBrushRef.current.active) e.preventDefault();
+        }}
         onLostPointerCapture={(e) => {
           if (ptrRef.current.active && ptrRef.current.id === e.pointerId) handlePointerCancel(e);
         }}
         data-testid="bench-canvas"
-        className="clay-canvas-surface relative z-10 block h-full w-full touch-none cursor-grab active:cursor-grabbing"
+        className={cn(
+          'clay-canvas-surface relative z-10 block h-full w-full touch-none',
+          freeBrushMode && !orbitMode ? 'cursor-crosshair' : 'cursor-grab active:cursor-grabbing',
+        )}
       />
+
+      {/* Floating Left Ivory Paper Brush Rail in Free Sculpt mode */}
+      {freeBrushMode && (
+        <aside
+          aria-label={sculptUi.panelTitle}
+          data-testid="sculpt-brush-rail"
+          className="absolute left-2.5 top-1/2 z-20 flex -translate-y-1/2 flex-col items-center gap-1 rounded-2xl border border-[#DFD2B8] bg-[#FFFDF8]/95 p-1.5 shadow-[0_4px_14px_rgba(40,24,13,0.14)] backdrop-blur-sm sm:left-3.5"
+        >
+          {(
+            [
+              { id: 'pull', icon: ArrowUpFromDot },
+              { id: 'push', icon: ArrowDownToDot },
+              { id: 'pinch', icon: Minimize2 },
+              { id: 'smooth', icon: Droplets },
+            ] as const
+          ).map(({ id, icon: Icon }) => {
+            const active = !orbitMode && brushTool === id;
+            return (
+              <button
+                key={id}
+                type="button"
+                data-brush-tool={id}
+                aria-pressed={active}
+                onClick={() => {
+                  playGameSfx('sfx-bamboo-tap', 0.45);
+                  onBrushToolChange?.(id);
+                }}
+                className={cn(
+                  'flex w-12 cursor-pointer flex-col items-center justify-center gap-0.5 rounded-xl py-1.5 text-[10px] font-bold transition-all sm:w-14 sm:py-2 sm:text-[11px]',
+                  active
+                    ? 'bg-[#FECD66] text-[#261900] shadow-[inset_0_-1px_0_rgba(122,89,0,0.25)]'
+                    : 'text-[#59413D] hover:bg-[#F3E7D0]/80',
+                )}
+              >
+                <Icon className="size-4 sm:size-[18px]" aria-hidden="true" />
+                <span className="max-w-full truncate px-0.5 leading-tight">{sculptUi.brushLabels[id]}</span>
+              </button>
+            );
+          })}
+
+          <div className="my-0.5 h-px w-8 bg-[#DFD2B8]" aria-hidden="true" />
+
+          <button
+            type="button"
+            data-testid="brush-mirror-toggle"
+            aria-pressed={brushMirror}
+            onClick={() => {
+              playGameSfx('sfx-bamboo-tap', 0.45);
+              onToggleMirror?.();
+            }}
+            className={cn(
+              'flex w-12 cursor-pointer flex-col items-center justify-center gap-0.5 rounded-xl py-1.5 text-[10px] font-bold transition-all sm:w-14 sm:py-2 sm:text-[11px]',
+              brushMirror
+                ? 'bg-[#FECD66] text-[#261900] shadow-[inset_0_-1px_0_rgba(122,89,0,0.25)]'
+                : 'text-[#59413D] hover:bg-[#F3E7D0]/80',
+            )}
+          >
+            <FlipHorizontal2 className="size-4 sm:size-[18px]" aria-hidden="true" />
+            <span className="max-w-full truncate px-0.5 leading-tight">{sculptUi.mirrorLabel}</span>
+          </button>
+
+          <button
+            type="button"
+            data-testid="brush-orbit-toggle"
+            aria-pressed={orbitMode}
+            onClick={() => {
+              playGameSfx('sfx-bamboo-tap', 0.45);
+              onToggleOrbit?.();
+            }}
+            className={cn(
+              'flex w-12 cursor-pointer flex-col items-center justify-center gap-0.5 rounded-xl py-1.5 text-[10px] font-bold transition-all sm:w-14 sm:py-2 sm:text-[11px]',
+              orbitMode
+                ? 'bg-[#FECD66] text-[#261900] shadow-[inset_0_-1px_0_rgba(122,89,0,0.25)]'
+                : 'text-[#59413D] hover:bg-[#F3E7D0]/80',
+            )}
+          >
+            <Orbit className="size-4 sm:size-[18px]" aria-hidden="true" />
+            <span className="max-w-full truncate px-0.5 leading-tight">{sculptUi.orbitLabel}</span>
+          </button>
+        </aside>
+      )}
+
+      {/* Bottom-Right Subtle Brush Hint Pill in Free Sculpt mode */}
+      {freeBrushMode && (
+        <div
+          data-testid="brush-canvas-hint"
+          className="pointer-events-none absolute bottom-3 right-3 z-20 max-w-[74%] rounded-full border border-[#DFD2B8] bg-[#FFFDF8]/92 px-3 py-1.5 text-[11px] font-semibold text-[#59413D] shadow-[0_2px_6px_rgba(40,24,13,0.1)] backdrop-blur-sm"
+        >
+          <span className="block truncate">{sculptUi.canvasHintForBrush(brushTool, orbitMode)}</span>
+        </div>
+      )}
 
       {/* Interactive 360° Spin pill in Style & Serve phases */}
       {is3DActive && (phase === 'style' || phase === 'serve') && (

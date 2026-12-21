@@ -10,7 +10,12 @@
  *    physically attached 3D accessories + 3D carved comb grooves + interactive 360° turntable!
  */
 import * as THREE from 'three';
-import type { AccessoryId, FigurineDNA } from '@/atelier/engine/figurineDna';
+import type {
+  AccessoryId,
+  FigurineDNA,
+  SculptBrushStroke,
+  SculptBrushTool,
+} from '@/atelier/engine/figurineDna';
 import { getPigmentMeta, mixPigments } from '@/atelier/engine/pigmentRecipes';
 import type { CraftPhase, FestivalTimeOfDay } from '@/game/engine/craftLoopEngine';
 import {
@@ -30,6 +35,11 @@ import {
   type SkewerAssembly,
 } from './accessories3d';
 import { buildMascot3D } from './mascots3d';
+import {
+  applySculptStrokeToGroup,
+  cacheRestPositions,
+  replaySculptStrokesOnGroup,
+} from './sculptEngine';
 
 export interface DragPreview3D {
   accId: Exclude<AccessoryId, 'none'>;
@@ -39,11 +49,29 @@ export interface DragPreview3D {
   snapped: boolean;
 }
 
+export interface ClayHit3D {
+  /** Hit point in figurinePivot / mascot-local space */
+  pointLocal: THREE.Vector3;
+  /** Outward surface normal in figurinePivot / mascot-local space */
+  normalLocal: THREE.Vector3;
+}
+
+export interface BrushPreview3D {
+  pointLocal: THREE.Vector3;
+  normalLocal: THREE.Vector3;
+  radius: number;
+  strength: number;
+  tool: SculptBrushTool;
+  mirror: boolean;
+}
+
 export interface Scene3DState {
   phase: CraftPhase;
   dna: FigurineDNA;
   timeOfDay: FestivalTimeOfDay;
   glaze: boolean;
+  /** True when Free Sculpt brush mode is active (keeps figurine steady for accurate raycasting). */
+  freeBrushMode?: boolean;
   /** 0..1 kneading mix swirl angle */
   swirlAngle: number;
   /** Last knead finger dent in -1..1 tray space */
@@ -98,6 +126,9 @@ export class ToHe3DStudio {
   private doughWhistleRings: THREE.Mesh[];
   private figurinePivot: THREE.Group;
   private socketRing: THREE.Mesh;
+  private brushRingGroup: THREE.Group;
+  private brushMirrorRingGroup: THREE.Group;
+  private raycaster = new THREE.Raycaster();
   private particlePoints: THREE.Points;
   private particlePositions: Float32Array;
   private particleSeeds: Float32Array;
@@ -106,9 +137,11 @@ export class ToHe3DStudio {
   private activeClayMats: ClayMaterialSet | null = null;
   private activeSkewer: SkewerAssembly | null = null;
   private activeSockets: MascotSockets | null = null;
+  private activeMascotGroup: THREE.Group | null = null;
   private activePreviewGroup: THREE.Group | null = null;
   private activePreviewKey = '';
   private lastModelKey = '';
+  private lastStrokesKey = '';
   private lastDoughPaintKey = '';
   private lastAtmo: FestivalTimeOfDay | null = null;
   private bgTextures: Partial<Record<FestivalTimeOfDay, THREE.CanvasTexture>> = {};
@@ -228,6 +261,15 @@ export class ToHe3DStudio {
     this.socketRing = new THREE.Mesh(new THREE.RingGeometry(0.32, 0.42, 32), ringMat);
     this.socketRing.visible = false;
     this.figurinePivot.add(this.socketRing);
+
+    // 3D circular brush falloff preview rings (primary + mirror symmetry)
+    this.brushRingGroup = this.createBrushPreviewRing(false);
+    this.brushRingGroup.visible = false;
+    this.figurinePivot.add(this.brushRingGroup);
+
+    this.brushMirrorRingGroup = this.createBrushPreviewRing(true);
+    this.brushMirrorRingGroup.visible = false;
+    this.figurinePivot.add(this.brushMirrorRingGroup);
 
     // Floating sunlit dust motes / golden petals / lantern fireflies
     const count = 28;
@@ -566,14 +608,68 @@ export class ToHe3DStudio {
     }
   }
 
+  private createBrushPreviewRing(isMirror: boolean): THREE.Group {
+    const grp = new THREE.Group();
+    const outerMat = new THREE.MeshBasicMaterial({
+      color: isMirror ? '#FECD66' : '#FFFFFF',
+      transparent: true,
+      opacity: isMirror ? 0.65 : 0.92,
+      side: THREE.DoubleSide,
+      depthTest: false,
+    });
+    const outer = new THREE.Mesh(new THREE.RingGeometry(0.92, 1.0, 40), outerMat);
+    outer.renderOrder = 20;
+    grp.add(outer);
+
+    const fillMat = new THREE.MeshBasicMaterial({
+      color: '#C83E2B',
+      transparent: true,
+      opacity: isMirror ? 0.08 : 0.16,
+      side: THREE.DoubleSide,
+      depthTest: false,
+    });
+    const fill = new THREE.Mesh(new THREE.CircleGeometry(0.92, 36), fillMat);
+    fill.renderOrder = 19;
+    fill.name = 'brush-fill';
+    grp.add(fill);
+
+    const dotMat = new THREE.MeshBasicMaterial({
+      color: isMirror ? '#FECD66' : '#FFFFFF',
+      transparent: true,
+      opacity: isMirror ? 0.72 : 0.95,
+      side: THREE.DoubleSide,
+      depthTest: false,
+    });
+    const dot = new THREE.Mesh(new THREE.CircleGeometry(0.09, 16), dotMat);
+    dot.renderOrder = 21;
+    grp.add(dot);
+    return grp;
+  }
+
   private syncFigurineModel(dna: FigurineDNA, glaze: boolean): void {
     const groovesKey = dna.grooves.map((g) => g.join(',')).join(';');
-    const key = `${dna.baseId}|${dna.p1}|${dna.p2}|${Math.round(dna.mix / 5)}|${dna.faceId}|${dna.accId}|${glaze ? 1 : 0}|${groovesKey}`;
-    if (key === this.lastModelKey) return;
-    this.lastModelKey = key;
+    const strokesKey = (dna.strokes ?? []).map((s) => s.join(',')).join(';');
+    const key = `${dna.mound ? 'mound' : dna.baseId}|${dna.p1}|${dna.p2}|${Math.round(dna.mix / 5)}|${dna.faceId}|${dna.accId}|${glaze ? 1 : 0}|${groovesKey}`;
 
-    // Clear previous figurine meshes cleanly (keep socketRing)
-    const toRemove = this.figurinePivot.children.filter((c) => c !== this.socketRing && c !== this.activePreviewGroup);
+    if (key === this.lastModelKey) {
+      if (strokesKey !== this.lastStrokesKey && this.activeMascotGroup) {
+        this.lastStrokesKey = strokesKey;
+        replaySculptStrokesOnGroup(this.activeMascotGroup, dna.strokes);
+      }
+      return;
+    }
+
+    this.lastModelKey = key;
+    this.lastStrokesKey = strokesKey;
+
+    // Clear previous figurine meshes cleanly (keep socketRing & brush preview rings)
+    const toRemove = this.figurinePivot.children.filter(
+      (c) =>
+        c !== this.socketRing &&
+        c !== this.brushRingGroup &&
+        c !== this.brushMirrorRingGroup &&
+        c !== this.activePreviewGroup,
+    );
     for (const c of toRemove) {
       this.figurinePivot.remove(c);
       disposeObjectTree(c);
@@ -587,15 +683,104 @@ export class ToHe3DStudio {
     this.activeSkewer = skewer;
     this.figurinePivot.add(skewer.group);
 
-    const mascot = buildMascot3D(dna.baseId, dna.faceId, mats);
+    const mascot = buildMascot3D(dna.baseId, dna.faceId, mats, Boolean(dna.mound));
     this.activeSockets = mascot.sockets;
+    this.activeMascotGroup = mascot.group;
     this.figurinePivot.add(mascot.group);
+
+    cacheRestPositions(mascot.group);
+    if (dna.strokes && dna.strokes.length > 0) {
+      replaySculptStrokesOnGroup(mascot.group, dna.strokes);
+    }
 
     const acc = buildAccessory3D(dna.accId, mascot.sockets, mats);
     if (acc) this.figurinePivot.add(acc);
 
     const carved = buildCarvedGrooves3D(dna.grooves, mascot.sockets, mats);
     this.figurinePivot.add(carved);
+  }
+
+  /** Raycast normalized [0..1] canvas pointer coords against the active 3D clay mascot/mound. */
+  raycastClay(nx: number, ny: number): ClayHit3D | null {
+    if (this.disposed || !this.activeMascotGroup || !this.figurinePivot.visible) return null;
+    this.camera.updateMatrixWorld(true);
+    this.figurinePivot.updateMatrixWorld(true);
+
+    const ndc = new THREE.Vector2(nx * 2 - 1, -(ny * 2 - 1));
+    this.raycaster.setFromCamera(ndc, this.camera);
+    const hits = this.raycaster.intersectObject(this.activeMascotGroup, true);
+    if (hits.length === 0) return null;
+
+    const hit = hits[0];
+    const invPivot = new THREE.Matrix4().copy(this.figurinePivot.matrixWorld).invert();
+    const pointLocal = hit.point.clone().applyMatrix4(invPivot);
+
+    const normalLocal = new THREE.Vector3(0, 0, 1);
+    if (hit.face) {
+      const normalMat = new THREE.Matrix3().getNormalMatrix(hit.object.matrixWorld);
+      const worldNormal = hit.face.normal.clone().applyMatrix3(normalMat).normalize();
+      const invPivotRot = new THREE.Matrix3().setFromMatrix4(invPivot);
+      normalLocal.copy(worldNormal).applyMatrix3(invPivotRot).normalize();
+    } else {
+      normalLocal.copy(pointLocal).normalize();
+    }
+
+    return { pointLocal, normalLocal };
+  }
+
+  /** Apply a live quantized brush stroke directly to the active 3D clay mesh without rebuilding. */
+  applyLiveSculptStroke(stroke: SculptBrushStroke): boolean {
+    if (this.disposed || !this.activeMascotGroup) return false;
+    return applySculptStrokeToGroup(this.activeMascotGroup, stroke);
+  }
+
+  /** Position and orient the 3D brush falloff preview ring (and optional mirror ring) on the clay surface. */
+  setBrushPreview(preview: BrushPreview3D | null): void {
+    if (!preview) {
+      this.brushRingGroup.visible = false;
+      this.brushMirrorRingGroup.visible = false;
+      return;
+    }
+
+    const toolTint: Record<SculptBrushTool, string> = {
+      pull: '#C83E2B',
+      push: '#2563EB',
+      pinch: '#D97706',
+      smooth: '#16A34A',
+    };
+    const fillOpacity = 0.08 + preview.strength * 0.22;
+
+    const placeRing = (
+      grp: THREE.Group,
+      pt: THREE.Vector3,
+      norm: THREE.Vector3,
+      opacityScale: number,
+    ) => {
+      grp.visible = true;
+      grp.position.copy(pt).addScaledVector(norm, 0.018);
+      const quat = new THREE.Quaternion().setFromUnitVectors(
+        new THREE.Vector3(0, 0, 1),
+        norm.clone().normalize(),
+      );
+      grp.quaternion.copy(quat);
+      grp.scale.setScalar(preview.radius);
+      const fill = grp.getObjectByName('brush-fill') as THREE.Mesh | undefined;
+      if (fill && !Array.isArray(fill.material)) {
+        const mat = fill.material as THREE.MeshBasicMaterial;
+        mat.color.set(toolTint[preview.tool]);
+        mat.opacity = fillOpacity * opacityScale;
+      }
+    };
+
+    placeRing(this.brushRingGroup, preview.pointLocal, preview.normalLocal, 1);
+
+    if (preview.mirror && Math.abs(preview.pointLocal.x) >= 0.015) {
+      const mPt = new THREE.Vector3(-preview.pointLocal.x, preview.pointLocal.y, preview.pointLocal.z);
+      const mNorm = new THREE.Vector3(-preview.normalLocal.x, preview.normalLocal.y, preview.normalLocal.z);
+      placeRing(this.brushMirrorRingGroup, mPt, mNorm, 0.65);
+    } else {
+      this.brushMirrorRingGroup.visible = false;
+    }
   }
 
   private syncDragPreview(preview: DragPreview3D | null): void {
@@ -782,10 +967,10 @@ export class ToHe3DStudio {
       this.figurinePivot.position.y =
         0.34 + Math.abs(Math.sin(state.bounce * Math.PI)) * 0.20 + state.flickOffset * 2.2;
 
-      const idleSway = Math.sin(timeSec * 1.9) * 0.055;
+      const idleSway = state.freeBrushMode ? 0 : Math.sin(timeSec * 1.9) * 0.055;
       this.figurinePivot.rotation.y = state.yaw + idleSway;
       this.figurinePivot.rotation.x = state.pitch;
-      this.figurinePivot.rotation.z = Math.sin(timeSec * 1.3) * 0.024;
+      this.figurinePivot.rotation.z = state.freeBrushMode ? 0 : Math.sin(timeSec * 1.3) * 0.024;
 
       // Whistle pulse & gentle lantern sway
       if (this.activeSkewer) {

@@ -3,6 +3,7 @@
  * Guarantees zero dropped submissions on venue Wi-Fi outages or single-machine localhost demos.
  */
 import {
+  downgradeDnaToV1,
   mulberry32,
   parseFigurineDna,
   serializeFigurineDna,
@@ -278,7 +279,7 @@ export async function submitFigurineToWall(
       body: JSON.stringify({
         code,
         id,
-        dna: JSON.parse(serializeFigurineDna(safeDna)),
+        dna: JSON.parse(serializeFigurineDna(downgradeDnaToV1(safeDna))),
       }),
     });
 

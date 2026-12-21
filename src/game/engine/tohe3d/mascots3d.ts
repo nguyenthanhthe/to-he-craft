@@ -986,11 +986,55 @@ function buildMonkey(faceId: FaceId, mats: ClayMaterialSet): BuiltMascot3D {
   };
 }
 
+/**
+ * Build a subdivided blank rice-clay mound perched on the bamboo skewer for Free Sculpt.
+ * Uses a high-resolution SphereGeometry (56×40 segments) with baked organic proportions so
+ * Pull, Push, Pinch, and Smooth brushes deform cleanly in every direction.
+ */
+export function buildClayMound3D(mats: ClayMaterialSet): BuiltMascot3D {
+  const g = new THREE.Group();
+  const geo = new THREE.SphereGeometry(0.56, 56, 40);
+  const pos = geo.attributes.position as THREE.BufferAttribute;
+  for (let i = 0; i < pos.count; i += 1) {
+    const x = pos.getX(i);
+    const y = pos.getY(i);
+    const z = pos.getZ(i);
+    // Slightly plump rice-dough teardrop silhouette tapering softly toward skewer collar
+    const taper = y < 0 ? 1 + y * 0.16 : 1 - y * 0.08;
+    pos.setXYZ(i, x * 0.96 * taper, y * 1.18 + 0.06, z * 0.94 * taper);
+  }
+  geo.computeVertexNormals();
+
+  const moundMesh = new THREE.Mesh(geo, mats.primary);
+  moundMesh.name = 'clay-mound';
+  g.add(moundMesh);
+
+  enableShadows(g);
+  return {
+    group: g,
+    sockets: {
+      headPos: [0, 0.72, 0.0],
+      headRadius: 0.44,
+      headTiltX: -0.14,
+      fanPos: [0.56, 0.08, 0.08],
+      fanRot: [0.06, -0.16, -0.34],
+      lanternStickY: -0.96,
+      lanternSideX: 0.78,
+      bodyCenter: [0, 0.06, 0.0],
+      bodyRadius: [0.52, 0.62, 0.50],
+    },
+  };
+}
+
 export function buildMascot3D(
   baseId: FolkBaseId,
   faceId: FaceId,
   mats: ClayMaterialSet,
+  mound = false,
 ): BuiltMascot3D {
+  if (mound) {
+    return buildClayMound3D(mats);
+  }
   switch (baseId) {
     case 'carp':
       return buildCarp(faceId, mats);

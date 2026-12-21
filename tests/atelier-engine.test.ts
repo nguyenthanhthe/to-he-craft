@@ -78,7 +78,12 @@ import {
   ACCESSORY_IDS,
   FOLK_BASE_IDS,
   MAX_DNA_BYTES,
+  MAX_DNA_V2_BYTES,
+  MAX_SCULPT_STROKES,
   createDefaultDna,
+  decodeSculptStroke,
+  downgradeDnaToV1,
+  encodeSculptStroke,
   mulberry32,
   normalizeGrooveStroke,
   parseFigurineDna,
@@ -86,7 +91,18 @@ import {
   validateStrictDnaPayload,
   type AccessoryId,
   type GrooveStroke,
+  type SculptBrushStroke,
 } from '@/atelier/engine/figurineDna';
+import * as THREE from 'three';
+import {
+  MAX_TOTAL_DISP,
+  applySculptStrokeToGroup,
+  cacheRestPositions,
+  replaySculptStrokesOnGroup,
+} from '@/game/engine/tohe3d/sculptEngine';
+import { buildClayMound3D } from '@/game/engine/tohe3d/mascots3d';
+import type { ClayMaterialSet } from '@/game/engine/tohe3d/clayMaterials';
+import { SCULPT_UI_STRINGS, getSculptUiStrings } from '@/game/data/uiStringsSculpt';
 import {
   CLAY_NODE_COUNT,
   PARTICLE_POOL_SIZE,
@@ -1739,3 +1755,205 @@ test('test_mascot_accessory_anchors_60_grid_and_hat_invariants', () => {
   }
   assert.equal(totalChecked, 60);
 });
+
+test('test_v2_dna_sculpt_strokes_validation_and_v1_downgrade', () => {
+  const strokes: SculptBrushStroke[] = Array.from({ length: MAX_SCULPT_STROKES }, (_, i) =>
+    encodeSculptStroke({
+      tool: (['pull', 'push', 'pinch', 'smooth'] as const)[i % 4],
+      mirror: i % 2 === 0,
+      x: -0.5 + (i / MAX_SCULPT_STROKES),
+      y: 0.1,
+      z: 0.4,
+      nx: 0,
+      ny: 0.2,
+      nz: 0.98,
+      radius: 0.28,
+      strength: 0.7,
+    }),
+  );
+
+  const v2 = createDefaultDna({
+    v: 2,
+    baseId: 'carp',
+    p1: 'gac',
+    p2: 'hoe',
+    mix: 100,
+    mound: true,
+    strokes,
+  });
+
+  assert.equal(v2.v, 2);
+  assert.equal(v2.mound, true);
+  assert.equal(v2.strokes?.length, MAX_SCULPT_STROKES);
+
+  const serialized = serializeFigurineDna(v2);
+  const byteLen = Buffer.byteLength(serialized, 'utf8');
+  assert.ok(byteLen <= MAX_DNA_V2_BYTES, `v2 DNA must be <= ${MAX_DNA_V2_BYTES}B, got ${byteLen}B`);
+
+  const roundtrip = parseFigurineDna(JSON.parse(serialized));
+  assert.deepEqual(roundtrip, v2);
+
+  // Strict validator accepts valid v2 and rejects >24 strokes, bad flags, free text
+  assert.equal(validateStrictDnaPayload(v2).ok, true);
+  assert.equal(
+    validateStrictDnaPayload({ ...v2, strokes: [...strokes, strokes[0]] }).ok,
+    false,
+  );
+  assert.equal(
+    validateStrictDnaPayload({ ...v2, strokes: [[99, 128, 128, 128, 128, 128, 255, 100, 100]] }).ok,
+    false,
+  );
+  assert.equal(validateStrictDnaPayload({ ...v2, note: 'vandal' }).ok, false);
+
+  // Decode stroke preserves tool, mirror, and bounded radius/strength
+  const decoded = decodeSculptStroke(strokes[0]);
+  assert.equal(decoded.tool, 'pull');
+  assert.equal(decoded.mirror, true);
+  assert.ok(decoded.radius >= 0.12 && decoded.radius <= 0.58);
+  assert.ok(decoded.strength >= 0.05 && decoded.strength <= 1.0);
+
+  // Downgrade to v1 strips v2 fields and fits strictly within 400B v1 cap
+  const v1 = downgradeDnaToV1(v2);
+  assert.equal(v1.v, 1);
+  assert.equal(v1.mound, undefined);
+  assert.equal(v1.strokes, undefined);
+  assert.ok(Buffer.byteLength(serializeFigurineDna(v1), 'utf8') <= MAX_DNA_BYTES);
+  assert.equal(validateStrictDnaPayload(v1).ok, true);
+});
+
+test('test_3d_clay_mound_brushes_mirror_clamp_and_deterministic_replay', () => {
+  const mat = new THREE.MeshStandardMaterial();
+  const mockMats = { primary: mat } as unknown as ClayMaterialSet;
+  const built = buildClayMound3D(mockMats);
+  const moundMesh = built.group.children[0] as THREE.Mesh;
+  const pos = moundMesh.geometry.attributes.position as THREE.BufferAttribute;
+  assert.ok(pos.count >= 2000, `Blank clay mound must be subdivided (>=2000 verts), got ${pos.count}`);
+
+  cacheRestPositions(built.group);
+  const rest = new Float32Array(pos.array);
+
+  // 1. Pull with mirror=true deforms BOTH +X and -X flanks outward
+  const pullStroke = encodeSculptStroke({
+    tool: 'pull',
+    mirror: true,
+    x: 0.35,
+    y: 0.1,
+    z: 0.35,
+    nx: 0.7,
+    ny: 0,
+    nz: 0.7,
+    radius: 0.32,
+    strength: 0.85,
+  });
+  assert.equal(applySculptStrokeToGroup(built.group, pullStroke), true);
+
+  let movedPosX = 0;
+  let movedNegX = 0;
+  for (let i = 0; i < pos.count; i += 1) {
+    const dx = pos.getX(i) - rest[i * 3];
+    const dy = pos.getY(i) - rest[i * 3 + 1];
+    const dz = pos.getZ(i) - rest[i * 3 + 2];
+    const d = Math.hypot(dx, dy, dz);
+    if (d > 0.01) {
+      if (rest[i * 3] > 0.05) movedPosX += 1;
+      if (rest[i * 3] < -0.05) movedNegX += 1;
+    }
+  }
+  assert.ok(movedPosX > 10 && movedNegX > 10, `Mirror pull must deform both flanks (+X:${movedPosX}, -X:${movedNegX})`);
+
+  // 2. Push, Pinch, and Smooth all run cleanly with finite vertices
+  const pushStroke = encodeSculptStroke({
+    tool: 'push',
+    mirror: false,
+    x: 0,
+    y: 0.15,
+    z: 0.52,
+    nx: 0,
+    ny: 0,
+    nz: 1,
+    radius: 0.28,
+    strength: 0.75,
+  });
+  const pinchStroke = encodeSculptStroke({
+    tool: 'pinch',
+    mirror: false,
+    x: 0,
+    y: 0.55,
+    z: 0.2,
+    nx: 0,
+    ny: 0.9,
+    nz: 0.4,
+    radius: 0.3,
+    strength: 0.8,
+  });
+  const smoothStroke = encodeSculptStroke({
+    tool: 'smooth',
+    mirror: true,
+    x: 0.35,
+    y: 0.1,
+    z: 0.35,
+    nx: 0.7,
+    ny: 0,
+    nz: 0.7,
+    radius: 0.34,
+    strength: 0.8,
+  });
+
+  const sequence = [pullStroke, pushStroke, pinchStroke, smoothStroke];
+  replaySculptStrokesOnGroup(built.group, sequence);
+  const snapshotA = new Float32Array(pos.array);
+
+  // 3. Deterministic replay produces bit-for-bit identical vertex positions
+  replaySculptStrokesOnGroup(built.group, sequence);
+  assert.deepEqual(Array.from(pos.array), Array.from(snapshotA));
+
+  // 4. Clamping guardrail: 24 stacked max-strength pulls never exceed MAX_TOTAL_DISP or produce NaN
+  const stacked = Array.from({ length: MAX_SCULPT_STROKES }, () => pullStroke);
+  replaySculptStrokesOnGroup(built.group, stacked);
+  for (let i = 0; i < pos.count; i += 1) {
+    const x = pos.getX(i);
+    const y = pos.getY(i);
+    const z = pos.getZ(i);
+    assert.ok(Number.isFinite(x) && Number.isFinite(y) && Number.isFinite(z));
+    const disp = Math.hypot(x - rest[i * 3], y - rest[i * 3 + 1], z - rest[i * 3 + 2]);
+    assert.ok(disp <= MAX_TOTAL_DISP + 0.002, `Vertex displacement ${disp} exceeded guardrail ${MAX_TOTAL_DISP}`);
+  }
+  mat.dispose();
+  moundMesh.geometry.dispose();
+});
+
+test('test_sculpt_ui_strings_7_languages_zero_vn_leak', () => {
+  const vnExclusiveRe = /[ăđơưĂĐƠƯảãạấầẩẫậắằẳẵặẻẽẹếềểễệỉĩịỏõọốồổỗộớờởỡợủũụứừửữựỳỷỹỵ]/;
+  for (const lang of GAME_LANG_ORDER) {
+    const s = getSculptUiStrings(lang);
+    assert.equal(s, SCULPT_UI_STRINGS[lang]);
+    const all = [
+      s.panelTitle,
+      s.brushLabels.pull,
+      s.brushLabels.push,
+      s.brushLabels.pinch,
+      s.brushLabels.smooth,
+      s.mirrorLabel,
+      s.orbitLabel,
+      s.brushSizeLabel,
+      s.strengthLabel,
+      s.undoStrokeBtn,
+      s.resetClayBtn,
+      s.startingClayHeading,
+      s.blankMoundLabel,
+      s.finishAndStyleCta,
+      s.saveToShelfBtn,
+      s.savedToShelfToast,
+      s.strokeLimitToast,
+      s.canvasHintForBrush('pull', false),
+      s.canvasHintForBrush('pull', true),
+    ];
+    for (const txt of all) {
+      assert.ok(txt.trim().length > 0);
+      if (lang !== 'vi') {
+        assert.equal(vnExclusiveRe.test(txt), false, `VN leak in SCULPT_UI_STRINGS.${lang}: "${txt}"`);
+      }
+    }
+  }
+});
+
