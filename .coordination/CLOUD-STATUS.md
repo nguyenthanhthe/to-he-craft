@@ -1,3 +1,8 @@
+## 21:30 ICT: local Studio và hàng nghiệm thu
+- Studio quality worker hoàn thành local `d078aa766bf776e9b2820ac955fde2f43fe8ec8c`, chưa đưa lên GitHub main hay deploy. Bộ ảnh 16:9 402.899 B, 9:16 322.148 B, giảm khoảng 87–89%; không phải số đo thời gian tải. Hai chế độ yêu cầu renderer 3D thật, có trạng thái lỗi/thử lại ngoài phim. Cần kiểm độc lập trên commit mới.
+- Loop nghiệm thu trả phát hiện đầu tiên: #36 `c201874` và #38 `a17cdef` cùng sửa hai tệp render Wall và đều chưa có review trên GitHub; CI có kết quả xanh nhưng để hold, không gộp. Tổng 42 PR mở tại lần chụp; không khởi động thêm để chạy đua số PR.
+- CodeRabbit App đã hiện check repo thật. #56 bot tác giả chưa đủ điều kiện nên check skipped; không tự merge. CLI theo SHA đang rà bổ sung. GitHub main vẫn `3455ad9`. Không localhost, deploy hay thay quyền.
+
 ## 21/12: hàng PR Studio và chạy Loop theo từng mục tiêu
 
 - [Sổ vận hành Studio](HANDOFF.md) ghi chung quy tắc dự án. [Kết quả rà](PR-QUEUE.md): 25 diff đọc tuần tự; #5, #6, #7, #8, #12, #14, #15, #22 đã đóng, không merge. Các PR còn lại giữ để kiểm hoặc trích phần cần thiết. Không deploy.
