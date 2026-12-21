@@ -1,3 +1,9 @@
+## 21/12, PR đến sau lượt rà đầu
+
+- #33 `330a138`: giữ riêng cho bảo vệ phòng học, phải chứng minh phòng đang mở vẫn hoạt động qua nâng cấp/rollback; không chặn Studio.
+- #34 `e2ab9f1`: đã đóng, không merge. Giữ riêng ý tưởng thống kê tổng hợp; không nhập cache công khai cho đường trả dữ liệu chi tiết.
+- #35 `2058a9e`: giữ để xét bảo trì phần lớp học cũ, không coi là nghiệm thu accessibility của Studio.
+
 ## 21/12, rà theo phạm vi Tò He Studio
 
 25 diff đã được đọc tuần tự trên head kiểm được. Sau khi so lại head ngay trước khi thao tác, 8 PR đã đóng **không merge**: #15, #5, #6, #14, #8, #22, #7, #12. Không xóa nhánh hay dữ liệu. Có 17 PR còn mở tại mốc này; đây là rà tĩnh, không đồng nghĩa CI hoặc CodeRabbit đã chạy trên 25 PR.
