@@ -114,14 +114,16 @@ export class ToHe3DStudio {
   private bgTextures: Partial<Record<FestivalTimeOfDay, THREE.CanvasTexture>> = {};
   private disposed = false;
 
-  constructor(canvas: HTMLCanvasElement) {
-    this.renderer = new THREE.WebGLRenderer({
-      canvas,
-      antialias: true,
-      alpha: true,
-      preserveDrawingBuffer: true,
-      powerPreference: 'high-performance',
-    });
+  constructor(canvas: HTMLCanvasElement, renderer?: THREE.WebGLRenderer) {
+    this.renderer =
+      renderer ??
+      new THREE.WebGLRenderer({
+        canvas,
+        antialias: true,
+        alpha: true,
+        preserveDrawingBuffer: true,
+        powerPreference: 'high-performance',
+      });
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -514,11 +516,18 @@ export class ToHe3DStudio {
     return tex;
   }
 
-  private applyAtmosphere(timeOfDay: FestivalTimeOfDay): void {
-    if (this.lastAtmo === timeOfDay) return;
+  private applyAtmosphere(timeOfDay: FestivalTimeOfDay, skipBackdrop = false): void {
+    if (this.lastAtmo === timeOfDay) {
+      if (!skipBackdrop && !this.scene.background) {
+        this.scene.background = this.getBackdropTexture(timeOfDay);
+      }
+      return;
+    }
     this.lastAtmo = timeOfDay;
     const pMat = this.particlePoints.material as THREE.PointsMaterial;
-    this.scene.background = this.getBackdropTexture(timeOfDay);
+    if (!skipBackdrop) {
+      this.scene.background = this.getBackdropTexture(timeOfDay);
+    }
 
     if (timeOfDay === 'morning') {
       this.hemiLight.color.set('#FFF9EE');
@@ -687,9 +696,10 @@ export class ToHe3DStudio {
     this.camera.updateProjectionMatrix();
   }
 
-  render(state: Scene3DState, timeSec: number): void {
+  render(state: Scene3DState, timeSec: number, options?: { transparentBg?: boolean }): void {
     if (this.disposed) return;
-    this.applyAtmosphere(state.timeOfDay);
+    const transparentBg = Boolean(options?.transparentBg);
+    this.applyAtmosphere(state.timeOfDay, transparentBg);
 
     const isDoughView = state.phase === 'dye';
     const isMorphingSculpt = state.phase === 'sculpt' && state.sculptStep < 2;
@@ -827,7 +837,30 @@ export class ToHe3DStudio {
       }
     }
 
-    this.renderer.render(this.scene, this.camera);
+    if (transparentBg) {
+      const prevBg = this.scene.background;
+      const prevTableVis = this.tableGroup.visible;
+      const prevPartVis = this.particlePoints.visible;
+      const prevLanternVis = this.lanternPropsGroup.visible;
+      this.scene.background = null;
+      this.tableGroup.visible = false;
+      this.particlePoints.visible = false;
+      this.lanternPropsGroup.visible = false;
+      this.renderer.setClearColor(0x000000, 0);
+      try {
+        this.renderer.render(this.scene, this.camera);
+      } finally {
+        this.scene.background = prevBg;
+        this.tableGroup.visible = prevTableVis;
+        this.particlePoints.visible = prevPartVis;
+        this.lanternPropsGroup.visible = prevLanternVis;
+      }
+    } else {
+      if (!this.scene.background) {
+        this.scene.background = this.getBackdropTexture(state.timeOfDay);
+      }
+      this.renderer.render(this.scene, this.camera);
+    }
   }
 
   dispose(): void {
@@ -845,8 +878,47 @@ export class ToHe3DStudio {
 /* ---------------------------------------------------------------------------
  * Shared Offscreen 3D Snapshot Pool (for /qa/anchors, Postcards & AR Booth!)
  * ------------------------------------------------------------------------- */
+export const OFFSCREEN_STUDIO_IDLE_MS = 15_000;
 let sharedOffscreenCanvas: HTMLCanvasElement | null = null;
 let sharedOffscreenStudio: ToHe3DStudio | null = null;
+let sharedOffscreenIdleTimer: ReturnType<typeof setTimeout> | null = null;
+
+/**
+ * Dispose the shared offscreen WebGL snapshot studio and release its GPU context.
+ * Safe to call repeatedly; subsequent `renderToHe3DSnapshot` calls lazily recreate it.
+ */
+export function disposeSharedOffscreenStudio(): void {
+  if (sharedOffscreenIdleTimer !== null) {
+    clearTimeout(sharedOffscreenIdleTimer);
+    sharedOffscreenIdleTimer = null;
+  }
+  if (sharedOffscreenStudio) {
+    sharedOffscreenStudio.dispose();
+    sharedOffscreenStudio = null;
+  }
+  sharedOffscreenCanvas = null;
+}
+
+/** Returns true if the shared offscreen WebGL snapshot studio is currently allocated. */
+export function isSharedOffscreenStudioActive(): boolean {
+  return sharedOffscreenStudio !== null;
+}
+
+function scheduleOffscreenStudioIdleDispose(idleMs: number): void {
+  if (sharedOffscreenIdleTimer !== null) {
+    clearTimeout(sharedOffscreenIdleTimer);
+    sharedOffscreenIdleTimer = null;
+  }
+  if (idleMs <= 0) return;
+  const timer = setTimeout(() => {
+    sharedOffscreenIdleTimer = null;
+    disposeSharedOffscreenStudio();
+  }, idleMs);
+  if (typeof timer === 'object' && timer !== null && 'unref' in timer && typeof (timer as { unref?: () => void }).unref === 'function') {
+    (timer as { unref: () => void }).unref();
+  }
+  sharedOffscreenIdleTimer = timer;
+}
 
 /**
  * Render ANY `FigurineDNA` into a crisp 3D snapshot canvas using the exact production
@@ -862,6 +934,8 @@ export function renderToHe3DSnapshot(
     yaw?: number;
     transparentBg?: boolean;
     showSocketForAcc?: Exclude<AccessoryId, 'none'> | null;
+    idleDisposeMs?: number;
+    createRenderer?: (canvas: HTMLCanvasElement) => THREE.WebGLRenderer;
   } = {},
 ): HTMLCanvasElement | null {
   if (typeof window === 'undefined' || typeof document === 'undefined') return null;
@@ -870,25 +944,17 @@ export function renderToHe3DSnapshot(
   try {
     if (!sharedOffscreenCanvas || !sharedOffscreenStudio) {
       sharedOffscreenCanvas = document.createElement('canvas');
-      sharedOffscreenStudio = new ToHe3DStudio(sharedOffscreenCanvas);
+      sharedOffscreenStudio = new ToHe3DStudio(
+        sharedOffscreenCanvas,
+        options.createRenderer?.(sharedOffscreenCanvas),
+      );
     }
     sharedOffscreenStudio.resize(size, size, 1);
 
-    // Optional transparent backdrop (used for AR Photo Booth & Postcard compositing!)
+    // Snap camera immediately without lerp lag
     const sceneRef = (sharedOffscreenStudio as unknown as {
-      scene: THREE.Scene;
-      tableGroup: THREE.Group;
-      particlePoints: THREE.Points;
       camera: THREE.PerspectiveCamera;
     });
-    const prevTableVis = sceneRef.tableGroup.visible;
-    const prevPartVis = sceneRef.particlePoints.visible;
-    if (options.transparentBg) {
-      sceneRef.tableGroup.visible = false;
-      sceneRef.particlePoints.visible = false;
-    }
-
-    // Snap camera immediately without lerp lag
     sceneRef.camera.position.set(0, 1.15, 5.75);
     sceneRef.camera.lookAt(0, 0.05, 0);
 
@@ -913,18 +979,8 @@ export function renderToHe3DSnapshot(
         dragPreviewAcc: null,
       },
       0,
+      { transparentBg: Boolean(options.transparentBg) },
     );
-
-    if (options.transparentBg) {
-      // Re-render once with null background for crisp RGBA alpha cutout
-      const prevBg = sceneRef.scene.background;
-      sceneRef.scene.background = null;
-      (sharedOffscreenStudio as unknown as { renderer: THREE.WebGLRenderer }).renderer.setClearColor(0x000000, 0);
-      (sharedOffscreenStudio as unknown as { renderer: THREE.WebGLRenderer }).renderer.render(sceneRef.scene, sceneRef.camera);
-      sceneRef.scene.background = prevBg;
-      sceneRef.tableGroup.visible = prevTableVis;
-      sceneRef.particlePoints.visible = prevPartVis;
-    }
 
     const out = document.createElement('canvas');
     out.width = size;
@@ -932,6 +988,7 @@ export function renderToHe3DSnapshot(
     const octx = out.getContext('2d');
     if (!octx) return null;
     octx.drawImage(sharedOffscreenCanvas, 0, 0, size, size);
+    scheduleOffscreenStudioIdleDispose(options.idleDisposeMs ?? OFFSCREEN_STUDIO_IDLE_MS);
     return out;
   } catch {
     return null;

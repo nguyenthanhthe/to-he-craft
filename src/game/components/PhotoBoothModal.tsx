@@ -30,7 +30,14 @@ import {
   ensureFigurineSpritesReady,
   renderIllustratedFigurine,
 } from '@/game/engine/claySpriteRenderer';
-import { renderToHe3DSnapshot } from '@/game/engine/tohe3d/ToHe3DScene';
+import {
+  disposeSharedOffscreenStudio,
+  renderToHe3DSnapshot,
+} from '@/game/engine/tohe3d/ToHe3DScene';
+import {
+  encodeCanvasSnapshotPng,
+  revokeSnapshotObjectUrl,
+} from '@/game/engine/snapshotCapture';
 import {
   computeCoverDrawRect,
   mapVideoLandmarkToViewfinder,
@@ -92,6 +99,14 @@ export function PhotoBoothModal({
   const [snapshotBlob, setSnapshotBlob] = useState<Blob | null>(null);
   const [shareStatus, setShareStatus] = useState<'idle' | 'shared' | 'downloaded'>('idle');
   const captureGenRef = useRef<number>(0);
+  const snapshotObjectUrlRef = useRef<string | null>(null);
+  const canvasMetricsRef = useRef({
+    width: 240,
+    height: 300,
+    rawWidth: 240,
+    rawHeight: 300,
+    dpr: 1,
+  });
 
   // Normalized (0..1) Tò He anchor in viewfinder (mutable ref for 60fps drag & AR smoothing)
   const posRef = useRef({ x: 0.56, y: 0.56 });
@@ -99,28 +114,62 @@ export function PhotoBoothModal({
   const scaleRef = useRef(scale);
   const tiltRef = useRef(tiltDeg);
   const arEnabledRef = useRef(arEnabled);
+  const cameraStateRef = useRef(cameraState);
+  const renderCurrentFrameRef = useRef<((timeSec?: number) => void) | null>(null);
+  const snap3dRef = useRef<{ key: string; canvas: HTMLCanvasElement | null }>({ key: '', canvas: null });
+
+  const clearSnapshotObjectUrl = useCallback(() => {
+    revokeSnapshotObjectUrl(snapshotObjectUrlRef.current);
+    snapshotObjectUrlRef.current = null;
+  }, []);
 
   useEffect(() => {
-    scaleRef.current = scale;
-  }, [scale]);
-
-  useEffect(() => {
-    tiltRef.current = tiltDeg;
-  }, [tiltDeg]);
+    cameraStateRef.current = cameraState;
+  }, [cameraState]);
 
   useEffect(() => {
     arEnabledRef.current = arEnabled;
   }, [arEnabled]);
 
+  // Dispose shared offscreen WebGL studio & clear cached 3D snapshot when modal closes or unmounts
+  useEffect(() => {
+    if (!open) return;
+    return () => {
+      snap3dRef.current = { key: '', canvas: null };
+      disposeSharedOffscreenStudio();
+    };
+  }, [open]);
+
+  // Revoke any active blob: URL on unmount
+  useEffect(() => {
+    return () => {
+      captureGenRef.current += 1;
+      clearSnapshotObjectUrl();
+    };
+  }, [clearSnapshotObjectUrl]);
+
   // Preload fallback village backdrop + clay figurine & accessory sprites
   useEffect(() => {
     if (!open) return;
-    void ensureFigurineSpritesReady(dna, 1200);
+    let cancelled = false;
+    void ensureFigurineSpritesReady(dna, 1200).then(() => {
+      if (!cancelled && cameraStateRef.current !== 'live') {
+        renderCurrentFrameRef.current?.(0);
+      }
+    });
     if (typeof Image !== 'undefined' && !fallbackBgRef.current) {
       const img = new Image();
+      img.onload = () => {
+        if (cameraStateRef.current !== 'live') {
+          renderCurrentFrameRef.current?.(0);
+        }
+      };
       img.src = '/game-art/landing-village.webp';
       fallbackBgRef.current = img;
     }
+    return () => {
+      cancelled = true;
+    };
   }, [open, dna]);
 
   const stopCamera = useCallback(() => {
@@ -133,12 +182,15 @@ export function PhotoBoothModal({
   // Open / switch live camera stream cleanly
   useEffect(() => {
     if (!open) {
+      captureGenRef.current += 1;
+      clearSnapshotObjectUrl();
       stopCamera();
       return;
     }
     let cancelled = false;
     queueMicrotask(() => {
       if (!cancelled) {
+        clearSnapshotObjectUrl();
         setCameraState('starting');
         setSnapshotUrl('');
         setSnapshotBlob(null);
@@ -179,7 +231,7 @@ export function PhotoBoothModal({
       cancelled = true;
       stopCamera();
     };
-  }, [open, facingMode, stopCamera]);
+  }, [open, facingMode, stopCamera, clearSnapshotObjectUrl]);
 
   // Lazy-load Google MediaPipe HandLandmarker ONLY when user activates AR Hand Tracking
   useEffect(() => {
@@ -236,8 +288,6 @@ export function PhotoBoothModal({
       landmarkerRef.current = null;
     };
   }, []);
-
-  const snap3dRef = useRef<{ key: string; canvas: HTMLCanvasElement | null }>({ key: '', canvas: null });
 
   // Render composite helper (shared between live preview & high-res 1080×1350 snapshot!)
   const drawCompositeFrame = useCallback(
@@ -360,13 +410,84 @@ export function PhotoBoothModal({
     [cameraState, dna, facingMode, shownGloss, nativeLine],
   );
 
-  // Live 30-60fps viewfinder render loop + optional MediaPipe HandLandmarker tracking
+  const renderCurrentFrame = useCallback(
+    (timeSec = 0) => {
+      const canvas = canvasRef.current;
+      if (!canvas) return;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return;
+      const { width: cw, height: ch, dpr } = canvasMetricsRef.current;
+      const targetW = Math.floor(cw * dpr);
+      const targetH = Math.floor(ch * dpr);
+      if (canvas.width !== targetW || canvas.height !== targetH) {
+        canvas.width = targetW;
+        canvas.height = targetH;
+      }
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      drawCompositeFrame(ctx, cw, ch, timeSec);
+    },
+    [drawCompositeFrame],
+  );
+
+  useEffect(() => {
+    renderCurrentFrameRef.current = renderCurrentFrame;
+  }, [renderCurrentFrame]);
+
+  useEffect(() => {
+    scaleRef.current = scale;
+    if (open && !snapshotUrl && cameraState !== 'live') {
+      renderCurrentFrame(0);
+    }
+  }, [scale, open, snapshotUrl, cameraState, renderCurrentFrame]);
+
+  useEffect(() => {
+    tiltRef.current = tiltDeg;
+    if (open && !snapshotUrl && cameraState !== 'live') {
+      renderCurrentFrame(0);
+    }
+  }, [tiltDeg, open, snapshotUrl, cameraState, renderCurrentFrame]);
+
+  // Cache canvas dimensions via ResizeObserver & run continuous RAF ONLY when live camera is active
   useEffect(() => {
     if (!open || snapshotUrl) return;
     const canvas = canvasRef.current;
     if (!canvas) return;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
+
+    const updateMetrics = (rawW: number, rawH: number) => {
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      canvasMetricsRef.current = {
+        width: Math.max(240, Math.floor(rawW)),
+        height: Math.max(300, Math.floor(rawH)),
+        rawWidth: Math.max(1, rawW),
+        rawHeight: Math.max(1, rawH),
+        dpr,
+      };
+    };
+
+    const initialRect = canvas.getBoundingClientRect();
+    updateMetrics(initialRect.width, initialRect.height);
+
+    let ro: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== 'undefined') {
+      ro = new ResizeObserver((entries) => {
+        const entry = entries[0];
+        const rawW = entry ? entry.contentRect.width : canvas.clientWidth;
+        const rawH = entry ? entry.contentRect.height : canvas.clientHeight;
+        updateMetrics(rawW, rawH);
+        if (cameraStateRef.current !== 'live') {
+          renderCurrentFrame(0);
+        }
+      });
+      ro.observe(canvas);
+    }
+
+    // In static fallback / starting mode, draw once on demand with 0 continuous RAF loops
+    if (cameraState !== 'live') {
+      renderCurrentFrame(0);
+      return () => {
+        ro?.disconnect();
+      };
+    }
 
     let disposed = false;
     let rafId = 0;
@@ -389,15 +510,15 @@ export function PhotoBoothModal({
           const res = landmarkerRef.current.detectForVideo(vid, nowTs);
           const hand = res?.landmarks?.[0];
           if (hand && hand.length > 9) {
-            const vRect = canvas.getBoundingClientRect();
+            const { rawWidth, rawHeight } = canvasMetricsRef.current;
             // Map source-video landmark through the EXACT cover-crop transform used to draw the video!
             const mapped = mapVideoLandmarkToViewfinder(
               hand[9].x,
               hand[9].y,
               vid.videoWidth || 1280,
               vid.videoHeight || 720,
-              Math.max(1, vRect.width),
-              Math.max(1, vRect.height),
+              rawWidth,
+              rawHeight,
               facingMode === 'user',
             );
             const rawX = mapped.x;
@@ -414,26 +535,17 @@ export function PhotoBoothModal({
         }
       }
 
-      const rect = canvas.getBoundingClientRect();
-      const dpr = Math.min(window.devicePixelRatio || 1, 2);
-      const cw = Math.max(240, Math.floor(rect.width));
-      const ch = Math.max(300, Math.floor(rect.height));
-      if (canvas.width !== Math.floor(cw * dpr) || canvas.height !== Math.floor(ch * dpr)) {
-        canvas.width = Math.floor(cw * dpr);
-        canvas.height = Math.floor(ch * dpr);
-      }
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      drawCompositeFrame(ctx, cw, ch, nowTs / 1000);
-
+      renderCurrentFrame(nowTs / 1000);
       rafId = window.requestAnimationFrame(tick);
     };
 
     rafId = window.requestAnimationFrame(tick);
     return () => {
       disposed = true;
+      ro?.disconnect();
       if (rafId) window.cancelAnimationFrame(rafId);
     };
-  }, [open, snapshotUrl, facingMode, drawCompositeFrame]);
+  }, [open, snapshotUrl, cameraState, facingMode, renderCurrentFrame]);
 
   // Manage native <dialog>.showModal() for built-in focus trap, inert background & focus restore!
   useEffect(() => {
@@ -480,6 +592,9 @@ export function PhotoBoothModal({
     const ny = (e.clientY - r.top) / Math.max(1, r.height);
     posRef.current.x = Math.max(0.16, Math.min(0.84, nx + d.dx));
     posRef.current.y = Math.max(0.18, Math.min(0.82, ny + d.dy));
+    if (cameraState !== 'live') {
+      renderCurrentFrame(0);
+    }
   };
 
   const handlePointerUp = (e: React.PointerEvent<HTMLCanvasElement>) => {
@@ -499,16 +614,19 @@ export function PhotoBoothModal({
     const octx = off.getContext('2d');
     if (!octx) return;
     drawCompositeFrame(octx, SNAP_W, SNAP_H, 0.25);
-    const url = off.toDataURL('image/png');
-    setSnapshotBlob(null);
+
+    const { blob, url } = await encodeCanvasSnapshotPng(off);
+    if (captureGenRef.current !== gen) {
+      revokeSnapshotObjectUrl(url);
+      return;
+    }
+    clearSnapshotObjectUrl();
+    if (url.startsWith('blob:')) {
+      snapshotObjectUrlRef.current = url;
+    }
+    setSnapshotBlob(blob);
     setSnapshotUrl(url);
     fireHeritageConfetti('normal');
-
-    off.toBlob((blob) => {
-      if (captureGenRef.current === gen) {
-        setSnapshotBlob(blob);
-      }
-    }, 'image/png');
   };
 
   const handleSaveSnapshot = async () => {
@@ -708,6 +826,7 @@ export function PhotoBoothModal({
                 type="button"
                 onClick={() => {
                   captureGenRef.current += 1;
+                  clearSnapshotObjectUrl();
                   setSnapshotUrl('');
                   setSnapshotBlob(null);
                   setShareStatus('idle');

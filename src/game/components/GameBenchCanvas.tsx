@@ -106,6 +106,7 @@ interface GameBenchCanvasProps {
   onKneadMetrics?: (metrics: KneadMetrics) => void;
   onAddGroove: (stroke: GrooveStroke) => void;
   onFlickPlant?: () => void;
+  paused?: boolean;
   className?: string;
 }
 
@@ -137,6 +138,7 @@ export function GameBenchCanvas({
   onKneadMetrics,
   onAddGroove,
   onFlickPlant,
+  paused = false,
   className,
 }: GameBenchCanvasProps) {
   const ui = getUiStrings(lang);
@@ -169,6 +171,8 @@ export function GameBenchCanvas({
   const prevSnapKeyRef = useRef<string>(`${dna.baseId}:${dna.faceId}:${dna.accId}`);
   const rectRef = useRef<CanvasRect>({ x: 0, y: 0, w: 320, h: 320 });
   const wakeRef = useRef<(() => void) | null>(null);
+  const stopRef = useRef<(() => void) | null>(null);
+  const pausedRef = useRef<boolean>(paused);
 
   // 3D turntable & dough dent state
   const viewRef = useRef({
@@ -481,8 +485,9 @@ export function GameBenchCanvas({
     };
 
     const drawFrame = (ts: number) => {
-      if (typeof document !== 'undefined' && document.hidden) {
+      if ((typeof document !== 'undefined' && document.hidden) || pausedRef.current) {
         running = false;
+        rafId = 0;
         return;
       }
       const dt = lastTs === 0 ? 0.016 : Math.min(0.033, Math.max(0.004, (ts - lastTs) / 1000));
@@ -609,12 +614,20 @@ export function GameBenchCanvas({
     };
 
     const wake = () => {
-      if (running) return;
+      if (running || pausedRef.current || (typeof document !== 'undefined' && document.hidden)) return;
       running = true;
       lastTs = 0;
       rafId = window.requestAnimationFrame(drawFrame);
     };
+    const stop = () => {
+      if (rafId) {
+        window.cancelAnimationFrame(rafId);
+        rafId = 0;
+      }
+      running = false;
+    };
     wakeRef.current = wake;
+    stopRef.current = stop;
 
     resize();
     wake();
@@ -626,17 +639,27 @@ export function GameBenchCanvas({
     ro.observe(container);
 
     const onVis = () => {
-      if (!document.hidden) wake();
+      if (!document.hidden && !pausedRef.current) wake();
     };
     document.addEventListener('visibilitychange', onVis);
 
     return () => {
       ro.disconnect();
       document.removeEventListener('visibilitychange', onVis);
-      window.cancelAnimationFrame(rafId);
+      stop();
       wakeRef.current = null;
+      stopRef.current = null;
     };
   }, []);
+
+  useEffect(() => {
+    pausedRef.current = paused;
+    if (paused) {
+      stopRef.current?.();
+    } else {
+      wakeRef.current?.();
+    }
+  }, [paused]);
 
   const toLocal = (e: React.PointerEvent<HTMLCanvasElement>) => {
     const c = overlayCanvasRef.current;

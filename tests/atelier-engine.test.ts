@@ -75,7 +75,19 @@ import {
   shouldAutoOpenSpotlight,
 } from '@/atelier/lib/spotlightLayout';
 import { createSafeWebStorage } from '@/atelier/store/atelier-store';
-import { wrapTextByWidth } from '@/atelier/engine/postcardExporter';
+import {
+  shareOrDownloadPostcard,
+  wrapTextByWidth,
+} from '@/atelier/engine/postcardExporter';
+import {
+  disposeSharedOffscreenStudio,
+  isSharedOffscreenStudioActive,
+  renderToHe3DSnapshot,
+} from '@/game/engine/tohe3d/ToHe3DScene';
+import {
+  encodeCanvasSnapshotPng,
+  revokeSnapshotObjectUrl,
+} from '@/game/engine/snapshotCapture';
 import {
   ACCESSORY_IDS,
   FOLK_BASE_IDS,
@@ -2276,4 +2288,267 @@ test('test_telemetry_server_ids_and_append_only_inserts', async () => {
     ),
   );
   assert.ok(executedSql.length > 0);
+});
+
+test('test_tohe3d_single_pass_transparent_render_and_studio_disposal', async () => {
+  const prevWindow = (globalThis as Record<string, unknown>).window;
+  const prevDocument = (globalThis as Record<string, unknown>).document;
+
+  const createMock2dCtx = () => {
+    const grad = { addColorStop() {} };
+    const target: Record<string, unknown> = {
+      createLinearGradient: () => grad,
+      createRadialGradient: () => grad,
+      createImageData: (w: number, h: number) => ({
+        width: w,
+        height: h,
+        data: new Uint8ClampedArray(Math.max(1, w * h * 4)),
+      }),
+      getImageData: (_x: number, _y: number, w: number, h: number) => ({
+        width: w,
+        height: h,
+        data: new Uint8ClampedArray(Math.max(1, w * h * 4)),
+      }),
+      measureText: (t: string) => ({ width: t.length * 8 }),
+    };
+    return new Proxy(target, {
+      get(obj, prop) {
+        if (prop in obj) return obj[prop as string];
+        return () => {};
+      },
+      set(obj, prop, val) {
+        obj[prop as string] = val;
+        return true;
+      },
+    });
+  };
+
+  const makeMockCanvas = () => ({
+    width: 0,
+    height: 0,
+    getContext: (kind: string) => (kind === '2d' ? createMock2dCtx() : null),
+  });
+
+  type RenderSnapshotLog = {
+    backgroundWasNull: boolean;
+    clearColor: number | null;
+    clearAlpha: number | null;
+  };
+  let createdRenderers = 0;
+  let totalRenderCalls = 0;
+  let totalDisposeCalls = 0;
+  const renderLogs: RenderSnapshotLog[] = [];
+
+  const createMockRenderer = () => {
+    createdRenderers += 1;
+    let lastClearColor: number | null = null;
+    let lastClearAlpha: number | null = null;
+    return {
+      shadowMap: { enabled: false, type: 0 },
+      toneMapping: 0,
+      toneMappingExposure: 1,
+      outputColorSpace: '',
+      setPixelRatio() {},
+      setSize() {},
+      setClearColor(color: number, alpha?: number) {
+        lastClearColor = color;
+        lastClearAlpha = alpha ?? 1;
+      },
+      render(scene: { background: unknown }) {
+        totalRenderCalls += 1;
+        renderLogs.push({
+          backgroundWasNull: scene.background === null,
+          clearColor: lastClearColor,
+          clearAlpha: lastClearAlpha,
+        });
+      },
+      dispose() {
+        totalDisposeCalls += 1;
+      },
+    };
+  };
+
+  try {
+    (globalThis as Record<string, unknown>).window = {};
+    (globalThis as Record<string, unknown>).document = {
+      createElement: (tag: string) => (tag === 'canvas' ? makeMockCanvas() : {}),
+    };
+
+    disposeSharedOffscreenStudio();
+    assert.equal(isSharedOffscreenStudioActive(), false);
+
+    const dna = createDefaultDna({ baseId: 'dragon', accId: 'lantern', p1: 'gac', p2: 'hoe', mix: 100 });
+
+    // 1. Transparent cutout snapshot must run WebGLRenderer.render EXACTLY ONCE
+    const transparentOut = renderToHe3DSnapshot(dna, {
+      size: 256,
+      transparentBg: true,
+      yaw: 0.16,
+      idleDisposeMs: 0,
+      createRenderer: createMockRenderer as unknown as (c: HTMLCanvasElement) => never,
+    });
+    assert.ok(transparentOut);
+    assert.equal(createdRenderers, 1);
+    assert.equal(totalRenderCalls, 1, 'transparentBg snapshot must invoke WebGLRenderer.render exactly once');
+    assert.equal(renderLogs[0].backgroundWasNull, true);
+    assert.equal(renderLogs[0].clearColor, 0x000000);
+    assert.equal(renderLogs[0].clearAlpha, 0);
+    assert.equal(isSharedOffscreenStudioActive(), true);
+
+    // 2. Subsequent opaque snapshot reuses the shared studio and restores opaque backdrop
+    const opaqueOut = renderToHe3DSnapshot(dna, {
+      size: 256,
+      transparentBg: false,
+      timeOfDay: 'morning',
+      idleDisposeMs: 0,
+      createRenderer: createMockRenderer as unknown as (c: HTMLCanvasElement) => never,
+    });
+    assert.ok(opaqueOut);
+    assert.equal(createdRenderers, 1, 'burst snapshots must reuse sharedOffscreenStudio');
+    assert.equal(totalRenderCalls, 2);
+    assert.equal(renderLogs[1].backgroundWasNull, false, 'opaque snapshot must render with backdrop texture');
+
+    // 3. Explicit disposal invokes WebGLRenderer.dispose() and clears studio reference
+    disposeSharedOffscreenStudio();
+    assert.equal(totalDisposeCalls, 1);
+    assert.equal(isSharedOffscreenStudioActive(), false);
+    // Repeated dispose is a safe no-op
+    disposeSharedOffscreenStudio();
+    assert.equal(totalDisposeCalls, 1);
+
+    // 4. Idle timeout automatically disposes the offscreen studio
+    const idleOut = renderToHe3DSnapshot(dna, {
+      size: 128,
+      transparentBg: true,
+      idleDisposeMs: 25,
+      createRenderer: createMockRenderer as unknown as (c: HTMLCanvasElement) => never,
+    });
+    assert.ok(idleOut);
+    assert.equal(createdRenderers, 2);
+    assert.equal(isSharedOffscreenStudioActive(), true);
+
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    assert.equal(isSharedOffscreenStudioActive(), false, 'idle timeout must dispose sharedOffscreenStudio');
+    assert.equal(totalDisposeCalls, 2);
+  } finally {
+    disposeSharedOffscreenStudio();
+    if (prevWindow === undefined) delete (globalThis as Record<string, unknown>).window;
+    else (globalThis as Record<string, unknown>).window = prevWindow;
+    if (prevDocument === undefined) delete (globalThis as Record<string, unknown>).document;
+    else (globalThis as Record<string, unknown>).document = prevDocument;
+  }
+});
+
+test('test_single_encode_png_capture_and_share_download_blob_url_compat', async () => {
+  const prevCreateObjectURL = URL.createObjectURL;
+  const prevRevokeObjectURL = URL.revokeObjectURL;
+  const prevDocument = (globalThis as Record<string, unknown>).document;
+  const createdUrls: string[] = [];
+  const revokedUrls: string[] = [];
+
+  try {
+    URL.createObjectURL = ((blob: Blob) => {
+      const url = `blob:test-png-${createdUrls.length + 1}-${blob.size}`;
+      createdUrls.push(url);
+      return url;
+    }) as typeof URL.createObjectURL;
+    URL.revokeObjectURL = ((url: string) => {
+      revokedUrls.push(url);
+    }) as typeof URL.revokeObjectURL;
+
+    // 1. Happy path: toBlob('image/png') called ONCE, synchronous toDataURL NOT called
+    let toBlobCalls = 0;
+    let toDataUrlCalls = 0;
+    const happyBlob = new Blob([new Uint8Array([137, 80, 78, 71])], { type: 'image/png' });
+    const happyCanvas = {
+      toBlob(cb: BlobCallback, type?: string) {
+        toBlobCalls += 1;
+        assert.equal(type, 'image/png');
+        queueMicrotask(() => cb(happyBlob));
+      },
+      toDataURL() {
+        toDataUrlCalls += 1;
+        return 'data:image/png;base64,SHOULD_NOT_BE_CALLED';
+      },
+    };
+
+    const encoded = await encodeCanvasSnapshotPng(happyCanvas);
+    assert.equal(toBlobCalls, 1);
+    assert.equal(toDataUrlCalls, 0, 'happy path must not call synchronous toDataURL');
+    assert.equal(encoded.blob, happyBlob);
+    assert.ok(encoded.url.startsWith('blob:'));
+
+    // 2. shareOrDownloadPostcard download fallback works with blob: object URL
+    let downloadedHref = '';
+    let downloadedName = '';
+    let clicked = false;
+    (globalThis as Record<string, unknown>).document = {
+      createElement: () => ({
+        href: '',
+        download: '',
+        click() {
+          clicked = true;
+          downloadedHref = this.href;
+          downloadedName = this.download;
+        },
+      }),
+      body: {
+        appendChild() {},
+        removeChild() {},
+      },
+    };
+    const dlResult = await shareOrDownloadPostcard(
+      encoded.blob,
+      encoded.url,
+      'to-he-ar-photo-dragon-en.png',
+      'en',
+    );
+    assert.equal(dlResult, 'downloaded');
+    assert.equal(clicked, true);
+    assert.equal(downloadedHref, encoded.url);
+    assert.equal(downloadedName, 'to-he-ar-photo-dragon-en.png');
+
+    // 3. Revocation helper revokes blob: URLs and ignores data: URLs
+    revokeSnapshotObjectUrl(encoded.url);
+    revokeSnapshotObjectUrl('data:image/png;base64,abc');
+    assert.deepEqual(revokedUrls, [encoded.url]);
+
+    // 4. Fallback path when toBlob returns null
+    let fallbackDataUrlCalls = 0;
+    const nullBlobCanvas = {
+      toBlob(cb: BlobCallback) {
+        cb(null);
+      },
+      toDataURL(type?: string) {
+        fallbackDataUrlCalls += 1;
+        assert.equal(type, 'image/png');
+        return 'data:image/png;base64,FALLBACK_NULL';
+      },
+    };
+    const nullEncoded = await encodeCanvasSnapshotPng(nullBlobCanvas);
+    assert.equal(fallbackDataUrlCalls, 1);
+    assert.equal(nullEncoded.blob, null);
+    assert.equal(nullEncoded.url, 'data:image/png;base64,FALLBACK_NULL');
+
+    // 5. Fallback path when toBlob throws synchronously
+    let throwDataUrlCalls = 0;
+    const throwingCanvas = {
+      toBlob() {
+        throw new Error('synthetic toBlob failure');
+      },
+      toDataURL() {
+        throwDataUrlCalls += 1;
+        return 'data:image/png;base64,FALLBACK_THROW';
+      },
+    };
+    const throwEncoded = await encodeCanvasSnapshotPng(throwingCanvas);
+    assert.equal(throwDataUrlCalls, 1);
+    assert.equal(throwEncoded.blob, null);
+    assert.equal(throwEncoded.url, 'data:image/png;base64,FALLBACK_THROW');
+  } finally {
+    URL.createObjectURL = prevCreateObjectURL;
+    URL.revokeObjectURL = prevRevokeObjectURL;
+    if (prevDocument === undefined) delete (globalThis as Record<string, unknown>).document;
+    else (globalThis as Record<string, unknown>).document = prevDocument;
+  }
 });

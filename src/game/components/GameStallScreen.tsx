@@ -1406,6 +1406,7 @@ export function GameStallScreen({
             onKneadMetrics={setKneadMetrics}
             onAddGroove={addGroove}
             onFlickPlant={handlePlantToStage}
+            paused={photoBoothOpen || Boolean(postcardPayload)}
           />
         </section>
 
