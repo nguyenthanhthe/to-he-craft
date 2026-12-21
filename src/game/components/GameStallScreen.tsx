@@ -155,6 +155,7 @@ type PropId = Exclude<AccessoryId, 'none'>;
 type GuestMood = 'happy' | 'neutral' | 'waiting';
 
 const RUSH_GUEST_PATIENCE_SEC = 32;
+const benchSounds = { playGameSfx, playNativeVoice, unlockAndStartBgm };
 const ATMO_CYCLE: readonly AtmosphereOverride[] = ['auto', 'morning', 'golden', 'lantern'];
 
 const PRESET_CARVES: readonly GrooveStroke[] = [
@@ -1552,6 +1553,7 @@ export function GameStallScreen({
               </div>
 
               <GameBenchCanvas
+                sounds={benchSounds}
                 phase="style"
                 dyeReady={true}
                 dna={dna}
@@ -1638,6 +1640,7 @@ export function GameStallScreen({
             ))}
           </div>
           <GameBenchCanvas
+            sounds={benchSounds}
             phase={phase}
             dyeReady={dyeReady}
             dna={dna}
