@@ -142,6 +142,13 @@ export function ToHeGameRoot() {
     return unsub;
   }, [wallCode]);
 
+  // Rehydrate persisted game store on client mount (skipHydration keeps SSR deterministic)
+  useEffect(() => {
+    if (!useToHeGameStore.persist?.hasHydrated?.()) {
+      void useToHeGameStore.persist?.rehydrate?.();
+    }
+  }, []);
+
   // Apply valid ?lang= query parameter on mount/hydration and URL navigation
   useEffect(() => {
     if (!hasHydrated || !queryLang) return;

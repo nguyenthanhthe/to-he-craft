@@ -245,10 +245,13 @@ export function AtelierApp() {
     }
   }, []);
 
-  // Ensure Zustand persist hydration gate unblocks cleanly on mount if already rehydrated
+  // Ensure Zustand persist hydration gate unblocks cleanly on mount
   useEffect(() => {
-    if (!hasHydrated && useAtelierStore.persist?.hasHydrated?.()) {
+    if (hasHydrated) return;
+    if (useAtelierStore.persist?.hasHydrated?.()) {
       setHasHydrated(true);
+    } else {
+      void useAtelierStore.persist?.rehydrate?.();
     }
   }, [hasHydrated, setHasHydrated]);
 
