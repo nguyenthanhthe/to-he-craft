@@ -127,6 +127,15 @@ interface RoomSession {
   self: RoomSelf;
   isHost: boolean;
   mode: 'relay' | 'local';
+  hostToken?: string;
+  memberToken?: string;
+}
+
+interface RelayPostResponse {
+  ok: boolean;
+  state?: ServerState;
+  hostToken?: string;
+  memberToken?: string;
 }
 
 const SESSION_KEY = 'tohe-room-session';
@@ -369,22 +378,48 @@ function send(message: RoomMessage): void {
   }
 }
 
+function sessionAuthPayload(activeSession: RoomSession): Record<string, unknown> {
+  const auth: Record<string, unknown> = {};
+  if (activeSession.hostToken) auth.hostToken = activeSession.hostToken;
+  if (activeSession.memberToken) auth.memberToken = activeSession.memberToken;
+  return auth;
+}
+
 async function relayPost(action: string, payload: Record<string, unknown>): Promise<ServerState | null> {
   if (!session) return null;
+  const activeSession = session;
   const response = await fetch(RELAY_URL, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ pin: session.pin, action, ...payload }),
+    body: JSON.stringify({
+      pin: activeSession.pin,
+      action,
+      ...sessionAuthPayload(activeSession),
+      ...payload,
+    }),
   });
   if (!response.ok) throw new Error(`relay ${response.status}`);
-  const data = (await response.json()) as { ok: boolean; state?: ServerState };
+  const data = (await response.json()) as RelayPostResponse;
   if (!data.ok || !data.state) throw new Error('relay bad payload');
+  if (session === activeSession) {
+    let tokenUpdated = false;
+    if (typeof data.hostToken === 'string' && data.hostToken) {
+      session.hostToken = data.hostToken;
+      tokenUpdated = true;
+    }
+    if (typeof data.memberToken === 'string' && data.memberToken) {
+      session.memberToken = data.memberToken;
+      tokenUpdated = true;
+    }
+    if (tokenUpdated) persistSession();
+  }
   return data.state;
 }
 
 async function relayPostSafe(action: string, payload: Record<string, unknown>): Promise<boolean> {
   try {
     const state = await relayPost(action, payload);
+    if (!session) return true;
     if (state) applyServerState(state);
     lastRelayOkAt = Date.now();
     emit();
@@ -396,17 +431,22 @@ async function relayPostSafe(action: string, payload: Record<string, unknown>): 
 
 async function relayPollOnce(): Promise<void> {
   if (!session || session.mode !== 'relay') return;
-  const params = new URLSearchParams({ pin: session.pin });
-  params.set('pingId', session.self.id);
-  params.set('pingName', session.self.name);
-  params.set('pingFaculty', session.self.faculty);
   try {
-    const response = await fetch(`${RELAY_URL}?${params.toString()}`);
-    if (!response.ok) throw new Error(`relay ${response.status}`);
-    const data = (await response.json()) as { ok: boolean; state?: ServerState };
-    if (!data.ok || !data.state) throw new Error('relay bad payload');
-    applyServerState(data.state);
-    lastRelayOkAt = Date.now();
+    if (session.hostToken || session.memberToken) {
+      const state = await relayPost('ping', { self: session.self });
+      if (!session) return;
+      if (state) applyServerState(state);
+      lastRelayOkAt = Date.now();
+    } else {
+      const params = new URLSearchParams({ pin: session.pin });
+      const response = await fetch(`${RELAY_URL}?${params.toString()}`);
+      if (!response.ok) throw new Error(`relay ${response.status}`);
+      const data = (await response.json()) as RelayPostResponse;
+      if (!data.ok || !data.state) throw new Error('relay bad payload');
+      if (!session) return;
+      applyServerState(data.state);
+      lastRelayOkAt = Date.now();
+    }
   } catch {
     // Poll hỏng tạm thời — giữ mirror, connected sẽ tự false nếu kéo dài.
   }
@@ -667,7 +707,20 @@ function restorePersisted(): void {
     const parsed = JSON.parse(raw) as RoomSession;
     if (parsed?.pin && parsed?.self?.id && typeof parsed.isHost === 'boolean') {
       const nextMode = parsed.mode === 'relay' ? 'relay' : 'local';
-      startSession({ pin: parsed.pin, self: parsed.self, isHost: parsed.isHost, mode: nextMode });
+      const hostToken =
+        typeof parsed.hostToken === 'string' && parsed.hostToken ? parsed.hostToken : undefined;
+      const memberToken =
+        typeof parsed.memberToken === 'string' && parsed.memberToken
+          ? parsed.memberToken
+          : undefined;
+      startSession({
+        pin: parsed.pin,
+        self: parsed.self,
+        isHost: parsed.isHost,
+        mode: nextMode,
+        hostToken,
+        memberToken,
+      });
       if (parsed.isHost) {
         // Host F5: đòi lại ghế (relay) để không mất vai trò điều phối.
         if (nextMode === 'relay') {
@@ -701,11 +754,12 @@ export function createRoom(self: RoomSelf): string {
   // Thử relay trước (production) — thất bại thì rơi về local (next dev/offline).
   void (async () => {
     try {
-      const state = await relayPostWithSession(pin, 'create', { self });
-      if (state && session?.pin === pin && currentMode() === 'local') {
+      const result = await relayPostWithSession(pin, 'create', { self });
+      if (result && session?.pin === pin && currentMode() === 'local') {
         // Nâng phiên tạm lên relay ngay khi server xác nhận.
         session.mode = 'relay';
-        applyServerState(state);
+        if (result.hostToken) session.hostToken = result.hostToken;
+        applyServerState(result.state);
         lastRelayOkAt = Date.now();
         persistSession();
         clearTimers();
@@ -727,16 +781,20 @@ async function relayPostWithSession(
   pin: string,
   action: string,
   payload: Record<string, unknown>,
-): Promise<ServerState | null> {
+): Promise<{ state: ServerState; hostToken?: string; memberToken?: string } | null> {
   const response = await fetch(RELAY_URL, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ pin, action, ...payload }),
   });
   if (!response.ok) throw new Error(`relay ${response.status}`);
-  const data = (await response.json()) as { ok: boolean; state?: ServerState };
+  const data = (await response.json()) as RelayPostResponse;
   if (!data.ok || !data.state) throw new Error('relay bad payload');
-  return data.state;
+  return {
+    state: data.state,
+    hostToken: typeof data.hostToken === 'string' ? data.hostToken : undefined,
+    memberToken: typeof data.memberToken === 'string' ? data.memberToken : undefined,
+  };
 }
 
 export function joinRoom(pin: string, self: RoomSelf): void {
@@ -745,10 +803,11 @@ export function joinRoom(pin: string, self: RoomSelf): void {
   startSession({ pin: normalized, self, isHost: false, mode: 'local' });
   void (async () => {
     try {
-      const state = await relayPostWithSession(normalized, 'join', { self });
-      if (state && session?.pin === normalized && currentMode() === 'local') {
+      const result = await relayPostWithSession(normalized, 'join', { self });
+      if (result && session?.pin === normalized && currentMode() === 'local') {
         session.mode = 'relay';
-        applyServerState(state);
+        if (result.memberToken) session.memberToken = result.memberToken;
+        applyServerState(result.state);
         lastRelayOkAt = Date.now();
         persistSession();
         clearTimers();

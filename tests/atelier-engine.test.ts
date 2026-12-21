@@ -152,6 +152,19 @@ const telemetryApi = require('../functions/api/telemetry.js') as {
 };
 const { onRequestGet: telemetryGet, onRequestPost: telemetryPost } = telemetryApi;
 
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+const roomApi = require('../functions/api/room.js') as {
+  onRequestGet: (ctx: {
+    request: Request;
+    env: { ROOMS?: unknown };
+  }) => Promise<Response>;
+  onRequestPost: (ctx: {
+    request: Request;
+    env: { ROOMS?: unknown };
+  }) => Promise<Response>;
+};
+const { onRequestGet: roomGet, onRequestPost: roomPost } = roomApi;
+
 const HEX_RE = /^#[0-9A-Fa-f]{6}$/;
 
 test('test_pigment_mixing_recipes', () => {
@@ -2276,4 +2289,348 @@ test('test_telemetry_server_ids_and_append_only_inserts', async () => {
     ),
   );
   assert.ok(executedSql.length > 0);
+});
+
+test('test_room_api_enforces_host_and_member_tokens_and_readonly_get', async () => {
+  type RoomRow = { pin: string; state: string; updated_at: number };
+  const roomRows = new Map<string, RoomRow>();
+  let writeCount = 0;
+
+  const mockDb = {
+    prepare(sql: string) {
+      const normalized = sql.trim().replace(/\s+/g, ' ');
+      const upper = normalized.toUpperCase();
+      return {
+        args: [] as unknown[],
+        bind(...args: unknown[]) {
+          this.args = args;
+          return this;
+        },
+        async run() {
+          if (upper.startsWith('INSERT INTO ROOMS')) {
+            const [pin, state, updatedAt] = this.args as [string, string, number];
+            roomRows.set(pin, { pin, state, updated_at: updatedAt });
+            writeCount += 1;
+          } else if (upper.startsWith('DELETE FROM ROOMS')) {
+            const [cutoff] = this.args as [number];
+            for (const [pin, row] of roomRows.entries()) {
+              if (row.updated_at < cutoff) roomRows.delete(pin);
+            }
+          }
+          return { success: true };
+        },
+        async first() {
+          if (upper.startsWith('SELECT STATE, UPDATED_AT FROM ROOMS')) {
+            const [pin] = this.args as [string];
+            const row = roomRows.get(pin);
+            return row ? { state: row.state, updated_at: row.updated_at } : null;
+          }
+          return null;
+        },
+      };
+    },
+  };
+
+  const postRoom = async (payload: Record<string, unknown>) => {
+    const res = await roomPost({
+      request: new Request('https://tohe-ulis.pages.dev/api/room', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      }),
+      env: { ROOMS: mockDb },
+    });
+    const body = (await res.json()) as Record<string, unknown>;
+    return { status: res.status, body };
+  };
+
+  const getRoom = async (query: string) => {
+    const res = await roomGet({
+      request: new Request(`https://tohe-ulis.pages.dev/api/room?${query}`),
+      env: { ROOMS: mockDb },
+    });
+    const body = (await res.json()) as Record<string, unknown>;
+    return { status: res.status, body };
+  };
+
+  const pin = '654321';
+
+  // 1. Host creates room -> receives 64-char hex hostToken; hash stored privately, never in public state
+  const createRes = await postRoom({
+    pin,
+    action: 'create',
+    self: { id: 'host-teacher-1', name: 'Teacher', faculty: 'en' },
+    topic: 'Original Topic',
+  });
+  assert.equal(createRes.status, 200);
+  assert.equal(createRes.body.ok, true);
+  const hostToken = createRes.body.hostToken as string;
+  assert.match(hostToken, /^[0-9a-f]{64}$/);
+  const createdState = createRes.body.state as Record<string, unknown>;
+  assert.equal('hostTokenHash' in createdState, false);
+  assert.equal('memberTokens' in createdState, false);
+  assert.equal('hostId' in createdState, false);
+
+  const storedAfterCreate = JSON.parse(roomRows.get(pin)!.state) as Record<string, unknown>;
+  assert.match(storedAfterCreate.hostTokenHash as string, /^[0-9a-f]{64}$/);
+  assert.notEqual(storedAfterCreate.hostTokenHash, hostToken);
+
+  // Overwriting an active room without valid hostToken must be rejected with 403
+  const hijackCreate = await postRoom({
+    pin,
+    action: 'create',
+    self: { id: 'attacker-1', name: 'Attacker' },
+    topic: 'HIJACKED',
+  });
+  assert.equal(hijackCreate.status, 403);
+  assert.equal(hijackCreate.body.error, 'host-only');
+
+  // 2. Student joins -> receives 64-char hex memberToken
+  const joinRes = await postRoom({
+    pin,
+    action: 'join',
+    self: { id: 'guest-student-1', name: 'Student A', faculty: 'jp' },
+  });
+  assert.equal(joinRes.status, 200);
+  const studentToken = joinRes.body.memberToken as string;
+  assert.match(studentToken, /^[0-9a-f]{64}$/);
+  assert.notEqual(studentToken, hostToken);
+
+  // Attacker cannot hijack host or existing student ID via join
+  const hijackHostJoin = await postRoom({
+    pin,
+    action: 'join',
+    self: { id: 'host-teacher-1', name: 'Fake Teacher' },
+  });
+  assert.equal(hijackHostJoin.status, 403);
+  const hijackStudentJoin = await postRoom({
+    pin,
+    action: 'join',
+    self: { id: 'guest-student-1', name: 'Fake Student' },
+  });
+  assert.equal(hijackStudentJoin.status, 403);
+
+  // Host submits a legitimate score so we can verify reset/score tampering protections
+  const hostScoreRes = await postRoom({
+    pin,
+    action: 'score',
+    hostToken,
+    entry: { id: 'host-teacher-1', name: 'Teacher', faculty: 'en', score: 120, solved: 3 },
+  });
+  assert.equal(hostScoreRes.status, 200);
+
+  // Student submits their own score with memberToken -> succeeds
+  const studentScoreRes = await postRoom({
+    pin,
+    action: 'score',
+    memberToken: studentToken,
+    entry: { id: 'guest-student-1', name: 'Student A', faculty: 'jp', score: 250, solved: 5 },
+  });
+  assert.equal(studentScoreRes.status, 200);
+
+  const snapshotBeforeAttacks = roomRows.get(pin)!.state;
+  const writesBeforeAttacks = writeCount;
+
+  // --- Verification checks from security spec (all must return 403 and leave D1 unchanged) ---
+
+  // Check 1: Bypass configure by omitting self.id or passing student token
+  const cfgOmitSelf = await postRoom({
+    pin,
+    action: 'configure',
+    topic: 'TAMPERED_TOPIC_OMIT_SELF',
+  });
+  assert.equal(cfgOmitSelf.status, 403);
+  assert.equal(cfgOmitSelf.body.error, 'host-only');
+
+  const cfgStudentTok = await postRoom({
+    pin,
+    action: 'configure',
+    hostToken: studentToken,
+    topic: 'TAMPERED_TOPIC_STUDENT_TOKEN',
+  });
+  assert.equal(cfgStudentTok.status, 403);
+  assert.equal(cfgStudentTok.body.error, 'host-only');
+
+  // Check 2: Hijack host role via reclaim without hostToken or with studentToken
+  const reclaimNoTok = await postRoom({
+    pin,
+    action: 'reclaim',
+    self: { id: 'guest-student-1', name: 'Student A' },
+  });
+  assert.equal(reclaimNoTok.status, 403);
+  assert.equal(reclaimNoTok.body.error, 'host-only');
+
+  const reclaimWrongTok = await postRoom({
+    pin,
+    action: 'reclaim',
+    hostToken: studentToken,
+    self: { id: 'guest-student-1', name: 'Student A' },
+  });
+  assert.equal(reclaimWrongTok.status, 403);
+
+  // Check 3: Overwrite another member's score without their memberToken
+  const scoreNoTok = await postRoom({
+    pin,
+    action: 'score',
+    entry: { id: 'host-teacher-1', name: 'Teacher', score: 999999, solved: 99 },
+  });
+  assert.equal(scoreNoTok.status, 403);
+
+  const scoreWrongTok = await postRoom({
+    pin,
+    action: 'score',
+    memberToken: studentToken,
+    entry: { id: 'host-teacher-1', name: 'Teacher', score: 999999, solved: 99 },
+  });
+  assert.equal(scoreWrongTok.status, 403);
+
+  // Check 4: Wipe scores, start, end, or kick host without hostToken
+  const resetNoTok = await postRoom({ pin, action: 'reset' });
+  assert.equal(resetNoTok.status, 403);
+  assert.equal(resetNoTok.body.error, 'host-only');
+
+  const startNoTok = await postRoom({ pin, action: 'start' });
+  assert.equal(startNoTok.status, 403);
+  assert.equal(startNoTok.body.error, 'host-only');
+
+  const endNoTok = await postRoom({ pin, action: 'end' });
+  assert.equal(endNoTok.status, 403);
+  assert.equal(endNoTok.body.error, 'host-only');
+
+  const kickHostNoTok = await postRoom({ pin, action: 'leave', id: 'host-teacher-1' });
+  assert.equal(kickHostNoTok.status, 403);
+
+  const kickHostStudentTok = await postRoom({
+    pin,
+    action: 'leave',
+    id: 'host-teacher-1',
+    memberToken: studentToken,
+  });
+  assert.equal(kickHostStudentTok.status, 403);
+
+  // Unauthenticated or mismatched ping must be rejected
+  const pingNoTok = await postRoom({
+    pin,
+    action: 'ping',
+    self: { id: 'guest-student-1', name: 'Student A' },
+  });
+  assert.equal(pingNoTok.status, 403);
+
+  const pingMismatch = await postRoom({
+    pin,
+    action: 'ping',
+    memberToken: studentToken,
+    self: { id: 'host-teacher-1', name: 'Teacher' },
+  });
+  assert.equal(pingMismatch.status, 403);
+
+  // Check 5: GET with pingId must NOT write a phantom room row to D1
+  const phantomGet = await getRoom('pin=999888&pingId=probe-1&pingName=Probe&pingFaculty=en');
+  assert.equal(phantomGet.status, 200);
+  assert.equal(phantomGet.body.ok, true);
+  assert.equal(roomRows.has('999888'), false);
+  assert.deepEqual((phantomGet.body.state as { members: unknown[] }).members, []);
+
+  // Verify zero D1 writes occurred during all unauthorized attempts and phantom GET
+  assert.equal(writeCount, writesBeforeAttacks);
+  assert.equal(roomRows.get(pin)!.state, snapshotBeforeAttacks);
+
+  // --- Legitimate authenticated host & member operations ---
+
+  // Host configure, reclaim, ping, start, end, reset all succeed with hostToken
+  const cfgOk = await postRoom({
+    pin,
+    action: 'configure',
+    hostToken,
+    topic: 'Updated Topic',
+    faculty: 'fr',
+  });
+  assert.equal(cfgOk.status, 200);
+  assert.equal((cfgOk.body.state as { topic: string }).topic, 'Updated Topic');
+
+  const reclaimOk = await postRoom({
+    pin,
+    action: 'reclaim',
+    hostToken,
+    self: { id: 'host-teacher-1', name: 'Teacher', faculty: 'en' },
+  });
+  assert.equal(reclaimOk.status, 200);
+
+  const hostPingOk = await postRoom({
+    pin,
+    action: 'ping',
+    hostToken,
+    self: { id: 'host-teacher-1', name: 'Teacher', faculty: 'en' },
+  });
+  assert.equal(hostPingOk.status, 200);
+
+  const studentPingOk = await postRoom({
+    pin,
+    action: 'ping',
+    memberToken: studentToken,
+    self: { id: 'guest-student-1', name: 'Student A', faculty: 'jp' },
+  });
+  assert.equal(studentPingOk.status, 200);
+
+  const startOk = await postRoom({ pin, action: 'start', hostToken });
+  assert.equal(startOk.status, 200);
+  assert.equal((startOk.body.state as { phase: string }).phase, 'countdown');
+
+  // Countdown -> live transition on GET persists for existing room without losing tokens
+  const storedCountdown = JSON.parse(roomRows.get(pin)!.state) as Record<string, unknown>;
+  storedCountdown.countdownEndsAt = Date.now() - 100;
+  roomRows.get(pin)!.state = JSON.stringify(storedCountdown);
+  const liveGet = await getRoom(`pin=${pin}`);
+  assert.equal(liveGet.status, 200);
+  assert.equal((liveGet.body.state as { phase: string }).phase, 'live');
+  const storedAfterLive = JSON.parse(roomRows.get(pin)!.state) as Record<string, unknown>;
+  assert.match(storedAfterLive.hostTokenHash as string, /^[0-9a-f]{64}$/);
+  assert.ok((storedAfterLive.memberTokens as Record<string, string>)['guest-student-1']);
+
+  const endOk = await postRoom({ pin, action: 'end', hostToken });
+  assert.equal(endOk.status, 200);
+  assert.equal((endOk.body.state as { phase: string }).phase, 'ended');
+
+  const resetOk = await postRoom({ pin, action: 'reset', hostToken });
+  assert.equal(resetOk.status, 200);
+  assert.equal((resetOk.body.state as { phase: string }).phase, 'lobby');
+  assert.deepEqual((resetOk.body.state as { scores: unknown[] }).scores, []);
+
+  // Student can leave themselves using memberToken; their token is revoked afterward
+  const selfLeaveOk = await postRoom({
+    pin,
+    action: 'leave',
+    id: 'guest-student-1',
+    memberToken: studentToken,
+  });
+  assert.equal(selfLeaveOk.status, 200);
+
+  const pingAfterLeave = await postRoom({
+    pin,
+    action: 'ping',
+    memberToken: studentToken,
+    self: { id: 'guest-student-1', name: 'Student A', faculty: 'jp' },
+  });
+  assert.equal(pingAfterLeave.status, 403);
+
+  // Host can kick a member using hostToken
+  const join2 = await postRoom({
+    pin,
+    action: 'join',
+    self: { id: 'guest-student-2', name: 'Student B', faculty: 'kr' },
+  });
+  assert.equal(join2.status, 200);
+  const kickOk = await postRoom({
+    pin,
+    action: 'leave',
+    id: 'guest-student-2',
+    hostToken,
+  });
+  assert.equal(kickOk.status, 200);
+  assert.equal(
+    (kickOk.body.state as { members: Array<{ id: string }> }).members.some(
+      (m) => m.id === 'guest-student-2',
+    ),
+    false,
+  );
 });

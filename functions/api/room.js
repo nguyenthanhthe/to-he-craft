@@ -1,9 +1,9 @@
 /**
  * Tò He — Pages Function relay cho phòng học liên thiết bị (/api/room).
  *
- * GET  /api/room?pin=123456[&pingId=...&pingName=...&pingFaculty=...]
- *      -> trạng thái phòng (members được prune, countdown tự chuyển live).
- * POST /api/room  body JSON: { pin, action, ...payload }
+ * GET  /api/room?pin=123456
+ *      -> trạng thái công khai của phòng (chỉ đọc; countdown tự chuyển live nếu phòng đã tồn tại).
+ * POST /api/room  body JSON: { pin, action, hostToken?, memberToken?, ...payload }
  *      action: create | reclaim | configure | join | ping | leave | score | start | end | reset
  *
  * Lưu trữ 1 dòng JSON trong D1 (`env.ROOMS`). Không thu thập dữ liệu cá nhân,
@@ -28,6 +28,58 @@ const VALID_MODES = new Set(['ladder', 'grid', 'tricontext']);
 const VALID_PHASES = new Set(['lobby', 'countdown', 'live', 'ended']);
 
 const initializedDbs = new WeakSet();
+const TOKEN_BYTES = 32;
+const HEX_SHA256_RE = /^[0-9a-f]{64}$/i;
+
+function generateToken() {
+  const bytes = new Uint8Array(TOKEN_BYTES);
+  crypto.getRandomValues(bytes);
+  return Array.from(bytes)
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+}
+
+async function sha256Hex(value) {
+  const bytes = new TextEncoder().encode(value);
+  const digest = await crypto.subtle.digest('SHA-256', bytes);
+  return Array.from(new Uint8Array(digest))
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+}
+
+function timingSafeEqualStr(a, b) {
+  if (typeof a !== 'string' || typeof b !== 'string' || a.length !== b.length) {
+    return false;
+  }
+  let diff = 0;
+  for (let i = 0; i < a.length; i += 1) {
+    diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  }
+  return diff === 0;
+}
+
+function extractToken(value) {
+  if (typeof value !== 'string') return '';
+  const trimmed = value.trim();
+  if (!trimmed || trimmed.length > 256) return '';
+  return trimmed;
+}
+
+async function isValidHostToken(state, rawToken) {
+  const token = extractToken(rawToken);
+  if (!token || !state.hostTokenHash) return false;
+  const hash = await sha256Hex(token);
+  return timingSafeEqualStr(state.hostTokenHash, hash);
+}
+
+async function isValidMemberToken(state, memberId, rawToken) {
+  const token = extractToken(rawToken);
+  if (!token || !memberId) return false;
+  const expectedHash = state.memberTokens?.[memberId];
+  if (!expectedHash) return false;
+  const hash = await sha256Hex(token);
+  return timingSafeEqualStr(expectedHash, hash);
+}
 
 function clampStr(value, max) {
   if (typeof value !== 'string') return '';
@@ -53,6 +105,9 @@ function emptyState() {
     scores: [],
     mistakes: [],
     memberMistakes: {},
+    hostId: '',
+    hostTokenHash: '',
+    memberTokens: {},
   };
 }
 
@@ -194,6 +249,22 @@ function normalizeState(raw, now) {
       state.mistakes = aggregateMistakes(state.memberMistakes);
     } else if (Array.isArray(raw.mistakes)) {
       state.mistakes = normalizeLegacyMistakes(raw.mistakes);
+    }
+
+    state.hostId = clampStr(raw.hostId, 64);
+    if (typeof raw.hostTokenHash === 'string' && HEX_SHA256_RE.test(raw.hostTokenHash)) {
+      state.hostTokenHash = raw.hostTokenHash.toLowerCase();
+    }
+    if (raw.memberTokens && typeof raw.memberTokens === 'object' && !Array.isArray(raw.memberTokens)) {
+      const normalizedTokens = {};
+      for (const [memberId, hash] of Object.entries(raw.memberTokens).slice(0, MEMBER_CAP * 2)) {
+        const cleanId = clampStr(memberId, 64);
+        if (!cleanId) continue;
+        if (typeof hash === 'string' && HEX_SHA256_RE.test(hash)) {
+          normalizedTokens[cleanId] = hash.toLowerCase();
+        }
+      }
+      state.memberTokens = normalizedTokens;
     }
   }
 
@@ -341,29 +412,7 @@ export async function onRequestGet(context) {
 
   try {
     const { state, persistedAt, transitionedToLive } = await readRoom(env.ROOMS, pin, now);
-    const pingId = clampStr(url.searchParams.get('pingId'), 64);
-    let dirty = transitionedToLive && persistedAt > 0;
-
-    if (pingId) {
-      const member = state.members.find((m) => m.id === pingId);
-      if (member) {
-        member.lastSeen = now;
-      } else {
-        upsertMember(
-          state,
-          {
-            id: pingId,
-            name: clampStr(url.searchParams.get('pingName'), 40) || 'Khách',
-            faculty: clampStr(url.searchParams.get('pingFaculty'), 40),
-          },
-          false,
-          now,
-        );
-      }
-      dirty = true;
-    }
-
-    if (dirty) {
+    if (transitionedToLive && persistedAt > 0) {
       await writeRoom(env.ROOMS, pin, state, now);
     }
     return json({ ok: true, state: toPublicState(state), serverNow: now });
@@ -396,28 +445,43 @@ export async function onRequestPost(context) {
   };
 
   try {
-    const { state } = await readRoom(env.ROOMS, pin, now);
+    const { state: loadedState, persistedAt } = await readRoom(env.ROOMS, pin, now);
+    let state = loadedState;
+    const isActiveRoom = persistedAt > 0 && now - persistedAt < ROOM_TTL_MS;
+    let issuedHostToken = null;
+    let issuedMemberToken = null;
 
     switch (action) {
       case 'create': {
+        if (isActiveRoom) {
+          if (!(await isValidHostToken(state, body?.hostToken))) {
+            return json({ ok: false, error: 'host-only' }, 403);
+          }
+        } else {
+          state = emptyState();
+        }
+        issuedHostToken = generateToken();
+        state.hostTokenHash = await sha256Hex(issuedHostToken);
         if (selfMember.id) {
+          state.hostId = selfMember.id;
           upsertMember(state, selfMember, true, now);
         }
         applyConfig(state, body);
         break;
       }
       case 'reclaim': {
+        if (!(await isValidHostToken(state, body?.hostToken))) {
+          return json({ ok: false, error: 'host-only' }, 403);
+        }
         if (selfMember.id) {
+          state.hostId = selfMember.id;
           upsertMember(state, selfMember, true, now);
         }
         break;
       }
       case 'configure': {
-        if (selfMember.id) {
-          const caller = state.members.find((m) => m.id === selfMember.id);
-          if (caller && !caller.isHost) {
-            return json({ ok: false, error: 'host-only' }, 403);
-          }
+        if (!(await isValidHostToken(state, body?.hostToken))) {
+          return json({ ok: false, error: 'host-only' }, 403);
         }
         if (state.phase !== 'lobby' && state.phase !== 'ended') {
           return json({ ok: false, error: 'cannot-configure-active-round' }, 409);
@@ -431,27 +495,68 @@ export async function onRequestPost(context) {
       }
       case 'join': {
         if (!selfMember.id) return json({ ok: false, error: 'missing-self' }, 400);
-        upsertMember(state, selfMember, false, now);
+        const isExistingHost =
+          state.hostId === selfMember.id ||
+          state.members.some((m) => m.id === selfMember.id && m.isHost);
+        const hasExistingMemberToken = Object.prototype.hasOwnProperty.call(
+          state.memberTokens,
+          selfMember.id,
+        );
+        if (isExistingHost) {
+          if (!(await isValidHostToken(state, body?.hostToken))) {
+            return json({ ok: false, error: 'member-id-taken' }, 403);
+          }
+        } else if (hasExistingMemberToken) {
+          const validMember = await isValidMemberToken(state, selfMember.id, body?.memberToken);
+          const validHost = await isValidHostToken(state, body?.hostToken);
+          if (!validMember && !validHost) {
+            return json({ ok: false, error: 'member-id-taken' }, 403);
+          }
+        }
+        const alreadyInRoom = state.members.some((m) => m.id === selfMember.id);
+        if (!alreadyInRoom && state.members.length >= MEMBER_CAP) {
+          return json({ ok: false, error: 'room-full' }, 409);
+        }
+        issuedMemberToken = generateToken();
+        state.memberTokens[selfMember.id] = await sha256Hex(issuedMemberToken);
+        upsertMember(state, selfMember, isExistingHost, now);
         break;
       }
       case 'ping': {
+        if (!selfMember.id) return json({ ok: false, error: 'missing-self' }, 400);
+        const isHostCaller = await isValidHostToken(state, body?.hostToken);
+        const isMemberCaller = await isValidMemberToken(state, selfMember.id, body?.memberToken);
+        const isHostSelf =
+          isHostCaller &&
+          (state.hostId === selfMember.id ||
+            state.members.some((m) => m.id === selfMember.id && m.isHost));
+        if (!isMemberCaller && !isHostSelf) {
+          return json({ ok: false, error: 'unauthorized' }, 403);
+        }
         const member = state.members.find((m) => m.id === selfMember.id);
         if (member) {
           member.lastSeen = now;
-        } else if (selfMember.id && state.members.length < MEMBER_CAP) {
-          state.members.push({ ...selfMember, isHost: false, lastSeen: now });
+        } else if (state.members.length < MEMBER_CAP) {
+          upsertMember(state, selfMember, isHostSelf, now);
         }
         break;
       }
       case 'leave': {
         const id = clampStr(body?.id, 64);
-        if (id) {
-          state.members = state.members.filter((m) => m.id !== id);
-          state.scores = state.scores.filter((s) => s.id !== id);
-          if (Object.prototype.hasOwnProperty.call(state.memberMistakes, id)) {
-            delete state.memberMistakes[id];
-            state.mistakes = aggregateMistakes(state.memberMistakes);
-          }
+        if (!id) return json({ ok: false, error: 'missing-id' }, 400);
+        const isHostCaller = await isValidHostToken(state, body?.hostToken);
+        const isMemberCaller = await isValidMemberToken(state, id, body?.memberToken);
+        if (!isHostCaller && !isMemberCaller) {
+          return json({ ok: false, error: 'unauthorized' }, 403);
+        }
+        state.members = state.members.filter((m) => m.id !== id);
+        state.scores = state.scores.filter((s) => s.id !== id);
+        if (Object.prototype.hasOwnProperty.call(state.memberTokens, id)) {
+          delete state.memberTokens[id];
+        }
+        if (Object.prototype.hasOwnProperty.call(state.memberMistakes, id)) {
+          delete state.memberMistakes[id];
+          state.mistakes = aggregateMistakes(state.memberMistakes);
         }
         break;
       }
@@ -459,6 +564,16 @@ export async function onRequestPost(context) {
         const entry = body?.entry || {};
         const entryId = clampStr(entry.id, 64);
         if (!entryId) return json({ ok: false, error: 'missing-entry' }, 400);
+
+        const isHostCaller = await isValidHostToken(state, body?.hostToken);
+        const isMemberCaller = await isValidMemberToken(state, entryId, body?.memberToken);
+        const isHostSelf =
+          isHostCaller &&
+          (state.hostId === entryId ||
+            state.members.some((m) => m.id === entryId && m.isHost));
+        if (!isMemberCaller && !isHostSelf) {
+          return json({ ok: false, error: 'unauthorized' }, 403);
+        }
 
         const rawAccuracy = entry.accuracy ?? body?.accuracy;
         const rawElapsed = entry.elapsedMs ?? body?.elapsedMs;
@@ -497,6 +612,9 @@ export async function onRequestPost(context) {
         break;
       }
       case 'start': {
+        if (!(await isValidHostToken(state, body?.hostToken))) {
+          return json({ ok: false, error: 'host-only' }, 403);
+        }
         applyConfig(state, body);
         state.phase = 'countdown';
         state.countdownEndsAt = now + COUNTDOWN_MS;
@@ -504,11 +622,17 @@ export async function onRequestPost(context) {
         break;
       }
       case 'end': {
+        if (!(await isValidHostToken(state, body?.hostToken))) {
+          return json({ ok: false, error: 'host-only' }, 403);
+        }
         state.phase = 'ended';
         state.countdownEndsAt = 0;
         break;
       }
       case 'reset': {
+        if (!(await isValidHostToken(state, body?.hostToken))) {
+          return json({ ok: false, error: 'host-only' }, 403);
+        }
         state.phase = 'lobby';
         state.scores = [];
         state.mistakes = [];
@@ -527,7 +651,10 @@ export async function onRequestPost(context) {
         .bind(now - ROOM_TTL_MS)
         .run();
     }
-    return json({ ok: true, state: toPublicState(state), serverNow: now });
+    const responsePayload = { ok: true, state: toPublicState(state), serverNow: now };
+    if (issuedHostToken) responsePayload.hostToken = issuedHostToken;
+    if (issuedMemberToken) responsePayload.memberToken = issuedMemberToken;
+    return json(responsePayload);
   } catch {
     return json({ ok: false, error: 'relay-error' }, 500);
   }
