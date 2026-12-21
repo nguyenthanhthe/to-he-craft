@@ -13,7 +13,7 @@
  *    live 3-tooth comb preview strokes, and pointer-flour trails (plus automatic 2D Canvas
  *    fallback if WebGL is unavailable).
  */
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { ArrowUp, Hand, RotateCw, Sparkles, Volume2, Wand2 } from 'lucide-react';
 import {
   applyAutoKneadBurst,
@@ -53,6 +53,13 @@ import {
 } from '@/game/engine/accessoryAnchors';
 import { ToHe3DStudio, type DragPreview3D } from '@/game/engine/tohe3d/ToHe3DScene';
 import type { VolumetricSdfVolume, VolumetricTool } from '@/game/engine/tohe3d/volumetricSdf';
+import {
+  clampVolumetricZoom,
+  computePinchZoom,
+  computeTwoFingerOrbit,
+  computeTwoPointerMetrics,
+  extractCoalescedPointerSamples,
+} from '@/game/engine/volumetricPointerGesture';
 import type {
   CraftPhase,
   FestivalTimeOfDay,
@@ -130,6 +137,45 @@ const KNEAD_GAIN = 0.4;
 const KNEAD_SAMPLE_PX = 6;
 const KNEAD_REPORT_MS = 120;
 
+const VOLUMETRIC_DESKTOP_HINT = 'Drag to orbit · Scroll to zoom · Click clay to sculpt';
+const VOLUMETRIC_TOUCH_HINT = '1 finger on clay to sculpt · 2 fingers to pinch & orbit';
+
+const subscribeCoarsePointer = (onStoreChange: () => void) => {
+  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
+    return () => {};
+  }
+  const mql = window.matchMedia('(pointer: coarse)');
+  mql.addEventListener?.('change', onStoreChange);
+  return () => mql.removeEventListener?.('change', onStoreChange);
+};
+
+const getCoarsePointerSnapshot = () =>
+  typeof window !== 'undefined' &&
+  typeof window.matchMedia === 'function' &&
+  window.matchMedia('(pointer: coarse)').matches;
+
+const getCoarsePointerServerSnapshot = () => false;
+
+const safeSetPointerCapture = (el: HTMLCanvasElement, pointerId: number) => {
+  try {
+    el.setPointerCapture?.(pointerId);
+  } catch {
+    // Synthetic PointerEvents or already-cancelled pointers cannot be captured.
+  }
+};
+
+const safeReleasePointerCapture = (el: HTMLCanvasElement, pointerId: number) => {
+  try {
+    if (typeof el.hasPointerCapture === 'function') {
+      if (el.hasPointerCapture(pointerId)) el.releasePointerCapture?.(pointerId);
+    } else {
+      el.releasePointerCapture?.(pointerId);
+    }
+  } catch {
+    // Ignore if pointer capture was already released.
+  }
+};
+
 export function GameBenchCanvas({
   phase,
   dyeReady,
@@ -205,6 +251,32 @@ export function GameBenchCanvas({
     lastPt: [number, number, number] | null;
     worldDepth: number;
   }>({ active: false, lastPt: null, worldDepth: 5.0 });
+  const volPendingClayRef = useRef<{
+    tool: VolumetricTool;
+    radius: number;
+    smoothness: number;
+    colorHex: string;
+    symmetry: boolean;
+    pt: [number, number, number];
+    worldDepth: number;
+    x: number;
+    y: number;
+    w: number;
+    h: number;
+  } | null>(null);
+  const volPointersRef = useRef<Map<number, { x: number; y: number }>>(new Map());
+  const volPinchRef = useRef<{
+    active: boolean;
+    prevDist: number;
+    prevMidX: number;
+    prevMidY: number;
+    waitForAllUp: boolean;
+  }>({ active: false, prevDist: 0, prevMidX: 0, prevMidY: 0, waitForAllUp: false });
+  const isCoarsePointer = useSyncExternalStore(
+    subscribeCoarsePointer,
+    getCoarsePointerSnapshot,
+    getCoarsePointerServerSnapshot,
+  );
 
   const lastReportedMixRef = useRef<number>(dna.mix);
   const whistlePulseRef = useRef<number>(0);
@@ -302,6 +374,9 @@ export function GameBenchCanvas({
       studioRef.current.attachVolumetricVolume(volumetricVolume);
       wakeRef.current?.();
     } else if (!volumetricMode && studioRef.current) {
+      volPointersRef.current.clear();
+      volPendingClayRef.current = null;
+      volPinchRef.current = { active: false, prevDist: 0, prevMidX: 0, prevMidY: 0, waitForAllUp: false };
       studioRef.current.attachVolumetricVolume(null);
       wakeRef.current?.();
     }
@@ -381,6 +456,9 @@ export function GameBenchCanvas({
     lastReportedMixRef.current = 0;
     launchRef.current = { offset: 0, vel: 0 };
     whistlePulseRef.current = 0;
+    volPointersRef.current.clear();
+    volPendingClayRef.current = null;
+    volPinchRef.current = { active: false, prevDist: 0, prevMidX: 0, prevMidY: 0, waitForAllUp: false };
     viewRef.current = { yaw: 0.14, yawVel: 0, pitch: 0, zoom: 5.15, dentX: 0, dentY: 0, dentStrength: 0 };
     wakeRef.current?.();
   }, [resetSimTick]);
@@ -570,7 +648,7 @@ export function GameBenchCanvas({
 
       const v = viewRef.current;
       v.dentStrength = Math.max(0, v.dentStrength - dt * 3.8);
-      if (!ptrRef.current.isOrbiting) {
+      if (!ptrRef.current.isOrbiting && !volPinchRef.current.active) {
         v.yaw += v.yawVel * dt;
         v.yawVel *= Math.exp(-3.4 * dt);
         // Gentle elastic settle toward flattering 3/4 showcase when idle & near front
@@ -742,9 +820,53 @@ export function GameBenchCanvas({
     const { x, y, w, h } = toLocal(e);
     const curPhase = phaseRef.current;
 
-    // 0. Volumetric SDF Free Sculpt mode: click clay to sculpt, drag background to orbit!
+    // 0. Volumetric SDF Free Sculpt mode: 1 finger on clay sculpts, 1 finger on background orbits, 2 fingers pinch & orbit!
     if (volModeRef.current && volVolumeRef.current && studioRef.current) {
-      e.currentTarget.setPointerCapture?.(e.pointerId);
+      const volPointers = volPointersRef.current;
+      // Ignore 3rd and subsequent pointers until an active tracked pointer releases or cancels
+      if (volPointers.size >= 2 && !volPointers.has(e.pointerId)) {
+        return;
+      }
+
+      safeSetPointerCapture(e.currentTarget, e.pointerId);
+      volPointers.set(e.pointerId, { x, y });
+
+      if (volPointers.size === 2) {
+        // Discard unstarted clay tap if second finger landed immediately for a two-finger pinch/orbit
+        volPendingClayRef.current = null;
+        // Guard active sculpt stroke before transitioning to two-finger camera control
+        if (volStrokeRef.current.active) {
+          volStrokeRef.current = { active: false, lastPt: null, worldDepth: 5.0 };
+          volVolumeRef.current.commitStroke();
+          onVolStrokeEndRef.current?.();
+        }
+        ptrRef.current.active = false;
+        ptrRef.current.isOrbiting = false;
+        ptrRef.current.id = -1;
+        viewRef.current.yawVel = 0;
+
+        const [p1, p2] = Array.from(volPointers.values());
+        const { dist, midX, midY } = computeTwoPointerMetrics(p1, p2);
+        volPinchRef.current = {
+          active: true,
+          prevDist: dist,
+          prevMidX: midX,
+          prevMidY: midY,
+          waitForAllUp: true,
+        };
+        wakeRef.current?.();
+        return;
+      }
+
+      // Single pointer starting fresh (all prior pointers were released)
+      volPinchRef.current = { active: false, prevDist: 0, prevMidX: 0, prevMidY: 0, waitForAllUp: false };
+      volPendingClayRef.current = null;
+      if (volStrokeRef.current.active && ptrRef.current.id !== e.pointerId) {
+        volStrokeRef.current = { active: false, lastPt: null, worldDepth: 5.0 };
+        volVolumeRef.current.commitStroke();
+        onVolStrokeEndRef.current?.();
+      }
+
       const ndcX = (x / Math.max(1, w)) * 2 - 1;
       const ndcY = -(y / Math.max(1, h)) * 2 + 1;
       const hit = studioRef.current.raycastVolumetricClay(ndcX, ndcY);
@@ -763,21 +885,22 @@ export function GameBenchCanvas({
               ]
             : hit.localPoint;
 
-        volVolumeRef.current.beginStroke(
+        // Defer beginStroke until first pointermove (drag) or pointerup (single tap)
+        // so simultaneous two-finger pinches over clay never trigger unintended strokes.
+        volPendingClayRef.current = {
           tool,
           radius,
           smoothness,
-          volColorHexRef.current,
-          volSymmetryRef.current,
-        );
-        volVolumeRef.current.appendStrokeSegment(pt, pt);
-        studioRef.current.syncDirtyVolumetricChunks();
-
-        volStrokeRef.current = {
-          active: true,
-          lastPt: pt,
+          colorHex: volColorHexRef.current,
+          symmetry: volSymmetryRef.current,
+          pt,
           worldDepth: hit.worldDepth,
+          x,
+          y,
+          w,
+          h,
         };
+        volStrokeRef.current = { active: false, lastPt: null, worldDepth: hit.worldDepth };
         ptrRef.current = {
           active: true,
           id: e.pointerId,
@@ -798,8 +921,6 @@ export function GameBenchCanvas({
           isKneading: false,
           isOrbiting: false,
         };
-        pushPointerTrail(simRef.current, x / Math.max(1, w), y / Math.max(1, h), volColorHexRef.current);
-        playGameSfx(tool === 'carve' ? 'sfx-comb-carve' : 'sfx-clay-squish', 0.5, 70);
         wakeRef.current?.();
         return;
       }
@@ -886,6 +1007,63 @@ export function GameBenchCanvas({
   };
 
   const handlePointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    // Volumetric two-finger pinch zoom & midpoint orbit (handled before single-pointer ptrRef guard)
+    if (volModeRef.current && volVolumeRef.current && studioRef.current) {
+      const volPointers = volPointersRef.current;
+      if (volPointers.has(e.pointerId)) {
+        const { x: vx, y: vy, w: vw, h: vh } = toLocal(e);
+        volPointers.set(e.pointerId, { x: vx, y: vy });
+
+        if (volPointers.size === 2) {
+          const [p1, p2] = Array.from(volPointers.values());
+          const { dist, midX, midY } = computeTwoPointerMetrics(p1, p2);
+          const pinch = volPinchRef.current;
+          if (!pinch.active) {
+            volPinchRef.current = {
+              active: true,
+              prevDist: dist,
+              prevMidX: midX,
+              prevMidY: midY,
+              waitForAllUp: true,
+            };
+            return;
+          }
+
+          viewRef.current.zoom = computePinchZoom(
+            viewRef.current.zoom,
+            pinch.prevDist,
+            dist,
+            Math.min(vw, vh),
+          );
+          const orbit = computeTwoFingerOrbit(
+            pinch.prevMidX,
+            pinch.prevMidY,
+            midX,
+            midY,
+            vw,
+            vh,
+            viewRef.current.yaw,
+            viewRef.current.pitch,
+          );
+          viewRef.current.yaw = orbit.yaw;
+          viewRef.current.yawVel = orbit.yawVel;
+          viewRef.current.pitch = orbit.pitch;
+
+          pinch.prevDist = dist;
+          pinch.prevMidX = midX;
+          pinch.prevMidY = midY;
+          wakeRef.current?.();
+          return;
+        }
+
+        if (volPinchRef.current.waitForAllUp) {
+          return;
+        }
+      } else if (volPointers.size >= 2 || volPinchRef.current.waitForAllUp) {
+        return;
+      }
+    }
+
     const p = ptrRef.current;
     if (!p.active || p.id !== e.pointerId) return;
     const { x, y, w, h } = toLocal(e);
@@ -893,46 +1071,89 @@ export function GameBenchCanvas({
     const dx = x - p.lastX;
     const dy = y - p.lastY;
 
-    if (volModeRef.current && volStrokeRef.current.active && volVolumeRef.current && studioRef.current) {
-      const ndcX = (x / Math.max(1, w)) * 2 - 1;
-      const ndcY = -(y / Math.max(1, h)) * 2 + 1;
-      const tool = volToolRef.current;
-      // For Add Clay, project along the stroke's constant depth plane so tubes extend smoothly
-      // without snowballing straight toward the camera lens.
-      const hit =
-        tool === 'add'
-          ? studioRef.current.raycastVolumetricClay(ndcX, ndcY, volStrokeRef.current.worldDepth)
-          : studioRef.current.raycastVolumetricClay(ndcX, ndcY);
-      if (hit) {
-        const nextPt: [number, number, number] =
-          tool === 'add' && hit.hitClay && hit.worldDepth < volStrokeRef.current.worldDepth - 0.06
-            ? (studioRef.current.raycastVolumetricClay(ndcX, ndcY, volStrokeRef.current.worldDepth)
-                ?.localPoint ?? hit.localPoint)
-            : hit.localPoint;
-        const prevPt = volStrokeRef.current.lastPt ?? nextPt;
-        const moveDist = Math.hypot(
-          nextPt[0] - prevPt[0],
-          nextPt[1] - prevPt[1],
-          nextPt[2] - prevPt[2],
+    if (
+      volModeRef.current &&
+      (volStrokeRef.current.active || volPendingClayRef.current) &&
+      volVolumeRef.current &&
+      studioRef.current
+    ) {
+      if (!volStrokeRef.current.active && volPendingClayRef.current) {
+        const pending = volPendingClayRef.current;
+        volPendingClayRef.current = null;
+        volVolumeRef.current.beginStroke(
+          pending.tool,
+          pending.radius,
+          pending.smoothness,
+          pending.colorHex,
+          pending.symmetry,
         );
-        if (moveDist >= 0.028) {
-          volVolumeRef.current.appendStrokeSegment(prevPt, nextPt);
-          volStrokeRef.current.lastPt = nextPt;
-          if (tool !== 'add' && hit.hitClay) volStrokeRef.current.worldDepth = hit.worldDepth;
-          if (Math.hypot(x - p.lastTrailX, y - p.lastTrailY) >= 8) {
-            pushPointerTrail(simRef.current, x / Math.max(1, w), y / Math.max(1, h), volColorHexRef.current);
-            p.lastTrailX = x;
-            p.lastTrailY = y;
-          }
-          if (Math.hypot(x - p.lastSquishX, y - p.lastSquishY) >= 44) {
-            playGameSfx(tool === 'carve' ? 'sfx-comb-carve' : 'sfx-clay-squish', 0.36, 95);
-            p.lastSquishX = x;
-            p.lastSquishY = y;
+        volVolumeRef.current.appendStrokeSegment(pending.pt, pending.pt);
+        studioRef.current.syncDirtyVolumetricChunks();
+        volStrokeRef.current = {
+          active: true,
+          lastPt: pending.pt,
+          worldDepth: pending.worldDepth,
+        };
+        pushPointerTrail(
+          simRef.current,
+          pending.x / Math.max(1, pending.w),
+          pending.y / Math.max(1, pending.h),
+          pending.colorHex,
+        );
+        playGameSfx(pending.tool === 'carve' ? 'sfx-comb-carve' : 'sfx-clay-squish', 0.5, 70);
+      }
+
+      const c = overlayCanvasRef.current;
+      const bounds = c ? c.getBoundingClientRect() : null;
+      const rectLeft = bounds?.left ?? 0;
+      const rectTop = bounds?.top ?? 0;
+      const safeW = Math.max(1, bounds?.width ?? w);
+      const safeH = Math.max(1, bounds?.height ?? h);
+      const tool = volToolRef.current;
+      const samples = extractCoalescedPointerSamples(e.nativeEvent);
+
+      for (const sample of samples) {
+        const sx = bounds ? sample.clientX - rectLeft : x;
+        const sy = bounds ? sample.clientY - rectTop : y;
+        const ndcX = (sx / safeW) * 2 - 1;
+        const ndcY = -(sy / safeH) * 2 + 1;
+        // For Add Clay, project along the stroke's constant depth plane so tubes extend smoothly
+        // without snowballing straight toward the camera lens.
+        const hit =
+          tool === 'add'
+            ? studioRef.current.raycastVolumetricClay(ndcX, ndcY, volStrokeRef.current.worldDepth)
+            : studioRef.current.raycastVolumetricClay(ndcX, ndcY);
+        if (hit) {
+          const nextPt: [number, number, number] =
+            tool === 'add' && hit.hitClay && hit.worldDepth < volStrokeRef.current.worldDepth - 0.06
+              ? (studioRef.current.raycastVolumetricClay(ndcX, ndcY, volStrokeRef.current.worldDepth)
+                  ?.localPoint ?? hit.localPoint)
+              : hit.localPoint;
+          const prevPt = volStrokeRef.current.lastPt ?? nextPt;
+          const moveDist = Math.hypot(
+            nextPt[0] - prevPt[0],
+            nextPt[1] - prevPt[1],
+            nextPt[2] - prevPt[2],
+          );
+          if (moveDist >= 0.028) {
+            volVolumeRef.current.appendStrokeSegment(prevPt, nextPt);
+            volStrokeRef.current.lastPt = nextPt;
+            if (tool !== 'add' && hit.hitClay) volStrokeRef.current.worldDepth = hit.worldDepth;
+            if (Math.hypot(sx - p.lastTrailX, sy - p.lastTrailY) >= 8) {
+              pushPointerTrail(simRef.current, sx / safeW, sy / safeH, volColorHexRef.current);
+              p.lastTrailX = sx;
+              p.lastTrailY = sy;
+            }
+            if (Math.hypot(sx - p.lastSquishX, sy - p.lastSquishY) >= 44) {
+              playGameSfx(tool === 'carve' ? 'sfx-comb-carve' : 'sfx-clay-squish', 0.36, 95);
+              p.lastSquishX = sx;
+              p.lastSquishY = sy;
+            }
           }
         }
+        p.lastX = sx;
+        p.lastY = sy;
       }
-      p.lastX = x;
-      p.lastY = y;
       wakeRef.current?.();
       return;
     }
@@ -1019,12 +1240,51 @@ export function GameBenchCanvas({
 
   const handlePointerUp = (e: React.PointerEvent<HTMLCanvasElement>) => {
     const p = ptrRef.current;
+    if (volModeRef.current) {
+      const volPointers = volPointersRef.current;
+      const wasTracked = volPointers.delete(e.pointerId);
+      if (wasTracked) safeReleasePointerCapture(e.currentTarget, e.pointerId);
+      if (volPinchRef.current.active || volPinchRef.current.waitForAllUp) {
+        if (volPointers.size < 2) volPinchRef.current.active = false;
+        if (volPointers.size === 0) volPinchRef.current.waitForAllUp = false;
+        p.active = false;
+        p.isOrbiting = false;
+        wakeRef.current?.();
+        return;
+      }
+    }
+
     if (!p.active || p.id !== e.pointerId) return;
     p.active = false;
     p.isOrbiting = false;
-    e.currentTarget.releasePointerCapture?.(e.pointerId);
+    safeReleasePointerCapture(e.currentTarget, e.pointerId);
     const { x, y, w, h } = toLocal(e);
     const curPhase = phaseRef.current;
+
+    if (volModeRef.current && volPendingClayRef.current && volVolumeRef.current && studioRef.current) {
+      const pending = volPendingClayRef.current;
+      volPendingClayRef.current = null;
+      volVolumeRef.current.beginStroke(
+        pending.tool,
+        pending.radius,
+        pending.smoothness,
+        pending.colorHex,
+        pending.symmetry,
+      );
+      volVolumeRef.current.appendStrokeSegment(pending.pt, pending.pt);
+      studioRef.current.syncDirtyVolumetricChunks();
+      volVolumeRef.current.commitStroke();
+      onVolStrokeEndRef.current?.();
+      pushPointerTrail(
+        simRef.current,
+        pending.x / Math.max(1, pending.w),
+        pending.y / Math.max(1, pending.h),
+        pending.colorHex,
+      );
+      playGameSfx(pending.tool === 'carve' ? 'sfx-comb-carve' : 'sfx-clay-squish', 0.5, 70);
+      wakeRef.current?.();
+      return;
+    }
 
     if (volModeRef.current && volStrokeRef.current.active && volVolumeRef.current) {
       volStrokeRef.current = { active: false, lastPt: null, worldDepth: 5.0 };
@@ -1097,10 +1357,21 @@ export function GameBenchCanvas({
   /** Dedicated cancel path: never commits grooves, sculpt strokes or flicks. */
   const handlePointerCancel = (e: React.PointerEvent<HTMLCanvasElement>) => {
     const p = ptrRef.current;
-    if (p.id !== e.pointerId) return;
+    if (volModeRef.current) {
+      const volPointers = volPointersRef.current;
+      const wasTracked = volPointers.delete(e.pointerId);
+      if (wasTracked) safeReleasePointerCapture(e.currentTarget, e.pointerId);
+      if (volPointers.size < 2) volPinchRef.current.active = false;
+      if (volPointers.size === 0) volPinchRef.current.waitForAllUp = false;
+    }
+    if (p.id !== e.pointerId) {
+      wakeRef.current?.();
+      return;
+    }
     p.active = false;
     p.isCarving = false;
     p.isOrbiting = false;
+    volPendingClayRef.current = null;
     if (volModeRef.current && volStrokeRef.current.active && volVolumeRef.current) {
       volStrokeRef.current = { active: false, lastPt: null, worldDepth: 5.0 };
       volVolumeRef.current.commitStroke();
@@ -1112,7 +1383,7 @@ export function GameBenchCanvas({
       reportMetrics(true);
     }
     sculptDragRef.current = { active: false, samples: [], progress: 0, pointer: null };
-    e.currentTarget.releasePointerCapture?.(e.pointerId);
+    safeReleasePointerCapture(e.currentTarget, e.pointerId);
     wakeRef.current?.();
   };
 
@@ -1137,7 +1408,7 @@ export function GameBenchCanvas({
     if (!volModeRef.current) return;
     e.preventDefault();
     const delta = e.deltaY * 0.0032;
-    viewRef.current.zoom = Math.max(3.1, Math.min(7.6, viewRef.current.zoom + delta));
+    viewRef.current.zoom = clampVolumetricZoom(viewRef.current.zoom + delta);
     wakeRef.current?.();
   };
 
@@ -1171,7 +1442,12 @@ export function GameBenchCanvas({
         onPointerCancel={handlePointerCancel}
         onWheel={handleWheel}
         onLostPointerCapture={(e) => {
-          if (ptrRef.current.active && ptrRef.current.id === e.pointerId) handlePointerCancel(e);
+          if (
+            (ptrRef.current.active && ptrRef.current.id === e.pointerId) ||
+            volPointersRef.current.has(e.pointerId)
+          ) {
+            handlePointerCancel(e);
+          }
         }}
         data-testid="bench-canvas"
         className={cn(
@@ -1197,10 +1473,12 @@ export function GameBenchCanvas({
       {volumetricMode && (
         <div
           data-testid="volumetric-hint-pill"
-          className="pointer-events-none absolute bottom-3 left-3 z-20 inline-flex max-w-[90%] items-center gap-1.5 rounded-full border border-[#E1BFB9] bg-[#FFFDF8]/92 px-3.5 py-1.5 text-[11px] font-semibold text-[#59413D] shadow-sm backdrop-blur-sm"
+          className="pointer-events-none absolute bottom-3 left-3 z-20 inline-flex max-w-[calc(100%-1.5rem)] items-center gap-1.5 rounded-full border border-[#E1BFB9] bg-[#FFFDF8]/92 px-2.5 py-1.5 text-[10.5px] font-semibold text-[#59413D] shadow-sm backdrop-blur-sm sm:max-w-[90%] sm:px-3.5 sm:text-[11px]"
         >
           <Hand className="size-3.5 shrink-0 text-[#A62515]" aria-hidden="true" />
-          <span className="truncate">Drag to orbit · Scroll to zoom · Click clay to sculpt</span>
+          <span className="truncate">
+            {isCoarsePointer ? VOLUMETRIC_TOUCH_HINT : VOLUMETRIC_DESKTOP_HINT}
+          </span>
         </div>
       )}
 

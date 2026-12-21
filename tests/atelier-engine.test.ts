@@ -39,6 +39,17 @@ import {
   type AnchoredAccessoryId,
 } from '@/game/engine/accessoryAnchors';
 import { foldGain, mapVideoLandmarkToViewfinder } from '@/game/engine/foldMath';
+import {
+  VOLUMETRIC_PITCH_MAX,
+  VOLUMETRIC_PITCH_MIN,
+  VOLUMETRIC_ZOOM_MAX,
+  VOLUMETRIC_ZOOM_MIN,
+  clampVolumetricZoom,
+  computePinchZoom,
+  computeTwoFingerOrbit,
+  computeTwoPointerMetrics,
+  extractCoalescedPointerSamples,
+} from '@/game/engine/volumetricPointerGesture';
 import { scoreSpokenMatch } from '@/game/audio/voiceCoach';
 import { getCulturalBridge } from '@/game/data/culturalBridges';
 import { getUiStrings, UI_STRINGS } from '@/game/data/uiStrings';
@@ -2397,4 +2408,66 @@ test('test_telemetry_server_ids_and_append_only_inserts', async () => {
     ),
   );
   assert.ok(executedSql.length > 0);
+});
+
+test('test_volumetric_multi_pointer_pinch_orbit_and_coalesced_samples', () => {
+  // 1. Two-pointer metrics (distance and midpoint)
+  const m = computeTwoPointerMetrics({ x: 100, y: 200 }, { x: 200, y: 200 });
+  assert.equal(m.dist, 100);
+  assert.equal(m.midX, 150);
+  assert.equal(m.midY, 200);
+
+  // 2. Pinch zoom: spreading fingers zooms in (reduces distance), pinching together zooms out
+  const zoomedIn = computePinchZoom(5.15, 100, 180, 390);
+  assert.ok(zoomedIn < 5.15, `expected pinch spread to zoom in (< 5.15), got ${zoomedIn}`);
+  assert.ok(zoomedIn >= VOLUMETRIC_ZOOM_MIN);
+
+  const zoomedOut = computePinchZoom(5.15, 180, 100, 390);
+  assert.ok(zoomedOut > 5.15, `expected pinch inward to zoom out (> 5.15), got ${zoomedOut}`);
+  assert.ok(zoomedOut <= VOLUMETRIC_ZOOM_MAX);
+
+  // Clamping across full [3.1, 7.6] range
+  assert.equal(computePinchZoom(3.2, 50, 500, 390), VOLUMETRIC_ZOOM_MIN);
+  assert.equal(computePinchZoom(7.5, 500, 50, 390), VOLUMETRIC_ZOOM_MAX);
+  assert.equal(clampVolumetricZoom(Number.NaN), 5.15);
+
+  // 3. Two-finger midpoint orbit updates yaw/yawVel and clamps pitch to [-0.28, 0.28]
+  const orb = computeTwoFingerOrbit(150, 200, 190, 240, 400, 400, 0.14, 0);
+  assert.ok(Math.abs(orb.yaw - (0.14 + (40 / 400) * 5.2)) < 1e-6);
+  assert.ok(Math.abs(orb.yawVel - (40 / 400) * 18) < 1e-6);
+  assert.ok(Math.abs(orb.pitch - (40 / 400) * 1.4) < 1e-6);
+
+  const orbMaxPitch = computeTwoFingerOrbit(150, 0, 150, 400, 400, 400, 0, 0.2);
+  assert.equal(orbMaxPitch.pitch, VOLUMETRIC_PITCH_MAX);
+  const orbMinPitch = computeTwoFingerOrbit(150, 400, 150, 0, 400, 400, 0, -0.2);
+  assert.equal(orbMinPitch.pitch, VOLUMETRIC_PITCH_MIN);
+
+  // 4. Coalesced pointer events: returns coalesced array when populated, falls back safely when empty or absent
+  const coalescedSamples = [
+    { clientX: 10, clientY: 20 },
+    { clientX: 15, clientY: 25 },
+    { clientX: 20, clientY: 30 },
+    { clientX: 25, clientY: 35 },
+  ];
+  const withCoalesced = extractCoalescedPointerSamples({
+    clientX: 25,
+    clientY: 35,
+    getCoalescedEvents: () => coalescedSamples,
+  });
+  assert.equal(withCoalesced.length, 4);
+  assert.deepEqual(withCoalesced, coalescedSamples);
+
+  const withEmptyCoalesced = extractCoalescedPointerSamples({
+    clientX: 42,
+    clientY: 84,
+    getCoalescedEvents: () => [],
+  });
+  assert.equal(withEmptyCoalesced.length, 1);
+  assert.equal(withEmptyCoalesced[0].clientX, 42);
+  assert.equal(withEmptyCoalesced[0].clientY, 84);
+
+  const withoutApi = extractCoalescedPointerSamples({ clientX: 7, clientY: 9 });
+  assert.equal(withoutApi.length, 1);
+  assert.equal(withoutApi[0].clientX, 7);
+  assert.equal(withoutApi[0].clientY, 9);
 });
