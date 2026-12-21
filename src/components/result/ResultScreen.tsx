@@ -20,7 +20,7 @@ import { resolveQuestById, useGameStore } from '@/store/game-store';
 import { useProfileStore, shownName } from '@/store/profile-store';
 import { useTelemetryStore } from '@/store/telemetry-store';
 import { isRoomActive, publishScore } from '@/lib/roomChannel';
-import { Badge, Button, Textarea } from '@/components/ui';
+import { Badge, Button, LabeledControl, Textarea } from '@/components/ui';
 
 const EMOTION_TEXT: Record<TurnRecord['emotion'], string> = {
   neutral: 'Trung lập',
@@ -197,21 +197,19 @@ function SurveyWidget({
           {[1, 2, 3, 4, 5].map((n) => {
             const selected = rating === n;
             return (
-              <button
+              <LabeledControl
                 key={n}
-                type="button"
-                aria-label={`Mức ${n} trên 5`}
                 aria-pressed={selected}
                 onClick={() => setRating(n)}
+                visibleLabel={n}
+                srContext="trên 5"
                 className={cn(
                   'tactile-tile flex min-h-11 items-center justify-center rounded-xl font-mono text-sm font-bold tabular-nums',
                   selected
                     ? 'border-[#1D4ED8] border-b-[#1E40AF] bg-[#1D4ED8] text-white hover:bg-[#1D4ED8]'
                     : 'bg-[#F7F5EE] text-[#0F172A]',
                 )}
-              >
-                {n}
-              </button>
+              />
             );
           })}
         </div>

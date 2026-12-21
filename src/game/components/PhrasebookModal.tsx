@@ -12,11 +12,11 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { BookMarked, Check, Volume2, X } from 'lucide-react';
 import {
-  GAME_LANG_ORDER,
   GAME_LANG_PROFILES,
   type GameLangId,
   type WordEntry,
 } from '@/game/data/lexicon';
+import { LanguageToggleGroup } from '@/game/components/LanguageToggleGroup';
 import { getUiStringsV6 } from '@/game/data/uiStringsV6';
 import type { GlossLang } from '@/game/store/game-ui-store';
 import {
@@ -188,34 +188,19 @@ function PhrasebookModalDialog({
 
         <div className="flex min-h-0 flex-1 flex-col gap-3 p-4">
           {/* 7-language selector */}
-          <div className="paper-inset grid grid-cols-7 gap-1 rounded-2xl p-1" role="radiogroup" aria-label={ui.phrasebookTitle}>
-            {GAME_LANG_ORDER.map((code) => {
-              const p = GAME_LANG_PROFILES[code];
-              const active = bookLang === code;
-              return (
-                <button
-                  key={code}
-                  type="button"
-                  role="radio"
-                  aria-checked={active}
-                  aria-label={p.nameNative}
-                  title={p.nameNative}
-                  onClick={() => {
-                    playGameSfx('sfx-bamboo-tap', 0.45);
-                    setBookLang(code);
-                  }}
-                  className={cn(
-                    'min-h-9 cursor-pointer rounded-xl font-mono text-[11px] font-extrabold transition-colors',
-                    active
-                      ? 'bg-[#1C140D] text-[#FFFDF8] shadow-[0_0_0_2px_#D7A764]'
-                      : 'text-[#5B4A3A] hover:bg-[#FFFDF8] hover:text-[#1C140D]',
-                  )}
-                >
-                  {p.code}
-                </button>
-              );
-            })}
-          </div>
+          <LanguageToggleGroup
+            value={bookLang}
+            onSelect={(code) => {
+              playGameSfx('sfx-bamboo-tap', 0.45);
+              setBookLang(code);
+            }}
+            variant="radiogroup"
+            ariaLabel={ui.phrasebookTitle}
+            containerClassName="paper-inset grid grid-cols-7 gap-1 rounded-2xl p-1"
+            buttonBaseClassName="min-h-9 cursor-pointer rounded-xl font-mono text-[11px] font-extrabold transition-colors"
+            activeClassName="bg-[#1C140D] text-[#FFFDF8] shadow-[0_0_0_2px_#D7A764]"
+            inactiveClassName="text-[#5B4A3A] hover:bg-[#FFFDF8] hover:text-[#1C140D]"
+          />
 
           {/* Mastery progress */}
           <div className="flex items-center gap-3">

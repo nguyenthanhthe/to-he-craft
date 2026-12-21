@@ -10,7 +10,10 @@ import { tmpdir } from 'node:os';
 import ts from 'typescript';
 
 const root = process.cwd();
-const testEntry = resolve(root, 'tests', 'atelier-engine.test.ts');
+const testEntries = [
+  resolve(root, 'tests', 'atelier-engine.test.ts'),
+  resolve(root, 'tests', 'label-in-name.test.ts'),
+];
 const wallApiFile = resolve(root, 'functions', 'api', 'wall.js');
 const ttsApiFile = resolve(root, 'functions', 'api', 'tts.js');
 const telemetryApiFile = resolve(root, 'functions', 'api', 'telemetry.js');
@@ -58,7 +61,7 @@ async function rewritePathAliases(outRoot) {
 const workDir = await mkdtemp(join(tmpdir(), 'tohe-atelier-tests-'));
 
 try {
-  const rootFiles = [testEntry];
+  const rootFiles = [...testEntries];
   for (const apiFile of [wallApiFile, ttsApiFile, telemetryApiFile]) {
     try {
       await readFile(apiFile, 'utf8');
@@ -103,8 +106,10 @@ try {
     process.exitCode = 1;
   } else {
     await rewritePathAliases(workDir);
-    const compiledTest = join(workDir, 'tests', 'atelier-engine.test.js');
-    const result = spawnSync(process.execPath, ['--test', compiledTest], {
+    const compiledTests = testEntries.map((entry) =>
+      join(workDir, relative(root, entry).replace(/\.ts$/, '.js')),
+    );
+    const result = spawnSync(process.execPath, ['--test', ...compiledTests], {
       cwd: root,
       stdio: 'inherit',
       env: {

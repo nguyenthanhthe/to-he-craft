@@ -15,6 +15,7 @@
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ArrowUp, Hand, RotateCw, Sparkles, Volume2, Wand2 } from 'lucide-react';
+import { LabeledControl } from '@/components/ui';
 import {
   applyAutoKneadBurst,
   applyPointerImpulse,
@@ -934,15 +935,12 @@ export function GameBenchCanvas({
 
       {/* Interactive 360° Spin pill in Style & Serve phases */}
       {is3DActive && (phase === 'style' || phase === 'serve') && (
-        <button
-          type="button"
+        <LabeledControl
           onClick={handleSpin360}
-          aria-label="360°"
+          icon={<RotateCw className="size-3.5 text-[#916033]" aria-hidden="true" />}
+          visibleLabel="360°"
           className="teak-btn absolute right-2.5 top-2.5 z-20 inline-flex min-h-8 items-center gap-1 rounded-full px-2.5 font-mono text-[10px] font-extrabold"
-        >
-          <RotateCw className="size-3.5 text-[#916033]" aria-hidden="true" />
-          <span>360°</span>
-        </button>
+        />
       )}
 
       {/* Floating word bubble: target word + phonetic; meaning only per gloss setting */}

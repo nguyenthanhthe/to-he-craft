@@ -63,6 +63,7 @@ import {
   type HandoverEvaluation,
 } from '@/atelier/data/guestOrders';
 import { getAtelierCopy } from '@/atelier/data/i18n';
+import { LabeledControl } from '@/components/ui';
 import {
   createDefaultDna,
   FOLK_BASE_IDS,
@@ -688,71 +689,72 @@ export function AtelierApp() {
             </button>
           ) : null}
 
-          <button
-            type="button"
+          <LabeledControl
             onClick={() => handleSwitchMode('orders')}
-            aria-label={copy.modeOrders}
+            icon={<Store className="size-3.5 shrink-0" aria-hidden="true" />}
+            visibleLabel={
+              <>
+                <span className="sm:hidden">{locale === 'vi' ? 'Tiệm' : 'Shop'}</span>
+                <span className="hidden sm:inline">{copy.modeOrders}</span>
+              </>
+            }
             className={cn(
               'inline-flex h-8 cursor-pointer items-center gap-1 rounded-full px-2.5 text-[11px] font-bold transition-colors',
               mode === 'orders'
                 ? 'bg-[#0F172A] text-white'
                 : 'text-[#475569] hover:text-[#0F172A]',
             )}
-          >
-            <Store className="size-3.5 shrink-0" aria-hidden="true" />
-            <span className="sm:hidden">{locale === 'vi' ? 'Tiệm' : 'Shop'}</span>
-            <span className="hidden sm:inline">{copy.modeOrders}</span>
-          </button>
+          />
 
-          <button
-            type="button"
+          <LabeledControl
             onClick={() => handleSwitchMode('free')}
-            aria-label={copy.modeFree}
+            icon={<Palette className="size-3.5 shrink-0" aria-hidden="true" />}
+            visibleLabel={
+              <>
+                <span className="sm:hidden">{locale === 'vi' ? 'Tự do' : 'Free'}</span>
+                <span className="hidden sm:inline">{copy.modeFree}</span>
+              </>
+            }
             className={cn(
               'inline-flex h-8 cursor-pointer items-center gap-1 rounded-full px-2.5 text-[11px] font-bold transition-colors',
               mode === 'free'
                 ? 'bg-[#1D4ED8] text-white'
                 : 'text-[#475569] hover:text-[#0F172A]',
             )}
-          >
-            <Palette className="size-3.5 shrink-0" aria-hidden="true" />
-            <span className="sm:hidden">{locale === 'vi' ? 'Tự do' : 'Free'}</span>
-            <span className="hidden sm:inline">{copy.modeFree}</span>
-          </button>
+          />
         </div>
 
         {/* Right Utility Controls: VI|EN, Passport (sm+), Music, Sound, Help (sm+), Menu */}
         <div className="flex shrink-0 items-center gap-1 sm:gap-1.5">
           {/* Pinned 1-tap VI <-> EN Language Toggle */}
-          <button
-            type="button"
+          <LabeledControl
             onClick={() => {
               playTabSwitch();
               toggleLocale();
             }}
-            aria-label={locale === 'vi' ? 'Switch to English' : 'Chuyển sang Tiếng Việt'}
+            icon={<Globe className="size-3.5 shrink-0" aria-hidden="true" />}
+            visibleLabel={
+              <>
+                <span className="hidden md:inline">{locale === 'vi' ? 'VI | EN' : 'EN | VI'}</span>
+                <span className="md:hidden">{locale === 'vi' ? 'VI' : 'EN'}</span>
+              </>
+            }
+            srContext={locale === 'vi' ? 'Switch to English' : 'Chuyển sang Tiếng Việt'}
             className="hidden h-9 cursor-pointer items-center gap-1 rounded-full border border-[#1D4ED8]/35 bg-[#EFF6FF] px-2 font-mono text-[11px] font-bold text-[#1D4ED8] hover:bg-[#DBEAFE] sm:inline-flex md:px-2.5"
-          >
-            <Globe className="size-3.5 shrink-0" aria-hidden="true" />
-            <span className="hidden md:inline">{locale === 'vi' ? 'VI | EN' : 'EN | VI'}</span>
-            <span className="md:hidden">{locale === 'vi' ? 'VI' : 'EN'}</span>
-          </button>
+          />
 
           {/* Passport button (sm+; accessible inside Menu on <sm phones to avoid header crowding) */}
-          <button
-            type="button"
+          <LabeledControl
             onClick={() => {
               playButtonPress();
               setPassportOpen(true);
             }}
-            aria-label={`${copy.passportBtn} (${completedOrderIds.length}/12)`}
+            icon={<BookOpen className="size-3.5 shrink-0 text-[#E11D48]" aria-hidden="true" />}
+            visibleLabel={`${completedOrderIds.length}/12`}
+            visibleLabelClassName="font-mono text-[11px] tabular-nums"
+            srContext={copy.passportBtn}
             className="hidden h-9 cursor-pointer items-center justify-center gap-1 rounded-full border border-[#E2DFD5] bg-white px-2.5 text-xs font-bold text-[#0F172A] hover:border-[#E11D48] hover:text-[#E11D48] sm:inline-flex"
-          >
-            <BookOpen className="size-3.5 shrink-0 text-[#E11D48]" aria-hidden="true" />
-            <span className="font-mono text-[11px] tabular-nums">
-              {completedOrderIds.length}/12
-            </span>
-          </button>
+          />
 
           {/* Folk Đàn Tranh Music Toggle — 1-tap accessible on all screen sizes */}
           <button

@@ -10,6 +10,101 @@ import type {
   TextareaHTMLAttributes,
 } from 'react';
 import { cn } from '@/lib/utils';
+import { SR_CONTEXT_SEPARATOR } from '@/lib/a11yLabels';
+
+/* --------------------------- LabeledControl --------------------------- */
+
+type LabeledControlBaseProps = Omit<
+  ButtonHTMLAttributes<HTMLButtonElement>,
+  'aria-label' | 'children'
+> & {
+  icon?: ReactNode;
+  trailingIcon?: ReactNode;
+  'data-testid'?: string;
+  [key: `data-${string}`]: string | number | boolean | undefined;
+};
+
+/**
+ * Visible-text variant: requires `visibleLabel` and forbids `aria-label`
+ * so the accessible name always begins with the visible text (WCAG 2.2 SC 2.5.3 / G208).
+ */
+export type LabeledControlVisibleProps = LabeledControlBaseProps & {
+  iconOnly?: false;
+  visibleLabel: ReactNode;
+  visibleLabelClassName?: string;
+  srContext?: string;
+  'aria-label'?: never;
+  children?: never;
+};
+
+/**
+ * Icon-only variant: requires `iconOnly: true` and an explicit `aria-label`
+ * (WCAG 2.2 SC 4.1.2 / ARIA14).
+ */
+export type LabeledControlIconOnlyProps = LabeledControlBaseProps & {
+  iconOnly: true;
+  'aria-label': string;
+  visibleLabel?: never;
+  visibleLabelClassName?: never;
+  srContext?: never;
+  children?: ReactNode;
+};
+
+export type LabeledControlProps =
+  | LabeledControlVisibleProps
+  | LabeledControlIconOnlyProps;
+
+export function LabeledControl(props: LabeledControlProps) {
+  if (props.iconOnly) {
+    const {
+      iconOnly: _iconOnly,
+      type = 'button',
+      icon,
+      trailingIcon,
+      children,
+      'aria-label': ariaLabel,
+      ...rest
+    } = props;
+    void _iconOnly;
+    return (
+      <button type={type} aria-label={ariaLabel} {...rest}>
+        {/* eslint-disable-next-line no-restricted-syntax -- iconOnly primitive enforces ARIA14 via discriminated union */}
+        {icon}
+        {/* eslint-disable-next-line no-restricted-syntax -- iconOnly primitive enforces ARIA14 via discriminated union */}
+        {children}
+        {/* eslint-disable-next-line no-restricted-syntax -- iconOnly primitive enforces ARIA14 via discriminated union */}
+        {trailingIcon}
+      </button>
+    );
+  }
+
+  const {
+    iconOnly: _iconOnly,
+    type = 'button',
+    icon,
+    trailingIcon,
+    visibleLabel,
+    visibleLabelClassName,
+    srContext,
+    ...rest
+  } = props;
+  void _iconOnly;
+  const trimmedSrContext = srContext?.trim();
+
+  return (
+    <button type={type} {...rest}>
+      {icon}
+      <span className={visibleLabelClassName}>{visibleLabel}</span>
+      {trimmedSrContext ? (
+        <span className="sr-only">
+          {SR_CONTEXT_SEPARATOR}
+          {trimmedSrContext}
+        </span>
+      ) : null}
+      {trailingIcon}
+    </button>
+  );
+}
 
 /* ------------------------------- Button ------------------------------- */
 
@@ -238,7 +333,7 @@ export function Modal({
           aria-label="Đóng"
           className="inline-flex h-11 w-11 cursor-pointer touch-manipulation items-center justify-center rounded-xl border border-[#E2DFD5] bg-white text-[#475569] transition-colors duration-150 hover:border-[#1D4ED8] hover:text-[#1D4ED8] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1D4ED8]"
         >
-          <X className="h-4 w-4" />
+          <X className="h-4 w-4" aria-hidden="true" />
         </button>
       </div>
       <div className="max-h-[78dvh] overflow-y-auto px-5 py-4">{children}</div>

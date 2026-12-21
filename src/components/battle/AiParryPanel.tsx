@@ -15,7 +15,7 @@ import {
 } from '@/lib/speech';
 import { cn } from '@/lib/utils';
 import { useGameStore } from '@/store/game-store';
-import { Button, Textarea } from '@/components/ui';
+import { Button, LabeledControl, Textarea } from '@/components/ui';
 
 interface AiParryPanelProps {
   campaignId: string;
@@ -485,29 +485,27 @@ export function AiParryPanel({
             {turn.expectedKeywords.map((kw) => {
               const matched = matchedKeywordsLive.includes(kw);
               return (
-                <button
+                <LabeledControl
                   key={kw}
-                  type="button"
                   disabled={disabled || submitting}
                   onClick={() => handleInsertKeyword(kw)}
-                  aria-label={
-                    matched ? `Đã dùng từ khóa ${kw}` : `Chèn từ khóa ${kw}`
+                  icon={
+                    matched ? (
+                      <CheckCircle2
+                        className="h-3.5 w-3.5 shrink-0 text-[#059669]"
+                        aria-hidden="true"
+                      />
+                    ) : undefined
                   }
+                  visibleLabel={kw}
+                  srContext={matched ? 'Đã dùng từ khóa' : 'Chèn từ khóa'}
                   className={cn(
                     'tactile-btn min-h-8 gap-1 rounded-lg px-2.5 py-1 font-mono text-xs font-semibold',
                     matched
                       ? 'border-[#059669] border-b-[#047857] bg-[#ECFDF5] text-[#065F46]'
                       : 'border-[#CBD5E1] border-b-[#94A3B8] bg-[#F7F5EE] text-[#0F172A] hover:border-[#1D4ED8] hover:text-[#1D4ED8]',
                   )}
-                >
-                  {matched && (
-                    <CheckCircle2
-                      className="h-3.5 w-3.5 shrink-0 text-[#059669]"
-                      aria-hidden="true"
-                    />
-                  )}
-                  <span>{kw}</span>
-                </button>
+                />
               );
             })}
           </div>

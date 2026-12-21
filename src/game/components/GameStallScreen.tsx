@@ -82,13 +82,14 @@ import type { PostcardPayload } from '@/atelier/engine/postcardExporter';
 import { PostcardModal } from '@/atelier/components/PostcardModal';
 import { submitFigurineToWall } from '@/atelier/lib/wallChannel';
 import {
-  GAME_LANG_ORDER,
   GAME_LANG_PROFILES,
   getMixedWord,
   type GameLangId,
   type GuestGreetingCard,
   type WordEntry,
 } from '@/game/data/lexicon';
+import { LabeledControl } from '@/components/ui';
+import { LanguageToggleGroup } from '@/game/components/LanguageToggleGroup';
 import { getUiStrings } from '@/game/data/uiStrings';
 import { getUiStringsV6 } from '@/game/data/uiStringsV6';
 import { playGameSfx, playNativeVoice, unlockAndStartBgm } from '@/game/audio/soundEngine';
@@ -1197,35 +1198,17 @@ export function GameStallScreen({
         </div>
 
         {/* ONE 7-language bar */}
-        <nav
-          aria-label={ui.learningLangAria}
-          className="no-scrollbar order-last flex w-full min-w-0 items-center justify-between gap-0.5 overflow-x-auto rounded-full border border-[#DFD2B8] bg-[#FFFDF8]/92 p-0.5 lg:order-none lg:mx-auto lg:w-auto"
-        >
-          {GAME_LANG_ORDER.map((l) => {
-            const p = GAME_LANG_PROFILES[l];
-            const active = l === lang;
-            return (
-              <button
-                key={l}
-                type="button"
-                data-lang-id={l}
-                lang={p.id === 'kr' ? 'ko' : p.id === 'jp' ? 'ja' : p.id === 'cn' ? 'zh' : p.id}
-                title={p.nameNative}
-                aria-label={p.nameNative}
-                onClick={() => handleSwitchLang(l)}
-                aria-pressed={active}
-                className={cn(
-                  'min-h-8 flex-1 shrink-0 cursor-pointer rounded-full px-2 font-mono text-[11px] font-extrabold transition-all sm:px-2.5 sm:text-xs lg:flex-none',
-                  active
-                    ? 'bg-[#C93B2B] text-white shadow-[0_2px_0_#8F2217]'
-                    : 'text-[#5C4A38] hover:bg-[#F3E7D0] hover:text-[#1C140D]',
-                )}
-              >
-                {p.code}
-              </button>
-            );
-          })}
-        </nav>
+        <LanguageToggleGroup
+          value={lang}
+          onSelect={handleSwitchLang}
+          variant="nav"
+          ariaLabel={ui.learningLangAria}
+          dataAttr="data-lang-id"
+          containerClassName="no-scrollbar order-last flex w-full min-w-0 items-center justify-between gap-0.5 overflow-x-auto rounded-full border border-[#DFD2B8] bg-[#FFFDF8]/92 p-0.5 lg:order-none lg:mx-auto lg:w-auto"
+          buttonBaseClassName="min-h-8 flex-1 shrink-0 cursor-pointer rounded-full px-2 font-mono text-[11px] font-extrabold transition-all sm:px-2.5 sm:text-xs lg:flex-none"
+          activeClassName="bg-[#C93B2B] text-white shadow-[0_2px_0_#8F2217]"
+          inactiveClassName="text-[#5C4A38] hover:bg-[#F3E7D0] hover:text-[#1C140D]"
+        />
 
         <div className="ml-auto flex shrink-0 items-center gap-1 lg:ml-0">
           {/* Coins + streak + rank */}
@@ -1250,37 +1233,33 @@ export function GameStallScreen({
             </span>
           </span>
 
-          <button
-            type="button"
+          <LabeledControl
             onClick={handleCycleAtmosphere}
-            aria-label={ui6.atmoSwitchAria}
             data-testid="atmo-toggle"
             title={ui6.atmoSwitchAria}
+            icon={<AtmoIcon className="size-4" aria-hidden="true" />}
+            visibleLabel={atmosphereOverride === 'auto' ? `${ui6.atmoAuto} · ${atmoName}` : atmoName}
+            visibleLabelClassName="sr-only md:not-sr-only"
+            srContext={ui6.atmoSwitchAria}
             className="teak-btn inline-flex min-h-9 items-center gap-1 rounded-xl px-2 text-[11px] font-bold sm:min-h-10"
-          >
-            <AtmoIcon className="size-4" aria-hidden="true" />
-            <span className="hidden md:inline">
-              {atmosphereOverride === 'auto' ? `${ui6.atmoAuto} · ${atmoName}` : atmoName}
-            </span>
-          </button>
+          />
 
-          <button
-            type="button"
+          <LabeledControl
             data-testid="gloss-toggle"
             onClick={() => {
               playGameSfx('sfx-bamboo-tap', 0.5);
               onCycleGloss();
             }}
-            aria-label={ui6.glossToggleAria}
             aria-pressed={glossLang !== 'off'}
+            icon={<Languages className="size-4" aria-hidden="true" />}
+            visibleLabel={glossLabel}
+            visibleLabelClassName="sr-only sm:not-sr-only"
+            srContext={ui6.glossToggleAria}
             className={cn(
               'teak-btn inline-flex min-h-9 items-center gap-1 rounded-xl px-2 text-[11px] font-bold sm:min-h-10',
               glossLang !== 'off' && 'is-active',
             )}
-          >
-            <Languages className="size-4" aria-hidden="true" />
-            <span className="hidden sm:inline">{glossLabel}</span>
-          </button>
+          />
 
           <button
             type="button"
@@ -1331,18 +1310,17 @@ export function GameStallScreen({
           >
             <MessageSquareHeart className="size-4" aria-hidden="true" />
           </button>
-          <button
-            type="button"
+          <LabeledControl
             onClick={() => {
               playGameSfx('sfx-bamboo-tap', 0.5);
               onOpenAlbum();
             }}
-            aria-label={ui.albumAria}
+            icon={<BookOpen className="size-4" aria-hidden="true" />}
+            visibleLabel={collectionCount}
+            visibleLabelClassName="tabular-nums"
+            srContext={ui.albumAria}
             className="teak-btn inline-flex min-h-9 items-center gap-1 rounded-xl px-2 font-mono text-xs font-bold sm:min-h-10"
-          >
-            <BookOpen className="size-4" aria-hidden="true" />
-            <span className="tabular-nums">{collectionCount}</span>
-          </button>
+          />
           <button
             type="button"
             onClick={() => {
@@ -1805,7 +1783,7 @@ export function GameStallScreen({
                         className="flex shrink-0 cursor-pointer flex-col items-center gap-0.5"
                         aria-label={mixedWord.native}
                       >
-                        <span className="size-8 rounded-full ring-2 ring-[#D7A764] sm:size-10" style={{ backgroundColor: blendNow.hex }} />
+                        <span aria-hidden="true" className="size-8 rounded-full ring-2 ring-[#D7A764] sm:size-10" style={{ backgroundColor: blendNow.hex }} />
                       </button>
                     </>
                   )}

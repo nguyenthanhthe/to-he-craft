@@ -26,10 +26,11 @@ import {
   VolumeX,
 } from 'lucide-react';
 import {
-  GAME_LANG_ORDER,
   GAME_LANG_PROFILES,
   type GameLangId,
 } from '@/game/data/lexicon';
+import { LabeledControl } from '@/components/ui';
+import { LanguageToggleGroup } from '@/game/components/LanguageToggleGroup';
 import { getUiStrings } from '@/game/data/uiStrings';
 import { getUiStringsV6 } from '@/game/data/uiStringsV6';
 import type { GlossLang } from '@/game/store/game-ui-store';
@@ -192,38 +193,38 @@ export function LandingScreen({
           </div>
 
           <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
-            <button
-              type="button"
+            <LabeledControl
               data-testid="landing-gloss-btn"
               onClick={tapUtility(onCycleGloss)}
-              aria-label={`${ui6.glossToggleAria}: ${glossLabel}`}
               aria-pressed={glossLang !== 'off'}
+              icon={<Languages className="size-4 text-[#916033]" aria-hidden="true" />}
+              visibleLabel={
+                <>
+                  <span className="hidden sm:inline">{glossLabel}</span>
+                  <span className="font-mono sm:hidden">{glossLang === 'off' ? '—' : glossLang.toUpperCase()}</span>
+                </>
+              }
+              srContext={ui6.glossToggleAria}
               className="bamboo-chip min-h-10 px-3 text-xs sm:min-h-11"
-            >
-              <Languages className="size-4 text-[#916033]" aria-hidden="true" />
-              <span className="hidden sm:inline">{glossLabel}</span>
-              <span className="font-mono sm:hidden">{glossLang === 'off' ? '—' : glossLang.toUpperCase()}</span>
-            </button>
-            <button
-              type="button"
+            />
+            <LabeledControl
               data-testid="landing-phrasebook-btn"
               onClick={tapUtility(onOpenPhrasebook)}
-              aria-label={ui6.phrasebookAria}
+              icon={<BookMarked className="size-4 text-[#916033]" aria-hidden="true" />}
+              visibleLabel={ui6.phrasebookBtn}
+              visibleLabelClassName="sr-only md:not-sr-only"
+              srContext={ui6.phrasebookAria}
               className="bamboo-chip min-h-10 px-3 text-xs sm:min-h-11"
-            >
-              <BookMarked className="size-4 text-[#916033]" aria-hidden="true" />
-              <span className="hidden md:inline">{ui6.phrasebookBtn}</span>
-            </button>
-            <button
-              type="button"
+            />
+            <LabeledControl
               data-testid="landing-feedback-btn"
               onClick={tapUtility(onOpenFeedback)}
-              aria-label={ui6.feedbackAria}
+              icon={<MessageSquareHeart className="size-4 text-[#C93B2B]" aria-hidden="true" />}
+              visibleLabel={ui6.feedbackBtn}
+              visibleLabelClassName="sr-only md:not-sr-only"
+              srContext={ui6.feedbackAria}
               className="bamboo-chip min-h-10 px-3 text-xs sm:min-h-11"
-            >
-              <MessageSquareHeart className="size-4 text-[#C93B2B]" aria-hidden="true" />
-              <span className="hidden md:inline">{ui6.feedbackBtn}</span>
-            </button>
+            />
             <button
               type="button"
               data-testid="landing-mute-btn"
@@ -300,36 +301,17 @@ export function LandingScreen({
                 </span>
                 <span className="truncate text-xs font-bold text-[#1C140D]">{activeProfile.nameNative}</span>
               </div>
-              <div
-                role="radiogroup"
-                aria-labelledby="landing-lang-label"
-                className="paper-inset grid grid-cols-7 gap-1 rounded-2xl p-1"
-              >
-                {GAME_LANG_ORDER.map((code) => {
-                  const p = GAME_LANG_PROFILES[code];
-                  const active = code === lang;
-                  return (
-                    <button
-                      key={code}
-                      type="button"
-                      role="radio"
-                      aria-checked={active}
-                      aria-label={p.nameNative}
-                      title={p.nameNative}
-                      data-landing-lang={code}
-                      onClick={() => handlePickLang(code)}
-                      className={cn(
-                        'min-h-10 cursor-pointer rounded-xl font-mono text-xs font-extrabold transition-[background-color,color,box-shadow,transform] duration-150 active:translate-y-px',
-                        active
-                          ? 'bg-[#1C140D] text-[#FFFDF8] shadow-[0_2px_0_#000,0_0_0_2px_#D7A764]'
-                          : 'text-[#5B4A3A] hover:bg-[#FFFDF8] hover:text-[#1C140D] hover:shadow-[0_1px_0_#CBB896]',
-                      )}
-                    >
-                      {p.code}
-                    </button>
-                  );
-                })}
-              </div>
+              <LanguageToggleGroup
+                value={lang}
+                onSelect={handlePickLang}
+                variant="radiogroup"
+                ariaLabelledBy="landing-lang-label"
+                dataAttr="data-landing-lang"
+                containerClassName="paper-inset grid grid-cols-7 gap-1 rounded-2xl p-1"
+                buttonBaseClassName="min-h-10 cursor-pointer rounded-xl font-mono text-xs font-extrabold transition-[background-color,color,box-shadow,transform] duration-150 active:translate-y-px"
+                activeClassName="bg-[#1C140D] text-[#FFFDF8] shadow-[0_2px_0_#000,0_0_0_2px_#D7A764]"
+                inactiveClassName="text-[#5B4A3A] hover:bg-[#FFFDF8] hover:text-[#1C140D] hover:shadow-[0_1px_0_#CBB896]"
+              />
             </div>
 
             {/* Primary Play CTA */}

@@ -18,6 +18,7 @@ import {
   X,
 } from 'lucide-react';
 import type { Locale } from '@/atelier/data/i18n';
+import { LabeledControl } from '@/components/ui';
 import { playSpotlightStep } from '@/atelier/engine/folkAudio';
 import {
   clampSpotlightStepIndex,
@@ -348,15 +349,13 @@ function SpotlightTutorialOverlay({
             <span className="font-mono text-[11px] font-bold text-[#64748B] tabular-nums">
               {safeIdx + 1}/{steps.length}
             </span>
-            <button
-              type="button"
+            <LabeledControl
               onClick={onSkip}
-              aria-label={locale === 'vi' ? 'Bỏ qua hướng dẫn' : 'Skip walkthrough'}
+              visibleLabel={locale === 'vi' ? 'Bỏ qua' : 'Skip'}
+              srContext={locale === 'vi' ? 'hướng dẫn' : 'walkthrough'}
+              trailingIcon={<X className="size-3" aria-hidden="true" />}
               className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-full border border-[#E2DFD5] bg-white px-2 text-[11px] font-bold text-[#64748B] hover:border-[#94A3B8] hover:text-[#0F172A]"
-            >
-              <span>{locale === 'vi' ? 'Bỏ qua' : 'Skip'}</span>
-              <X className="size-3" aria-hidden="true" />
-            </button>
+            />
           </div>
         </div>
 

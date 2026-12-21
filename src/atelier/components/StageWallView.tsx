@@ -42,6 +42,7 @@ import {
   ULIS_LANGUAGES,
 } from '@/atelier/data/atelierCatalog';
 import { getAtelierCopy } from '@/atelier/data/i18n';
+import { LabeledControl } from '@/components/ui';
 import {
   ACCESSORY_IDS,
   createDefaultDna,
@@ -1239,15 +1240,13 @@ export function StageWallView() {
           <span>{copy.stageClearTray}</span>
         </button>
 
-        <button
-          type="button"
+        <LabeledControl
           onClick={toggleLocale}
-          aria-label={locale === 'vi' ? 'Switch to English' : 'Chuyển sang Tiếng Việt'}
+          icon={<Globe className="size-3.5" aria-hidden="true" />}
+          visibleLabel={locale === 'vi' ? 'VI | EN' : 'EN | VI'}
+          srContext={locale === 'vi' ? 'Switch to English' : 'Chuyển sang Tiếng Việt'}
           className="teak-btn inline-flex min-h-10 items-center justify-center gap-1 rounded-xl px-2.5 font-mono text-xs font-bold text-[#FDBA49]"
-        >
-          <Globe className="size-3.5" aria-hidden="true" />
-          <span>{locale === 'vi' ? 'VI | EN' : 'EN | VI'}</span>
-        </button>
+        />
 
         <button
           type="button"
