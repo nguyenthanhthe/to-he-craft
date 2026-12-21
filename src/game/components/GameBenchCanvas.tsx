@@ -170,7 +170,7 @@ export function GameBenchCanvas({
   const interactive = !require3D || rendererState === 'active';
   const is3DActive = rendererState === 'active';
 
-  const simRef = useRef<ClaySimState>(createClaySim());
+  const simRef = useRef<ClaySimState>(createClaySim(require3D ? dna.mix / 100 : 0));
   const dnaRef = useRef<FigurineDNA>(dna);
   const phaseRef = useRef<CraftPhase>(phase);
   const dyeReadyRef = useRef<boolean>(dyeReady);
@@ -347,11 +347,15 @@ export function GameBenchCanvas({
 
   useEffect(() => {
     if (resetSimTick === 0) return;
-    resetClaySim(simRef.current);
+    // Studio can remount with a nonzero reset generation after timeout.
+    // Keep the session's saved mix in that case. Explicit Studio pigment and
+    // new-order resets already set DNA mix to zero; legacy resets still do too.
+    const resetMix = require3DRef.current ? dnaRef.current.mix : 0;
+    resetClaySim(simRef.current, resetMix / 100);
     metricsRef.current = { totalArc: 0, smoothArc: 0, reversals: 0, usedAutoAssist: false };
     kneadSampleRef.current = { lastX: 0, lastY: 0, prevDx: 0, prevDy: 0, hasDir: false, lastReportAt: 0 };
     sculptDragRef.current = { active: false, samples: [], progress: 0, pointer: null };
-    lastReportedMixRef.current = 0;
+    lastReportedMixRef.current = resetMix;
     launchRef.current = { offset: 0, vel: 0 };
     whistlePulseRef.current = 0;
     viewRef.current = { yaw: 0.14, yawVel: 0, pitch: 0, dentX: 0, dentY: 0, dentStrength: 0 };

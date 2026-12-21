@@ -2279,3 +2279,14 @@ test('test_telemetry_server_ids_and_append_only_inserts', async () => {
   );
   assert.ok(executedSql.length > 0);
 });
+
+test('clay sim preserves saved progress when re-seeded, but explicit reset still starts at zero', () => {
+  const sim = createClaySim(0.14);
+  assert.equal(sim.kneadProgress, 0.14, 'small saved mix must not be rounded away on bench mount');
+  sim.swirlVel = 2;
+  resetClaySim(sim, 0.64);
+  assert.equal(sim.kneadProgress, 0.64, 'restoring a nonzero generation keeps its saved mix');
+  assert.equal(sim.swirlVel, 0, 'transient gesture state still resets');
+  resetClaySim(sim);
+  assert.equal(sim.kneadProgress, 0, 'legacy zero reset remains the default');
+});

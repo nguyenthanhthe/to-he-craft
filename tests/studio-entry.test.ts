@@ -345,6 +345,9 @@ test('studio 3D contract: both modes require Three.js, surface recovery outside 
   );
   assert.ok(bench.includes('stopLoopRef.current = stop'));
   assert.ok(bench.includes('window.cancelAnimationFrame(rafId)'));
+  assert.ok(bench.includes('createClaySim(require3D ? dna.mix / 100 : 0)'));
+  assert.ok(bench.includes('resetClaySim(simRef.current, resetMix / 100)'));
+  assert.ok(bench.includes('lastReportedMixRef.current = resetMix'));
 
   const workshop = fs.readFileSync(
     path.join(repoRoot, 'src', 'studio', 'StudioWorkshop.tsx'),
