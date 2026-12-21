@@ -1,3 +1,24 @@
+## 21/12, rà theo phạm vi Tò He Studio
+
+25 diff đã được đọc tuần tự trên head kiểm được. Sau khi so lại head ngay trước khi thao tác, 8 PR đã đóng **không merge**: #15, #5, #6, #14, #8, #22, #7, #12. Không xóa nhánh hay dữ liệu. Có 17 PR còn mở tại mốc này; đây là rà tĩnh, không đồng nghĩa CI hoặc CodeRabbit đã chạy trên 25 PR.
+
+| PR | Kết luận |
+|---|---|
+| #15, #22, #12 | Đóng: nhập lại tuyến Daily/Rush/chia sẻ cũ. Trích QR Studio về sau nếu cần. #12 đã rà lại tại `87a2ad5`. |
+| #5, #6, #8 | Đóng: mở rộng analytics ngoài phạm vi. Tách riêng nhu cầu hạn chế truy cập dữ liệu thô; không thêm luồng thu thập. |
+| #14 | Đóng: đề xuất thay lưu trữ phòng học, chưa chứng minh di trú phòng hiện có. #21 giữ để tham chiếu, không nhập Studio. |
+| #7 | Đóng: redirect locale thay đường vào Studio. #9 giữ để trích hỗ trợ VI/EN nếu phù hợp. |
+| #13 | Rà lại lazy-load trên entry Studio, không nhập bản tối ưu trang cũ. |
+| #4 | Hoãn đến khi xác minh cấu hình mentor đúng, không thêm phụ thuộc cho Studio. |
+| #16, #25 | Ứng viên: nhào bột và vật liệu 3D. Kiểm độc lập, không nhập cùng lúc. |
+| #17, #18, #19 | Giữ để chọn hợp đồng lưu độc nhất; kiểm dữ liệu cũ/Wall trước. |
+| #10, #23 | Hai phương án rãnh, chọn sau khi chốt hợp đồng lưu và thử tái hiện. |
+| #20, #24, #26 | Ba ứng viên tạo hình theo hướng dẫn; kiểm trên cùng mẫu và cùng quy tắc tính giờ. |
+| #27, #28 | Cân nhắc trích nhãn/tương tác bàn phím; không nhập toàn bộ HUD/luật tiền cũ. |
+| #30 | Nghiên cứu SDF độc lập; không đưa vào đường phát hành khi còn sai sót hình học/undo hoặc thiếu số đo thiết bị. |
+
+Quy tắc hiện hành: [sổ vận hành Studio](HANDOFF.md). Phần bên dưới là lịch sử hàng đợi, không phải số đếm hiện tại.
+
 # Tò He Craft pull-request queue
 
 Inventory at 20:15 ICT on 21 Dec: 27 previously open product PRs, plus coordinator CI PR #32. Already merged: #29, #2, #3. Source baseline at inventory: `d4ac33f`. This is a review order, not merge approval.
