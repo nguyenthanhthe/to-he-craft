@@ -259,13 +259,22 @@ export async function onRequestGet(context) {
   const since = Number.isFinite(rawSince) && rawSince > 0 ? Math.floor(rawSince) : 0;
   const ttlCutoff = now - WALL_TTL_MS;
   const effectiveSince = Math.max(since, ttlCutoff);
+  const rawAfterId = (url.searchParams.get('afterId') || '').trim();
+  const afterId = rawAfterId.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 40);
+  const useAfterId = afterId.length > 0 && since >= ttlCutoff;
 
   try {
-    const res = await env.ROOMS.prepare(
-      'SELECT id, wall_code, dna, lang, created_at FROM wall_figurines WHERE wall_code = ? AND created_at >= ? ORDER BY created_at DESC LIMIT ?',
-    )
-      .bind(code, effectiveSince, WALL_CAP)
-      .all();
+    const res = useAfterId
+      ? await env.ROOMS.prepare(
+          'SELECT id, wall_code, dna, lang, created_at FROM wall_figurines WHERE wall_code = ? AND (created_at > ? OR (created_at = ? AND id > ?)) ORDER BY created_at DESC, id DESC LIMIT ?',
+        )
+          .bind(code, effectiveSince, effectiveSince, afterId, WALL_CAP)
+          .all()
+      : await env.ROOMS.prepare(
+          'SELECT id, wall_code, dna, lang, created_at FROM wall_figurines WHERE wall_code = ? AND created_at >= ? ORDER BY created_at DESC, id DESC LIMIT ?',
+        )
+          .bind(code, effectiveSince, WALL_CAP)
+          .all();
 
     const rows = Array.isArray(res?.results) ? res.results : [];
     const entries = rows

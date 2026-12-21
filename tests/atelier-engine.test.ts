@@ -111,15 +111,24 @@ import {
   evaluateOrderHandover,
 } from '@/atelier/data/guestOrders';
 import {
+  STAGE_POLL_BASE_MS,
+  STAGE_POLL_MAX_IDLE_MS,
   STAGE_SETTLE_WINDOW_SEC,
   computeStageCanvasDpr,
   computeStageFigurineSize,
   computeStageTraySlot,
+  createWallPollScheduler,
+  fetchWallDelta,
   hasWallEntriesChanged,
   isStageAnimationActive,
   mergeWallEntries,
   type WallEntry,
 } from '@/atelier/lib/wallChannel';
+import {
+  createRoom,
+  getRoomSnapshot,
+  leaveRoom,
+} from '@/lib/roomChannel';
 
 // Pure Cloudflare Pages Function validator & handlers (compiled to CJS by run-atelier-tests.mjs)
 // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -2276,4 +2285,711 @@ test('test_telemetry_server_ids_and_append_only_inserts', async () => {
     ),
   );
   assert.ok(executedSql.length > 0);
+});
+
+test('test_wall_get_composite_cursor_afterId_dedup_and_same_ms_tiebreaker', async () => {
+  let tableExists = false;
+  let writesDuringGet = 0;
+  let inGet = false;
+  const rows: Array<{
+    id: string;
+    wall_code: string;
+    dna: string;
+    lang: string;
+    created_at: number;
+  }> = [];
+
+  const mockDb = {
+    prepare(sql: string) {
+      const upper = sql.trim().toUpperCase();
+      return {
+        args: [] as unknown[],
+        bind(...args: unknown[]) {
+          this.args = args;
+          return this;
+        },
+        async run() {
+          if (inGet) writesDuringGet += 1;
+          if (upper.startsWith('CREATE TABLE')) {
+            tableExists = true;
+            return { success: true, meta: { changes: 0 } };
+          }
+          if (upper.startsWith('INSERT OR IGNORE')) {
+            const [id, wall_code, dna, lang, created_at] = this.args as [
+              string,
+              string,
+              string,
+              string,
+              number,
+            ];
+            if (rows.some((r) => r.id === id)) {
+              return { success: true, meta: { changes: 0 } };
+            }
+            rows.push({ id, wall_code, dna, lang, created_at });
+            return { success: true, meta: { changes: 1 } };
+          }
+          return { success: true, meta: { changes: 0 } };
+        },
+        async all() {
+          if (!tableExists) {
+            throw new Error('D1_ERROR: no such table: wall_figurines');
+          }
+          const byDesc = (
+            a: { created_at: number; id: string },
+            b: { created_at: number; id: string },
+          ) => {
+            if (b.created_at !== a.created_at) return b.created_at - a.created_at;
+            return b.id > a.id ? 1 : b.id < a.id ? -1 : 0;
+          };
+
+          if (upper.includes('ID > ?')) {
+            const [code, sinceGt, sinceEq, afterId, limit] = this.args as [
+              string,
+              number,
+              number,
+              string,
+              number,
+            ];
+            const filtered = rows
+              .filter(
+                (r) =>
+                  r.wall_code === code &&
+                  (r.created_at > sinceGt || (r.created_at === sinceEq && r.id > afterId)),
+              )
+              .sort(byDesc)
+              .slice(0, limit);
+            return { results: filtered };
+          }
+
+          const [code, since, limit] = this.args as [string, number, number];
+          const filtered = rows
+            .filter((r) => r.wall_code === code && r.created_at >= since)
+            .sort(byDesc)
+            .slice(0, limit);
+          return { results: filtered };
+        },
+      };
+    },
+  };
+
+  const validDna = createDefaultDna({
+    baseId: 'carp',
+    p1: 'gac',
+    p2: 'hoe',
+    mix: 100,
+    accId: 'nonla',
+    lang: 'en',
+  });
+
+  // 1. Insert initial figurine
+  const postRes = await wallPost({
+    request: new Request('https://tohe-ulis.pages.dev/api/wall', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'CF-Connecting-IP': '198.51.100.55' },
+      body: JSON.stringify({ code: 'CURS01', id: 'fig_same_a', dna: validDna }),
+    }),
+    env: { ROOMS: mockDb },
+  });
+  assert.equal(postRes.status, 200);
+  const postJson = (await postRes.json()) as { ok: boolean; id: string; createdAt: number };
+  assert.equal(postJson.ok, true);
+  const ts = postJson.createdAt;
+
+  // 2. Legacy repeat GET without afterId still returns >= 1 row (backward compatibility)
+  inGet = true;
+  const legacyRes = await wallGet({
+    request: new Request(`https://tohe-ulis.pages.dev/api/wall?code=CURS01&since=${ts}`),
+    env: { ROOMS: mockDb },
+  });
+  inGet = false;
+  assert.equal(legacyRes.status, 200);
+  const legacyJson = (await legacyRes.json()) as { ok: boolean; entries: Array<{ id: string }> };
+  assert.equal(legacyJson.entries.length, 1);
+  assert.equal(legacyJson.entries[0].id, 'fig_same_a');
+
+  // 3. Composite cursor repeat GET with since + afterId returns 0 rows when idle
+  inGet = true;
+  const idleRes = await wallGet({
+    request: new Request(
+      `https://tohe-ulis.pages.dev/api/wall?code=CURS01&since=${ts}&afterId=fig_same_a`,
+    ),
+    env: { ROOMS: mockDb },
+  });
+  inGet = false;
+  assert.equal(idleRes.status, 200);
+  const idleJson = (await idleRes.json()) as { ok: boolean; entries: Array<{ id: string }> };
+  assert.equal(idleJson.ok, true);
+  assert.equal(idleJson.entries.length, 0);
+
+  // 4. Insert second figurine at the EXACT same created_at millisecond with a greater id
+  rows.push({
+    id: 'fig_same_b',
+    wall_code: 'CURS01',
+    dna: JSON.stringify(validDna),
+    lang: 'jp',
+    created_at: ts,
+  });
+
+  // 5. GET with since + afterId=fig_same_a returns ONLY fig_same_b (neither dropped nor duplicated)
+  inGet = true;
+  const tieRes = await wallGet({
+    request: new Request(
+      `https://tohe-ulis.pages.dev/api/wall?code=CURS01&since=${ts}&afterId=fig_same_a`,
+    ),
+    env: { ROOMS: mockDb },
+  });
+  inGet = false;
+  assert.equal(tieRes.status, 200);
+  const tieJson = (await tieRes.json()) as { ok: boolean; entries: Array<{ id: string }> };
+  assert.equal(tieJson.ok, true);
+  assert.deepEqual(
+    tieJson.entries.map((e) => e.id),
+    ['fig_same_b'],
+  );
+
+  // 6. Advancing cursor to fig_same_b returns 0 rows again with zero D1 writes during GET
+  inGet = true;
+  const afterAdvanceRes = await wallGet({
+    request: new Request(
+      `https://tohe-ulis.pages.dev/api/wall?code=CURS01&since=${ts}&afterId=fig_same_b`,
+    ),
+    env: { ROOMS: mockDb },
+  });
+  inGet = false;
+  assert.equal(afterAdvanceRes.status, 200);
+  const afterAdvanceJson = (await afterAdvanceRes.json()) as { ok: boolean; entries: unknown[] };
+  assert.equal(afterAdvanceJson.entries.length, 0);
+  assert.equal(writesDuringGet, 0);
+});
+
+test('test_room_channel_polling_guards_timeout_backoff_visibility_and_leave', async () => {
+  const flushMicrotasks = async () => {
+    for (let i = 0; i < 6; i += 1) {
+      await Promise.resolve();
+    }
+  };
+
+  let fakeNow = 1_000_000;
+  let nextTimerId = 1;
+  const timers = new Map<number, { dueAt: number; delay: number; fn: () => void; repeat: boolean }>();
+
+  const fakeSetTimeout = (fn: () => void, delay = 0): number => {
+    const id = nextTimerId++;
+    timers.set(id, { dueAt: fakeNow + delay, delay, fn, repeat: false });
+    return id;
+  };
+  const fakeClearTimeout = (id: number): void => {
+    timers.delete(id);
+  };
+  const fakeSetInterval = (fn: () => void, delay = 0): number => {
+    const id = nextTimerId++;
+    timers.set(id, { dueAt: fakeNow + delay, delay, fn, repeat: true });
+    return id;
+  };
+  const fakeClearInterval = (id: number): void => {
+    timers.delete(id);
+  };
+
+  const advanceTime = async (ms: number) => {
+    const target = fakeNow + ms;
+    while (true) {
+      let earliestId: number | null = null;
+      let earliestDue = Infinity;
+      for (const [id, entry] of timers.entries()) {
+        if (entry.dueAt <= target && entry.dueAt < earliestDue) {
+          earliestDue = entry.dueAt;
+          earliestId = id;
+        }
+      }
+      if (earliestId === null) break;
+      const entry = timers.get(earliestId);
+      if (!entry) break;
+      fakeNow = entry.dueAt;
+      if (entry.repeat) {
+        entry.dueAt = fakeNow + entry.delay;
+      } else {
+        timers.delete(earliestId);
+      }
+      entry.fn();
+      await flushMicrotasks();
+    }
+    fakeNow = target;
+    await flushMicrotasks();
+  };
+
+  const prevWindow = (globalThis as Record<string, unknown>).window;
+  const prevDocument = (globalThis as Record<string, unknown>).document;
+  const prevBroadcastChannel = (globalThis as Record<string, unknown>).BroadcastChannel;
+  const prevFetch = globalThis.fetch;
+
+  let visibilityState: 'visible' | 'hidden' = 'visible';
+  const docListeners = new Map<string, Set<() => void>>();
+  const sessionStore = new Map<string, string>();
+
+  const setVisibility = async (next: 'visible' | 'hidden') => {
+    visibilityState = next;
+    for (const listener of docListeners.get('visibilitychange') ?? []) {
+      listener();
+    }
+    await flushMicrotasks();
+  };
+
+  class MockBroadcastChannel {
+    onmessage: ((ev: MessageEvent) => void) | null = null;
+    postMessage() {}
+    close() {}
+  }
+
+  const makeState = (topic: string) => ({
+    phase: 'lobby' as const,
+    topic,
+    faculty: 'en' as const,
+    mode: 'ladder' as const,
+    puzzleId: 'ladder-04',
+    durationSec: 60,
+    startedAt: 0,
+    countdownEndsAt: 0,
+    members: [{ id: 'host-1', name: 'Teacher', faculty: 'en', isHost: true }],
+    scores: [],
+    mistakes: [],
+  });
+
+  type PendingGet = {
+    signal?: AbortSignal;
+    aborted: boolean;
+    resolve: (res: Response) => void;
+    reject: (err: unknown) => void;
+  };
+  let inFlightGets = 0;
+  let peakInFlightGets = 0;
+  let totalGets = 0;
+  let pendingGets: PendingGet[] = [];
+  let autoMode: 'hang' | 'ok' = 'hang';
+
+  const jsonRes = (body: unknown, status = 200): Response =>
+    ({
+      ok: status >= 200 && status < 300,
+      status,
+      json: async () => body,
+    }) as unknown as Response;
+
+  const mockFetch = ((input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+    const url = String(input);
+    const method = (init?.method ?? 'GET').toUpperCase();
+    if (method === 'POST' && url.startsWith('/api/room')) {
+      return Promise.resolve(jsonRes({ ok: true, state: makeState('Initial Topic') }));
+    }
+    if (method === 'GET' && url.startsWith('/api/room')) {
+      totalGets += 1;
+      if (autoMode === 'ok') {
+        return Promise.resolve(jsonRes({ ok: true, state: makeState('Recovered Topic') }));
+      }
+      inFlightGets += 1;
+      peakInFlightGets = Math.max(peakInFlightGets, inFlightGets);
+      return new Promise<Response>((resolve, reject) => {
+        const entry: PendingGet = {
+          signal: init?.signal ?? undefined,
+          aborted: false,
+          resolve: (res) => {
+            inFlightGets -= 1;
+            resolve(res);
+          },
+          reject: (err) => {
+            inFlightGets -= 1;
+            reject(err);
+          },
+        };
+        pendingGets.push(entry);
+        init?.signal?.addEventListener(
+          'abort',
+          () => {
+            entry.aborted = true;
+            entry.reject(new DOMException('Aborted', 'AbortError'));
+          },
+          { once: true },
+        );
+      });
+    }
+    return Promise.reject(new Error(`Unexpected fetch ${method} ${url}`));
+  }) as typeof fetch;
+
+  try {
+    (globalThis as Record<string, unknown>).window = {
+      setTimeout: fakeSetTimeout,
+      clearTimeout: fakeClearTimeout,
+      setInterval: fakeSetInterval,
+      clearInterval: fakeClearInterval,
+      sessionStorage: {
+        getItem: (k: string) => sessionStore.get(k) ?? null,
+        setItem: (k: string, v: string) => sessionStore.set(k, v),
+        removeItem: (k: string) => sessionStore.delete(k),
+      },
+      location: { href: 'https://tohe-ulis.pages.dev/' },
+    };
+    (globalThis as Record<string, unknown>).document = {
+      get visibilityState() {
+        return visibilityState;
+      },
+      addEventListener: (event: string, fn: () => void) => {
+        if (!docListeners.has(event)) docListeners.set(event, new Set());
+        docListeners.get(event)!.add(fn);
+      },
+      removeEventListener: (event: string, fn: () => void) => {
+        docListeners.get(event)?.delete(fn);
+      },
+    };
+    (globalThis as Record<string, unknown>).BroadcastChannel = MockBroadcastChannel;
+    globalThis.fetch = mockFetch;
+
+    // Create room -> upgrades to relay and schedules first poll at 1600ms
+    createRoom({ id: 'host-1', name: 'Teacher', faculty: 'en' });
+    await flushMicrotasks();
+    assert.equal(totalGets, 0);
+
+    // 1. Advance 1600ms -> first hung GET starts; advancing another 4900ms must NOT start a second overlapping GET
+    await advanceTime(1600);
+    assert.equal(totalGets, 1);
+    assert.equal(inFlightGets, 1);
+    await advanceTime(4900);
+    assert.equal(totalGets, 1);
+    assert.equal(peakInFlightGets, 1);
+
+    // 2. At 5000ms total latency, timeout aborts hung request and backs off to 3200ms
+    await advanceTime(100);
+    assert.equal(pendingGets[0].aborted, true);
+    assert.equal(inFlightGets, 0);
+
+    // No poll before 3200ms
+    await advanceTime(3100);
+    assert.equal(totalGets, 1);
+    await advanceTime(100);
+    assert.equal(totalGets, 2);
+    assert.equal(peakInFlightGets, 1);
+
+    // Second consecutive timeout -> backs off to capped 4800ms (< 5000ms)
+    await advanceTime(5000);
+    assert.equal(pendingGets[1].aborted, true);
+    await advanceTime(4700);
+    assert.equal(totalGets, 2);
+    await advanceTime(100);
+    assert.equal(totalGets, 3);
+
+    // 3. Hiding tab aborts pending poll and emits 0 polls while hidden
+    assert.equal(inFlightGets, 1);
+    await setVisibility('hidden');
+    assert.equal(pendingGets[2].aborted, true);
+    assert.equal(inFlightGets, 0);
+
+    const getsWhileHiddenStart = totalGets;
+    await advanceTime(30_000);
+    assert.equal(totalGets, getsWhileHiddenStart);
+
+    // 4. Becoming visible resumes immediately; recovery resets backoff to 1600ms
+    autoMode = 'ok';
+    await setVisibility('visible');
+    assert.equal(totalGets, getsWhileHiddenStart + 1);
+    assert.equal(getRoomSnapshot()?.topic, 'Recovered Topic');
+
+    // Verify backoff reset to 1600ms after recovery
+    autoMode = 'hang';
+    pendingGets = [];
+    const getsAfterRecovery = totalGets;
+    await advanceTime(1599);
+    assert.equal(totalGets, getsAfterRecovery);
+    await advanceTime(1);
+    assert.equal(totalGets, getsAfterRecovery + 1);
+    assert.equal(inFlightGets, 1);
+
+    // 5. leaveRoom() aborts pending poll and blocks stale state writes even if a fetch ignores abort
+    let staleResolve!: (res: Response) => void;
+    globalThis.fetch = ((_input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+      const method = (init?.method ?? 'GET').toUpperCase();
+      if (method === 'POST') {
+        return Promise.resolve(jsonRes({ ok: true, state: makeState('Stale Leave Echo') }));
+      }
+      return new Promise<Response>((resolve) => {
+        staleResolve = resolve;
+      });
+    }) as typeof fetch;
+
+    leaveRoom();
+    await flushMicrotasks();
+    assert.equal(pendingGets[0].aborted, true);
+    assert.equal(getRoomSnapshot(), null);
+
+    // Start a fresh room, issue a poll whose fetch ignores abort, then leaveRoom() and resolve stale response
+    globalThis.fetch = ((_input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+      const method = (init?.method ?? 'GET').toUpperCase();
+      if (method === 'POST') {
+        return Promise.resolve(jsonRes({ ok: true, state: makeState('Room 2') }));
+      }
+      return new Promise<Response>((resolve) => {
+        staleResolve = resolve;
+      });
+    }) as typeof fetch;
+
+    createRoom({ id: 'host-2', name: 'Teacher 2', faculty: 'en' });
+    await flushMicrotasks();
+    await advanceTime(1600);
+    assert.ok(staleResolve);
+
+    leaveRoom();
+    await flushMicrotasks();
+    assert.equal(getRoomSnapshot(), null);
+
+    // Resolve stale in-flight poll after leaveRoom() — must NOT overwrite state
+    staleResolve(jsonRes({ ok: true, state: makeState('Stale Overwrite') }));
+    await flushMicrotasks();
+    assert.equal(getRoomSnapshot(), null);
+    assert.equal(peakInFlightGets, 1);
+  } finally {
+    leaveRoom();
+    if (prevWindow === undefined) {
+      delete (globalThis as Record<string, unknown>).window;
+    } else {
+      (globalThis as Record<string, unknown>).window = prevWindow;
+    }
+    if (prevDocument === undefined) {
+      delete (globalThis as Record<string, unknown>).document;
+    } else {
+      (globalThis as Record<string, unknown>).document = prevDocument;
+    }
+    if (prevBroadcastChannel === undefined) {
+      delete (globalThis as Record<string, unknown>).BroadcastChannel;
+    } else {
+      (globalThis as Record<string, unknown>).BroadcastChannel = prevBroadcastChannel;
+    }
+    globalThis.fetch = prevFetch;
+  }
+});
+
+test('test_stage_wall_poller_guards_visibility_backoff_and_fetch_delta', async () => {
+  const flushMicrotasks = async () => {
+    for (let i = 0; i < 6; i += 1) {
+      await Promise.resolve();
+    }
+  };
+
+  const jsonRes = (body: unknown, status = 200): Response =>
+    ({
+      ok: status >= 200 && status < 300,
+      status,
+      json: async () => body,
+    }) as unknown as Response;
+
+  let fakeNow = 2_000_000;
+  let nextTimerId = 1;
+  const timers = new Map<number, { dueAt: number; fn: () => void }>();
+
+  const prevSetTimeout = globalThis.setTimeout;
+  const prevClearTimeout = globalThis.clearTimeout;
+  const prevDocument = (globalThis as Record<string, unknown>).document;
+  const prevFetch = globalThis.fetch;
+
+  let visibilityState: 'visible' | 'hidden' = 'visible';
+  const docListeners = new Map<string, Set<() => void>>();
+
+  const setVisibility = async (next: 'visible' | 'hidden') => {
+    visibilityState = next;
+    for (const listener of docListeners.get('visibilitychange') ?? []) {
+      listener();
+    }
+    await flushMicrotasks();
+  };
+
+  const advanceTime = async (ms: number) => {
+    const target = fakeNow + ms;
+    while (true) {
+      let earliestId: number | null = null;
+      let earliestDue = Infinity;
+      for (const [id, entry] of timers.entries()) {
+        if (entry.dueAt <= target && entry.dueAt < earliestDue) {
+          earliestDue = entry.dueAt;
+          earliestId = id;
+        }
+      }
+      if (earliestId === null) break;
+      const entry = timers.get(earliestId);
+      if (!entry) break;
+      fakeNow = entry.dueAt;
+      timers.delete(earliestId);
+      entry.fn();
+      await flushMicrotasks();
+    }
+    fakeNow = target;
+    await flushMicrotasks();
+  };
+
+  let inFlight = 0;
+  let peakInFlight = 0;
+  let requestCount = 0;
+  let lastUrl = '';
+  let nextEntries: Array<{ id: string; code: string; dna: ReturnType<typeof createDefaultDna>; createdAt: number }> = [];
+  let hangMode = true;
+  let pendingResolve: ((res: Response) => void) | null = null;
+  let lastAborted = false;
+  let poller: ReturnType<typeof createWallPollScheduler> | null = null;
+
+  try {
+    (globalThis as unknown as Record<string, unknown>).setTimeout = (fn: () => void, delay = 0) => {
+      const id = nextTimerId++;
+      timers.set(id, { dueAt: fakeNow + delay, fn });
+      return id;
+    };
+    (globalThis as unknown as Record<string, unknown>).clearTimeout = (id: number) => {
+      timers.delete(id);
+    };
+    (globalThis as Record<string, unknown>).document = {
+      get visibilityState() {
+        return visibilityState;
+      },
+      addEventListener: (event: string, fn: () => void) => {
+        if (!docListeners.has(event)) docListeners.set(event, new Set());
+        docListeners.get(event)!.add(fn);
+      },
+      removeEventListener: (event: string, fn: () => void) => {
+        docListeners.get(event)?.delete(fn);
+      },
+    };
+
+    globalThis.fetch = ((input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+      lastUrl = String(input);
+      requestCount += 1;
+      inFlight += 1;
+      peakInFlight = Math.max(peakInFlight, inFlight);
+      lastAborted = false;
+
+      if (!hangMode) {
+        inFlight -= 1;
+        return Promise.resolve(jsonRes({ ok: true, serverTime: fakeNow, entries: nextEntries }));
+      }
+
+      return new Promise<Response>((resolve, reject) => {
+        pendingResolve = (res) => {
+          inFlight -= 1;
+          resolve(res);
+        };
+        init?.signal?.addEventListener(
+          'abort',
+          () => {
+            lastAborted = true;
+            inFlight -= 1;
+            reject(new DOMException('Aborted', 'AbortError'));
+          },
+          { once: true },
+        );
+      });
+    }) as typeof fetch;
+
+    let cursorTs = 0;
+    let cursorId = '';
+    poller = createWallPollScheduler(
+      async (signal) => {
+        const res = await fetchWallDelta('ULIS26', cursorTs, {
+          signal,
+          afterId: cursorId || undefined,
+        });
+        if (signal.aborted) return false;
+        if (res.remoteEntries.length > 0) {
+          for (const r of res.remoteEntries) {
+            if (r.createdAt > cursorTs || (r.createdAt === cursorTs && r.id > cursorId)) {
+              cursorTs = r.createdAt;
+              cursorId = r.id;
+            }
+          }
+          return true;
+        }
+        return false;
+      },
+      { baseMs: STAGE_POLL_BASE_MS, maxIdleMs: STAGE_POLL_MAX_IDLE_MS },
+    );
+
+    // 1. Under 5000ms latency, never exceeds 1 in-flight request
+    poller.start();
+    await flushMicrotasks();
+    assert.equal(requestCount, 1);
+    assert.equal(inFlight, 1);
+    await advanceTime(5000);
+    assert.equal(requestCount, 1);
+    assert.equal(peakInFlight, 1);
+
+    // Resolve the slow request with 1 figurine -> advances composite cursor (since, afterId)
+    const dna = createDefaultDna({ baseId: 'lotus', lang: 'en' });
+    pendingResolve!(
+      jsonRes({
+        ok: true,
+        serverTime: 5000,
+        entries: [{ id: 'fig_cursor_1', code: 'ULIS26', dna, createdAt: 5000 }],
+      }),
+    );
+    await flushMicrotasks();
+    assert.equal(cursorTs, 5000);
+    assert.equal(cursorId, 'fig_cursor_1');
+    assert.equal(poller.getCurrentDelayMs(), 2500);
+
+    // 2. Idle polls send afterId and back off from 2500ms -> 3750ms -> 5000ms
+    hangMode = false;
+    nextEntries = [];
+    await advanceTime(2500);
+    assert.equal(requestCount, 2);
+    assert.match(lastUrl, /since=5000/);
+    assert.match(lastUrl, /afterId=fig_cursor_1/);
+    assert.equal(poller.getCurrentDelayMs(), 3750);
+
+    await advanceTime(3750);
+    assert.equal(requestCount, 3);
+    assert.equal(poller.getCurrentDelayMs(), 5000);
+
+    // 3. Local BroadcastChannel activity resets idle backoff immediately to 2500ms
+    poller.notifyActivity();
+    assert.equal(poller.getCurrentDelayMs(), 2500);
+    await advanceTime(2500);
+    assert.equal(requestCount, 4);
+
+    // 4. Hiding tab aborts pending request and halts further polls until visible
+    hangMode = true;
+    await advanceTime(3750);
+    assert.equal(requestCount, 5);
+    assert.equal(inFlight, 1);
+
+    await setVisibility('hidden');
+    assert.equal(lastAborted, true);
+    assert.equal(inFlight, 0);
+
+    await advanceTime(30_000);
+    assert.equal(requestCount, 5);
+
+    // Becoming visible immediately resumes polling
+    hangMode = false;
+    nextEntries = [{ id: 'fig_cursor_2', code: 'ULIS26', dna, createdAt: 5000 }];
+    await setVisibility('visible');
+    assert.equal(requestCount, 6);
+    assert.equal(cursorId, 'fig_cursor_2');
+    assert.equal(poller.getCurrentDelayMs(), 2500);
+
+    poller.stop();
+
+    // 5. Standalone fetchWallDelta applies 6000ms timeout fallback when no signal is passed
+    hangMode = true;
+    const timeoutPromise = fetchWallDelta('ULIS26', 5000, { afterId: 'fig_cursor_2' });
+    await flushMicrotasks();
+    await advanceTime(5999);
+    assert.equal(lastAborted, false);
+    await advanceTime(1);
+    const timeoutRes = await timeoutPromise;
+    assert.equal(lastAborted, true);
+    assert.equal(timeoutRes.online, false);
+
+    assert.equal(peakInFlight, 1);
+  } finally {
+    poller?.stop();
+    globalThis.setTimeout = prevSetTimeout;
+    globalThis.clearTimeout = prevClearTimeout;
+    if (prevDocument === undefined) {
+      delete (globalThis as Record<string, unknown>).document;
+    } else {
+      (globalThis as Record<string, unknown>).document = prevDocument;
+    }
+    globalThis.fetch = prevFetch;
+  }
 });

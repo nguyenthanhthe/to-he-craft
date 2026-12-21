@@ -306,14 +306,24 @@ export interface WallDeltaResult {
   serverTime?: number;
 }
 
+export interface FetchWallDeltaOptions {
+  signal?: AbortSignal;
+  afterId?: string;
+}
+
+const WALL_FETCH_TIMEOUT_MS = 6000;
+export const STAGE_POLL_BASE_MS = 2500;
+export const STAGE_POLL_MAX_IDLE_MS = 5000;
+
 /**
- * Poll delta figurines newer than `since` from `/api/wall`, merging with local cache gracefully.
+ * Poll delta figurines newer than `(since, afterId)` from `/api/wall`, merging with local cache gracefully.
  * Returns `remoteEntries` and `serverTime` separately so `/stage` tracks its D1 cursor without
  * client-clock skew from local BroadcastChannel bursts.
  */
 export async function fetchWallDelta(
   rawCode: string,
   since: number,
+  options?: FetchWallDeltaOptions,
 ): Promise<WallDeltaResult> {
   const code = normalizeWallCode(rawCode);
   const localNew = readLocalEntries(code).filter((e) => e.createdAt >= since);
@@ -322,11 +332,32 @@ export async function fetchWallDelta(
     return { online: false, entries: localNew, remoteEntries: [] };
   }
 
+  const externalSignal = options?.signal;
+  if (externalSignal?.aborted) {
+    return { online: false, entries: localNew, remoteEntries: [] };
+  }
+
+  const controller = new AbortController();
+  const onExternalAbort = () => controller.abort();
+  externalSignal?.addEventListener('abort', onExternalAbort, { once: true });
+  const timeoutId = setTimeout(() => {
+    controller.abort();
+  }, WALL_FETCH_TIMEOUT_MS);
+
   try {
-    const res = await fetch(
-      `/api/wall?code=${encodeURIComponent(code)}&since=${encodeURIComponent(String(Math.max(0, Math.floor(since))))}`,
-      { cache: 'no-store' },
-    );
+    const params = new URLSearchParams({
+      code,
+      since: String(Math.max(0, Math.floor(since))),
+    });
+    const afterId = options?.afterId?.trim();
+    if (afterId) {
+      params.set('afterId', afterId);
+    }
+
+    const res = await fetch(`/api/wall?${params.toString()}`, {
+      cache: 'no-store',
+      signal: controller.signal,
+    });
     if (!res.ok) {
       return { online: false, entries: localNew, remoteEntries: [] };
     }
@@ -358,7 +389,147 @@ export async function fetchWallDelta(
     };
   } catch {
     return { online: false, entries: localNew, remoteEntries: [] };
+  } finally {
+    clearTimeout(timeoutId);
+    externalSignal?.removeEventListener('abort', onExternalAbort);
   }
+}
+
+export interface WallPollScheduler {
+  start: () => void;
+  stop: () => void;
+  notifyActivity: () => void;
+  getCurrentDelayMs: () => number;
+}
+
+/**
+ * Serialized `setTimeout` poller with `AbortController`, `document.visibilitychange` pause/resume,
+ * and idle backoff (`2500ms` -> `5000ms`), resetting immediately to `2500ms` on activity.
+ */
+export function createWallPollScheduler(
+  runPoll: (signal: AbortSignal, isInitial: boolean) => Promise<boolean>,
+  options?: {
+    baseMs?: number;
+    maxIdleMs?: number;
+  },
+): WallPollScheduler {
+  const baseMs = options?.baseMs ?? STAGE_POLL_BASE_MS;
+  const maxIdleMs = options?.maxIdleMs ?? STAGE_POLL_MAX_IDLE_MS;
+
+  let active = false;
+  let inFlight = false;
+  let hasPolled = false;
+  let idleStreak = 0;
+  let timerId: ReturnType<typeof setTimeout> | null = null;
+  let abortController: AbortController | null = null;
+  let visibilityHandler: (() => void) | null = null;
+
+  const isHidden = () =>
+    typeof document !== 'undefined' && document.visibilityState === 'hidden';
+
+  const currentDelay = () => {
+    if (idleStreak <= 0) return baseMs;
+    return Math.min(maxIdleMs, Math.round(baseMs + idleStreak * ((maxIdleMs - baseMs) / 2)));
+  };
+
+  const clearScheduled = () => {
+    if (timerId !== null) {
+      clearTimeout(timerId);
+      timerId = null;
+    }
+  };
+
+  const abortInFlight = () => {
+    if (abortController) {
+      abortController.abort();
+      abortController = null;
+    }
+    inFlight = false;
+  };
+
+  const scheduleNext = (delayMs: number) => {
+    clearScheduled();
+    if (!active || isHidden() || inFlight) return;
+    timerId = setTimeout(() => {
+      timerId = null;
+      void executePoll();
+    }, delayMs);
+  };
+
+  const executePoll = async () => {
+    if (!active || inFlight || isHidden()) return;
+    clearScheduled();
+
+    const controller = new AbortController();
+    abortController = controller;
+    inFlight = true;
+    const isInitial = !hasPolled;
+    let receivedNewEntries = false;
+
+    try {
+      receivedNewEntries = await runPoll(controller.signal, isInitial);
+      hasPolled = true;
+    } catch {
+      receivedNewEntries = false;
+    } finally {
+      if (abortController === controller) {
+        abortController = null;
+        inFlight = false;
+      }
+      if (active && !isHidden() && !controller.signal.aborted) {
+        if (receivedNewEntries) {
+          idleStreak = 0;
+        } else {
+          idleStreak = Math.min(2, idleStreak + 1);
+        }
+        scheduleNext(currentDelay());
+      }
+    }
+  };
+
+  return {
+    start() {
+      if (active) return;
+      active = true;
+      idleStreak = 0;
+
+      if (typeof document !== 'undefined') {
+        visibilityHandler = () => {
+          if (!active) return;
+          if (isHidden()) {
+            clearScheduled();
+            abortInFlight();
+          } else if (!inFlight) {
+            clearScheduled();
+            void executePoll();
+          }
+        };
+        document.addEventListener('visibilitychange', visibilityHandler);
+      }
+
+      if (!isHidden()) {
+        void executePoll();
+      }
+    },
+    stop() {
+      active = false;
+      clearScheduled();
+      abortInFlight();
+      if (visibilityHandler && typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', visibilityHandler);
+      }
+      visibilityHandler = null;
+    },
+    notifyActivity() {
+      idleStreak = 0;
+      if (active && !isHidden() && !inFlight && timerId !== null) {
+        scheduleNext(baseMs);
+      }
+    },
+    getCurrentDelayMs() {
+      return currentDelay();
+    },
+  };
 }
 
 /**

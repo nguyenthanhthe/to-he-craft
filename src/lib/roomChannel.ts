@@ -132,6 +132,8 @@ interface RoomSession {
 const SESSION_KEY = 'tohe-room-session';
 const RELAY_URL = '/api/room';
 const POLL_MS = 1600;
+const POLL_TIMEOUT_MS = 5000;
+const POLL_MAX_BACKOFF_MS = 4800;
 const RELAY_CONNECTED_MS = 8000;
 const GUEST_PRUNE_MS = 8000;
 const LOCAL_HOST_SILENCE_MS = 12000;
@@ -175,6 +177,11 @@ let lastRosterAt = 0; // local: roster từ Host gần nhất
 let lastRelayOkAt = 0; // relay: server trả lời OK gần nhất
 
 let pollTimer: number | null = null;
+let pollAbortController: AbortController | null = null;
+let pollInFlight = false;
+let consecutivePollFailures = 0;
+let sessionEpoch = 0;
+let visibilityListener: (() => void) | null = null;
 let localHostTimer: number | null = null;
 let guestTimer: number | null = null;
 let countdownTimer: number | null = null;
@@ -383,8 +390,11 @@ async function relayPost(action: string, payload: Record<string, unknown>): Prom
 }
 
 async function relayPostSafe(action: string, payload: Record<string, unknown>): Promise<boolean> {
+  const epoch = sessionEpoch;
+  const pin = session?.pin;
   try {
     const state = await relayPost(action, payload);
+    if (epoch !== sessionEpoch || !session || session.pin !== pin) return false;
     if (state) applyServerState(state);
     lastRelayOkAt = Date.now();
     emit();
@@ -394,23 +404,138 @@ async function relayPostSafe(action: string, payload: Record<string, unknown>): 
   }
 }
 
+function isDocumentHidden(): boolean {
+  return typeof document !== 'undefined' && document.visibilityState === 'hidden';
+}
+
+function clearPollTimer(): void {
+  if (pollTimer !== null) {
+    window.clearTimeout(pollTimer);
+    pollTimer = null;
+  }
+}
+
+function abortActivePoll(): void {
+  if (pollAbortController) {
+    pollAbortController.abort();
+    pollAbortController = null;
+  }
+  pollInFlight = false;
+}
+
+function detachVisibilityListener(): void {
+  if (visibilityListener && typeof document !== 'undefined') {
+    document.removeEventListener('visibilitychange', visibilityListener);
+  }
+  visibilityListener = null;
+}
+
+function nextPollDelayMs(): number {
+  if (consecutivePollFailures <= 0) return POLL_MS;
+  return Math.min(POLL_MAX_BACKOFF_MS, POLL_MS * 2 ** consecutivePollFailures);
+}
+
+function scheduleRelayPoll(delayMs: number, epoch: number): void {
+  clearPollTimer();
+  if (epoch !== sessionEpoch || !session || session.mode !== 'relay' || isDocumentHidden()) {
+    return;
+  }
+  pollTimer = window.setTimeout(() => {
+    pollTimer = null;
+    if (epoch !== sessionEpoch || !session || session.mode !== 'relay' || isDocumentHidden()) {
+      return;
+    }
+    void relayPollOnce();
+  }, delayMs);
+}
+
+function startRelayPolling(immediate: boolean): void {
+  const epoch = sessionEpoch;
+  consecutivePollFailures = 0;
+  clearPollTimer();
+  abortActivePoll();
+  detachVisibilityListener();
+
+  if (typeof document !== 'undefined') {
+    visibilityListener = () => {
+      if (epoch !== sessionEpoch || !session || session.mode !== 'relay') return;
+      if (isDocumentHidden()) {
+        clearPollTimer();
+        abortActivePoll();
+      } else if (!pollInFlight) {
+        clearPollTimer();
+        void relayPollOnce();
+      }
+    };
+    document.addEventListener('visibilitychange', visibilityListener);
+  }
+
+  if (isDocumentHidden()) return;
+  if (immediate) {
+    void relayPollOnce();
+  } else {
+    scheduleRelayPoll(POLL_MS, epoch);
+  }
+}
+
 async function relayPollOnce(): Promise<void> {
   if (!session || session.mode !== 'relay') return;
-  const params = new URLSearchParams({ pin: session.pin });
+  if (pollInFlight || isDocumentHidden()) return;
+
+  clearPollTimer();
+  const epoch = sessionEpoch;
+  const pin = session.pin;
+  const params = new URLSearchParams({ pin });
   params.set('pingId', session.self.id);
   params.set('pingName', session.self.name);
   params.set('pingFaculty', session.self.faculty);
+
+  const controller = new AbortController();
+  pollAbortController = controller;
+  pollInFlight = true;
+  let timedOut = false;
+  const timeoutId = window.setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, POLL_TIMEOUT_MS);
+
   try {
-    const response = await fetch(`${RELAY_URL}?${params.toString()}`);
+    const response = await fetch(`${RELAY_URL}?${params.toString()}`, {
+      signal: controller.signal,
+    });
+    if (epoch !== sessionEpoch || !session || session.mode !== 'relay' || session.pin !== pin) {
+      return;
+    }
     if (!response.ok) throw new Error(`relay ${response.status}`);
     const data = (await response.json()) as { ok: boolean; state?: ServerState };
+    if (epoch !== sessionEpoch || !session || session.mode !== 'relay' || session.pin !== pin) {
+      return;
+    }
     if (!data.ok || !data.state) throw new Error('relay bad payload');
     applyServerState(data.state);
     lastRelayOkAt = Date.now();
+    consecutivePollFailures = 0;
+    emit();
   } catch {
-    // Poll hỏng tạm thời — giữ mirror, connected sẽ tự false nếu kéo dài.
+    if (epoch !== sessionEpoch || !session || session.mode !== 'relay' || session.pin !== pin) {
+      return;
+    }
+    if (!timedOut && isDocumentHidden()) {
+      return;
+    }
+    // Poll hỏng tạm thời — giữ mirror, backoff nhẹ dưới 5s, connected sẽ tự false nếu kéo dài.
+    consecutivePollFailures += 1;
+    emit();
+  } finally {
+    window.clearTimeout(timeoutId);
+    if (pollAbortController === controller) {
+      pollAbortController = null;
+      pollInFlight = false;
+    }
+    if (epoch === sessionEpoch && session?.mode === 'relay' && session.pin === pin && !isDocumentHidden()) {
+      scheduleRelayPoll(nextPollDelayMs(), epoch);
+    }
   }
-  emit();
 }
 
 function broadcastLocalSnapshot(): void {
@@ -564,10 +689,10 @@ function wireChannel(): void {
 /* ============================ Session setup ============================ */
 
 function clearTimers(): void {
-  if (pollTimer !== null) {
-    window.clearInterval(pollTimer);
-    pollTimer = null;
-  }
+  clearPollTimer();
+  abortActivePoll();
+  detachVisibilityListener();
+  consecutivePollFailures = 0;
   if (localHostTimer !== null) {
     window.clearInterval(localHostTimer);
     localHostTimer = null;
@@ -595,6 +720,7 @@ function persistSession(): void {
 }
 
 function startSession(next: RoomSession): void {
+  sessionEpoch += 1;
   clearTimers();
   session = next;
   members = new Map();
@@ -615,9 +741,8 @@ function startSession(next: RoomSession): void {
   wireChannel();
 
   if (session.mode === 'relay') {
-    // Poll duy nhất cho cả giữ kết nối + nhận state.
-    pollTimer = window.setInterval(() => void relayPollOnce(), POLL_MS);
-    void relayPollOnce();
+    // Poll duy nhất cho cả giữ kết nối + nhận state (tuần tự, có timeout + visibility pause).
+    startRelayPolling(true);
   } else {
     // Local v1: Host prune + phát roster định kỳ; guest ping 3s.
     if (session.isHost) {
@@ -709,7 +834,7 @@ export function createRoom(self: RoomSelf): string {
         lastRelayOkAt = Date.now();
         persistSession();
         clearTimers();
-        pollTimer = window.setInterval(() => void relayPollOnce(), POLL_MS);
+        startRelayPolling(false);
         broadcastLocalSnapshot();
         emit();
       }
@@ -752,7 +877,7 @@ export function joinRoom(pin: string, self: RoomSelf): void {
         lastRelayOkAt = Date.now();
         persistSession();
         clearTimers();
-        pollTimer = window.setInterval(() => void relayPollOnce(), POLL_MS);
+        startRelayPolling(false);
         broadcastLocalSnapshot();
         emit();
       }
@@ -774,6 +899,8 @@ export function leaveRoom(): void {
       send({ type: 'leave', id: session.self.id });
     }
   }
+  sessionEpoch += 1;
+  abortActivePoll();
   clearTimers();
   try {
     channel?.close();

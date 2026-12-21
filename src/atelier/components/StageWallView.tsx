@@ -66,12 +66,15 @@ import {
   computeStageCanvasDpr,
   computeStageFigurineSize,
   computeStageTraySlot,
+  createWallPollScheduler,
   fetchWallDelta,
   generateWallCode,
   hasWallEntriesChanged,
   isStageAnimationActive,
   mergeWallEntries,
   normalizeWallCode,
+  STAGE_POLL_BASE_MS,
+  STAGE_POLL_MAX_IDLE_MS,
   submitFigurineToWall,
   subscribeLocalWall,
   type WallEntry,
@@ -194,6 +197,7 @@ export function StageWallView() {
   const placedRef = useRef<PlacedFigurine[]>([]);
   const seenIdsRef = useRef<Set<string>>(new Set());
   const lastServerCursorRef = useRef<number>(0);
+  const lastServerEntryIdRef = useRef<string>('');
   const lastServerTimeRef = useRef<number>(0);
   const paSoundRef = useRef<boolean>(true);
   const burstTimersRef = useRef<number[]>([]);
@@ -299,49 +303,65 @@ export function StageWallView() {
     }
   }, [cancelPendingVoice]);
 
-  // Poll `/api/wall` delta every 2.5s + instant local BroadcastChannel sync
+  // Poll `/api/wall` delta with serialized timeout/backoff + instant local BroadcastChannel sync
   useEffect(() => {
     entriesRef.current = [];
     seenIdsRef.current.clear();
     placedRef.current = [];
     lastServerCursorRef.current = 0;
+    lastServerEntryIdRef.current = '';
     lastServerTimeRef.current = 0;
     wakeRenderRef.current?.(true);
 
+    let active = true;
+    const poller = createWallPollScheduler(
+      async (signal, initial) => {
+        const res = await fetchWallDelta(wallCode, lastServerCursorRef.current, {
+          signal,
+          afterId: lastServerEntryIdRef.current || undefined,
+        });
+        if (!active || signal.aborted) return false;
+        setOnline(res.online);
+        if (typeof res.serverTime === 'number') {
+          lastServerTimeRef.current = res.serverTime;
+        }
+        // Advance D1 composite server cursor (createdAt, id) strictly from remote D1 rows
+        if (res.remoteEntries.length > 0) {
+          let maxRemoteTs = lastServerCursorRef.current;
+          let maxRemoteId = lastServerEntryIdRef.current;
+          for (const r of res.remoteEntries) {
+            if (r.createdAt > maxRemoteTs || (r.createdAt === maxRemoteTs && r.id > maxRemoteId)) {
+              maxRemoteTs = r.createdAt;
+              maxRemoteId = r.id;
+            }
+          }
+          lastServerCursorRef.current = maxRemoteTs;
+          lastServerEntryIdRef.current = maxRemoteId;
+        }
+        if (res.entries.length > 0) {
+          ingestEntries(res.entries, !initial);
+        }
+        return res.remoteEntries.length > 0;
+      },
+      {
+        baseMs: STAGE_POLL_BASE_MS,
+        maxIdleMs: STAGE_POLL_MAX_IDLE_MS,
+      },
+    );
+
     const unsubscribe = subscribeLocalWall(wallCode, (localEntries) => {
+      if (localEntries.length > 0) {
+        poller.notifyActivity();
+      }
       ingestEntries(localEntries, true);
     });
 
-    let active = true;
-    const poll = async (initial: boolean) => {
-      const res = await fetchWallDelta(wallCode, lastServerCursorRef.current);
-      if (!active) return;
-      setOnline(res.online);
-      if (typeof res.serverTime === 'number') {
-        lastServerTimeRef.current = res.serverTime;
-      }
-      // Advance D1 server cursor strictly from remote D1 timestamps (immune to local clock skew)
-      if (res.remoteEntries.length > 0) {
-        let maxRemoteTs = lastServerCursorRef.current;
-        for (const r of res.remoteEntries) {
-          if (r.createdAt > maxRemoteTs) maxRemoteTs = r.createdAt;
-        }
-        lastServerCursorRef.current = maxRemoteTs;
-      }
-      if (res.entries.length > 0) {
-        ingestEntries(res.entries, !initial);
-      }
-    };
-
-    void poll(true);
-    const timer = window.setInterval(() => {
-      void poll(false);
-    }, 2500);
+    poller.start();
 
     return () => {
       active = false;
+      poller.stop();
       unsubscribe();
-      window.clearInterval(timer);
       if (spotlightTimerRef.current !== null) {
         window.clearTimeout(spotlightTimerRef.current);
       }
