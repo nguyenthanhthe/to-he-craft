@@ -5,10 +5,10 @@
     "workers":  [
                     {
                         "role":  "gameplay",
-                        "state":  "ready",
-                        "outcome":  "in_progress",
+                        "state":  "succeeded",
+                        "outcome":  "unknown",
                         "liveness":  "live",
-                        "sha":  "9d9b47ed3b99fe483eda3f743579e8bbaed7f55f"
+                        "sha":  "ba855f13ebc779c972d93486a83b8f04d831404d"
                     },
                     {
                         "role":  "qa",
