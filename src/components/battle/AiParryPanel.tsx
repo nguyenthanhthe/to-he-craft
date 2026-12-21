@@ -1,7 +1,7 @@
 'use client';
 
 import { AlertCircle, CheckCircle2, Mic, MicOff, Send, Sparkles, Volume2 } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { EvaluateRequest, EvaluateResponse, NPCEmotion, QuestTurn } from '@/types';
 import { evaluateHeuristic } from '@/lib/aiJudge';
 import { getFigurineByCampaignId } from '@/lib/artCatalog';
@@ -130,6 +130,7 @@ export function AiParryPanel({
   const [error, setError] = useState<string | null>(null);
   const [isListening, setIsListening] = useState(false);
   const recognitionRef = useRef<BrowserSpeechRecognitionInstance | null>(null);
+  const responseErrorId = useId();
 
   const speechLang = useMemo(
     () => resolveSpeechLang(campaignId, turn.npcLine, languageBadge),
@@ -409,6 +410,8 @@ export function AiParryPanel({
           value={input}
           disabled={disabled || submitting}
           maxLength={320}
+          invalid={Boolean(error)}
+          errorId={responseErrorId}
           onChange={(e) => {
             setInput(e.target.value);
             if (error) setError(null);
@@ -542,6 +545,7 @@ export function AiParryPanel({
 
       {error && (
         <div
+          id={responseErrorId}
           role="alert"
           className="mt-3 flex items-start gap-2 rounded-xl border border-[#FECACA] bg-[#FEF2F2] px-3 py-2 text-xs font-medium text-[#991B1B]"
         >
