@@ -30,6 +30,9 @@ import {
   type SkewerAssembly,
 } from './accessories3d';
 import { buildMascot3D } from './mascots3d';
+import { applyPlasticDoughStamp, DEFAULT_STAMP_RADIUS } from './doughPlasticity';
+
+export { applyPlasticDoughStamp } from './doughPlasticity';
 
 export interface DragPreview3D {
   accId: Exclude<AccessoryId, 'none'>;
@@ -92,6 +95,13 @@ export class ToHe3DStudio {
   private doughGroup: THREE.Group;
   private doughMesh: THREE.Mesh;
   private doughBasePos: Float32Array;
+  private doughPlasticPos: Float32Array;
+  private raycaster = new THREE.Raycaster();
+  private rayNdc = new THREE.Vector2();
+  private doughPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+  private doughPlaneUp = new THREE.Vector3(0, 1, 0);
+  private rayHitWorld = new THREE.Vector3();
+  private rayHitLocal = new THREE.Vector3();
   private doughCanvas: HTMLCanvasElement;
   private doughTexture: THREE.CanvasTexture;
   private doughMat: THREE.MeshPhysicalMaterial;
@@ -203,7 +213,9 @@ export class ToHe3DStudio {
       posAttr.setXYZ(i, x * 1.12, flatY, z * 1.04);
     }
     doughGeo.computeVertexNormals();
+    doughGeo.computeBoundingSphere();
     this.doughBasePos = new Float32Array(posAttr.array);
+    this.doughPlasticPos = new Float32Array(this.doughBasePos);
     this.doughMesh = new THREE.Mesh(doughGeo, this.doughMat);
     this.doughMesh.castShadow = true;
     this.doughMesh.receiveShadow = true;
@@ -687,6 +699,84 @@ export class ToHe3DStudio {
     this.camera.updateProjectionMatrix();
   }
 
+  /**
+   * Raycast a WebGL NDC coordinate onto the Phase 1 3D dough mesh and stamp a persistent
+   * plastic impression into `doughPlasticPos`. Falls back to intersecting the dough's
+   * horizontal plane (clamped to the mound rim) when fast drags overshoot the mesh silhouette.
+   */
+  stampDoughImpression(
+    ndcX: number,
+    ndcY: number,
+    strength: number,
+    radius = DEFAULT_STAMP_RADIUS,
+  ): boolean {
+    if (this.disposed) return false;
+    if (
+      !Number.isFinite(ndcX) ||
+      !Number.isFinite(ndcY) ||
+      !Number.isFinite(strength) ||
+      strength <= 0
+    ) {
+      return false;
+    }
+
+    const clampedX = Math.max(-1.5, Math.min(1.5, ndcX));
+    const clampedY = Math.max(-1.5, Math.min(1.5, ndcY));
+    this.camera.updateMatrixWorld();
+    this.doughGroup.updateMatrixWorld(true);
+    this.rayNdc.set(clampedX, clampedY);
+    this.raycaster.setFromCamera(this.rayNdc, this.camera);
+
+    const hits = this.raycaster.intersectObject(this.doughMesh, false);
+    if (hits.length > 0) {
+      this.rayHitLocal.copy(hits[0].point);
+      this.doughMesh.worldToLocal(this.rayHitLocal);
+    } else {
+      this.doughMesh.getWorldPosition(this.rayHitWorld);
+      this.doughPlane.setFromNormalAndCoplanarPoint(this.doughPlaneUp, this.rayHitWorld);
+      const planeHit = this.raycaster.ray.intersectPlane(this.doughPlane, this.rayHitWorld);
+      if (!planeHit) return false;
+      this.rayHitLocal.copy(this.rayHitWorld);
+      this.doughMesh.worldToLocal(this.rayHitLocal);
+
+      // Clamp fallback plane hit to dough rim so fast off-edge drags never produce wild offsets
+      const xzDist = Math.hypot(this.rayHitLocal.x, this.rayHitLocal.z);
+      const maxRim = 1.05;
+      if (xzDist > maxRim) {
+        const s = maxRim / xzDist;
+        this.rayHitLocal.x *= s;
+        this.rayHitLocal.z *= s;
+      }
+      this.rayHitLocal.y = Math.max(0, Math.min(0.7, this.rayHitLocal.y));
+    }
+
+    if (
+      !Number.isFinite(this.rayHitLocal.x) ||
+      !Number.isFinite(this.rayHitLocal.y) ||
+      !Number.isFinite(this.rayHitLocal.z)
+    ) {
+      return false;
+    }
+
+    return applyPlasticDoughStamp(
+      this.doughBasePos,
+      this.doughPlasticPos,
+      this.rayHitLocal,
+      strength,
+      radius,
+    );
+  }
+
+  /** Restore the 3D rice-dough mesh to its smooth initial mound shape. */
+  resetDoughShape(): void {
+    if (this.disposed) return;
+    this.doughPlasticPos.set(this.doughBasePos);
+    const posAttr = this.doughMesh.geometry.attributes.position as THREE.BufferAttribute;
+    (posAttr.array as Float32Array).set(this.doughBasePos);
+    posAttr.needsUpdate = true;
+    this.doughMesh.geometry.computeVertexNormals();
+  }
+
   render(state: Scene3DState, timeSec: number): void {
     if (this.disposed) return;
     this.applyAtmosphere(state.timeOfDay);
@@ -730,22 +820,45 @@ export class ToHe3DStudio {
         this.doughTexture.needsUpdate = true;
       }
 
-      // Organic soft-body vertex deformation under kneading fingertip!
+      // Layer subtle elastic rebound and breathing on top of persistent plastic dough shape
       const posAttr = this.doughMesh.geometry.attributes.position as THREE.BufferAttribute;
-      const breathe = 1 + Math.sin(timeSec * 2.4) * 0.018;
+      const breathe = 1 + Math.sin(timeSec * 2.4) * 0.012;
+      const doughRot = state.swirlAngle * 0.35;
+      this.doughMesh.rotation.y = doughRot;
+      const cosR = Math.cos(doughRot);
+      const sinR = Math.sin(doughRot);
+      const rawDentX = state.dentX * 0.85;
+      const rawDentZ = state.dentY * 0.85;
+      const localDentX = rawDentX * cosR - rawDentZ * sinR;
+      const localDentZ = rawDentX * sinR + rawDentZ * cosR;
+      const elasticStrength = state.dentStrength;
+
       for (let i = 0; i < posAttr.count; i += 1) {
-        const bx = this.doughBasePos[i * 3];
-        const by = this.doughBasePos[i * 3 + 1];
-        const bz = this.doughBasePos[i * 3 + 2];
-        const dist = Math.hypot(bx - state.dentX * 0.85, bz - state.dentY * 0.85);
-        const dent = state.dentStrength * Math.exp(-dist * dist * 3.4);
-        const bulge = state.dentStrength * 0.24 * Math.exp(-Math.pow(dist - 0.65, 2) * 3.0);
-        const yOff = by > 0 ? -dent * 0.26 + bulge * 0.14 : 0;
-        posAttr.setXYZ(i, bx * (breathe + bulge * 0.12), by * breathe + yOff, bz * (breathe + bulge * 0.12));
+        const idx = i * 3;
+        const by = this.doughBasePos[idx + 1];
+        const px = this.doughPlasticPos[idx];
+        const py = this.doughPlasticPos[idx + 1];
+        const pz = this.doughPlasticPos[idx + 2];
+
+        if (by <= 0) {
+          posAttr.setXYZ(i, px, py, pz);
+          continue;
+        }
+
+        let yOff = 0;
+        let radialScale = breathe;
+        if (elasticStrength > 0.004) {
+          const dist = Math.hypot(px - localDentX, pz - localDentZ);
+          const dent = elasticStrength * Math.exp(-dist * dist * 3.8);
+          const bulge = elasticStrength * 0.2 * Math.exp(-Math.pow(dist - 0.62, 2) * 3.2);
+          yOff = -dent * 0.085 + bulge * 0.045;
+          radialScale += bulge * 0.045;
+        }
+        const safeY = Math.max(0.02, py * breathe + yOff);
+        posAttr.setXYZ(i, px * radialScale, safeY, pz * radialScale);
       }
       posAttr.needsUpdate = true;
       this.doughMesh.geometry.computeVertexNormals();
-      this.doughMesh.rotation.y = state.swirlAngle * 0.35;
 
       // Animate Phase 1 whistle soundwave rings
       this.doughWhistleRings.forEach((ring, idx) => {

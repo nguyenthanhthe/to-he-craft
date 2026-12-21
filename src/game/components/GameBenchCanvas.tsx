@@ -270,6 +270,9 @@ export function GameBenchCanvas({
     if (phase === 'dye' && (dna.mix === 0 || Math.abs(simRef.current.kneadProgress * 100 - dna.mix) > 15)) {
       simRef.current.kneadProgress = dna.mix / 100;
       lastReportedMixRef.current = dna.mix;
+      if (dna.mix === 0) {
+        studioRef.current?.resetDoughShape();
+      }
     }
     wakeRef.current?.();
   }, [dna, phase]);
@@ -306,6 +309,7 @@ export function GameBenchCanvas({
     launchRef.current = { offset: 0, vel: 0 };
     whistlePulseRef.current = 0;
     viewRef.current = { yaw: 0.14, yawVel: 0, pitch: 0, dentX: 0, dentY: 0, dentStrength: 0 };
+    studioRef.current?.resetDoughShape();
     wakeRef.current?.();
   }, [resetSimTick]);
 
@@ -688,9 +692,12 @@ export function GameBenchCanvas({
     if (curPhase === 'dye' && dyeReadyRef.current) {
       const nx = ((x / Math.max(1, w)) - 0.5) * 2.2;
       const ny = ((y / Math.max(1, h)) - 0.5) * 2.2;
+      const ndcX = (x / Math.max(1, w)) * 2 - 1;
+      const ndcY = 1 - (y / Math.max(1, h)) * 2;
       viewRef.current.dentX = nx;
       viewRef.current.dentY = ny;
       viewRef.current.dentStrength = 0.85;
+      studioRef.current?.stampDoughImpression(ndcX, ndcY, 0.55);
       kneadSampleRef.current.lastX = x;
       kneadSampleRef.current.lastY = y;
       kneadSampleRef.current.hasDir = false;
@@ -717,10 +724,19 @@ export function GameBenchCanvas({
     if (curPhase === 'dye' && p.isKneading) {
       const nx = ((x / Math.max(1, w)) - 0.5) * 2.2;
       const ny = ((y / Math.max(1, h)) - 0.5) * 2.2;
+      const ndcX = (x / Math.max(1, w)) * 2 - 1;
+      const ndcY = 1 - (y / Math.max(1, h)) * 2;
       const rad = Math.min(w, h) * 0.34;
       viewRef.current.dentX = nx;
       viewRef.current.dentY = ny;
       viewRef.current.dentStrength = 1.0;
+
+      // Scale drag stamp strength by pointer travel so high-refresh screens do not over-carve
+      const moveDist = Math.hypot(dx, dy);
+      const dragStrength = Math.min(0.45, (moveDist / Math.max(1, rad)) * 0.95);
+      if (dragStrength > 0.008) {
+        studioRef.current?.stampDoughImpression(ndcX, ndcY, dragStrength);
+      }
 
       const gain = foldGain(dx, dy, rad, KNEAD_GAIN);
       if (gain > 0) {
@@ -884,6 +900,17 @@ export function GameBenchCanvas({
     unlockAndStartBgm();
     applyAutoKneadBurst(simRef.current);
     viewRef.current.dentStrength = 0.7;
+    const angle = simRef.current.swirlAngle * 1.4 + simRef.current.kneadProgress * Math.PI * 2;
+    studioRef.current?.stampDoughImpression(
+      Math.cos(angle) * 0.14 - 0.04,
+      Math.sin(angle) * 0.12 - 0.03,
+      0.52,
+    );
+    studioRef.current?.stampDoughImpression(
+      Math.cos(angle + 2.2) * 0.12 - 0.04,
+      Math.sin(angle + 2.2) * 0.10 - 0.03,
+      0.38,
+    );
     metricsRef.current.usedAutoAssist = true;
     playGameSfx('sfx-clay-squish', 0.72, 60);
     syncMixProgress();

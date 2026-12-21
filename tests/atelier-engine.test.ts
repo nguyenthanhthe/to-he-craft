@@ -37,6 +37,13 @@ import {
   type AnchoredAccessoryId,
 } from '@/game/engine/accessoryAnchors';
 import { foldGain, mapVideoLandmarkToViewfinder } from '@/game/engine/foldMath';
+import {
+  applyPlasticDoughStamp,
+  MAX_PLASTIC_XZ_OFFSET,
+  MAX_PLASTIC_Y_BULGE,
+  MAX_PLASTIC_Y_DEPRESS,
+  MIN_UPPER_VERTEX_Y,
+} from '@/game/engine/tohe3d/doughPlasticity';
 import { scoreSpokenMatch } from '@/game/audio/voiceCoach';
 import { getCulturalBridge } from '@/game/data/culturalBridges';
 import { getUiStrings, UI_STRINGS } from '@/game/data/uiStrings';
@@ -1739,3 +1746,119 @@ test('test_mascot_accessory_anchors_60_grid_and_hat_invariants', () => {
   }
   assert.equal(totalChecked, 60);
 });
+
+test('test_plastic_dough_stamp_accumulation_bounds_and_reset', () => {
+  // Build a representative flattened dough mesh with both upper (by > 0) and bottom (by <= 0) vertices
+  const verts: number[] = [
+    // Upper dimple site A (-0.35, 0.58, 0.0)
+    -0.35, 0.58, 0.0,
+    // Upper dimple site B (0.35, 0.58, 0.1)
+    0.35, 0.58, 0.1,
+    // Upper ring-bulge vertex around site A (~0.48 away)
+    -0.35, 0.52, 0.48,
+    // Low equatorial upper vertex
+    0.2, 0.05, 0.2,
+    // Bottom vertices that must stay strictly flush with the tray (by <= 0)
+    -0.35, -0.22, 0.0,
+    0.0, 0.0, 0.0,
+    0.35, -0.45, 0.1,
+  ];
+  const basePos = new Float32Array(verts);
+  const plasticPos = new Float32Array(basePos);
+
+  // 1. Stamp site A and verify depression + ring bulge
+  const okA = applyPlasticDoughStamp(basePos, plasticPos, { x: -0.35, y: 0.58, z: 0.0 }, 0.7, 0.42);
+  assert.equal(okA, true);
+  const yAfterA = plasticPos[1];
+  assert.ok(yAfterA < basePos[1] - 0.05, `site A should depress downward (got ${yAfterA})`);
+  assert.ok(plasticPos[7] > basePos[7], `ring vertex around site A should bulge upward (got ${plasticPos[7]})`);
+
+  // 2. Stamp site B and verify BOTH dimples persist (accumulation)
+  const okB = applyPlasticDoughStamp(basePos, plasticPos, { x: 0.35, y: 0.58, z: 0.1 }, 0.7, 0.42);
+  assert.equal(okB, true);
+  assert.ok(plasticPos[4] < basePos[4] - 0.05, `site B should depress downward (got ${plasticPos[4]})`);
+  assert.ok(
+    plasticPos[1] < basePos[1] - 0.04,
+    `site A dimple must persist after stamping site B (got ${plasticPos[1]})`,
+  );
+
+  // 3. Bottom vertices (by <= 0) must remain strictly untouched
+  for (const bottomIdx of [4, 5, 6]) {
+    assert.equal(plasticPos[bottomIdx * 3], basePos[bottomIdx * 3]);
+    assert.equal(plasticPos[bottomIdx * 3 + 1], basePos[bottomIdx * 3 + 1]);
+    assert.equal(plasticPos[bottomIdx * 3 + 2], basePos[bottomIdx * 3 + 2]);
+  }
+
+  // 4. Extreme repeated stamps in one spot and invalid NaN/negative inputs must clamp safely
+  assert.equal(applyPlasticDoughStamp(basePos, plasticPos, { x: Number.NaN, y: 0.5, z: 0 }, 1.0), false);
+  assert.equal(applyPlasticDoughStamp(basePos, plasticPos, { x: 0, y: 0.5, z: 0 }, -5), false);
+  for (let i = 0; i < 40; i += 1) {
+    applyPlasticDoughStamp(basePos, plasticPos, { x: 0.2, y: 0.05, z: 0.2 }, 999, 0.42);
+    applyPlasticDoughStamp(basePos, plasticPos, { x: -0.35, y: 0.58, z: 0.0 }, 999, 0.42);
+  }
+  for (let i = 0; i < basePos.length / 3; i += 1) {
+    const idx = i * 3;
+    const bx = basePos[idx];
+    const by = basePos[idx + 1];
+    const bz = basePos[idx + 2];
+    const px = plasticPos[idx];
+    const py = plasticPos[idx + 1];
+    const pz = plasticPos[idx + 2];
+    assert.ok(Number.isFinite(px) && Number.isFinite(py) && Number.isFinite(pz));
+    if (by <= 0) {
+      assert.equal(px, bx);
+      assert.equal(py, by);
+      assert.equal(pz, bz);
+    } else {
+      assert.ok(py >= MIN_UPPER_VERTEX_Y - 1e-6, `upper vertex ${i} clipped toward tray: ${py}`);
+      assert.ok(py >= by - MAX_PLASTIC_Y_DEPRESS - 1e-6, `upper vertex ${i} depressed past clamp: ${py}`);
+      assert.ok(py <= by + MAX_PLASTIC_Y_BULGE + 1e-6, `upper vertex ${i} bulged past clamp: ${py}`);
+      const xzOff = Math.hypot(px - bx, pz - bz);
+      assert.ok(xzOff <= MAX_PLASTIC_XZ_OFFSET + 1e-5, `upper vertex ${i} XZ offset exceeded clamp: ${xzOff}`);
+    }
+  }
+
+  // 5. Resetting copies basePos cleanly back to plasticPos
+  plasticPos.set(basePos);
+  for (let i = 0; i < basePos.length; i += 1) {
+    assert.equal(plasticPos[i], basePos[i]);
+  }
+});
+
+test('test_clay_physics_plastic_yield_settles_and_resets', () => {
+  const sim = createClaySim();
+  for (const node of sim.nodes) {
+    assert.equal(node.restRadius, 1);
+  }
+
+  // Apply strong asymmetric kneading impulses to push nodes past plastic yield threshold
+  applyPointerImpulse(sim, 0.72, 0.05, -4.5, 0.8);
+  applyPointerImpulse(sim, 0.72, 0.05, -4.5, 0.8);
+  assert.equal(isClaySimActive(sim), true);
+
+  for (let i = 0; i < 180; i += 1) {
+    stepClaySim(sim, 0.033);
+  }
+
+  // Sim must settle back to idle even while retaining plastic deformation
+  assert.equal(isClaySimActive(sim), false, 'plastically deformed clay sim must settle to idle');
+  const maxRestDeviation = Math.max(...sim.nodes.map((n) => Math.abs(n.restRadius - 1)));
+  assert.ok(
+    maxRestDeviation > 0.015,
+    `expected plastic restRadius shift after strong kneading (got maxDeviation=${maxRestDeviation.toFixed(4)})`,
+  );
+  for (const node of sim.nodes) {
+    assert.ok(Number.isFinite(node.restRadius) && node.restRadius >= 0.72 && node.restRadius <= 1.28);
+    assert.ok(Math.abs(node.radius - node.restRadius) <= 0.005);
+  }
+
+  // Reset restores every node restRadius and radius cleanly to 1
+  resetClaySim(sim);
+  for (const node of sim.nodes) {
+    assert.equal(node.restRadius, 1);
+    assert.equal(node.radius, 1);
+    assert.equal(node.radialVel, 0);
+  }
+  assert.equal(isClaySimActive(sim), false);
+});
+

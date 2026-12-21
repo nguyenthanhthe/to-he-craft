@@ -12,6 +12,7 @@ export const MAX_DT_SEC = 0.033;
 export interface ClayNode {
   angle: number;
   radius: number;
+  restRadius: number;
   radialVel: number;
 }
 
@@ -71,11 +72,16 @@ const SNAP_STIFFNESS = 195;
 const SNAP_DAMPING = 14.5;
 const MIN_RADIUS = 0.56;
 const MAX_RADIUS = 1.48;
+const PLASTIC_YIELD_THRESHOLD = 0.045;
+const PLASTIC_YIELD_RATE = 4.5;
+const MIN_REST_RADIUS = 0.72;
+const MAX_REST_RADIUS = 1.28;
 
 export function createClaySim(): ClaySimState {
   const nodes: ClayNode[] = Array.from({ length: CLAY_NODE_COUNT }, (_, i) => ({
     angle: (i / CLAY_NODE_COUNT) * Math.PI * 2,
     radius: 1,
+    restRadius: 1,
     radialVel: 0,
   }));
 
@@ -126,6 +132,7 @@ export function createClaySim(): ClaySimState {
 export function resetClaySim(sim: ClaySimState): void {
   for (let i = 0; i < sim.nodes.length; i += 1) {
     sim.nodes[i].radius = 1;
+    sim.nodes[i].restRadius = 1;
     sim.nodes[i].radialVel = 0;
   }
   for (let i = 0; i < sim.particles.length; i += 1) {
@@ -428,26 +435,55 @@ export function stepClaySim(sim: ClaySimState, rawDtSec: number): void {
 
   // Two substeps guarantee unconditionally smooth spring stability even at dt = 0.033
   const subDt = dt * 0.5;
+  const yieldStep = Math.min(1, PLASTIC_YIELD_RATE * subDt);
   for (let step = 0; step < 2; step += 1) {
     let meanRadius = 0;
+    let meanRestRadius = 0;
     for (let i = 0; i < CLAY_NODE_COUNT; i += 1) {
       const node = sim.nodes[i];
       const prev = sim.nodes[(i - 1 + CLAY_NODE_COUNT) % CLAY_NODE_COUNT];
       const next = sim.nodes[(i + 1) % CLAY_NODE_COUNT];
 
-      const springForce = (1 - node.radius) * SPRING_STIFFNESS;
-      const neighborForce = ((prev.radius + next.radius) * 0.5 - node.radius) * NEIGHBOR_COUPLING;
+      const strain = node.radius - node.restRadius;
+      const prevStrain = prev.radius - prev.restRadius;
+      const nextStrain = next.radius - next.restRadius;
+
+      const springForce = -strain * SPRING_STIFFNESS;
+      const neighborForce = ((prevStrain + nextStrain) * 0.5 - strain) * NEIGHBOR_COUPLING;
       const dampingForce = -node.radialVel * RADIAL_DAMPING;
 
       node.radialVel += (springForce + neighborForce + dampingForce) * subDt;
       node.radialVel = Math.max(-12, Math.min(12, node.radialVel));
       node.radius += node.radialVel * subDt;
       node.radius = Math.max(MIN_RADIUS, Math.min(MAX_RADIUS, node.radius));
+
+      // Plastic yield: when deformation exceeds threshold, shift restRadius partially toward radius
+      const nextStrainVal = node.radius - node.restRadius;
+      if (Math.abs(nextStrainVal) > PLASTIC_YIELD_THRESHOLD) {
+        const excess = nextStrainVal - Math.sign(nextStrainVal) * PLASTIC_YIELD_THRESHOLD;
+        node.restRadius = Math.max(
+          MIN_REST_RADIUS,
+          Math.min(MAX_REST_RADIUS, node.restRadius + excess * yieldStep),
+        );
+      }
+
       meanRadius += node.radius;
+      meanRestRadius += node.restRadius;
     }
 
-    // Gentle area/volume conservation pull so clay feels incompressible like real dough
-    const areaCorrection = (1 - meanRadius / CLAY_NODE_COUNT) * 0.25;
+    // Preserve average rest radius near 1.0 for incompressible plastic dough
+    const restNorm = (1 - meanRestRadius / CLAY_NODE_COUNT) * 0.35;
+    let normalizedMeanRest = 0;
+    for (let i = 0; i < CLAY_NODE_COUNT; i += 1) {
+      sim.nodes[i].restRadius = Math.max(
+        MIN_REST_RADIUS,
+        Math.min(MAX_REST_RADIUS, sim.nodes[i].restRadius + restNorm),
+      );
+      normalizedMeanRest += sim.nodes[i].restRadius;
+    }
+
+    // Gentle area/volume conservation pull toward plastic rest mean so dough settles cleanly
+    const areaCorrection = (normalizedMeanRest / CLAY_NODE_COUNT - meanRadius / CLAY_NODE_COUNT) * 0.25;
     for (let i = 0; i < CLAY_NODE_COUNT; i += 1) {
       sim.nodes[i].radius = Math.max(
         MIN_RADIUS,
@@ -523,7 +559,7 @@ export function isClaySimActive(sim: ClaySimState): boolean {
   }
   for (let i = 0; i < sim.nodes.length; i += 1) {
     const n = sim.nodes[i];
-    if (Math.abs(n.radius - 1) > 0.005 || Math.abs(n.radialVel) > 0.01) {
+    if (Math.abs(n.radius - n.restRadius) > 0.005 || Math.abs(n.radialVel) > 0.01) {
       return true;
     }
   }
