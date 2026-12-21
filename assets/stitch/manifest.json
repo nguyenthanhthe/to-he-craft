@@ -1,0 +1,243 @@
+{
+  "schema": 1,
+  "generator": "scripts/optimize-stitch.mjs",
+  "recipe": {
+    "encoder": "sharp",
+    "sharpVersion": "0.35.5",
+    "format": "avif",
+    "options": {
+      "quality": 70,
+      "effort": 6
+    },
+    "resize": "none",
+    "crop": "none",
+    "color": "unchanged"
+  },
+  "budgets": {
+    "maxTotalDerivativeBytes": 1000000,
+    "maxOrientationDerivativeBytes": 500000,
+    "minPsnrDb": 39,
+    "maxAvgMae": 2
+  },
+  "totals": {
+    "sourceBytes": {
+      "16x9": 3198625,
+      "9x16": 2945709,
+      "all": 6144334
+    },
+    "derivativeBytes": {
+      "16x9": 402899,
+      "9x16": 322148,
+      "all": 725047
+    },
+    "reductionPercent": {
+      "16x9": 87.4,
+      "9x16": 89.1,
+      "all": 88.2
+    },
+    "minPsnrDb": 39.22,
+    "avgMae": 1.785
+  },
+  "assets": [
+    {
+      "shot": "shot_01_white_dough",
+      "orientation": "16x9",
+      "source": {
+        "path": "assets/stitch/shot_01_white_dough_16x9.jpg",
+        "sha256": "ba9e220be1c884d69225e17f6c1ac178606f300948a66e96aff80f15af7b8e33",
+        "bytes": 829121,
+        "width": 1376,
+        "height": 768
+      },
+      "derivative": {
+        "path": "public/stitch/shot_01_white_dough_16x9.avif",
+        "url": "/stitch/shot_01_white_dough_16x9.avif",
+        "sha256": "091e97dcbf260fb15cfd97410bd5205a89831747dd3c7f5951b575d420b2570b",
+        "bytes": 112813,
+        "width": 1376,
+        "height": 768,
+        "format": "avif",
+        "fidelity": {
+          "psnrDb": 39.33,
+          "mae": 1.972,
+          "maxChannelDiff": 29
+        }
+      }
+    },
+    {
+      "shot": "shot_01_white_dough",
+      "orientation": "9x16",
+      "source": {
+        "path": "assets/stitch/shot_01_white_dough_9x16.jpg",
+        "sha256": "dea31b03f3ab3f740052028eb05d9b3d38e16c8040336aa694127f2db502f3d0",
+        "bytes": 771789,
+        "width": 768,
+        "height": 1376
+      },
+      "derivative": {
+        "path": "public/stitch/shot_01_white_dough_9x16.avif",
+        "url": "/stitch/shot_01_white_dough_9x16.avif",
+        "sha256": "d0368b88a4e97fcc11354fbe0f6f2073da86be2024dc96395f9d3e12ba773844",
+        "bytes": 95586,
+        "width": 768,
+        "height": 1376,
+        "format": "avif",
+        "fidelity": {
+          "psnrDb": 40.57,
+          "mae": 1.762,
+          "maxChannelDiff": 30
+        }
+      }
+    },
+    {
+      "shot": "shot_02_vermilion_gold_pinch",
+      "orientation": "16x9",
+      "source": {
+        "path": "assets/stitch/shot_02_vermilion_gold_pinch_16x9.jpg",
+        "sha256": "d28250cc6bda6c2dba49cbef1250605b8b09eec157dbee609e4ffd42c060dee8",
+        "bytes": 830069,
+        "width": 1376,
+        "height": 768
+      },
+      "derivative": {
+        "path": "public/stitch/shot_02_vermilion_gold_pinch_16x9.avif",
+        "url": "/stitch/shot_02_vermilion_gold_pinch_16x9.avif",
+        "sha256": "d5f545e7f342a1f03ff6a66ccd5408b1fda0ea917aab76b7fd9512be18941b9f",
+        "bytes": 116545,
+        "width": 1376,
+        "height": 768,
+        "format": "avif",
+        "fidelity": {
+          "psnrDb": 39.22,
+          "mae": 2.151,
+          "maxChannelDiff": 24
+        }
+      }
+    },
+    {
+      "shot": "shot_02_vermilion_gold_pinch",
+      "orientation": "9x16",
+      "source": {
+        "path": "assets/stitch/shot_02_vermilion_gold_pinch_9x16.jpg",
+        "sha256": "5fb5a26becbc51398a22c67cc0a8ad491a0be19198f6018d2420ca8f15aaffda",
+        "bytes": 737413,
+        "width": 768,
+        "height": 1376
+      },
+      "derivative": {
+        "path": "public/stitch/shot_02_vermilion_gold_pinch_9x16.avif",
+        "url": "/stitch/shot_02_vermilion_gold_pinch_9x16.avif",
+        "sha256": "35fb84520a9bbb741c746624d1aa7b2418b5936bb58167ef6375cba6c85684ba",
+        "bytes": 82909,
+        "width": 768,
+        "height": 1376,
+        "format": "avif",
+        "fidelity": {
+          "psnrDb": 41.18,
+          "mae": 1.652,
+          "maxChannelDiff": 23
+        }
+      }
+    },
+    {
+      "shot": "shot_03_rooster_on_stick",
+      "orientation": "16x9",
+      "source": {
+        "path": "assets/stitch/shot_03_rooster_on_stick_16x9.jpg",
+        "sha256": "637a568dab6265fdecaf57064436196b75791d2c9bdbf9ff464ea1cb2fa19844",
+        "bytes": 735603,
+        "width": 1376,
+        "height": 768
+      },
+      "derivative": {
+        "path": "public/stitch/shot_03_rooster_on_stick_16x9.avif",
+        "url": "/stitch/shot_03_rooster_on_stick_16x9.avif",
+        "sha256": "5256cbaefc2597fba499d8e580eec2e9f3a59b698359b3b0a834c8da88d51600",
+        "bytes": 80722,
+        "width": 1376,
+        "height": 768,
+        "format": "avif",
+        "fidelity": {
+          "psnrDb": 41.19,
+          "mae": 1.643,
+          "maxChannelDiff": 26
+        }
+      }
+    },
+    {
+      "shot": "shot_03_rooster_on_stick",
+      "orientation": "9x16",
+      "source": {
+        "path": "assets/stitch/shot_03_rooster_on_stick_9x16.jpg",
+        "sha256": "91c91949e307267aacd8f57f608da10076e0004ca17b42a9bb78fd08118792e5",
+        "bytes": 693570,
+        "width": 768,
+        "height": 1376
+      },
+      "derivative": {
+        "path": "public/stitch/shot_03_rooster_on_stick_9x16.avif",
+        "url": "/stitch/shot_03_rooster_on_stick_9x16.avif",
+        "sha256": "418a89f12b84010e9a1b8ea68451204309fabf19712c77ba44a93fdefe5023ca",
+        "bytes": 66984,
+        "width": 768,
+        "height": 1376,
+        "format": "avif",
+        "fidelity": {
+          "psnrDb": 41.73,
+          "mae": 1.509,
+          "maxChannelDiff": 23
+        }
+      }
+    },
+    {
+      "shot": "shot_04_finished_rooster_lineup",
+      "orientation": "16x9",
+      "source": {
+        "path": "assets/stitch/shot_04_finished_rooster_lineup_16x9.jpg",
+        "sha256": "9ad8987d36b0f49b1f6582b6e5dfabd73b095d29fd8896c3c6b7bbbe33301278",
+        "bytes": 803832,
+        "width": 1376,
+        "height": 768
+      },
+      "derivative": {
+        "path": "public/stitch/shot_04_finished_rooster_lineup_16x9.avif",
+        "url": "/stitch/shot_04_finished_rooster_lineup_16x9.avif",
+        "sha256": "36757d45c501f59b5e2622bae4946699165841a5ba9fbcfdbf8f198448461b3a",
+        "bytes": 92819,
+        "width": 1376,
+        "height": 768,
+        "format": "avif",
+        "fidelity": {
+          "psnrDb": 40.01,
+          "mae": 1.938,
+          "maxChannelDiff": 27
+        }
+      }
+    },
+    {
+      "shot": "shot_04_finished_rooster_lineup",
+      "orientation": "9x16",
+      "source": {
+        "path": "assets/stitch/shot_04_finished_rooster_lineup_9x16.jpg",
+        "sha256": "03928a6b0151017bee3cb0323f5b67fb39df1dc03b7e8f4b258ed5982becb591",
+        "bytes": 742937,
+        "width": 768,
+        "height": 1376
+      },
+      "derivative": {
+        "path": "public/stitch/shot_04_finished_rooster_lineup_9x16.avif",
+        "url": "/stitch/shot_04_finished_rooster_lineup_9x16.avif",
+        "sha256": "e16981379b972be6aaa9e92a8fe21cb88968e701b13ab0c4230435e2e37a8a14",
+        "bytes": 76669,
+        "width": 768,
+        "height": 1376,
+        "format": "avif",
+        "fidelity": {
+          "psnrDb": 40.92,
+          "mae": 1.649,
+          "maxChannelDiff": 27
+        }
+      }
+    }
+  ]
+}
