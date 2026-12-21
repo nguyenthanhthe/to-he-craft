@@ -22,7 +22,7 @@ Quy tắc mới nhất được ưu tiên. Nhánh này chỉ để điều phố
 
 ### Feed CI/Pages đã kiểm
 - Tác vụ Windows sẵn có chạy 10 phút/lần khi máy hoạt động. Một script duy nhất đọc GitHub Actions và Cloudflare Pages, lọc SHA/trạng thái/thời gian/môi trường công khai, rồi cập nhật **cùng một** context Stitch. Không đổi nội dung thì không ghi; lỗi đọc giữ trạng thái cũ. Không gửi log, người chơi, SQL hay transcript.
-- 21/12: 5 kiểm thử đạt; xác thực lược đồ và dry-run trước khi edit; lần cập nhật thật đọc lại được **15 dòng CI, 2 dòng Pages**. SHA mã nguồn và SHA deploy là hai trường khác nhau; cập nhật context không phải deploy. Lượt chạy lịch tự động của chính bản script mới vẫn cần đọc lại.
+- 21/12: 5 kiểm thử đạt; xác thực lược đồ và dry-run trước khi edit; lần cập nhật thật đọc lại được **15 dòng CI, 2 dòng Pages**. SHA mã nguồn và SHA deploy là hai trường khác nhau; cập nhật context không phải deploy. Lượt 21:33 đã tự chạy thành công (exit 0); GitHub nhận checkpoint và Stitch đọc lại đúng SHA `3455ad9` lúc 21:33:48 ICT. Tác vụ tiếp tục theo lịch riêng, không deploy. 
 
 ### Điều phối nghiệm thu độc lập
 - [Studio Release Readiness](STITCH-RELEASE-LOOP.md), mục tiêu Stitch `a12tds1hjDs`, chỉ tổng hợp điều kiện phát hành theo SHA và xử lý một ứng viên mỗi nhịp, không thay bốn loop sản phẩm. Đã đọc lại trạng thái tạo và khởi động lượt đầu; chưa coi là xong khi còn `QUEUED`.
