@@ -58,7 +58,6 @@ import type {
   KneadMetrics,
   SculptChallengeState,
 } from '@/game/engine/craftLoopEngine';
-import { playGameSfx, playNativeVoice, unlockAndStartBgm } from '@/game/audio/soundEngine';
 import type { GameLangId, WordEntry } from '@/game/data/lexicon';
 import { getUiStrings } from '@/game/data/uiStrings';
 import { getUiStringsV6 } from '@/game/data/uiStringsV6';
@@ -83,6 +82,8 @@ export interface AccDragState {
 }
 
 interface GameBenchCanvasProps {
+  sounds: Pick<typeof import('@/game/audio/soundEngine'), 'playGameSfx' | 'playNativeVoice' | 'unlockAndStartBgm'> | null;
+  normalizedFolds?: boolean;
   phase: CraftPhase;
   dyeReady: boolean;
   dna: FigurineDNA;
@@ -114,6 +115,8 @@ const KNEAD_SAMPLE_PX = 6;
 const KNEAD_REPORT_MS = 120;
 
 export function GameBenchCanvas({
+  sounds,
+  normalizedFolds = false,
   phase,
   dyeReady,
   dna,
@@ -647,7 +650,7 @@ export function GameBenchCanvas({
 
   const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
     if (e.pointerType === 'mouse' && e.button !== 0) return;
-    unlockAndStartBgm();
+    sounds?.unlockAndStartBgm();
     const { x, y, w, h } = toLocal(e);
     const curPhase = phaseRef.current;
 
@@ -656,7 +659,7 @@ export function GameBenchCanvas({
       const wPos = studioRef.current?.getWhistleNormalized(curPhase) ?? { nx: 0.72, ny: 0.78 };
       if (Math.hypot(x - wPos.nx * w, y - wPos.ny * h) <= Math.max(36, Math.min(w, h) * 0.11)) {
         whistlePulseRef.current = 1;
-        playGameSfx('sfx-whistle-tote', 0.8);
+        sounds?.playGameSfx('sfx-whistle-tote', 0.8);
         wakeRef.current?.();
         return;
       }
@@ -697,11 +700,11 @@ export function GameBenchCanvas({
       const accentHex = mixPigments(dnaRef.current.p1, dnaRef.current.p2, 1).highlightHex;
       applyPointerImpulse(simRef.current, nx, ny, 0.08, -0.05, accentHex);
       pushPointerTrail(simRef.current, x / w, y / h, accentHex);
-      playGameSfx('sfx-clay-squish', 0.55, 80);
+      sounds?.playGameSfx('sfx-clay-squish', 0.55, 80);
       syncMixProgress();
     } else if (curPhase === 'sculpt' && mascotPickedRef.current && sculptRef.current && !sculptRef.current.completed) {
       sculptDragRef.current = { active: true, samples: [{ x, y }], progress: 0, pointer: { x, y } };
-      playGameSfx('sfx-clay-squish', 0.45, 70);
+      sounds?.playGameSfx('sfx-clay-squish', 0.45, 70);
     }
     wakeRef.current?.();
   };
@@ -722,7 +725,14 @@ export function GameBenchCanvas({
       viewRef.current.dentY = ny;
       viewRef.current.dentStrength = 1.0;
 
-      const gain = foldGain(dx, dy, rad, KNEAD_GAIN);
+      // The review uses foldGain's unit-circle endpoints. Keep the existing
+      // stall's input response unchanged outside this opt-in.
+      const gain = normalizedFolds
+        ? foldGain(
+            (p.lastX - w / 2) / rad, (p.lastY - h / 2) / rad,
+            (x - w / 2) / rad, (y - h / 2) / rad,
+          )
+        : foldGain(dx, dy, rad, KNEAD_GAIN);
       if (gain > 0) {
         const accentHex = mixPigments(dnaRef.current.p1, dnaRef.current.p2, 1).highlightHex;
         const prevProg = simRef.current.kneadProgress;
@@ -760,7 +770,7 @@ export function GameBenchCanvas({
         p.lastTrailY = y;
       }
       if (Math.hypot(x - p.lastSquishX, y - p.lastSquishY) >= 48) {
-        playGameSfx('sfx-clay-squish', 0.42, 110);
+        sounds?.playGameSfx('sfx-clay-squish', 0.42, 110);
         p.lastSquishX = x;
         p.lastSquishY = y;
       }
@@ -846,7 +856,7 @@ export function GameBenchCanvas({
           (y - gy) / gh,
         );
         onAddGroove(stroke);
-        playGameSfx('sfx-comb-carve', 0.7);
+        sounds?.playGameSfx('sfx-comb-carve', 0.7);
       }
       wakeRef.current?.();
       return;
@@ -881,18 +891,18 @@ export function GameBenchCanvas({
   };
 
   const handleAutoKnead = () => {
-    unlockAndStartBgm();
+    sounds?.unlockAndStartBgm();
     applyAutoKneadBurst(simRef.current);
     viewRef.current.dentStrength = 0.7;
     metricsRef.current.usedAutoAssist = true;
-    playGameSfx('sfx-clay-squish', 0.72, 60);
+    sounds?.playGameSfx('sfx-clay-squish', 0.72, 60);
     syncMixProgress();
     reportMetrics(true);
     wakeRef.current?.();
   };
 
   const handleSpin360 = () => {
-    playGameSfx('sfx-bamboo-tap', 0.45);
+    sounds?.playGameSfx('sfx-bamboo-tap', 0.45);
     viewRef.current.yawVel = 4.6;
     wakeRef.current?.();
   };
@@ -959,8 +969,8 @@ export function GameBenchCanvas({
               key={floatingWord.id}
               type="button"
               onClick={() => {
-                unlockAndStartBgm();
-                playNativeVoice(floatingWord.lang, floatingWord.word.audioKey, floatingWord.word.native, {
+                sounds?.unlockAndStartBgm();
+                sounds?.playNativeVoice(floatingWord.lang, floatingWord.word.audioKey, floatingWord.word.native, {
                   forceUnmute: true,
                 });
               }}
