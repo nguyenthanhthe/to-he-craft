@@ -2277,3 +2277,25 @@ test('test_telemetry_server_ids_and_append_only_inserts', async () => {
   );
   assert.ok(executedSql.length > 0);
 });
+
+test('RootLayout does not import study stores while /study and /play layouts mount StoreHydrator', () => {
+  const rootDir = process.cwd();
+  const rootLayout = fs.readFileSync(
+    path.join(rootDir, 'src', 'app', 'layout.tsx'),
+    'utf8',
+  );
+  assert.equal(rootLayout.includes('StoreHydrator'), false);
+  assert.equal(rootLayout.includes('useGameStore'), false);
+  assert.equal(rootLayout.includes('useTelemetryStore'), false);
+  assert.equal(rootLayout.includes('game-store'), false);
+  assert.equal(rootLayout.includes('telemetry-store'), false);
+
+  for (const route of ['study', 'play']) {
+    const routeLayout = fs.readFileSync(
+      path.join(rootDir, 'src', 'app', route, 'layout.tsx'),
+      'utf8',
+    );
+    assert.match(routeLayout, /import\s+\{\s*StoreHydrator\s*\}\s+from\s+['"]@\/store\/StoreHydrator['"]/);
+    assert.match(routeLayout, /<StoreHydrator\s*\/>\s*\{children\}/);
+  }
+});

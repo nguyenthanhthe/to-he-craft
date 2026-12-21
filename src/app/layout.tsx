@@ -2,7 +2,6 @@ import type { Metadata, Viewport } from "next";
 import { Fraunces, JetBrains_Mono, Plus_Jakarta_Sans } from "next/font/google";
 import "./globals.css";
 import { SITE_CONFIG } from "@/lib/siteConfig";
-import { StoreHydrator } from "@/store/StoreHydrator";
 
 const jakarta = Plus_Jakarta_Sans({
   variable: "--font-sans",
@@ -56,7 +55,6 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
       className={`${jakarta.variable} ${fraunces.variable} ${jetbrainsMono.variable} h-full antialiased`}
     >
       <body className="min-h-full flex flex-col">
-        <StoreHydrator />
         {children}
       </body>
     </html>
