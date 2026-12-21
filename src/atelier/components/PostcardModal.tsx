@@ -4,7 +4,7 @@
  * PNG Souvenir Postcard Modal (light Dó paper dialog) with Web Share API,
  * direct download & iOS Safari press-and-hold preview.
  */
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { Check, Download, Loader2, Mail, Send, Share2, X } from 'lucide-react';
 import {
   renderPostcardImage,
@@ -47,7 +47,7 @@ function getPayloadKey(payload: PostcardPayload | null): string {
   ]);
 }
 
-export function PostcardModal({
+export const PostcardModal = memo(function PostcardModal({
   open,
   payload,
   lang,
@@ -256,4 +256,4 @@ export function PostcardModal({
       </div>
     </div>
   );
-}
+});

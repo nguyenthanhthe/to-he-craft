@@ -13,7 +13,16 @@
  *    live 3-tooth comb preview strokes, and pointer-flour trails (plus automatic 2D Canvas
  *    fallback if WebGL is unavailable).
  */
-import { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  forwardRef,
+  memo,
+  useCallback,
+  useEffect,
+  useImperativeHandle,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { ArrowUp, Hand, RotateCw, Sparkles, Volume2, Wand2 } from 'lucide-react';
 import {
   applyAutoKneadBurst,
@@ -52,12 +61,19 @@ import {
   getSculptStrokeCanvasPoints,
 } from '@/game/engine/accessoryAnchors';
 import { ToHe3DStudio, type DragPreview3D } from '@/game/engine/tohe3d/ToHe3DScene';
-import type {
-  CraftPhase,
-  FestivalTimeOfDay,
-  KneadMetrics,
-  SculptChallengeState,
+import {
+  evaluateKneadQuality,
+  type CraftPhase,
+  type FestivalTimeOfDay,
+  type KneadMetrics,
+  type SculptChallengeState,
 } from '@/game/engine/craftLoopEngine';
+import {
+  resolveAccDragTarget,
+  shouldCommitKneadUpdate,
+  type KneadCommitCursor,
+  type RectBounds,
+} from '@/game/engine/interactionHelpers';
 import { playGameSfx, playNativeVoice, unlockAndStartBgm } from '@/game/audio/soundEngine';
 import type { GameLangId, WordEntry } from '@/game/data/lexicon';
 import { getUiStrings } from '@/game/data/uiStrings';
@@ -82,6 +98,17 @@ export interface AccDragState {
   released: boolean;
 }
 
+export interface GameBenchCanvasHandle {
+  /** Cache overlayCanvasRef bounding rect on drag start / resize / scroll. */
+  refreshDragBounds: () => void;
+  /** Update 3D drag preview pointer position without React re-renders. */
+  updateAccDrag: (accId: PropId, clientX: number, clientY: number) => void;
+  /** Resolve magnetic snap on drop and clear preview. Returns whether it snapped. */
+  endAccDrag: (accId: PropId, clientX: number, clientY: number, cancelled?: boolean) => boolean;
+  /** Imperatively preview plumpness squash in 3D/2D without cloning dna in parent. */
+  setPreviewSquash: (value: number | null) => void;
+}
+
 interface GameBenchCanvasProps {
   phase: CraftPhase;
   dyeReady: boolean;
@@ -100,10 +127,12 @@ interface GameBenchCanvasProps {
   sculptChallenge?: SculptChallengeState | null;
   onSculptStroke?: (accuracy01: number) => void;
   dragAcc?: AccDragState | null;
+  isDraggingAcc?: boolean;
   onAccDrop?: (accId: PropId, snapped: boolean) => void;
   showSocketForAcc?: PropId | null;
   onMixChange: (mix: number) => void;
   onKneadMetrics?: (metrics: KneadMetrics) => void;
+  onKneadLiveUpdate?: (mixPct: number, metrics: KneadMetrics) => void;
   onAddGroove: (stroke: GrooveStroke) => void;
   onFlickPlant?: () => void;
   className?: string;
@@ -113,34 +142,40 @@ const KNEAD_GAIN = 0.4;
 const KNEAD_SAMPLE_PX = 6;
 const KNEAD_REPORT_MS = 120;
 
-export function GameBenchCanvas({
-  phase,
-  dyeReady,
-  dna,
-  lang,
-  glossLang,
-  timeOfDay,
-  combActive,
-  glaze = false,
-  allowFlickToPlant = false,
-  celebrationTick,
-  popTick = 0,
-  resetSimTick,
-  floatingWord,
-  mascotPicked = true,
-  sculptChallenge = null,
-  onSculptStroke,
-  dragAcc = null,
-  onAccDrop,
-  showSocketForAcc = null,
-  onMixChange,
-  onKneadMetrics,
-  onAddGroove,
-  onFlickPlant,
-  className,
-}: GameBenchCanvasProps) {
-  const ui = getUiStrings(lang);
-  const ui6 = getUiStringsV6(lang);
+export const GameBenchCanvas = memo(
+  forwardRef<GameBenchCanvasHandle, GameBenchCanvasProps>(function GameBenchCanvas(
+    {
+      phase,
+      dyeReady,
+      dna,
+      lang,
+      glossLang,
+      timeOfDay,
+      combActive,
+      glaze = false,
+      allowFlickToPlant = false,
+      celebrationTick,
+      popTick = 0,
+      resetSimTick,
+      floatingWord,
+      mascotPicked = true,
+      sculptChallenge = null,
+      onSculptStroke,
+      dragAcc = null,
+      isDraggingAcc = false,
+      onAccDrop,
+      showSocketForAcc = null,
+      onMixChange,
+      onKneadMetrics,
+      onKneadLiveUpdate,
+      onAddGroove,
+      onFlickPlant,
+      className,
+    },
+    ref,
+  ) {
+  const ui = useMemo(() => getUiStrings(lang), [lang]);
+  const ui6 = useMemo(() => getUiStringsV6(lang), [lang]);
   const glCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const overlayCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -162,6 +197,14 @@ export function GameBenchCanvas({
   const dragReleasedRef = useRef<AccDragState | null>(null);
   const onAccDropRef = useRef(onAccDrop);
   const onKneadMetricsRef = useRef(onKneadMetrics);
+  const onKneadLiveUpdateRef = useRef(onKneadLiveUpdate);
+  const cachedOverlayRectRef = useRef<RectBounds | null>(null);
+  const previewSquashRef = useRef<number | null>(null);
+  const prevDnaMixRef = useRef<number>(dna.mix);
+  const lastCommittedKneadRef = useRef<KneadCommitCursor>({
+    ready: dna.mix >= 80,
+    quality: 'good',
+  });
 
   const lastReportedMixRef = useRef<number>(dna.mix);
   const whistlePulseRef = useRef<number>(0);
@@ -227,12 +270,92 @@ export function GameBenchCanvas({
     pct: dna.mix,
   });
 
-  const blend = mixPigments(dna.p1, dna.p2, 1);
+  const blend = useMemo(() => mixPigments(dna.p1, dna.p2, 1), [dna.p1, dna.p2]);
 
   useEffect(() => {
     onAccDropRef.current = onAccDrop;
     onKneadMetricsRef.current = onKneadMetrics;
-  });
+  }, [onAccDrop, onKneadMetrics]);
+
+  useEffect(() => {
+    onKneadLiveUpdateRef.current = onKneadLiveUpdate;
+  }, [onKneadLiveUpdate]);
+
+  useImperativeHandle(
+    ref,
+    () => ({
+      refreshDragBounds() {
+        const canvas = overlayCanvasRef.current;
+        if (!canvas) {
+          cachedOverlayRectRef.current = null;
+          return;
+        }
+        const r = canvas.getBoundingClientRect();
+        cachedOverlayRectRef.current = {
+          left: r.left,
+          top: r.top,
+          right: r.right,
+          bottom: r.bottom,
+          width: r.width,
+          height: r.height,
+        };
+      },
+      updateAccDrag(accId: PropId, clientX: number, clientY: number) {
+        let bounds = cachedOverlayRectRef.current;
+        if (!bounds) {
+          const canvas = overlayCanvasRef.current;
+          if (!canvas) return;
+          const r = canvas.getBoundingClientRect();
+          bounds = {
+            left: r.left,
+            top: r.top,
+            right: r.right,
+            bottom: r.bottom,
+            width: r.width,
+            height: r.height,
+          };
+          cachedOverlayRectRef.current = bounds;
+        }
+        const sock = studioRef.current?.getAccessorySocketNormalized(accId) ?? { nx: 0.5, ny: 0.28 };
+        const res = resolveAccDragTarget(bounds, clientX, clientY, sock);
+        dragPreviewRef.current = res.inside
+          ? { accId, nx: res.nx, ny: res.ny, snapped: res.snapped }
+          : null;
+        wakeRef.current?.();
+      },
+      endAccDrag(accId: PropId, clientX: number, clientY: number, cancelled = false) {
+        dragPreviewRef.current = null;
+        wakeRef.current?.();
+        if (cancelled) return false;
+        let bounds = cachedOverlayRectRef.current;
+        if (!bounds) {
+          const canvas = overlayCanvasRef.current;
+          if (!canvas) {
+            onAccDropRef.current?.(accId, false);
+            return false;
+          }
+          const r = canvas.getBoundingClientRect();
+          bounds = {
+            left: r.left,
+            top: r.top,
+            right: r.right,
+            bottom: r.bottom,
+            width: r.width,
+            height: r.height,
+          };
+        }
+        const sock = studioRef.current?.getAccessorySocketNormalized(accId) ?? { nx: 0.5, ny: 0.28 };
+        const res = resolveAccDragTarget(bounds, clientX, clientY, sock);
+        onAccDropRef.current?.(accId, res.snapped);
+        return res.snapped;
+      },
+      setPreviewSquash(value: number | null) {
+        previewSquashRef.current = value;
+        wakeRef.current?.();
+      },
+    }),
+    [],
+  );
 
   // Mount Three.js 3D Clay Studio once
   useEffect(() => {
@@ -260,6 +383,7 @@ export function GameBenchCanvas({
 
   useEffect(() => {
     dnaRef.current = dna;
+    previewSquashRef.current = null;
     const snapKey = `${dna.baseId}:${dna.faceId}:${dna.accId}`;
     if (prevSnapKeyRef.current !== snapKey) {
       prevSnapKeyRef.current = snapKey;
@@ -267,9 +391,17 @@ export function GameBenchCanvas({
         triggerClaySnapPop(simRef.current, 1);
       }
     }
-    if (phase === 'dye' && (dna.mix === 0 || Math.abs(simRef.current.kneadProgress * 100 - dna.mix) > 15)) {
+    const mixChanged = dna.mix !== prevDnaMixRef.current;
+    prevDnaMixRef.current = dna.mix;
+    if (
+      phase === 'dye' &&
+      mixChanged &&
+      (dna.mix === 0 || Math.abs(simRef.current.kneadProgress * 100 - dna.mix) > 15)
+    ) {
       simRef.current.kneadProgress = dna.mix / 100;
       lastReportedMixRef.current = dna.mix;
+      const ev = evaluateKneadQuality(metricsRef.current, dna.mix);
+      lastCommittedKneadRef.current = { ready: ev.readyToSculpt, quality: ev.quality };
     }
     wakeRef.current?.();
   }, [dna, phase]);
@@ -303,6 +435,8 @@ export function GameBenchCanvas({
     kneadSampleRef.current = { lastX: 0, lastY: 0, prevDx: 0, prevDy: 0, hasDir: false, lastReportAt: 0 };
     sculptDragRef.current = { active: false, samples: [], progress: 0, pointer: null };
     lastReportedMixRef.current = 0;
+    lastCommittedKneadRef.current = { ready: false, quality: 'good' };
+    previewSquashRef.current = null;
     launchRef.current = { offset: 0, vel: 0 };
     whistlePulseRef.current = 0;
     viewRef.current = { yaw: 0.14, yawVel: 0, pitch: 0, dentX: 0, dentY: 0, dentStrength: 0 };
@@ -359,21 +493,54 @@ export function GameBenchCanvas({
     wakeRef.current?.();
   }, [dragAcc]);
 
-  const reportMetrics = useCallback((force = false) => {
-    const now = performance.now();
-    if (!force && now - kneadSampleRef.current.lastReportAt < KNEAD_REPORT_MS) return;
-    kneadSampleRef.current.lastReportAt = now;
-    onKneadMetricsRef.current?.({ ...metricsRef.current });
-  }, []);
+  const reportMetrics = useCallback(
+    (force = false) => {
+      const now = performance.now();
+      if (!force && now - kneadSampleRef.current.lastReportAt < KNEAD_REPORT_MS) return;
+      kneadSampleRef.current.lastReportAt = now;
+      const snapshot = { ...metricsRef.current };
+      if (onKneadLiveUpdateRef.current) {
+        const pct = Math.min(100, Math.round(simRef.current.kneadProgress * 100));
+        onKneadLiveUpdateRef.current(pct, snapshot);
+        const ev = evaluateKneadQuality(snapshot, pct);
+        if (shouldCommitKneadUpdate(lastCommittedKneadRef.current, ev, force)) {
+          lastCommittedKneadRef.current = { ready: ev.readyToSculpt, quality: ev.quality };
+          onMixChange(pct);
+          onKneadMetricsRef.current?.(snapshot);
+        }
+        return;
+      }
+      onKneadMetricsRef.current?.(snapshot);
+    },
+    [onMixChange],
+  );
 
-  const syncMixProgress = useCallback(() => {
-    const pct = Math.min(100, Math.round(simRef.current.kneadProgress * 100));
-    if (pct !== lastReportedMixRef.current) {
+  const syncMixProgress = useCallback(
+    (forceCommit = false) => {
+      const pct = Math.min(100, Math.round(simRef.current.kneadProgress * 100));
+      const changed = pct !== lastReportedMixRef.current;
+      if (!changed && !forceCommit) return;
       lastReportedMixRef.current = pct;
-      setMixTracker({ tick: resetSimTick, pct });
-      onMixChange(pct);
-    }
-  }, [onMixChange, resetSimTick]);
+      if (changed) {
+        setMixTracker({ tick: resetSimTick, pct });
+      }
+      if (onKneadLiveUpdateRef.current) {
+        const snapshot = { ...metricsRef.current };
+        onKneadLiveUpdateRef.current(pct, snapshot);
+        const ev = evaluateKneadQuality(snapshot, pct);
+        if (shouldCommitKneadUpdate(lastCommittedKneadRef.current, ev, forceCommit)) {
+          lastCommittedKneadRef.current = { ready: ev.readyToSculpt, quality: ev.quality };
+          onMixChange(pct);
+          onKneadMetricsRef.current?.(snapshot);
+        }
+        return;
+      }
+      if (changed) {
+        onMixChange(pct);
+      }
+    },
+    [onMixChange, resetSimTick],
+  );
 
   // Main 60fps 3D + 2D HUD overlay render loop (sleeps cleanly when tab hidden)
   useEffect(() => {
@@ -510,6 +677,13 @@ export function GameBenchCanvas({
 
       const curPhase = phaseRef.current;
       const curDna = dnaRef.current;
+      const liveMix =
+        curPhase === 'dye' ? Math.min(100, Math.round(simRef.current.kneadProgress * 100)) : curDna.mix;
+      const liveSquash = previewSquashRef.current ?? curDna.squash;
+      const renderDna =
+        liveMix !== curDna.mix || liveSquash !== curDna.squash
+          ? { ...curDna, mix: liveMix, squash: liveSquash }
+          : curDna;
       const atmo = timeOfDayRef.current;
       const sc = sculptRef.current;
 
@@ -518,7 +692,7 @@ export function GameBenchCanvas({
         studioRef.current.render(
           {
             phase: curPhase,
-            dna: curDna,
+            dna: renderDna,
             timeOfDay: atmo,
             glaze: glazeRef.current,
             swirlAngle: simRef.current.swirlAngle,
@@ -551,20 +725,20 @@ export function GameBenchCanvas({
       if (webglFailedRef.current) {
         renderIllustratedWorkbench(ctx, width, height, timeSec, atmo);
         if (curPhase === 'dye') {
-          renderTactileRawDoughBench(ctx, rectRef.current, timeSec, simRef.current, curDna, whistlePulseRef.current, atmo);
+          renderTactileRawDoughBench(ctx, rectRef.current, timeSec, simRef.current, renderDna, whistlePulseRef.current, atmo);
         } else if (curPhase === 'sculpt' && (!mascotPickedRef.current || (sc && !sc.completed))) {
           renderSculptGuideOverlay(
             ctx,
             rectRef.current,
-            curDna.baseId,
-            curDna,
+            renderDna.baseId,
+            renderDna,
             mascotPickedRef.current ? (sc?.stepIndex ?? 0) : 0,
             sculptDragRef.current.progress,
             sculptDragRef.current.pointer,
             timeSec,
           );
         } else {
-          renderIllustratedFigurine(ctx, curDna, figRect, {
+          renderIllustratedFigurine(ctx, renderDna, figRect, {
             timeSec,
             bounce: simRef.current.snapScale,
             whistlePulse: whistlePulseRef.current,
@@ -886,8 +1060,10 @@ export function GameBenchCanvas({
     viewRef.current.dentStrength = 0.7;
     metricsRef.current.usedAutoAssist = true;
     playGameSfx('sfx-clay-squish', 0.72, 60);
-    syncMixProgress();
-    reportMetrics(true);
+    syncMixProgress(true);
+    if (!onKneadLiveUpdateRef.current) {
+      reportMetrics(true);
+    }
     wakeRef.current?.();
   };
 
@@ -1024,7 +1200,7 @@ export function GameBenchCanvas({
       )}
 
       {/* Style: drop target hint while dragging */}
-      {phase === 'style' && dragAcc && !dragAcc.released && (
+      {phase === 'style' && (isDraggingAcc || (dragAcc && !dragAcc.released)) && (
         <div className={cn(pill, 'absolute bottom-2.5 left-1/2 z-20 max-w-[92%] -translate-x-1/2')}>
           <Sparkles className="size-3.5 shrink-0 text-[#D7A764]" aria-hidden="true" />
           <span className="truncate">{ui6.dropAccHere}</span>
@@ -1032,7 +1208,7 @@ export function GameBenchCanvas({
       )}
 
       {/* Stage Express upward-flick hint */}
-      {allowFlickToPlant && phase === 'style' && !combActive && !dragAcc && (
+      {allowFlickToPlant && phase === 'style' && !combActive && !isDraggingAcc && !dragAcc && (
         <div className="pointer-events-none absolute bottom-2.5 left-1/2 z-20 inline-flex -translate-x-1/2 items-center gap-1.5 whitespace-nowrap rounded-full bg-[#C93B2B] px-3.5 py-1.5 text-xs font-bold text-white shadow-lg">
           <ArrowUp className="size-3.5 shrink-0 animate-bounce" aria-hidden="true" />
           <span>{ui.flickUpHint}</span>
@@ -1040,4 +1216,5 @@ export function GameBenchCanvas({
       )}
     </div>
   );
-}
+  }),
+);

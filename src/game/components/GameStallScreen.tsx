@@ -54,7 +54,6 @@ import {
   VolumeX,
   Wand2,
   X,
-  Zap,
 } from 'lucide-react';
 import { CLAY_FACES, CULTURAL_ACCESSORIES, FOLK_BASES } from '@/atelier/data/atelierCatalog';
 import {
@@ -129,9 +128,13 @@ import type {
   CraftRewardPayload,
   GlossLang,
 } from '@/game/store/game-ui-store';
-import { GameBenchCanvas, type AccDragState, type FloatingWordCue } from './GameBenchCanvas';
+import { GameBenchCanvas, type FloatingWordCue, type GameBenchCanvasHandle } from './GameBenchCanvas';
+import { KneadMeters, type KneadMetersHandle } from './KneadMeters';
 import { PhotoBoothModal } from './PhotoBoothModal';
+import { PlumpnessSlider } from './PlumpnessSlider';
+import { RushStatusBar } from './RushStatusBar';
 import { InlineStarRatingBar } from './FeedbackModal';
+import { isPointInsideRect, type RectBounds } from '@/game/engine/interactionHelpers';
 import { cn } from '@/lib/utils';
 
 export type PlayMode = 'orders' | 'rush' | 'daily' | 'free' | 'stage-express';
@@ -327,8 +330,8 @@ export function GameStallScreen({
   onSaveResult,
   onApplyReward,
 }: GameStallScreenProps) {
-  const ui = getUiStrings(lang);
-  const ui6 = getUiStringsV6(lang);
+  const ui = useMemo(() => getUiStrings(lang), [lang]);
+  const ui6 = useMemo(() => getUiStringsV6(lang), [lang]);
   const langProfile = GAME_LANG_PROFILES[lang];
   const isRush = playMode === 'rush';
   const isScored = playMode === 'orders' || playMode === 'daily';
@@ -411,8 +414,7 @@ export function GameStallScreen({
   const [stagePlanted, setStagePlanted] = useState(false);
   const [stageSubmitting, setStageSubmitting] = useState(false);
   const [undoStack, setUndoStack] = useState<CraftSnapshot[]>([]);
-  const [dragAcc, setDragAcc] = useState<AccDragState | null>(null);
-  const [ghostOverBench, setGhostOverBench] = useState(false);
+  const [isDraggingAcc, setIsDraggingAcc] = useState(false);
   const accDragRef = useRef<{
     accId: PropId;
     startX: number;
@@ -421,6 +423,10 @@ export function GameStallScreen({
     pointerId: number;
   } | null>(null);
   const benchWrapRef = useRef<HTMLDivElement | null>(null);
+  const benchCanvasRef = useRef<GameBenchCanvasHandle | null>(null);
+  const kneadMetersRef = useRef<KneadMetersHandle | null>(null);
+  const dragGhostRef = useRef<HTMLImageElement | null>(null);
+  const cachedBenchRectRef = useRef<RectBounds | null>(null);
   const orderCompletedRef = useRef<boolean>(false);
   const squashUndoRecordedRef = useRef<boolean>(false);
   const orderStartRef = useRef<number>(0);
@@ -445,7 +451,7 @@ export function GameStallScreen({
   const [guestStartAt, setGuestStartAt] = useState<number>(() =>
     playMode === 'rush' ? Date.now() : 0,
   );
-  const [rushNow, setRushNow] = useState<number>(() => (playMode === 'rush' ? Date.now() : 0));
+  const [rushLowPatience, setRushLowPatience] = useState<boolean>(false);
   const [rushScore, setRushScore] = useState<number>(0);
   const [rushCombo, setRushCombo] = useState<number>(0);
   const [rushFever, setRushFever] = useState<boolean>(false);
@@ -458,10 +464,33 @@ export function GameStallScreen({
     rushScoreRef.current = rushScore;
   }, [rushScore]);
 
-  const rushSecs = isRush ? Math.max(0, Math.ceil((rushDeadline - rushNow) / 1000)) : 0;
-  const patiencePct = isRush
-    ? Math.max(0, Math.min(1, 1 - (rushNow - guestStartAt) / (RUSH_GUEST_PATIENCE_SEC * 1000)))
-    : 1;
+  // Refresh cached drag bounds on resize/scroll while dragging an accessory
+  useEffect(() => {
+    if (!isDraggingAcc) return;
+    const refresh = () => {
+      const el = benchWrapRef.current;
+      if (el) {
+        const r = el.getBoundingClientRect();
+        cachedBenchRectRef.current = {
+          left: r.left,
+          top: r.top,
+          right: r.right,
+          bottom: r.bottom,
+          width: r.width,
+          height: r.height,
+        };
+      } else {
+        cachedBenchRectRef.current = null;
+      }
+      benchCanvasRef.current?.refreshDragBounds();
+    };
+    window.addEventListener('resize', refresh, { passive: true });
+    window.addEventListener('scroll', refresh, { passive: true, capture: true });
+    return () => {
+      window.removeEventListener('resize', refresh);
+      window.removeEventListener('scroll', refresh, true);
+    };
+  }, [isDraggingAcc]);
 
   const announceWord = useCallback(
     (word: WordEntry, wordLang: GameLangId, accentHex?: string, speak = true, forceUnmute = false) => {
@@ -507,7 +536,10 @@ export function GameStallScreen({
       setMicEvent(null);
       setUndoStack([]);
       setClueRevealed(false);
-      setDragAcc(null);
+      accDragRef.current = null;
+      setIsDraggingAcc(false);
+      setRushLowPatience(false);
+      if (dragGhostRef.current) dragGhostRef.current.style.display = 'none';
       setDna(createOrderDna(lang, (Date.now() ^ (nextIdx * 9973)) >>> 0));
       setResetSimTick((t) => t + 1);
       orderStartRef.current = Date.now();
@@ -515,49 +547,49 @@ export function GameStallScreen({
     [cancelVoiceMic, lang],
   );
 
-  // Rush clock + per-guest patience (real Date.now() deadline so the timer never drifts)
-  useEffect(() => {
-    if (!isRush || rushFinished || rushDeadline === 0) return;
-    const id = window.setInterval(() => {
-      const now = Date.now();
-      setRushNow(now);
-      if (now >= rushDeadline) {
-        window.clearInterval(id);
-        setRushFinished(true);
-        const finalScore = rushScoreRef.current;
-        if (finalScore > bestRushScore && finalScore > 0) setRushNewRecord(true);
-        onRecordRushScore(finalScore);
-        playGameSfx('sfx-celebrate', 0.72);
-        fireHeritageConfetti(finalScore >= 600 ? 'grand' : 'normal');
-      }
-    }, 250);
-    return () => window.clearInterval(id);
-  }, [bestRushScore, isRush, onRecordRushScore, rushDeadline, rushFinished]);
+  const handleRushLowPatience = useCallback((low: boolean) => {
+    setRushLowPatience(low);
+  }, []);
+
+  const handleRushTimeUp = useCallback(() => {
+    setRushFinished(true);
+    const finalScore = rushScoreRef.current;
+    if (finalScore > bestRushScore && finalScore > 0) setRushNewRecord(true);
+    onRecordRushScore(finalScore);
+    playGameSfx('sfx-celebrate', 0.72);
+    fireHeritageConfetti(finalScore >= 600 ? 'grand' : 'normal');
+  }, [bestRushScore, onRecordRushScore]);
 
   // Guest walks away when patience runs out (combo breaks, next guest arrives)
-  const patienceExpired = isRush && !rushFinished && patiencePct <= 0;
-  useEffect(() => {
-    if (!patienceExpired) return;
-    const t = window.setTimeout(() => {
-      playGameSfx('sfx-oops-wood', 0.7);
-      setRushCombo(0);
-      setRushFever(false);
-      const nextIdx = (orderIdx + 1) % FESTIVAL_ORDERS.length;
-      setOrderIdx(nextIdx);
-      setGuestStartAt(Date.now());
-      resetCraftForGuest(nextIdx);
-    }, 0);
-    return () => window.clearTimeout(t);
-  }, [orderIdx, patienceExpired, resetCraftForGuest]);
+  const handleRushPatienceExpire = useCallback(() => {
+    playGameSfx('sfx-oops-wood', 0.7);
+    setRushCombo(0);
+    setRushFever(false);
+    setRushLowPatience(false);
+    const nextIdx = (orderIdx + 1) % FESTIVAL_ORDERS.length;
+    setOrderIdx(nextIdx);
+    setGuestStartAt(Date.now());
+    resetCraftForGuest(nextIdx);
+  }, [orderIdx, resetCraftForGuest]);
 
   /* ───────────── Derived recipe matching (defaults never auto-satisfy) ───────────── */
   const dyeReady = dyeA !== null && dyeB !== null;
-  const targetBlend = mixPigments(currentOrder.targetP1, currentOrder.targetP2, 1);
+  const targetBlend = useMemo(
+    () => mixPigments(currentOrder.targetP1, currentOrder.targetP2, 1),
+    [currentOrder.targetP1, currentOrder.targetP2],
+  );
+  const targetMixedWord = useMemo(
+    () => getMixedWord(lang, currentOrder.targetP1, currentOrder.targetP2),
+    [lang, currentOrder.targetP1, currentOrder.targetP2],
+  );
   const colorMatched =
     dyeReady && getRecipeKey(dna.p1, dna.p2) === getRecipeKey(currentOrder.targetP1, currentOrder.targetP2);
   const baseMatched = mascotPicked && dna.baseId === currentOrder.targetBase;
   const accMatched = dna.accId === currentOrder.targetAcc;
-  const kneadEval = evaluateKneadQuality(kneadMetrics, dna.mix);
+  const kneadEval = useMemo(
+    () => evaluateKneadQuality(kneadMetrics, dna.mix),
+    [kneadMetrics, dna.mix],
+  );
   const kneadReady = dyeReady && kneadEval.readyToSculpt;
   const sculptDone = Boolean(sculpt?.completed);
   const effectiveUnlocked: readonly FolkBaseId[] =
@@ -567,7 +599,7 @@ export function GameStallScreen({
         ? unlockedMascots
         : [...unlockedMascots, currentOrder.targetBase];
   const glazeAvailable = unlockedGlaze || isFree;
-  const rank = getArtisanRank(coins);
+  const rank = useMemo(() => getArtisanRank(coins), [coins]);
 
   const phaseList: readonly CraftPhase[] = isRush
     ? ['dye', 'sculpt', 'style']
@@ -587,7 +619,7 @@ export function GameStallScreen({
   const guestMood: GuestMood =
     handoverStatus === 'won' || (colorMatched && baseMatched && accMatched)
       ? 'happy'
-      : handoverStatus === 'oops' || (isRush && patiencePct < 0.35)
+      : handoverStatus === 'oops' || (isRush && rushLowPatience)
         ? 'waiting'
         : 'neutral';
 
@@ -619,8 +651,14 @@ export function GameStallScreen({
   }, [langProfile.nameNative, micEvent, ui]);
 
   /* ───────────── Undo ───────────── */
-  const snapshot = (): CraftSnapshot => ({ dna, dyeA, dyeB, mascotPicked, sculpt });
-  const pushUndo = () => setUndoStack((prev) => [...prev.slice(-19), snapshot()]);
+  const pushUndo = useCallback(
+    () =>
+      setUndoStack((prev) => [
+        ...prev.slice(-19),
+        { dna, dyeA, dyeB, mascotPicked, sculpt },
+      ]),
+    [dna, dyeA, dyeB, mascotPicked, sculpt],
+  );
 
   const handleGlobalUndo = () => {
     if (undoStack.length === 0) return;
@@ -759,25 +797,28 @@ export function GameStallScreen({
     announceWord(langProfile.bases[baseId], lang, mixPigments(dna.p1, dna.p2, 1).hex, true);
   };
 
-  const handleSculptStroke = (accuracy01: number) => {
-    if (!sculpt || sculpt.completed) return;
-    const res = recordSculptStroke(sculpt, accuracy01);
-    if (!res.stepJustCompleted) {
-      playGameSfx('sfx-oops-wood', 0.5);
-      pushToast(ui6.sculptGestureHints[sculpt.baseId], 'red');
-      return;
-    }
-    setSculpt(res.next);
-    setPopTick((t) => t + 1);
-    playGameSfx('sfx-sculpt-pop', 0.75);
-    if (res.finishedNow) {
-      const q = res.next.quality;
-      const label =
-        q === 'masterpiece' ? ui6.sculptDoneMaster : q === 'great' ? ui6.sculptDoneGreat : ui6.sculptDoneGood;
-      pushToast(res.bonusCoins > 0 ? `${label} +${res.bonusCoins}` : label, 'green');
-      setCelebrationTick((t) => t + 1);
-    }
-  };
+  const handleSculptStroke = useCallback(
+    (accuracy01: number) => {
+      if (!sculpt || sculpt.completed) return;
+      const res = recordSculptStroke(sculpt, accuracy01);
+      if (!res.stepJustCompleted) {
+        playGameSfx('sfx-oops-wood', 0.5);
+        pushToast(ui6.sculptGestureHints[sculpt.baseId], 'red');
+        return;
+      }
+      setSculpt(res.next);
+      setPopTick((t) => t + 1);
+      playGameSfx('sfx-sculpt-pop', 0.75);
+      if (res.finishedNow) {
+        const q = res.next.quality;
+        const label =
+          q === 'masterpiece' ? ui6.sculptDoneMaster : q === 'great' ? ui6.sculptDoneGreat : ui6.sculptDoneGood;
+        pushToast(res.bonusCoins > 0 ? `${label} +${res.bonusCoins}` : label, 'green');
+        setCelebrationTick((t) => t + 1);
+      }
+    },
+    [pushToast, sculpt, ui6.sculptDoneGood, ui6.sculptDoneGreat, ui6.sculptDoneMaster, ui6.sculptGestureHints],
+  );
 
   const goToStyle = () => {
     if (!phaseUnlocked('style')) return;
@@ -787,33 +828,43 @@ export function GameStallScreen({
   };
 
   /* ───────────── Stage 3: Style ───────────── */
-  const fitAccessory = (accId: AccessoryId, viaSnap: boolean) => {
-    unlockAndStartBgm();
-    pushUndo();
-    setDna((prev) => ({ ...prev, accId }));
-    if (accId === 'none') {
-      playGameSfx('sfx-bamboo-tap', 0.5);
-      return;
-    }
-    playGameSfx('sfx-acc-snap', 0.75);
-    setPopTick((t) => t + 1);
-    if (viaSnap) pushToast(ui6.accSnappedToast, 'green');
-    announceWord(langProfile.accessories[accId], lang, '#D7A764', true);
-  };
+  const fitAccessory = useCallback(
+    (accId: AccessoryId, viaSnap: boolean) => {
+      unlockAndStartBgm();
+      pushUndo();
+      setDna((prev) => ({ ...prev, accId }));
+      if (accId === 'none') {
+        playGameSfx('sfx-bamboo-tap', 0.5);
+        return;
+      }
+      playGameSfx('sfx-acc-snap', 0.75);
+      setPopTick((t) => t + 1);
+      if (viaSnap) pushToast(ui6.accSnappedToast, 'green');
+      announceWord(langProfile.accessories[accId], lang, '#D7A764', true);
+    },
+    [announceWord, lang, langProfile.accessories, pushToast, pushUndo, ui6.accSnappedToast],
+  );
 
-  const handleTapAccessory = (accId: PropId) => {
-    fitAccessory(dna.accId === accId ? 'none' : accId, false);
-  };
+  const handleTapAccessory = useCallback(
+    (accId: PropId) => {
+      fitAccessory(dna.accId === accId ? 'none' : accId, false);
+    },
+    [dna.accId, fitAccessory],
+  );
 
-  const handleAccDrop = (accId: PropId, snapped: boolean) => {
-    setDragAcc(null);
-    if (snapped) {
-      fitAccessory(accId, true);
-    } else {
-      playGameSfx('sfx-oops-wood', 0.4);
-      pushToast(ui6.dragAccPrompt, 'red');
-    }
-  };
+  const handleAccDrop = useCallback(
+    (accId: PropId, snapped: boolean) => {
+      setIsDraggingAcc(false);
+      if (dragGhostRef.current) dragGhostRef.current.style.display = 'none';
+      if (snapped) {
+        fitAccessory(accId, true);
+      } else {
+        playGameSfx('sfx-oops-wood', 0.4);
+        pushToast(ui6.dragAccPrompt, 'red');
+      }
+    },
+    [fitAccessory, pushToast, ui6.dragAccPrompt],
+  );
 
   const handleSelectFace = (faceId: FaceId) => {
     unlockAndStartBgm();
@@ -822,12 +873,15 @@ export function GameStallScreen({
     setDna((prev) => ({ ...prev, faceId }));
   };
 
-  const addGroove = (stroke: GrooveStroke) => {
-    const first = dna.grooves.length === 0;
-    pushUndo();
-    setDna((prev) => ({ ...prev, grooves: [...prev.grooves.slice(-(MAX_GROOVES - 1)), stroke] }));
-    if (first && !isFree) pushToast(ui6.carveArtisanBonus, 'gold');
-  };
+  const addGroove = useCallback(
+    (stroke: GrooveStroke) => {
+      const first = dna.grooves.length === 0;
+      pushUndo();
+      setDna((prev) => ({ ...prev, grooves: [...prev.grooves.slice(-(MAX_GROOVES - 1)), stroke] }));
+      if (first && !isFree) pushToast(ui6.carveArtisanBonus, 'gold');
+    },
+    [dna.grooves.length, isFree, pushToast, pushUndo, ui6.carveArtisanBonus],
+  );
 
   const handleAutoCarve = () => {
     unlockAndStartBgm();
@@ -1006,8 +1060,8 @@ export function GameStallScreen({
     setRushServed(0);
     setRushFinished(false);
     setRushNewRecord(false);
+    setRushLowPatience(false);
     const now = Date.now();
-    setRushNow(now);
     setGuestStartAt(now);
     setRushDeadline(now + RUSH_INITIAL_SECONDS * 1000);
     const nextIdx = (orderIdx + 1) % FESTIVAL_ORDERS.length;
@@ -1120,23 +1174,65 @@ export function GameStallScreen({
     return () => window.removeEventListener('keydown', onKey);
   }, [coachStep, onDismissCoach]);
 
+  const handleMixChange = useCallback(
+    (mix: number) => setDna((prev) => (prev.mix === mix ? prev : { ...prev, mix })),
+    [],
+  );
+
+  const handleKneadLiveUpdate = useCallback((mixPct: number, metrics: KneadMetrics) => {
+    kneadMetersRef.current?.updateLive(mixPct, metrics);
+  }, []);
+
+  const handlePreviewSquash = useCallback((value: number) => {
+    benchCanvasRef.current?.setPreviewSquash(value);
+  }, []);
+
+  const handleCommitSquash = useCallback(
+    (value: number, fromKeyboard: boolean) => {
+      if (value === dna.squash) {
+        benchCanvasRef.current?.setPreviewSquash(null);
+        return;
+      }
+      if (!fromKeyboard || !squashUndoRecordedRef.current) {
+        squashUndoRecordedRef.current = true;
+        pushUndo();
+      }
+      setDna((prev) => (prev.squash === value ? prev : { ...prev, squash: value }));
+    },
+    [dna.squash, pushUndo],
+  );
+
+  const handleEndSquashSession = useCallback(() => {
+    squashUndoRecordedRef.current = false;
+  }, []);
+
+  const handleClosePostcard = useCallback(() => {
+    setPostcardPayload(null);
+  }, []);
+
+  const handlePlantToWall = useMemo(
+    () =>
+      wallCode
+        ? () => {
+            void handlePlantToStage();
+          }
+        : undefined,
+    [handlePlantToStage, wallCode],
+  );
+
+  const handleClosePhotoBooth = useCallback(() => {
+    setPhotoBoothOpen(false);
+  }, []);
+
   const coachCopy = ui.coachSteps;
   const AtmoIcon = ATMO_ICON[timeOfDay];
   const atmoName =
     timeOfDay === 'morning' ? ui6.atmoMorning : timeOfDay === 'golden' ? ui6.atmoGolden : ui6.atmoLantern;
   const glossLabel =
     glossLang === 'off' ? ui6.glossOffLabel : glossLang === 'vi' ? ui6.glossViLabel : ui6.glossEnLabel;
-  const mixedWord = getMixedWord(lang, dna.p1, dna.p2);
-  const blendNow = mixPigments(dna.p1, dna.p2, 1);
+  const mixedWord = useMemo(() => getMixedWord(lang, dna.p1, dna.p2), [lang, dna.p1, dna.p2]);
+  const blendNow = useMemo(() => mixPigments(dna.p1, dna.p2, 1), [dna.p1, dna.p2]);
   const showRecipeChips = clueTier === 'clear' || clueRevealed;
-
-  /** Hide the DOM drag ghost over the canvas (the canvas draws its own preview + snap ring). */
-  const isOverBench = (clientX: number, clientY: number) => {
-    const el = benchWrapRef.current;
-    if (!el) return false;
-    const r = el.getBoundingClientRect();
-    return clientX >= r.left && clientX <= r.right && clientY >= r.top && clientY <= r.bottom;
-  };
 
   /* ───────────── Render helpers ───────────── */
   const chipCls = (matched: boolean) =>
@@ -1383,6 +1479,7 @@ export function GameStallScreen({
             ))}
           </div>
           <GameBenchCanvas
+            ref={benchCanvasRef}
             phase={phase}
             dyeReady={dyeReady}
             dna={dna}
@@ -1399,11 +1496,12 @@ export function GameStallScreen({
             mascotPicked={mascotPicked}
             sculptChallenge={sculpt}
             onSculptStroke={handleSculptStroke}
-            dragAcc={dragAcc}
+            isDraggingAcc={isDraggingAcc}
             onAccDrop={handleAccDrop}
             showSocketForAcc={phase === 'style' && styleTab === 'acc' && dna.accId === 'none' ? currentOrder.targetAcc : null}
-            onMixChange={(mix) => setDna((prev) => (prev.mix === mix ? prev : { ...prev, mix }))}
+            onMixChange={handleMixChange}
             onKneadMetrics={setKneadMetrics}
+            onKneadLiveUpdate={handleKneadLiveUpdate}
             onAddGroove={addGroove}
             onFlickPlant={handlePlantToStage}
           />
@@ -1414,56 +1512,19 @@ export function GameStallScreen({
           {isOrderDriven ? (
             <section className="paper-card order-1 flex shrink-0 flex-col gap-1.5 rounded-2xl p-2 text-[#1C140D] sm:p-2.5 lg:order-none">
               {isRush && (
-                <div className="flex flex-col gap-1">
-                  <div className="paper-inset flex items-center justify-between gap-2 rounded-xl px-2.5 py-1 font-mono text-[11px] font-extrabold">
-                    <span
-                      className={cn(
-                        'inline-flex items-center gap-1',
-                        rushSecs <= 10 ? 'animate-pulse text-[#C93B2B]' : 'text-[#1C140D]',
-                      )}
-                    >
-                      <Timer className="size-3.5" aria-hidden="true" />
-                      <span>
-                        {Math.floor(rushSecs / 60)}:{String(rushSecs % 60).padStart(2, '0')}
-                      </span>
-                    </span>
-                    <span>
-                      {ui6.rushScoreLabel} <span className="tabular-nums">{rushScore}</span>
-                    </span>
-                    <span
-                      className={cn(
-                        'inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px]',
-                        rushFever ? 'bg-[#C93B2B] text-white' : 'bg-[#F3E7D0] text-[var(--bamboo-deep)]',
-                      )}
-                    >
-                      {rushFever ? <Zap className="size-3" aria-hidden="true" /> : <Flame className="size-3" aria-hidden="true" />}
-                      <span>
-                        {ui6.rushComboLabel} ×{Math.max(1, Math.min(4, rushCombo))}
-                        {rushFever ? ` ${ui6.rushFeverLabel}` : ''}
-                      </span>
-                    </span>
-                  </div>
-                  <div className="flex items-center gap-2 text-[10px] font-bold text-[#5C4A38]">
-                    <Hourglass className="size-3 shrink-0" aria-hidden="true" />
-                    <span className="shrink-0">{ui6.rushPatienceLabel}</span>
-                    <div
-                      className="h-2 flex-1 overflow-hidden rounded-full bg-[#EADFC8]"
-                      role="progressbar"
-                      aria-label={ui6.rushPatienceLabel}
-                      aria-valuemin={0}
-                      aria-valuemax={100}
-                      aria-valuenow={Math.round(patiencePct * 100)}
-                    >
-                      <div
-                        className={cn(
-                          'h-full rounded-full transition-[width] duration-300',
-                          patiencePct > 0.5 ? 'bg-[#2E7D4F]' : patiencePct > 0.25 ? 'bg-[#D7A764]' : 'bg-[#C93B2B]',
-                        )}
-                        style={{ width: `${Math.round(patiencePct * 100)}%` }}
-                      />
-                    </div>
-                  </div>
-                </div>
+                <RushStatusBar
+                  lang={lang}
+                  rushDeadline={rushDeadline}
+                  guestStartAt={guestStartAt}
+                  patienceDurationSec={RUSH_GUEST_PATIENCE_SEC}
+                  rushFinished={rushFinished}
+                  rushScore={rushScore}
+                  rushCombo={rushCombo}
+                  rushFever={rushFever}
+                  onLowPatienceChange={handleRushLowPatience}
+                  onPatienceExpire={handleRushPatienceExpire}
+                  onTimeUp={handleRushTimeUp}
+                />
               )}
               {playMode === 'daily' && (
                 <div className="paper-inset flex items-center justify-between gap-2 rounded-xl px-2.5 py-1 font-mono text-[10px] font-bold text-[#916033]">
@@ -1575,7 +1636,7 @@ export function GameStallScreen({
                         data-recipe="color"
                         onClick={() =>
                           announceWord(
-                            getMixedWord(lang, currentOrder.targetP1, currentOrder.targetP2),
+                            targetMixedWord,
                             lang,
                             targetBlend.hex,
                             true,
@@ -1585,7 +1646,7 @@ export function GameStallScreen({
                         className={chipCls(colorMatched)}
                       >
                         <span className="size-3 shrink-0 rounded-full border border-black/20" style={{ backgroundColor: targetBlend.hex }} />
-                        <span>{getMixedWord(lang, currentOrder.targetP1, currentOrder.targetP2).native}</span>
+                        <span>{targetMixedWord.native}</span>
                         {colorMatched && <Check className="size-3.5" aria-hidden="true" />}
                       </button>
                       <button
@@ -1839,41 +1900,19 @@ export function GameStallScreen({
                 </div>
 
                 {dyeReady && (
-                  <div className="paper-inset flex flex-col gap-1 rounded-xl px-2.5 py-1.5 sm:gap-1.5 sm:px-3 sm:py-2" data-testid="knead-meters">
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="min-w-0">
-                        <div className="truncate font-serif text-xs font-extrabold sm:text-sm">{mixedWord.native}</div>
-                        <div className="truncate font-mono text-[9px] text-[#6B5440] sm:text-[10px]">{wordSub(mixedWord)}</div>
-                      </div>
-                      {kneadReady && kneadEval.quality !== 'good' && (
-                        <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-[#D7A764] px-2 py-0.5 text-[10px] font-extrabold text-[#1C140D]">
-                          <Award className="size-3" aria-hidden="true" />
-                          {kneadEval.quality === 'master' ? ui6.kneadMasterBadge : ui6.kneadSilkyBadge}
-                        </span>
-                      )}
-                    </div>
-                    {[
-                      { label: stripStepNumber(ui6.phaseMixLabel), pct: dna.mix, color: blendNow.hex, testid: 'mix-meter' },
-                      { label: ui6.kneadSmoothnessLabel, pct: kneadEval.smoothnessPct, color: '#2E7D4F', testid: 'smooth-meter' },
-                    ].map((m) => (
-                      <div key={m.testid} className="flex items-center gap-2 text-[10px] font-bold text-[#5C4A38]">
-                        <span className="w-16 shrink-0 truncate sm:w-20">{m.label}</span>
-                        <div
-                          className="relative h-2 flex-1 overflow-hidden rounded-full bg-[#EADFC8] sm:h-2.5"
-                          role="progressbar"
-                          aria-label={m.label}
-                          aria-valuemin={0}
-                          aria-valuemax={100}
-                          aria-valuenow={m.pct}
-                          data-testid={m.testid}
-                        >
-                          <div className="h-full rounded-full transition-[width] duration-200" style={{ width: `${m.pct}%`, backgroundColor: m.color }} />
-                          {m.testid === 'mix-meter' && <span className="absolute inset-y-0 left-[80%] w-0.5 bg-[#1C140D]/40" aria-hidden="true" />}
-                        </div>
-                        <span className="w-8 shrink-0 text-right font-mono tabular-nums sm:w-9">{m.pct}%</span>
-                      </div>
-                    ))}
-                  </div>
+                  <KneadMeters
+                    ref={kneadMetersRef}
+                    committedMix={dna.mix}
+                    committedMetrics={kneadMetrics}
+                    resetSimTick={resetSimTick}
+                    mixedWordNative={mixedWord.native}
+                    mixedWordSub={wordSub(mixedWord)}
+                    blendHex={blendNow.hex}
+                    mixLabel={stripStepNumber(ui6.phaseMixLabel)}
+                    smoothnessLabel={ui6.kneadSmoothnessLabel}
+                    masterBadgeLabel={ui6.kneadMasterBadge}
+                    silkyBadgeLabel={ui6.kneadSilkyBadge}
+                  />
                 )}
 
                 {/* Desktop Botanical Recipe & Kneading Craft Plaque (eliminates empty right-panel void) */}
@@ -2027,30 +2066,64 @@ export function GameStallScreen({
                             onPointerDown={(e) => {
                               if (e.pointerType === 'mouse' && e.button !== 0) return;
                               e.currentTarget.setPointerCapture?.(e.pointerId);
+                              const el = benchWrapRef.current;
+                              if (el) {
+                                const r = el.getBoundingClientRect();
+                                cachedBenchRectRef.current = {
+                                  left: r.left,
+                                  top: r.top,
+                                  right: r.right,
+                                  bottom: r.bottom,
+                                  width: r.width,
+                                  height: r.height,
+                                };
+                              } else {
+                                cachedBenchRectRef.current = null;
+                              }
+                              benchCanvasRef.current?.refreshDragBounds();
+                              if (dragGhostRef.current) {
+                                dragGhostRef.current.src = ACC_THUMB_PATH[id];
+                                dragGhostRef.current.style.display = 'none';
+                              }
                               accDragRef.current = { accId: id, startX: e.clientX, startY: e.clientY, moved: false, pointerId: e.pointerId };
                             }}
                             onPointerMove={(e) => {
                               const d = accDragRef.current;
                               if (!d || d.pointerId !== e.pointerId) return;
-                              if (!d.moved && Math.hypot(e.clientX - d.startX, e.clientY - d.startY) < 8) return;
-                              d.moved = true;
-                              setGhostOverBench(isOverBench(e.clientX, e.clientY));
-                              setDragAcc({ accId: d.accId, clientX: e.clientX, clientY: e.clientY, released: false });
+                              if (!d.moved) {
+                                if (Math.hypot(e.clientX - d.startX, e.clientY - d.startY) < 8) return;
+                                d.moved = true;
+                                setIsDraggingAcc(true);
+                              }
+                              const overBench = isPointInsideRect(cachedBenchRectRef.current, e.clientX, e.clientY);
+                              const ghost = dragGhostRef.current;
+                              if (ghost) {
+                                ghost.style.transform = `translate3d(${e.clientX}px, ${e.clientY}px, 0) translate(-50%, -50%)`;
+                                ghost.style.display = overBench ? 'none' : 'block';
+                              }
+                              benchCanvasRef.current?.updateAccDrag(d.accId, e.clientX, e.clientY);
                             }}
                             onPointerUp={(e) => {
                               const d = accDragRef.current;
                               if (!d || d.pointerId !== e.pointerId) return;
                               accDragRef.current = null;
                               e.currentTarget.releasePointerCapture?.(e.pointerId);
+                              if (dragGhostRef.current) dragGhostRef.current.style.display = 'none';
                               if (!d.moved) {
                                 handleTapAccessory(d.accId);
                                 return;
                               }
-                              setDragAcc({ accId: d.accId, clientX: e.clientX, clientY: e.clientY, released: true });
+                              setIsDraggingAcc(false);
+                              benchCanvasRef.current?.endAccDrag(d.accId, e.clientX, e.clientY, false);
                             }}
                             onPointerCancel={() => {
+                              const d = accDragRef.current;
                               accDragRef.current = null;
-                              setDragAcc(null);
+                              if (dragGhostRef.current) dragGhostRef.current.style.display = 'none';
+                              if (d?.moved) {
+                                setIsDraggingAcc(false);
+                                benchCanvasRef.current?.endAccDrag(d.accId, 0, 0, true);
+                              }
                             }}
                             onClick={(e) => {
                               // Keyboard activation (Enter / Space) — pointer taps are handled above
@@ -2084,32 +2157,12 @@ export function GameStallScreen({
                   <div className="paper-inset space-y-2 rounded-xl p-2">
                     <div className="flex items-center justify-between gap-2 text-[11px] font-bold text-[#3A2A1C]">
                       <span>{ui.plumpnessLabel}</span>
-                      <input
-                        type="range"
-                        min={-25}
-                        max={25}
+                      <PlumpnessSlider
                         value={dna.squash}
-                        onPointerDown={() => {
-                          squashUndoRecordedRef.current = false;
-                        }}
-                        onKeyDown={() => {
-                          if (!squashUndoRecordedRef.current) {
-                            squashUndoRecordedRef.current = true;
-                            pushUndo();
-                          }
-                        }}
-                        onBlur={() => {
-                          squashUndoRecordedRef.current = false;
-                        }}
-                        onChange={(e) => {
-                          if (!squashUndoRecordedRef.current) {
-                            squashUndoRecordedRef.current = true;
-                            pushUndo();
-                          }
-                          setDna((prev) => ({ ...prev, squash: Number(e.target.value) }));
-                        }}
-                        aria-label={ui.plumpnessLabel}
-                        className="h-2 w-32 accent-[#C93B2B]"
+                        label={ui.plumpnessLabel}
+                        onPreview={handlePreviewSquash}
+                        onCommit={handleCommitSquash}
+                        onSessionEnd={handleEndSquashSession}
                       />
                     </div>
                     {dna.grooves.length > 0 && !isFree && (
@@ -2424,16 +2477,15 @@ export function GameStallScreen({
         </div>
       </main>
 
-      {/* Drag ghost (outside the canvas; the canvas draws its own preview + snap ring) */}
-      {dragAcc && !dragAcc.released && !ghostOverBench && (
-        <img
-          src={ACC_THUMB_PATH[dragAcc.accId]}
-          alt=""
-          aria-hidden="true"
-          className="pointer-events-none fixed z-50 size-16 -translate-x-1/2 -translate-y-1/2 object-contain opacity-85 drop-shadow-lg"
-          style={{ left: dragAcc.clientX, top: dragAcc.clientY }}
-        />
-      )}
+      {/* Imperative drag ghost (outside the canvas; updated directly via ref using translate3d) */}
+      <img
+        ref={dragGhostRef}
+        src={ACC_THUMB_PATH.nonla}
+        alt=""
+        aria-hidden="true"
+        className="pointer-events-none fixed left-0 top-0 z-50 size-16 object-contain opacity-85 drop-shadow-lg"
+        style={{ display: 'none' }}
+      />
 
       {/* Coach overlay */}
       {coachStep >= 0 && coachStep < coachCopy.length && (
@@ -2523,8 +2575,8 @@ export function GameStallScreen({
         lang={lang}
         glossLang={glossLang}
         wallCode={wallCode}
-        onClose={() => setPostcardPayload(null)}
-        onPlantToWall={wallCode ? () => void handlePlantToStage() : undefined}
+        onClose={handleClosePostcard}
+        onPlantToWall={handlePlantToWall}
       />
 
       <PhotoBoothModal
@@ -2536,7 +2588,7 @@ export function GameStallScreen({
           (langProfile.handoverCards.find((c) => c.tier === currentOrder.targetTier) ?? langProfile.handoverCards[1]).native
         }
         glossLine={culturalStory.title}
-        onClose={() => setPhotoBoothOpen(false)}
+        onClose={handleClosePhotoBooth}
       />
     </div>
   );

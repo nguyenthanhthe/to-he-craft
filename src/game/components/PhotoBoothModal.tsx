@@ -12,7 +12,7 @@
  *    right into their hand — zero bundle weight until toggled ON!
  *  - Always supports direct 1-finger drag + Scale & Tilt sliders + 1080×1350 PNG export & Web Share.
  */
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useRef, useState } from 'react';
 import {
   Camera,
   Check,
@@ -64,7 +64,7 @@ interface HandLandmarkerLike {
 const SNAP_W = 1080;
 const SNAP_H = 1350;
 
-export function PhotoBoothModal({
+export const PhotoBoothModal = memo(function PhotoBoothModal({
   open,
   dna,
   lang,
@@ -737,4 +737,4 @@ export function PhotoBoothModal({
       </div>
     </dialog>
   );
-}
+});

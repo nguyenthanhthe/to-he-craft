@@ -39,6 +39,16 @@ import {
   type AnchoredAccessoryId,
 } from '@/game/engine/accessoryAnchors';
 import { foldGain, mapVideoLandmarkToViewfinder } from '@/game/engine/foldMath';
+import {
+  ACC_SNAP_RADIUS,
+  RUSH_LOW_PATIENCE_THRESHOLD,
+  computeRushTickState,
+  isPointInsideRect,
+  resolveAccDragTarget,
+  shouldCommitKneadUpdate,
+  type KneadCommitCursor,
+  type RectBounds,
+} from '@/game/engine/interactionHelpers';
 import { scoreSpokenMatch } from '@/game/audio/voiceCoach';
 import { getCulturalBridge } from '@/game/data/culturalBridges';
 import { getUiStrings, UI_STRINGS } from '@/game/data/uiStrings';
@@ -2277,3 +2287,119 @@ test('test_telemetry_server_ids_and_append_only_inserts', async () => {
   );
   assert.ok(executedSql.length > 0);
 });
+
+test('test_isolated_rush_knead_and_imperative_drag_contracts', () => {
+  // 1. RushStatusBar tick math: low-patience transition (< 0.35), patience reset on new guest, and exact expiry
+  const start = 1_000_000;
+  const deadline = start + 60_000;
+  const patienceSec = 32;
+
+  const t0 = computeRushTickState(start, deadline, start, patienceSec);
+  assert.equal(t0.rushSecs, 60);
+  assert.equal(t0.patiencePct, 1);
+  assert.equal(t0.lowPatience, false);
+  assert.equal(t0.patienceExpired, false);
+  assert.equal(t0.timeUp, false);
+
+  // Just above 35% patience -> still not lowPatience
+  const tAboveLow = computeRushTickState(start + 20_000, deadline, start, patienceSec);
+  assert.ok(tAboveLow.patiencePct >= RUSH_LOW_PATIENCE_THRESHOLD);
+  assert.equal(tAboveLow.lowPatience, false);
+
+  // Below 35% patience -> triggers lowPatience once
+  const tLow = computeRushTickState(start + 21_500, deadline, start, patienceSec);
+  assert.ok(tLow.patiencePct < RUSH_LOW_PATIENCE_THRESHOLD);
+  assert.equal(tLow.lowPatience, true);
+  assert.equal(tLow.patienceExpired, false);
+
+  // Patience reaches 0 -> expires
+  const tPatienceOut = computeRushTickState(start + 32_000, deadline, start, patienceSec);
+  assert.equal(tPatienceOut.patiencePct, 0);
+  assert.equal(tPatienceOut.patienceExpired, true);
+  assert.equal(tPatienceOut.timeUp, false);
+
+  // New guest arrives -> patience resets cleanly to 100% and lowPatience clears
+  const newGuestStart = start + 32_000;
+  const tNewGuest = computeRushTickState(newGuestStart, deadline, newGuestStart, patienceSec);
+  assert.equal(tNewGuest.patiencePct, 1);
+  assert.equal(tNewGuest.lowPatience, false);
+  assert.equal(tNewGuest.patienceExpired, false);
+
+  // Exact Rush deadline expiry
+  const tTimeUp = computeRushTickState(deadline, deadline, newGuestStart, patienceSec);
+  assert.equal(tTimeUp.rushSecs, 0);
+  assert.equal(tTimeUp.timeUp, true);
+
+  // 2. Kneading discrete commit gating: 0%..100% smooth swirl triggers <= 5 parent commits
+  let cursor: KneadCommitCursor = { ready: false, quality: 'good' };
+  let commitCount = 0;
+  const metrics = createInitialKneadMetrics();
+
+  for (let pct = 1; pct <= 100; pct += 1) {
+    metrics.totalArc += 0.015;
+    metrics.smoothArc += 0.014;
+    const ev = evaluateKneadQuality(metrics, pct);
+    if (shouldCommitKneadUpdate(cursor, ev, false)) {
+      commitCount += 1;
+      cursor = { ready: ev.readyToSculpt, quality: ev.quality };
+    }
+  }
+  // Pointer release commit at 100%
+  const finalEval = evaluateKneadQuality(metrics, 100);
+  if (shouldCommitKneadUpdate(cursor, finalEval, true)) {
+    commitCount += 1;
+    cursor = { ready: finalEval.readyToSculpt, quality: finalEval.quality };
+  }
+  assert.equal(finalEval.readyToSculpt, true);
+  assert.equal(finalEval.quality, 'master');
+  assert.ok(
+    commitCount >= 2 && commitCount <= 5,
+    `expected 2..5 discrete kneading commits from 0% to 100%, got ${commitCount}`,
+  );
+
+  // Quick Knead forced commit always commits immediately
+  assert.equal(
+    shouldCommitKneadUpdate({ ready: true, quality: 'good' }, evaluateKneadQuality(createInitialKneadMetrics(), 100), true),
+    true,
+  );
+
+  // 3. Imperative accessory drag bounds & magnetic snap math
+  const benchRect: RectBounds = {
+    left: 100,
+    top: 80,
+    right: 500,
+    bottom: 480,
+    width: 400,
+    height: 400,
+  };
+  assert.equal(isPointInsideRect(benchRect, 300, 200), true);
+  assert.equal(isPointInsideRect(benchRect, 50, 200), false);
+  assert.equal(isPointInsideRect(null, 300, 200), false);
+
+  const socket = { nx: 0.5, ny: 0.28 };
+  // Exact socket hit -> inside & snapped
+  const hit = resolveAccDragTarget(benchRect, 100 + 400 * 0.5, 80 + 400 * 0.28, socket);
+  assert.equal(hit.inside, true);
+  assert.equal(hit.snapped, true);
+
+  // Within magnetic snap radius (<= 0.26) -> snapped
+  const near = resolveAccDragTarget(
+    benchRect,
+    100 + 400 * (0.5 + ACC_SNAP_RADIUS * 0.7),
+    80 + 400 * 0.28,
+    socket,
+  );
+  assert.equal(near.inside, true);
+  assert.equal(near.snapped, true);
+
+  // Inside canvas but far from socket -> inside, not snapped
+  const farInside = resolveAccDragTarget(benchRect, 100 + 400 * 0.9, 80 + 400 * 0.9, socket);
+  assert.equal(farInside.inside, true);
+  assert.equal(farInside.snapped, false);
+
+  // Outside canvas -> not inside, not snapped
+  const outside = resolveAccDragTarget(benchRect, 20, 20, socket);
+  assert.equal(outside.inside, false);
+  assert.equal(outside.snapped, false);
+});
+
