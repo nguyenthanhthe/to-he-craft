@@ -1,8 +1,8 @@
 ## 21/12: hàng PR Studio và chạy Loop theo từng mục tiêu
 
 - [Sổ vận hành Studio](HANDOFF.md) ghi chung quy tắc dự án. [Kết quả rà](PR-QUEUE.md): 25 diff đọc tuần tự; #5, #6, #7, #8, #12, #14, #15, #22 đã đóng, không merge. Các PR còn lại giữ để kiểm hoặc trích phần cần thiết. Không deploy.
-- Studio S0 có commit local `0a26a26`; đang được rà riêng. Không đổi baseline Stitch thành commit local chưa công bố.
-- Đã xác minh workspace liên kết đúng repo. Batch gọi bốn mục tiêu bị API từ chối; bốn lần gửi riêng được chấp nhận vào hàng đợi. Người dùng cũng bấm Start tại giao diện. Không gửi vòng lặp trùng khi trạng thái chưa rõ; kiểm đầu ra có thể xác minh, không tính lệnh đã gửi là một vòng xong.
+- Studio S0 `0a26a26` qua kiểm Windows độc lập: 36/36 test, build 25/25 trang, TypeScript và quét bí mật đạt. Chưa phát hành. Một worker đang tối ưu ảnh intro (gần 3 MB mỗi hướng) và xử lý lỗi WebGL; không có localhost. Không đổi baseline Stitch thành commit local chưa công bố.
+- Đã xác minh workspace liên kết đúng repo. Batch gọi bốn mục tiêu bị API từ chối; bốn lần gửi riêng được chấp nhận vào hàng đợi. Sau Start ở giao diện, API cho thấy 10 đề xuất đã tạo tác vụ; đây không phải xác nhận đã hoàn tất hoặc đã sinh PR. CLI 0.14.2 và skill đã được xác minh ngay trong checkout, git sạch. Không gửi vòng lặp trùng khi trạng thái chưa rõ; kiểm đầu ra có thể xác minh, không tính lệnh đã gửi là một vòng xong.
 
 # Cloud checkpoint
 
