@@ -6,6 +6,9 @@ The original JPEGs are preserved outside `public/` in `assets/stitch/`; only
 the optimized derivatives are copied into the static export at
 `public/stitch/` → `out/stitch/`.
 
+Fixed filenames are revalidated (not immutable), so a correction or rollback
+can replace the bytes at the same public URL.
+
 ## Provenance
 
 The project owner supplied eight JPEGs generated for Tò He in Google Stitch

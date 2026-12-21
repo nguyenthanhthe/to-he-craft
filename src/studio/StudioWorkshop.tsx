@@ -15,7 +15,7 @@ import {
 } from '@/game/engine/craftLoopEngine';
 import {
   advanceCraftSession, applyCraftRendererState, countdownMs, createChallengeSession, createFreeSession,
-  editCraftGrooves, retryCraftPhase, type CraftSession,
+  editCraftGrooves, prepareCraftChallenge, retryCraftPhase, type CraftSession,
 } from '@/game/engine/craftSession';
 import { STUDIO_COPY, type StudioLang } from './copy';
 import { StudioLangToggle } from './StudioLangToggle';
@@ -100,7 +100,7 @@ export default function StudioWorkshop({ mode, onBack, lang, onLangChange }: Pro
 
   function startOrder() {
     const nowMs = performance.now();
-    setSession((s) => advanceCraftSession(s, { type: 'ready', nowMs }));
+    setSession((s) => prepareCraftChallenge(s, nowMs));
   }
 
   function deliver(pickedTier: PolitenessTier, nowMs: number) {

@@ -56,6 +56,7 @@ import {
 import { ToHe3DStudio, type DragPreview3D } from '@/game/engine/tohe3d/ToHe3DScene';
 import {
   createBenchRendererSession,
+  usesIllustratedBench,
   type BenchRendererState,
 } from '@/game/engine/benchRenderer';
 import type {
@@ -291,7 +292,11 @@ export function GameBenchCanvas({
       },
       onContextLost: () => stopLoopRef.current?.(),
       onContextRestored: () => wakeRef.current?.(),
-      onFallback: () => preloadGameSprites(() => wakeRef.current?.()),
+      onFallback: () => {
+        // Cached sprites do not emit a fresh load; wake the vector fallback now.
+        wakeRef.current?.();
+        preloadGameSprites(() => wakeRef.current?.());
+      },
     });
     const studio = session.getStudio();
     studioRef.current = studio;
@@ -538,13 +543,9 @@ export function GameBenchCanvas({
         running = false;
         return;
       }
-      // Stop drawing when the browser reclaims the WebGL context. Studio
-      // (`require3D`) never substitutes a 2D fallback for a lost/unavailable 3D
-      // surface; the loop only resumes on `webglcontextrestored` or a retry.
-      if (
-        rendererStateRef.current === 'context-lost' ||
-        (require3DRef.current && rendererStateRef.current !== 'active')
-      ) {
+      // Studio stops until real WebGL is back. Legacy Stage Express keeps
+      // a live illustrated preview of the current work while WebGL is lost.
+      if (require3DRef.current && rendererStateRef.current !== 'active') {
         running = false;
         return;
       }
@@ -612,7 +613,7 @@ export function GameBenchCanvas({
         y: rectRef.current.y - launchRef.current.offset,
       };
 
-      if (!require3DRef.current && rendererStateRef.current === 'unavailable') {
+      if (usesIllustratedBench(require3DRef.current, rendererStateRef.current)) {
         renderIllustratedWorkbench(ctx, width, height, timeSec, atmo);
         if (curPhase === 'dye') {
           renderTactileRawDoughBench(ctx, rectRef.current, timeSec, simRef.current, curDna, whistlePulseRef.current, atmo);
@@ -681,10 +682,7 @@ export function GameBenchCanvas({
     };
 
     const wake = () => {
-      if (
-        rendererStateRef.current === 'context-lost' ||
-        (require3DRef.current && rendererStateRef.current !== 'active')
-      ) {
+      if (require3DRef.current && rendererStateRef.current !== 'active') {
         return;
       }
       if (running) return;

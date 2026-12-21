@@ -120,6 +120,14 @@ export function advanceCraftSession(session: CraftSession, event: CraftSessionEv
   return { ...next, status: 'delivered', clock: null, result };
 }
 
+/** Ready mounts the bench, but its clock waits until the first active 3D signal. */
+export function prepareCraftChallenge(session: CraftSession, nowMs: number): CraftSession {
+  if (session.mode !== 'orders' || session.status !== 'briefing') return session;
+  const ready = advanceCraftSession(session, { type: 'ready', nowMs });
+  return advanceCraftSession(ready, { type: 'pause', nowMs });
+}
+
+
 /** Keep renderer events and player updates in the same functional state queue. */
 export function applyCraftRendererState(
   session: CraftSession,

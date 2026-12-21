@@ -8,6 +8,7 @@ import {
   applyCraftRendererState,
   editCraftGrooves,
   retryCraftPhase,
+  prepareCraftChallenge,
   countdownMs,
   createChallengeSession,
   createFreeSession,
@@ -169,4 +170,16 @@ test('craft session: queued renderer loss and restore preserve the same elapsed 
   const resumed = applyCraftRendererState(paused, 'active', 5001);
   assert.equal(countdownMs(resumed), 59500);
   assert.equal(resumed.dna, work);
+});
+
+test('craft session: Ready waits for first live renderer before spending attempt time', () => {
+  const briefing = createChallengeSession(order, work);
+  const preparing = prepareCraftChallenge(briefing, 1000);
+  assert.equal(preparing.mode === 'orders' && preparing.status, 'paused');
+  assert.equal(countdownMs(advanceCraftSession(preparing, { type: 'tick', nowMs: 90000 })), 60000);
+  assert.equal(applyCraftRendererState(preparing, 'unavailable', 90000), preparing);
+  const running = applyCraftRendererState(preparing, 'active', 91000);
+  assert.equal(countdownMs(running), 60000);
+  assert.equal(prepareCraftChallenge(running, 91100), running);
+  assert.equal(countdownMs(advanceCraftSession(running, { type: 'tick', nowMs: 91500 })), 59500);
 });

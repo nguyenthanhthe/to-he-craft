@@ -7,6 +7,10 @@
  */
 export type BenchRendererState = 'initializing' | 'active' | 'unavailable' | 'context-lost';
 
+export function usesIllustratedBench(require3D: boolean, state: BenchRendererState): boolean {
+  return !require3D && (state === 'unavailable' || state === 'context-lost');
+}
+
 export interface RendererEventTarget {
   addEventListener(type: 'webglcontextlost' | 'webglcontextrestored', listener: (event: Event) => void): void;
   removeEventListener(type: 'webglcontextlost' | 'webglcontextrestored', listener: (event: Event) => void): void;
@@ -49,12 +53,13 @@ export function createBenchRendererSession<T extends DisposableStudio>(
   let disposed = false;
 
   const handleContextLost = (event: Event) => {
-    if (disposed || !studio) return;
+    if (disposed || !studio || state !== 'active') return;
     // Required by the WebGL spec so the browser may later restore the context.
     event.preventDefault?.();
     state = 'context-lost';
     onState(state);
     onContextLost?.();
+    if (usesIllustratedBench(require3D, state)) onFallback?.();
   };
 
   const handleContextRestored = () => {
@@ -81,7 +86,7 @@ export function createBenchRendererSession<T extends DisposableStudio>(
       onState(state);
       // Legacy routes may keep their illustrated fallback. Studio sets
       // require3D so an unavailable context is an explicit error, never success.
-      if (!require3D) onFallback?.();
+      if (usesIllustratedBench(require3D, state)) onFallback?.();
     }
   }
 

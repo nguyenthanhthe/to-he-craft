@@ -8,6 +8,7 @@ import { resolveStudioEntry } from '@/studio/entry';
 import { STUDIO_COPY, STUDIO_LANGS, type StudioCopy } from '@/studio/copy';
 import {
   createBenchRendererSession,
+  usesIllustratedBench,
   type BenchRendererState,
 } from '@/game/engine/benchRenderer';
 import { CLAY_FACES, CULTURAL_ACCESSORIES, FOLK_BASES } from '@/atelier/data/atelierCatalog';
@@ -336,10 +337,10 @@ test('studio 3D contract: both modes require Three.js, surface recovery outside 
   );
   assert.ok(bench.includes('createBenchRendererSession('));
   assert.ok(bench.includes('require3D = false'));
-  assert.ok(bench.includes("!require3DRef.current && rendererStateRef.current === 'unavailable'"));
+  assert.ok(bench.includes('usesIllustratedBench(require3DRef.current, rendererStateRef.current)'));
+  assert.match(bench, /onFallback: \(\) => \{[^}]*wakeRef\.current\?\.\(\);[^}]*preloadGameSprites/);
   assert.equal(bench.includes('webglFailedRef'), false);
   assert.ok(bench.includes('key={rendererRetryTick}'));
-  assert.ok(bench.includes("rendererStateRef.current === 'context-lost'"));
   assert.ok(
     bench.includes("if (require3DRef.current && rendererStateRef.current !== 'active') return;"),
   );
@@ -363,6 +364,7 @@ test('studio 3D contract: both modes require Three.js, surface recovery outside 
   assert.ok(workshop.includes('setPhase(retryCraftPhase)'));
   assert.ok(workshop.includes("session.status !== 'paused'"));
   assert.ok(workshop.includes('clockRunning = running && rendererReady'));
+  assert.ok(workshop.includes('setSession((s) => prepareCraftChallenge(s, nowMs))'));
   assert.equal(workshop.includes('stitch-film'), false);
 
   const film = fs.readFileSync(path.join(repoRoot, 'src', 'studio', 'CraftFilm.tsx'), 'utf8');
@@ -493,4 +495,33 @@ test('bench renderer: restore signal cannot claim a failed WebGL constructor is 
   assert.equal(session.getStudio(), null);
   assert.deepEqual(states, ['unavailable']);
   session.dispose();
+});
+
+test('bench renderer: legacy live context loss wakes illustration without accepting it for Studio', () => {
+  const canvas = createFakeCanvas();
+  const states: BenchRendererState[] = [];
+  const events: string[] = [];
+  const session = createBenchRendererSession({
+    canvas,
+    require3D: false,
+    createStudio: () => ({ dispose() {} }),
+    onState: (state) => states.push(state),
+    onContextLost: () => events.push('stop WebGL'),
+    onFallback: () => events.push('wake illustration'),
+  });
+  canvas.fire('webglcontextlost', { preventDefault() {} } as unknown as Event);
+  assert.deepEqual(events, ['stop WebGL', 'wake illustration']);
+  assert.equal(usesIllustratedBench(false, session.getState()), true);
+  assert.equal(usesIllustratedBench(true, session.getState()), false);
+  canvas.fire('webglcontextrestored', {} as Event);
+  assert.deepEqual(states, ['active', 'context-lost', 'active']);
+  assert.equal(usesIllustratedBench(false, session.getState()), false);
+  session.dispose();
+});
+
+test('stitch delivery: fixed-name derivatives are revalidated instead of immutable', () => {
+  const headers = fs.readFileSync(path.join(repoRoot, 'public', '_headers'), 'utf8');
+  const stitch = headers.match(/^\/stitch\/\*\r?\n[ \t]+Cache-Control:([^\r\n]+)/m)?.[1];
+  assert.ok(stitch?.includes('max-age=0') && stitch.includes('must-revalidate'));
+  assert.ok(!stitch?.includes('immutable'));
 });
