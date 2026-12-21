@@ -30,6 +30,23 @@ import {
   type SkewerAssembly,
 } from './accessories3d';
 import { buildMascot3D } from './mascots3d';
+import {
+  applyLaplacianSmooth,
+  applySculptBrush,
+  createClayBufferGeometry,
+  createDeformableClayMeshData,
+  evaluate3DClayShapeMatch,
+  extractSculptProportions,
+  projectSocketsOntoSculptedMesh,
+  resetClayMeshData,
+  sampleMascotTargetShell,
+  stepRelaxClayTowardTarget,
+  type DeformableClayMeshData,
+  type SculptProportions,
+  type SculptShapeMatchResult,
+  type SculptToolId,
+  type TargetSilhouetteShell,
+} from './sculptClayEngine';
 
 export interface DragPreview3D {
   accId: Exclude<AccessoryId, 'none'>;
@@ -53,6 +70,10 @@ export interface Scene3DState {
   /** 0..2 sculpt step progress */
   sculptStep: number;
   sculptStrokeProgress: number;
+  /** Whether a mascot silhouette has been picked in Phase 2 */
+  mascotPicked?: boolean;
+  /** Whether Phase 2 3D sculpting is completed */
+  sculptCompleted?: boolean;
   /** Interactive 360° turntable yaw (radians) */
   yaw: number;
   pitch: number;
@@ -105,6 +126,9 @@ export class ToHe3DStudio {
 
   private activeClayMats: ClayMaterialSet | null = null;
   private activeSkewer: SkewerAssembly | null = null;
+  private activeMascotGroup: THREE.Group | null = null;
+  private activeAccessoryGroup: THREE.Group | null = null;
+  private activeGroovesGroup: THREE.Group | null = null;
   private activeSockets: MascotSockets | null = null;
   private activePreviewGroup: THREE.Group | null = null;
   private activePreviewKey = '';
@@ -113,6 +137,26 @@ export class ToHe3DStudio {
   private lastAtmo: FestivalTimeOfDay | null = null;
   private bgTextures: Partial<Record<FestivalTimeOfDay, THREE.CanvasTexture>> = {};
   private disposed = false;
+
+  // Phase 2 direct 3D vertex clay sculpting & translucent target ghost silhouette
+  private sculptClayData: DeformableClayMeshData;
+  private sculptClayGeo: THREE.BufferGeometry;
+  private sculptClayMat: THREE.MeshPhysicalMaterial;
+  private sculptClayMesh: THREE.Mesh;
+  private ghostSilhouetteGroup: THREE.Group | null = null;
+  private ghostMat: THREE.MeshPhysicalMaterial;
+  private sculptTargetShell: TargetSilhouetteShell | null = null;
+  private sculptTargetBaseKey = '';
+  private bakedProportions: SculptProportions = { scaleX: 1, scaleY: 1, scaleZ: 1, squash: 0 };
+  private sculptSettleT = 1;
+  private lastSculptCompleted = false;
+  private tapAssistActive = false;
+  private raycaster = new THREE.Raycaster();
+  private sculptDragActive = false;
+  private sculptDragPlane = new THREE.Plane();
+  private sculptLastWorldHit = new THREE.Vector3();
+  private sculptLastLocalNormal = new THREE.Vector3(0, 0, 1);
+  private sculptStrokeCount = 0;
 
   constructor(canvas: HTMLCanvasElement) {
     this.renderer = new THREE.WebGLRenderer({
@@ -217,6 +261,43 @@ export class ToHe3DStudio {
     this.figurinePivot = new THREE.Group();
     this.figurinePivot.position.set(0, 0.34, 0.15);
     this.stageRoot.add(this.figurinePivot);
+
+    // Phase 2 direct-deformable subdivided 3D rice-dough clay mesh mounted on the bamboo skewer
+    this.sculptClayData = createDeformableClayMeshData();
+    this.sculptClayGeo = createClayBufferGeometry(this.sculptClayData);
+    this.sculptClayMat = new THREE.MeshPhysicalMaterial({
+      color: '#E68A3E',
+      roughness: 0.44,
+      metalness: 0.0,
+      clearcoat: 0.18,
+      clearcoatRoughness: 0.38,
+      sheen: 0.45,
+      sheenRoughness: 0.62,
+      sheenColor: new THREE.Color('#FFF7E8'),
+      bumpMap: getClayBumpTexture(),
+      bumpScale: 0.018,
+      transparent: true,
+      opacity: 1,
+    });
+    this.sculptClayMesh = new THREE.Mesh(this.sculptClayGeo, this.sculptClayMat);
+    this.sculptClayMesh.name = 'sculpt-deformable-clay';
+    this.sculptClayMesh.castShadow = true;
+    this.sculptClayMesh.receiveShadow = true;
+    this.sculptClayMesh.visible = false;
+    this.figurinePivot.add(this.sculptClayMesh);
+
+    // Translucent 3D ghost silhouette material derived from target mascot geometry
+    this.ghostMat = new THREE.MeshPhysicalMaterial({
+      color: '#E59A38',
+      emissive: '#D97706',
+      emissiveIntensity: 0.28,
+      roughness: 0.38,
+      metalness: 0.0,
+      transparent: true,
+      opacity: 0.28,
+      depthWrite: false,
+      side: THREE.FrontSide,
+    });
 
     // Glowing 3D magnetic socket ring for drag-and-snap accessory fitting
     const ringMat = new THREE.MeshBasicMaterial({
@@ -568,12 +649,16 @@ export class ToHe3DStudio {
 
   private syncFigurineModel(dna: FigurineDNA, glaze: boolean): void {
     const groovesKey = dna.grooves.map((g) => g.join(',')).join(';');
-    const key = `${dna.baseId}|${dna.p1}|${dna.p2}|${Math.round(dna.mix / 5)}|${dna.faceId}|${dna.accId}|${glaze ? 1 : 0}|${groovesKey}`;
+    const propKey = `${Math.round(this.bakedProportions.scaleX * 100)},${Math.round(this.bakedProportions.scaleY * 100)},${Math.round(this.bakedProportions.scaleZ * 100)}`;
+    const key = `${dna.baseId}|${dna.p1}|${dna.p2}|${Math.round(dna.mix / 5)}|${dna.faceId}|${dna.accId}|${glaze ? 1 : 0}|${groovesKey}|${propKey}`;
     if (key === this.lastModelKey) return;
     this.lastModelKey = key;
 
-    // Clear previous figurine meshes cleanly (keep socketRing)
-    const toRemove = this.figurinePivot.children.filter((c) => c !== this.socketRing && c !== this.activePreviewGroup);
+    // Clear previous figurine meshes cleanly (keep socketRing, activePreviewGroup, sculptClayMesh, ghostSilhouetteGroup)
+    const keepSet = new Set<THREE.Object3D>([this.socketRing, this.sculptClayMesh]);
+    if (this.activePreviewGroup) keepSet.add(this.activePreviewGroup);
+    if (this.ghostSilhouetteGroup) keepSet.add(this.ghostSilhouetteGroup);
+    const toRemove = this.figurinePivot.children.filter((c) => !keepSet.has(c));
     for (const c of toRemove) {
       this.figurinePivot.remove(c);
       disposeObjectTree(c);
@@ -583,19 +668,296 @@ export class ToHe3DStudio {
     const mats = createClayMaterials(dna, glaze);
     this.activeClayMats = mats;
 
+    // Keep the Phase 2 clay mound dyed to match the player's blended rice dough color & glaze
+    const blendColor = mixPigments(dna.p1, dna.p2, dna.mix / 100).hex;
+    this.sculptClayMat.color.set(blendColor);
+    this.sculptClayMat.roughness = glaze ? 0.18 : 0.44;
+    this.sculptClayMat.clearcoat = glaze ? 0.82 : 0.18;
+
     const skewer = buildBambooSkewerAndWhistle(mats);
     this.activeSkewer = skewer;
     this.figurinePivot.add(skewer.group);
 
     const mascot = buildMascot3D(dna.baseId, dna.faceId, mats);
-    this.activeSockets = mascot.sockets;
+    mascot.group.scale.set(
+      this.bakedProportions.scaleX,
+      this.bakedProportions.scaleY,
+      this.bakedProportions.scaleZ,
+    );
+    this.activeMascotGroup = mascot.group;
     this.figurinePivot.add(mascot.group);
 
-    const acc = buildAccessory3D(dna.accId, mascot.sockets, mats);
+    // Recompute/project MascotSockets onto the sculpted mascot surface so hats, fans, lanterns & grooves sit flush
+    const projectedSockets = projectSocketsOntoSculptedMesh(
+      mascot.sockets,
+      mascot.group,
+      this.bakedProportions,
+    );
+    this.activeSockets = projectedSockets;
+
+    const acc = buildAccessory3D(dna.accId, projectedSockets, mats);
+    this.activeAccessoryGroup = acc;
     if (acc) this.figurinePivot.add(acc);
 
-    const carved = buildCarvedGrooves3D(dna.grooves, mascot.sockets, mats);
+    const carved = buildCarvedGrooves3D(dna.grooves, projectedSockets, mats);
+    this.activeGroovesGroup = carved;
     this.figurinePivot.add(carved);
+  }
+
+  /**
+   * Build/refresh the translucent 3D ghost silhouette & target surface shell for Phase 2 sculpting.
+   */
+  private syncSculptTarget(dna: FigurineDNA, glaze: boolean): void {
+    const targetKey = dna.baseId;
+    if (targetKey === this.sculptTargetBaseKey && this.ghostSilhouetteGroup && this.sculptTargetShell) {
+      return;
+    }
+    this.sculptTargetBaseKey = targetKey;
+
+    if (this.ghostSilhouetteGroup) {
+      this.figurinePivot.remove(this.ghostSilhouetteGroup);
+      // Dispose cloned geometries only (shared ghostMat is kept)
+      this.ghostSilhouetteGroup.traverse((obj) => {
+        const m = obj as THREE.Mesh;
+        if (m.isMesh && m.geometry) m.geometry.dispose();
+      });
+      this.ghostSilhouetteGroup = null;
+    }
+
+    // Build target mascot in local space to extract both ghost silhouette & target surface points
+    const tempMats = this.activeClayMats ?? createClayMaterials(dna, glaze);
+    const built = buildMascot3D(dna.baseId, dna.faceId, tempMats);
+    const ghostGroup = new THREE.Group();
+    ghostGroup.name = 'sculpt-ghost-silhouette';
+
+    built.group.updateMatrixWorld(true);
+    this.sculptTargetShell = sampleMascotTargetShell(built.group, this.sculptClayData, 180);
+
+    built.group.traverse((child) => {
+      const m = child as THREE.Mesh;
+      if (!m.isMesh || !m.geometry) return;
+      const cloneGeo = m.geometry.clone();
+      const ghostMesh = new THREE.Mesh(cloneGeo, this.ghostMat);
+      ghostMesh.matrixAutoUpdate = false;
+      ghostMesh.matrix.copy(m.matrixWorld);
+      ghostMesh.castShadow = false;
+      ghostMesh.receiveShadow = false;
+      ghostMesh.renderOrder = 2;
+      ghostGroup.add(ghostMesh);
+    });
+
+    // Dispose temporary built mascot geometries
+    built.group.traverse((child) => {
+      const m = child as THREE.Mesh;
+      if (m.isMesh && m.geometry) m.geometry.dispose();
+    });
+    if (!this.activeClayMats) tempMats.dispose();
+
+    this.ghostSilhouetteGroup = ghostGroup;
+    this.figurinePivot.add(ghostGroup);
+
+    // Reset deformable clay mound cleanly whenever the target mascot silhouette changes
+    resetClayMeshData(this.sculptClayData);
+    (this.sculptClayGeo.attributes.position as THREE.BufferAttribute).needsUpdate = true;
+    this.sculptClayGeo.computeVertexNormals();
+    this.sculptStrokeCount = 0;
+    this.tapAssistActive = false;
+    this.bakedProportions = { scaleX: 1, scaleY: 1, scaleZ: 1, squash: 0 };
+    this.lastModelKey = '';
+  }
+
+  /** Reset the Phase 2 deformable clay mound & baked proportions (e.g. on new order or mascot change). */
+  resetSculptSession(): void {
+    resetClayMeshData(this.sculptClayData);
+    (this.sculptClayGeo.attributes.position as THREE.BufferAttribute).needsUpdate = true;
+    this.sculptClayGeo.computeVertexNormals();
+    this.sculptTargetBaseKey = '';
+    this.sculptStrokeCount = 0;
+    this.tapAssistActive = false;
+    this.sculptDragActive = false;
+    this.sculptSettleT = 1;
+    this.lastSculptCompleted = false;
+    this.bakedProportions = { scaleX: 1, scaleY: 1, scaleZ: 1, squash: 0 };
+    this.lastModelKey = '';
+  }
+
+  /** Start a 3D raycast sculpt brush stroke at normalized canvas coords `nx, ny` in [0..1]. */
+  beginSculptStroke(
+    nx: number,
+    ny: number,
+    tool: Exclude<SculptToolId, 'orbit'>,
+  ): { hit: boolean; match?: SculptShapeMatchResult } {
+    if (this.disposed || !this.sculptClayMesh.visible) return { hit: false };
+    this.figurinePivot.updateMatrixWorld(true);
+    const ndc = new THREE.Vector2(nx * 2 - 1, -(ny * 2 - 1));
+    this.raycaster.setFromCamera(ndc, this.camera);
+    const hits = this.raycaster.intersectObject(this.sculptClayMesh, false);
+    if (hits.length === 0) {
+      this.sculptDragActive = false;
+      return { hit: false };
+    }
+
+    const hit = hits[0];
+    this.sculptDragActive = true;
+    this.sculptLastWorldHit.copy(hit.point);
+
+    // Camera-facing drag plane passing through the 3D surface hit point
+    const camDir = new THREE.Vector3();
+    this.camera.getWorldDirection(camDir);
+    this.sculptDragPlane.setFromNormalAndCoplanarPoint(camDir, hit.point);
+
+    // Local hit position & surface normal
+    const invPivot = new THREE.Matrix4().copy(this.figurinePivot.matrixWorld).invert();
+    const localHit = hit.point.clone().applyMatrix4(invPivot);
+    if (hit.face) {
+      this.sculptLastLocalNormal.copy(hit.face.normal).normalize();
+    } else {
+      this.sculptLastLocalNormal.copy(localHit).normalize();
+    }
+
+    // Immediate tactile feedback on pointerdown for pinch/smooth
+    if (tool === 'pinch' || tool === 'smooth') {
+      applySculptBrush(this.sculptClayData, {
+        tool,
+        center: [localHit.x, localHit.y, localHit.z],
+        delta: [0, 0, 0],
+        normal: [this.sculptLastLocalNormal.x, this.sculptLastLocalNormal.y, this.sculptLastLocalNormal.z],
+        radius: tool === 'pinch' ? 0.42 : 0.48,
+        strength: 0.85,
+      });
+      (this.sculptClayGeo.attributes.position as THREE.BufferAttribute).needsUpdate = true;
+      this.sculptClayGeo.computeVertexNormals();
+    }
+
+    const match = this.sculptTargetShell
+      ? evaluate3DClayShapeMatch(this.sculptClayData, this.sculptTargetShell)
+      : undefined;
+    return { hit: true, match };
+  }
+
+  /** Continue an active 3D sculpt brush stroke; returns updated 3D shape match score. */
+  moveSculptStroke(
+    nx: number,
+    ny: number,
+    tool: Exclude<SculptToolId, 'orbit'>,
+  ): SculptShapeMatchResult | null {
+    if (this.disposed || !this.sculptDragActive || !this.sculptClayMesh.visible) return null;
+    this.figurinePivot.updateMatrixWorld(true);
+    const ndc = new THREE.Vector2(nx * 2 - 1, -(ny * 2 - 1));
+    this.raycaster.setFromCamera(ndc, this.camera);
+
+    const invPivot = new THREE.Matrix4().copy(this.figurinePivot.matrixWorld).invert();
+    const worldPoint = new THREE.Vector3();
+
+    if (tool === 'pull') {
+      // Intersect camera-aligned drag plane so pulling ears/tails outward beyond the mound works seamlessly
+      if (!this.raycaster.ray.intersectPlane(this.sculptDragPlane, worldPoint)) {
+        return null;
+      }
+    } else {
+      const hits = this.raycaster.intersectObject(this.sculptClayMesh, false);
+      if (hits.length > 0) {
+        worldPoint.copy(hits[0].point);
+        if (hits[0].face) this.sculptLastLocalNormal.copy(hits[0].face.normal).normalize();
+      } else if (!this.raycaster.ray.intersectPlane(this.sculptDragPlane, worldPoint)) {
+        return null;
+      }
+    }
+
+    const prevLocal = this.sculptLastWorldHit.clone().applyMatrix4(invPivot);
+    const currLocal = worldPoint.clone().applyMatrix4(invPivot);
+    const deltaLocal = currLocal.clone().sub(prevLocal);
+    this.sculptLastWorldHit.copy(worldPoint);
+
+    const affected = applySculptBrush(this.sculptClayData, {
+      tool,
+      center: [prevLocal.x, prevLocal.y, prevLocal.z],
+      delta: [deltaLocal.x * 1.15, deltaLocal.y * 1.15, deltaLocal.z * 1.15],
+      normal: [this.sculptLastLocalNormal.x, this.sculptLastLocalNormal.y, this.sculptLastLocalNormal.z],
+      radius: tool === 'pull' ? 0.46 : tool === 'pinch' ? 0.42 : 0.50,
+      strength: 1.0,
+    });
+
+    if (affected > 0) {
+      this.sculptStrokeCount += 1;
+      // Periodic global smoothing keeps clay organic and eliminates high-frequency artifacts
+      if (this.sculptStrokeCount % 14 === 0) {
+        applyLaplacianSmooth(this.sculptClayData, 0.06);
+      }
+      (this.sculptClayGeo.attributes.position as THREE.BufferAttribute).needsUpdate = true;
+      this.sculptClayGeo.computeVertexNormals();
+    }
+
+    return this.sculptTargetShell
+      ? evaluate3DClayShapeMatch(this.sculptClayData, this.sculptTargetShell)
+      : null;
+  }
+
+  /** Finish a 3D sculpt brush stroke with light smoothing polish and return match + proportions. */
+  endSculptStroke(): { match: SculptShapeMatchResult; proportions: SculptProportions } | null {
+    if (!this.sculptDragActive) return null;
+    this.sculptDragActive = false;
+    applyLaplacianSmooth(this.sculptClayData, 0.08);
+    (this.sculptClayGeo.attributes.position as THREE.BufferAttribute).needsUpdate = true;
+    this.sculptClayGeo.computeVertexNormals();
+
+    if (!this.sculptTargetShell) return null;
+    const match = evaluate3DClayShapeMatch(this.sculptClayData, this.sculptTargetShell);
+    const proportions = extractSculptProportions(this.sculptClayData, this.sculptTargetShell);
+    if (match.complete) {
+      this.bakedProportions = proportions;
+      this.lastModelKey = '';
+    }
+    return { match, proportions };
+  }
+
+  /** Trigger animated vertex-relaxation tap-assist that pulls the clay smoothly toward the target mascot. */
+  triggerTapAssistRelax(): void {
+    if (!this.sculptTargetShell) return;
+    this.tapAssistActive = true;
+  }
+
+  /** Advance tap-assist vertex relaxation by `dt` seconds; returns convergence state. */
+  stepTapAssistRelax(dt: number): {
+    active: boolean;
+    finishedNow: boolean;
+    match: SculptShapeMatchResult | null;
+    proportions: SculptProportions;
+  } {
+    if (!this.tapAssistActive || !this.sculptTargetShell) {
+      return {
+        active: false,
+        finishedNow: false,
+        match: null,
+        proportions: this.bakedProportions,
+      };
+    }
+
+    const maxDelta = stepRelaxClayTowardTarget(this.sculptClayData, this.sculptTargetShell, dt, 6.8);
+    (this.sculptClayGeo.attributes.position as THREE.BufferAttribute).needsUpdate = true;
+    this.sculptClayGeo.computeVertexNormals();
+
+    const match = evaluate3DClayShapeMatch(this.sculptClayData, this.sculptTargetShell);
+    const converged = match.complete || maxDelta < 0.035;
+    if (converged) {
+      this.tapAssistActive = false;
+      const proportions = extractSculptProportions(this.sculptClayData, this.sculptTargetShell);
+      this.bakedProportions = proportions;
+      this.lastModelKey = '';
+      return { active: false, finishedNow: true, match, proportions };
+    }
+
+    return {
+      active: true,
+      finishedNow: false,
+      match,
+      proportions: this.bakedProportions,
+    };
+  }
+
+  /** Return current baked proportions (including compact quantized `FigurineDNA.squash`). */
+  getSculptProportions(): SculptProportions {
+    return this.bakedProportions;
   }
 
   private syncDragPreview(preview: DragPreview3D | null): void {
@@ -692,7 +1054,25 @@ export class ToHe3DStudio {
     this.applyAtmosphere(state.timeOfDay);
 
     const isDoughView = state.phase === 'dye';
-    const isMorphingSculpt = state.phase === 'sculpt' && state.sculptStep < 2;
+    const mascotPicked = state.mascotPicked ?? true;
+    const sculptCompleted = state.sculptCompleted ?? state.sculptStep >= 2;
+    const isActiveSculpt = state.phase === 'sculpt' && !sculptCompleted;
+
+    // Smooth settle transition when Phase 2 sculpting finishes into the multi-tone folk clay mascot
+    if (state.phase === 'sculpt') {
+      if (sculptCompleted && !this.lastSculptCompleted) {
+        this.sculptSettleT = 0;
+      } else if (!sculptCompleted) {
+        this.sculptSettleT = 0;
+      }
+      this.lastSculptCompleted = sculptCompleted;
+    } else {
+      this.sculptSettleT = 1;
+      this.lastSculptCompleted = true;
+    }
+    if (sculptCompleted && this.sculptSettleT < 1) {
+      this.sculptSettleT = Math.min(1, this.sculptSettleT + 0.045);
+    }
 
     // Smooth camera framing per phase
     const targetCamY = isDoughView ? 3.25 : 1.15;
@@ -764,28 +1144,81 @@ export class ToHe3DStudio {
       this.syncFigurineModel(state.dna, state.glaze);
       this.syncDragPreview(state.dragPreviewAcc);
 
-      // Smooth sculpt morph scale during Phase 2 before final step finishes
-      const morphT = isMorphingSculpt
-        ? Math.min(1, (state.sculptStep + state.sculptStrokeProgress * 0.85) / 2)
-        : 1;
+      if (state.phase === 'sculpt' && mascotPicked) {
+        this.syncSculptTarget(state.dna, state.glaze);
+      }
+
+      // Phase 2 active sculpting: show deformable 3D clay mound on bamboo skewer + translucent ghost silhouette
+      // Phase 2 settle -> Phase 3/4: smoothly transition into the multi-tone sculpted folk clay mascot
+      const settling = state.phase === 'sculpt' && sculptCompleted && this.sculptSettleT < 0.99;
+      if (isActiveSculpt) {
+        this.sculptClayMesh.visible = true;
+        this.sculptClayMat.opacity = 1;
+        this.sculptClayMat.depthWrite = true;
+        if (this.ghostSilhouetteGroup) {
+          this.ghostSilhouetteGroup.visible = mascotPicked;
+          // Gentle luminous breathing on the 3D ghost silhouette so players see target contours clearly
+          this.ghostMat.opacity = 0.27 + Math.sin(timeSec * 2.6) * 0.05;
+        }
+        if (this.activeMascotGroup) this.activeMascotGroup.visible = false;
+        if (this.activeAccessoryGroup) this.activeAccessoryGroup.visible = false;
+        if (this.activeGroovesGroup) this.activeGroovesGroup.visible = false;
+      } else if (settling) {
+        const ease = 1 - Math.pow(1 - this.sculptSettleT, 3);
+        this.sculptClayMesh.visible = ease < 0.85;
+        this.sculptClayMat.opacity = Math.max(0, 1 - ease * 1.2);
+        this.sculptClayMat.depthWrite = false;
+        if (this.ghostSilhouetteGroup) {
+          this.ghostSilhouetteGroup.visible = ease < 0.6;
+          this.ghostMat.opacity = Math.max(0, 0.24 * (1 - ease * 1.7));
+        }
+        if (this.activeMascotGroup) {
+          this.activeMascotGroup.visible = true;
+          const popScale = 0.88 + ease * 0.12;
+          this.activeMascotGroup.scale.set(
+            this.bakedProportions.scaleX * popScale,
+            this.bakedProportions.scaleY * popScale,
+            this.bakedProportions.scaleZ * popScale,
+          );
+        }
+        if (this.activeAccessoryGroup) this.activeAccessoryGroup.visible = true;
+        if (this.activeGroovesGroup) this.activeGroovesGroup.visible = true;
+      } else {
+        this.sculptClayMesh.visible = false;
+        if (this.ghostSilhouetteGroup) this.ghostSilhouetteGroup.visible = false;
+        if (this.activeMascotGroup) {
+          this.activeMascotGroup.visible = true;
+          this.activeMascotGroup.scale.set(
+            this.bakedProportions.scaleX,
+            this.bakedProportions.scaleY,
+            this.bakedProportions.scaleZ,
+          );
+        }
+        if (this.activeAccessoryGroup) this.activeAccessoryGroup.visible = true;
+        if (this.activeGroovesGroup) this.activeGroovesGroup.visible = true;
+      }
+
       const squashFactor = 1 + (state.dna.squash / 100) * 0.36;
       const bounceX = 1 + state.bounce * 0.14;
       const bounceY = 1 - state.bounce * 0.10;
-      const morphSX = isMorphingSculpt ? 1.18 - morphT * 0.18 : 1;
-      const morphSY = isMorphingSculpt ? 0.66 + morphT * 0.34 : 1;
 
-      this.figurinePivot.scale.set(
-        squashFactor * bounceX * morphSX,
-        (1 / Math.sqrt(squashFactor)) * bounceY * morphSY,
-        squashFactor * bounceX * morphSX,
-      );
+      if (isActiveSculpt) {
+        // Keep 1:1 scale during direct 3D vertex sculpting so raycast brush coordinates match 100%
+        this.figurinePivot.scale.set(bounceX, bounceY, bounceX);
+      } else {
+        this.figurinePivot.scale.set(
+          squashFactor * bounceX,
+          (1 / Math.sqrt(squashFactor)) * bounceY,
+          squashFactor * bounceX,
+        );
+      }
       this.figurinePivot.position.y =
         0.34 + Math.abs(Math.sin(state.bounce * Math.PI)) * 0.20 + state.flickOffset * 2.2;
 
-      const idleSway = Math.sin(timeSec * 1.9) * 0.055;
+      const idleSway = isActiveSculpt ? 0 : Math.sin(timeSec * 1.9) * 0.055;
       this.figurinePivot.rotation.y = state.yaw + idleSway;
       this.figurinePivot.rotation.x = state.pitch;
-      this.figurinePivot.rotation.z = Math.sin(timeSec * 1.3) * 0.024;
+      this.figurinePivot.rotation.z = isActiveSculpt ? 0 : Math.sin(timeSec * 1.3) * 0.024;
 
       // Whistle pulse & gentle lantern sway
       if (this.activeSkewer) {
@@ -837,6 +1270,9 @@ export class ToHe3DStudio {
     for (const tex of Object.values(this.bgTextures)) tex?.dispose();
     this.doughTexture.dispose();
     this.doughMat.dispose();
+    this.sculptClayGeo.dispose();
+    this.sculptClayMat.dispose();
+    this.ghostMat.dispose();
     disposeObjectTree(this.scene);
     this.renderer.dispose();
   }

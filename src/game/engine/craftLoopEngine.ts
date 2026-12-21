@@ -366,6 +366,8 @@ export interface SculptChallengeState {
   completed: boolean;
   accuracies: number[];
   quality: SculptQuality;
+  /** Real-time 3D silhouette match percentage (0..100). */
+  shapeMatchPct?: number;
 }
 
 export interface SculptStrokeResult {
@@ -397,6 +399,7 @@ export function createSculptChallenge(baseId: FolkBaseId): SculptChallengeState 
     completed: false,
     accuracies: [],
     quality: 'good',
+    shapeMatchPct: 0,
   };
 }
 
@@ -441,6 +444,7 @@ export function recordSculptStroke(
     completed: finishedNow,
     accuracies: nextAccuracies,
     quality,
+    shapeMatchPct: finishedNow ? 100 : Math.max(state.shapeMatchPct ?? 0, nextStepIndex * 50),
   };
 
   return {
@@ -448,6 +452,84 @@ export function recordSculptStroke(
     stepJustCompleted: true,
     finishedNow,
     bonusCoins: finishedNow ? getSculptBonusCoins(quality) : 0,
+  };
+}
+
+/**
+ * Update sculpting progress from a real-time 3D shape-similarity evaluation against
+ * the target mascot silhouette. Unlocks milestone step 1 at `matchScore01 >= 0.38`
+ * and completes Phase 2 once `matchScore01 >= completeThreshold` (default `0.72`).
+ */
+export function recordSculptShapeMatch(
+  state: SculptChallengeState,
+  matchScore01: number,
+  accuracy01: number,
+  options?: { completeThreshold?: number; halfwayThreshold?: number; usedTapAssist?: boolean },
+): SculptStrokeResult {
+  if (state.completed) {
+    return {
+      next: state,
+      stepJustCompleted: false,
+      finishedNow: false,
+      bonusCoins: 0,
+    };
+  }
+
+  const completeThreshold = options?.completeThreshold ?? 0.72;
+  const halfwayThreshold = options?.halfwayThreshold ?? 0.38;
+  const clampedMatch = Number.isFinite(matchScore01) ? Math.max(0, Math.min(1, matchScore01)) : 0;
+  const shapeMatchPct = Math.round(clampedMatch * 100);
+  const effectiveAcc = options?.usedTapAssist
+    ? SCULPT_TAP_ASSIST_ACCURACY
+    : Number.isFinite(accuracy01)
+      ? Math.max(SCULPT_MIN_ACCURACY, Math.min(1, accuracy01))
+      : SCULPT_MIN_ACCURACY;
+
+  if (clampedMatch >= completeThreshold) {
+    const nextAccuracies = [...state.accuracies, effectiveAcc];
+    const quality = classifySculptQuality(nextAccuracies);
+    const next: SculptChallengeState = {
+      baseId: state.baseId,
+      stepIndex: SCULPT_TOTAL_STEPS,
+      completed: true,
+      accuracies: nextAccuracies,
+      quality,
+      shapeMatchPct: Math.max(shapeMatchPct, Math.round(completeThreshold * 100)),
+    };
+    return {
+      next,
+      stepJustCompleted: true,
+      finishedNow: true,
+      bonusCoins: getSculptBonusCoins(quality),
+    };
+  }
+
+  if (state.stepIndex === 0 && clampedMatch >= halfwayThreshold) {
+    const nextAccuracies = [...state.accuracies, effectiveAcc];
+    const next: SculptChallengeState = {
+      baseId: state.baseId,
+      stepIndex: 1,
+      completed: false,
+      accuracies: nextAccuracies,
+      quality: classifySculptQuality(nextAccuracies),
+      shapeMatchPct,
+    };
+    return {
+      next,
+      stepJustCompleted: true,
+      finishedNow: false,
+      bonusCoins: 0,
+    };
+  }
+
+  return {
+    next: {
+      ...state,
+      shapeMatchPct,
+    },
+    stepJustCompleted: false,
+    finishedNow: false,
+    bonusCoins: 0,
   };
 }
 

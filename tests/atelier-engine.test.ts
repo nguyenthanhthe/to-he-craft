@@ -1,3 +1,4 @@
+import * as THREE from 'three';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -24,8 +25,27 @@ import {
   evaluateRushOrder,
   getArtisanRank,
   getTimeOfDayForOrder,
+  recordSculptShapeMatch,
   recordSculptStroke,
 } from '@/game/engine/craftLoopEngine';
+import { buildMascot3D } from '@/game/engine/tohe3d/mascots3d';
+import type { ClayMaterialSet } from '@/game/engine/tohe3d/clayMaterials';
+import {
+  CLAY_MAX_RADIUS,
+  CLAY_MIN_RADIUS,
+  CLAY_MOUND_CENTER,
+  SCULPT_MATCH_COMPLETE_THRESHOLD,
+  applyLaplacianSmooth,
+  applySculptBrush,
+  createClayBufferGeometry,
+  createDeformableClayMeshData,
+  evaluate3DClayShapeMatch,
+  extractSculptProportions,
+  projectSocketsOntoSculptedMesh,
+  resetClayMeshData,
+  sampleMascotTargetShell,
+  stepRelaxClayTowardTarget,
+} from '@/game/engine/tohe3d/sculptClayEngine';
 import {
   ACCESSORY_SPRITE_BOUNDS,
   ANCHORED_ACCESSORY_IDS,
@@ -1739,3 +1759,158 @@ test('test_mascot_accessory_anchors_60_grid_and_hat_invariants', () => {
   }
   assert.equal(totalChecked, 60);
 });
+
+test('test_3d_vertex_clay_sculpting_brushes_shape_match_sockets_and_dna_cap', () => {
+  // 1. Welded icosphere clay mesh invariants & bounded vertex count for >30 FPS mobile performance
+  const clay = createDeformableClayMeshData();
+  assert.ok(clay.vertexCount >= 500 && clay.vertexCount <= 1200, `Expected bounded vertexCount, got ${clay.vertexCount}`);
+  assert.equal(clay.positions.length, clay.vertexCount * 3);
+  assert.equal(clay.neighborOffsets.length, clay.vertexCount + 1);
+  for (let i = 0; i < clay.vertexCount; i += 1) {
+    const deg = clay.neighborOffsets[i + 1] - clay.neighborOffsets[i];
+    assert.ok(deg >= 5 && deg <= 6, `Welded icosphere vertex ${i} should have degree 5 or 6, got ${deg}`);
+  }
+
+  // 2. Pull, pinch, and smooth brushes deform 3D vertices with Gaussian falloff & displacement clamping
+  const pullAffected = applySculptBrush(clay, {
+    tool: 'pull',
+    center: [0, 0.56, 0],
+    delta: [0, 0.5, 0], // deliberately large delta to verify clamping
+    normal: [0, 1, 0],
+    radius: 0.45,
+    strength: 1.0,
+  });
+  assert.ok(pullAffected > 10, `Expected pull brush to deform multiple vertices, got ${pullAffected}`);
+  let maxTopDisp = 0;
+  for (let i = 0; i < clay.vertexCount; i += 1) {
+    const x = clay.positions[i * 3];
+    const y = clay.positions[i * 3 + 1];
+    const z = clay.positions[i * 3 + 2];
+    assert.ok(Number.isFinite(x) && Number.isFinite(y) && Number.isFinite(z));
+    const r = Math.hypot(x - CLAY_MOUND_CENTER[0], y - CLAY_MOUND_CENTER[1], z - CLAY_MOUND_CENTER[2]);
+    assert.ok(r >= CLAY_MIN_RADIUS - 1e-4 && r <= CLAY_MAX_RADIUS + 1e-4, `Vertex radius ${r} out of clamped bounds`);
+    maxTopDisp = Math.max(maxTopDisp, y - clay.restPositions[i * 3 + 1]);
+  }
+  assert.ok(maxTopDisp > 0.04, `Expected upward pull displacement, got ${maxTopDisp}`);
+
+  const pinchAffected = applySculptBrush(clay, {
+    tool: 'pinch',
+    center: [0.42, 0.08, 0],
+    delta: [0, 0, 0],
+    radius: 0.42,
+    strength: 1.0,
+  });
+  assert.ok(pinchAffected > 5);
+
+  const smoothAffected = applySculptBrush(clay, {
+    tool: 'smooth',
+    center: [0, 0.56, 0],
+    delta: [0, 0, 0],
+    radius: 0.5,
+    strength: 1.0,
+  });
+  assert.ok(smoothAffected > 5);
+  applyLaplacianSmooth(clay, 0.12);
+
+  // 3. Target silhouette sampling, 3D shape-similarity evaluation, tap-assist relaxation & socket projection
+  //    across ALL 10 folk mascots using headless dummy Three.js materials (zero DOM needed!)
+  const dummyPhys = new THREE.MeshPhysicalMaterial();
+  const dummyStd = new THREE.MeshStandardMaterial();
+  const mockMats: ClayMaterialSet = {
+    primary: dummyPhys,
+    accent: dummyPhys,
+    cream: dummyPhys,
+    blush: dummyPhys,
+    gold: dummyStd,
+    crimson: dummyPhys,
+    jade: dummyPhys,
+    navy: dummyPhys,
+    charcoal: dummyPhys,
+    eye: dummyPhys,
+    bamboo: dummyStd,
+    straw: dummyStd,
+    wood: dummyStd,
+    fur: dummyStd,
+    paper: dummyStd,
+    dispose: () => {},
+  };
+
+  for (const baseId of FOLK_BASE_IDS) {
+    resetClayMeshData(clay);
+    const built = buildMascot3D(baseId, 'smile', mockMats);
+    const target = sampleMascotTargetShell(built.group, clay, 180);
+    assert.ok(target.pointCount >= 40, `${baseId}: expected >=40 target shell samples, got ${target.pointCount}`);
+
+    const startScore = evaluate3DClayShapeMatch(clay, target);
+    assert.ok(startScore.matchScore01 <= 0.15, `${baseId}: rest mound should start near 0 match, got ${startScore.matchScore01}`);
+    assert.equal(startScore.complete, false);
+
+    // Run animated tap-assist relaxation (~0.6s of 60fps steps) and verify convergence to target silhouette
+    for (let step = 0; step < 36; step += 1) {
+      stepRelaxClayTowardTarget(clay, target, 1 / 60, 6.8);
+    }
+    const endScore = evaluate3DClayShapeMatch(clay, target);
+    assert.ok(
+      endScore.matchScore01 >= SCULPT_MATCH_COMPLETE_THRESHOLD,
+      `${baseId}: expected tap-assist convergence >= ${SCULPT_MATCH_COMPLETE_THRESHOLD}, got ${endScore.matchScore01}`,
+    );
+    assert.equal(endScore.complete, true);
+
+    // Verify compact proportion extraction fits FigurineDNA v1 strictly <= 400 bytes
+    const props = extractSculptProportions(clay, target);
+    assert.ok(props.scaleX >= 0.88 && props.scaleX <= 1.14);
+    assert.ok(props.scaleY >= 0.88 && props.scaleY <= 1.14);
+    assert.ok(props.squash >= -30 && props.squash <= 30);
+    const sculptedDna = createDefaultDna({ baseId, squash: props.squash, grooves: [[10, 20, 200, 210]] });
+    const serialized = serializeFigurineDna(sculptedDna);
+    assert.ok(Buffer.byteLength(serialized, 'utf8') <= MAX_DNA_BYTES);
+    assert.equal(validateStrictDnaPayload(serialized).ok, true);
+
+    // Verify MascotSockets projection onto sculpted/scaled mesh stays finite & flush
+    built.group.scale.set(props.scaleX, props.scaleY, props.scaleZ);
+    const projected = projectSocketsOntoSculptedMesh(built.sockets, built.group, props);
+    for (const v of [...projected.headPos, ...projected.fanPos, ...projected.bodyCenter, ...projected.bodyRadius]) {
+      assert.ok(Number.isFinite(v), `${baseId}: projected socket contains non-finite value`);
+    }
+    assert.ok(Math.abs(projected.lanternSideX) >= Math.abs(projected.fanPos[0]) + 0.18);
+  }
+  dummyPhys.dispose();
+  dummyStd.dispose();
+
+  // 4. Craft loop integration: recordSculptShapeMatch feeds SculptQuality & unlocks Phase 3
+  const ch = createSculptChallenge('rabbit');
+  const mid = recordSculptShapeMatch(ch, 0.45, 0.88);
+  assert.equal(mid.stepJustCompleted, true);
+  assert.equal(mid.next.stepIndex, 1);
+  assert.equal(mid.next.completed, false);
+  assert.equal(mid.next.shapeMatchPct, 45);
+
+  const done = recordSculptShapeMatch(mid.next, 0.78, 0.91);
+  assert.equal(done.finishedNow, true);
+  assert.equal(done.next.completed, true);
+  assert.equal(done.next.quality, 'masterpiece');
+  assert.equal(done.bonusCoins, 20);
+
+  // Tap-assist path awards SCULPT_TAP_ASSIST_ACCURACY -> 'great'
+  const assistDone = recordSculptShapeMatch(createSculptChallenge('cat'), 1.0, 0.95, { usedTapAssist: true });
+  assert.equal(assistDone.finishedNow, true);
+  assert.equal(assistDone.next.quality, 'great');
+  assert.equal(assistDone.bonusCoins, 10);
+
+  // 5. Performance check: 40 brush strokes + Three.js normal recomputes stay well under mobile budget
+  const geo = createClayBufferGeometry(clay);
+  const t0 = performance.now();
+  for (let k = 0; k < 40; k += 1) {
+    applySculptBrush(clay, {
+      tool: 'pull',
+      center: [0.1, 0.2, 0.3],
+      delta: [0.02, 0.03, 0.01],
+      radius: 0.44,
+    });
+    geo.computeVertexNormals();
+  }
+  const elapsedMs = performance.now() - t0;
+  geo.dispose();
+  assert.ok(elapsedMs < 500, `40 brush strokes + normal recomputes took too long: ${elapsedMs.toFixed(1)}ms`);
+});
+

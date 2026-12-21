@@ -37,9 +37,12 @@ import {
   MessageSquareHeart,
   Mic,
   MicOff,
+  Minimize2,
   MoonStar,
+  Move,
   Music,
   Palette,
+  RotateCw,
   Scissors,
   Send,
   Shapes,
@@ -53,6 +56,7 @@ import {
   Volume2,
   VolumeX,
   Wand2,
+  Waves,
   X,
   Zap,
 } from 'lucide-react';
@@ -103,7 +107,6 @@ import { fireHeritageConfetti } from '@/game/engine/confettiBurst';
 import {
   FESTIVAL_ORDERS,
   RUSH_INITIAL_SECONDS,
-  SCULPT_TAP_ASSIST_ACCURACY,
   SCULPT_TOTAL_STEPS,
   UNLOCKABLE_MASCOTS,
   createInitialKneadMetrics,
@@ -114,6 +117,7 @@ import {
   getArtisanRank,
   getDailyFestivalOrder,
   getTimeOfDayForOrder,
+  recordSculptShapeMatch,
   recordSculptStroke,
   type CraftDeliveryResult,
   type CraftPhase,
@@ -130,6 +134,7 @@ import type {
   GlossLang,
 } from '@/game/store/game-ui-store';
 import { GameBenchCanvas, type AccDragState, type FloatingWordCue } from './GameBenchCanvas';
+import type { SculptToolId } from '@/game/engine/tohe3d/sculptClayEngine';
 import { PhotoBoothModal } from './PhotoBoothModal';
 import { InlineStarRatingBar } from './FeedbackModal';
 import { cn } from '@/lib/utils';
@@ -373,6 +378,8 @@ export function GameStallScreen({
   const [kneadResult, setKneadResult] = useState<KneadEvaluation | null>(null);
   const [mascotPicked, setMascotPicked] = useState<boolean>(isFree);
   const [sculpt, setSculpt] = useState<SculptChallengeState | null>(null);
+  const [sculptTool, setSculptTool] = useState<SculptToolId>('pull');
+  const [sculptTapAssistTick, setSculptTapAssistTick] = useState(0);
   const [dna, setDna] = useState<FigurineDNA>(() =>
     isFree
       ? createDefaultDna({
@@ -755,6 +762,7 @@ export function GameStallScreen({
     setDna((prev) => ({ ...prev, baseId, mix: Math.max(prev.mix, 100) }));
     setMascotPicked(true);
     if (!sculpt || sculpt.baseId !== baseId) setSculpt(createSculptChallenge(baseId));
+    setSculptTool('pull');
     setPopTick((t) => t + 1);
     announceWord(langProfile.bases[baseId], lang, mixPigments(dna.p1, dna.p2, 1).hex, true);
   };
@@ -771,6 +779,33 @@ export function GameStallScreen({
     setPopTick((t) => t + 1);
     playGameSfx('sfx-sculpt-pop', 0.75);
     if (res.finishedNow) {
+      const q = res.next.quality;
+      const label =
+        q === 'masterpiece' ? ui6.sculptDoneMaster : q === 'great' ? ui6.sculptDoneGreat : ui6.sculptDoneGood;
+      pushToast(res.bonusCoins > 0 ? `${label} +${res.bonusCoins}` : label, 'green');
+      setCelebrationTick((t) => t + 1);
+    }
+  };
+
+  const handleSculptShapeMatch = (
+    matchScore01: number,
+    accuracy01: number,
+    options?: { usedTapAssist?: boolean; squash?: number },
+  ) => {
+    if (!sculpt || sculpt.completed) return;
+    const res = recordSculptShapeMatch(sculpt, matchScore01, accuracy01, {
+      usedTapAssist: options?.usedTapAssist,
+    });
+    setSculpt(res.next);
+    if (res.stepJustCompleted) {
+      setPopTick((t) => t + 1);
+      playGameSfx('sfx-sculpt-pop', 0.75);
+    }
+    if (res.finishedNow) {
+      if (typeof options?.squash === 'number' && Number.isFinite(options.squash)) {
+        const clampedSquash = Math.max(-30, Math.min(30, Math.round(options.squash)));
+        setDna((prev) => (prev.squash === clampedSquash ? prev : { ...prev, squash: clampedSquash }));
+      }
       const q = res.next.quality;
       const label =
         q === 'masterpiece' ? ui6.sculptDoneMaster : q === 'great' ? ui6.sculptDoneGreat : ui6.sculptDoneGood;
@@ -1398,7 +1433,10 @@ export function GameStallScreen({
             floatingWord={floatingWord}
             mascotPicked={mascotPicked}
             sculptChallenge={sculpt}
+            sculptTool={sculptTool}
+            sculptTapAssistTick={sculptTapAssistTick}
             onSculptStroke={handleSculptStroke}
+            onSculptShapeMatch={handleSculptShapeMatch}
             dragAcc={dragAcc}
             onAccDrop={handleAccDrop}
             showSocketForAcc={phase === 'style' && styleTab === 'acc' && dna.accId === 'none' ? currentOrder.targetAcc : null}
@@ -1907,10 +1945,63 @@ export function GameStallScreen({
                           className={cn('size-2.5 rounded-full', i < sculpt.stepIndex ? 'bg-[#2E7D4F]' : 'bg-[#DFD2B8]')}
                         />
                       ))}
-                      <span>{ui6.sculptStepProgress(sculpt.stepIndex, SCULPT_TOTAL_STEPS)}</span>
+                      <span className="tabular-nums">{sculpt.shapeMatchPct ?? 0}%</span>
                     </span>
                   )}
                 </div>
+
+                {/* Phase 2 3D Clay Sculpt Tool Toggle (Pull / Pinch / Smooth / Orbit) + Live 3D Match Meter */}
+                {mascotPicked && sculpt && !sculptDone && (
+                  <div className="flex shrink-0 flex-col gap-1.5">
+                    <div className="grid grid-cols-4 gap-1" role="group" aria-label={ui6.sculptHeaderTitle}>
+                      {(
+                        [
+                          { id: 'pull', label: ui6.sculptTools.pull, icon: Move },
+                          { id: 'pinch', label: ui6.sculptTools.pinch, icon: Minimize2 },
+                          { id: 'smooth', label: ui6.sculptTools.smooth, icon: Waves },
+                          { id: 'orbit', label: ui6.sculptTools.orbit, icon: RotateCw },
+                        ] as const
+                      ).map(({ id, label, icon: Icon }) => (
+                        <button
+                          key={id}
+                          type="button"
+                          data-sculpt-tool={id}
+                          aria-pressed={sculptTool === id}
+                          onClick={() => {
+                            playGameSfx('sfx-bamboo-tap', 0.45);
+                            setSculptTool(id);
+                          }}
+                          className={cn(
+                            'bamboo-chip inline-flex min-h-8 cursor-pointer items-center justify-center gap-1 rounded-xl px-1.5 text-[10px] font-bold lg:min-h-9 lg:text-[11px]',
+                            sculptTool === id && 'is-active',
+                          )}
+                        >
+                          <Icon className="size-3 shrink-0" aria-hidden="true" />
+                          <span className="truncate">{label}</span>
+                        </button>
+                      ))}
+                    </div>
+                    <div className="flex items-center gap-2 text-[10px] font-bold text-[#5C4A38]">
+                      <span className="shrink-0 truncate">{ui6.sculptMatchLabel}</span>
+                      <div
+                        className="relative h-2 flex-1 overflow-hidden rounded-full bg-[#EADFC8] sm:h-2.5"
+                        role="progressbar"
+                        aria-label={ui6.sculptMatchLabel}
+                        aria-valuemin={0}
+                        aria-valuemax={100}
+                        aria-valuenow={sculpt.shapeMatchPct ?? 0}
+                        data-testid="sculpt-match-meter"
+                      >
+                        <div
+                          className="h-full rounded-full bg-[#2E7D4F] transition-[width] duration-150"
+                          style={{ width: `${Math.min(100, sculpt.shapeMatchPct ?? 0)}%` }}
+                        />
+                        <span className="absolute inset-y-0 left-[72%] w-0.5 bg-[#1C140D]/40" aria-hidden="true" />
+                      </div>
+                      <span className="w-8 shrink-0 text-right font-mono tabular-nums">{sculpt.shapeMatchPct ?? 0}%</span>
+                    </div>
+                  </div>
+                )}
 
                 <div className="grid min-h-0 flex-1 auto-rows-max content-start grid-cols-3 gap-1.5 overflow-y-auto p-0.5 sm:grid-cols-4 lg:grid-cols-3 lg:gap-2">
                   {FOLK_BASES.map((b) => {
@@ -1963,7 +2054,7 @@ export function GameStallScreen({
                       data-testid="sculpt-tap-assist"
                       onClick={() => {
                         unlockAndStartBgm();
-                        handleSculptStroke(SCULPT_TAP_ASSIST_ACCURACY);
+                        setSculptTapAssistTick((t) => t + 1);
                       }}
                       className="teak-btn inline-flex min-h-9 shrink-0 items-center gap-1 rounded-xl px-2.5 text-[11px] font-bold"
                     >

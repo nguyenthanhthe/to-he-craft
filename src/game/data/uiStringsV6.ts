@@ -52,6 +52,8 @@ export interface GameUiStringsV6 {
   sculptHeaderTitle: string;
   sculptStepProgress: (done: number, total: number) => string;
   sculptTapAssistBtn: string;
+  sculptMatchLabel: string;
+  sculptTools: { pull: string; pinch: string; smooth: string; orbit: string };
   sculptPickMascotFirst: string;
   sculptDoneGood: string;
   sculptDoneGreat: string;
@@ -162,6 +164,8 @@ export const UI_STRINGS_V6: Record<GameLangId, GameUiStringsV6> = {
     sculptHeaderTitle: 'Shape Your Clay',
     sculptStepProgress: (done, total) => `Stroke ${done}/${total}`,
     sculptTapAssistBtn: 'Tap to Shape',
+    sculptMatchLabel: 'Shape match',
+    sculptTools: { pull: 'Pull', pinch: 'Pinch', smooth: 'Smooth', orbit: 'Orbit' },
     sculptPickMascotFirst: 'Pick a mascot silhouette first to begin sculpting!',
     sculptDoneGood: 'Clean Form!',
     sculptDoneGreat: 'Artisan Curves!',
@@ -301,6 +305,8 @@ export const UI_STRINGS_V6: Record<GameLangId, GameUiStringsV6> = {
     sculptHeaderTitle: '손끝으로 모양 빚기',
     sculptStepProgress: (done, total) => `${done}/${total} 단계`,
     sculptTapAssistBtn: '탭으로 빚기',
+    sculptMatchLabel: '모양 일치도',
+    sculptTools: { pull: '당기기', pinch: '꼬집기', smooth: '다듬기', orbit: '회전' },
     sculptPickMascotFirst: '먼저 빚을 인형 모양을 선택해 주세요!',
     sculptDoneGood: '깔끔한 형태!',
     sculptDoneGreat: '장인의 곡선!',
@@ -440,6 +446,8 @@ export const UI_STRINGS_V6: Record<GameLangId, GameUiStringsV6> = {
     sculptHeaderTitle: '手で形をととのえる',
     sculptStepProgress: (done, total) => `工程 ${done}/${total}`,
     sculptTapAssistBtn: 'タップで成形',
+    sculptMatchLabel: 'シルエット一致',
+    sculptTools: { pull: '引き出す', pinch: 'つまむ', smooth: 'なめらか', orbit: '回転' },
     sculptPickMascotFirst: '先に作りたいモチーフを選んでね！',
     sculptDoneGood: 'きれいに成形！',
     sculptDoneGreat: '見事な手さばき！',
@@ -579,6 +587,8 @@ export const UI_STRINGS_V6: Record<GameLangId, GameUiStringsV6> = {
     sculptHeaderTitle: 'Façonne ta figurine',
     sculptStepProgress: (done, total) => `Geste ${done}/${total}`,
     sculptTapAssistBtn: 'Modeler au clic',
+    sculptMatchLabel: 'Silhouette',
+    sculptTools: { pull: 'Étirer', pinch: 'Pincer', smooth: 'Lisser', orbit: 'Pivoter' },
     sculptPickMascotFirst: 'Choisis d’abord une figurine à modeler !',
     sculptDoneGood: 'Belle silhouette !',
     sculptDoneGreat: 'Courbes d’artisan !',
@@ -718,6 +728,8 @@ export const UI_STRINGS_V6: Record<GameLangId, GameUiStringsV6> = {
     sculptHeaderTitle: '巧手捏塑造型',
     sculptStepProgress: (done, total) => `第 ${done}/${total} 步`,
     sculptTapAssistBtn: '轻点塑形',
+    sculptMatchLabel: '造型契合',
+    sculptTools: { pull: '拉伸', pinch: '捏合', smooth: '抹平', orbit: '旋转' },
     sculptPickMascotFirst: '请先选择一款面人造型再开始捏塑！',
     sculptDoneGood: '造型工整！',
     sculptDoneGreat: '线条灵动！',
@@ -857,6 +869,8 @@ export const UI_STRINGS_V6: Record<GameLangId, GameUiStringsV6> = {
     sculptHeaderTitle: 'Придайте форму тесту',
     sculptStepProgress: (done, total) => `Штрих ${done}/${total}`,
     sculptTapAssistBtn: 'Слепить нажатием',
+    sculptMatchLabel: 'Точность формы',
+    sculptTools: { pull: 'Тянуть', pinch: 'Сжать', smooth: 'Сгладить', orbit: 'Вращать' },
     sculptPickMascotFirst: 'Сначала выберите фигурку для лепки!',
     sculptDoneGood: 'Аккуратная форма!',
     sculptDoneGreat: 'Уверенные линии!',
@@ -996,6 +1010,8 @@ export const UI_STRINGS_V6: Record<GameLangId, GameUiStringsV6> = {
     sculptHeaderTitle: 'Vuốt tay tạo hình Tò He',
     sculptStepProgress: (done, total) => `Nét ${done}/${total}`,
     sculptTapAssistBtn: 'Chạm tạo dáng',
+    sculptMatchLabel: 'Độ khớp dáng',
+    sculptTools: { pull: 'Kéo bột', pinch: 'Bóp eo', smooth: 'Vuốt mịn', orbit: 'Xoay 360°' },
     sculptPickMascotFirst: 'Chọn một linh vật bên dưới trước khi bắt đầu nặn nhé!',
     sculptDoneGood: 'Dáng chuẩn rồi!',
     sculptDoneGreat: 'Đường nét khéo tay!',

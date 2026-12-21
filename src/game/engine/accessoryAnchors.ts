@@ -592,3 +592,15 @@ export function evaluateSculptGesture(
     complete: coverage >= 0.68 && dirOk,
   };
 }
+
+/**
+ * 3D shape-similarity evaluator replacing the legacy 2D polyline check in Phase 2 WebGL sculpting.
+ * Measures 3D vertex coverage & precision against the target mascot silhouette shell.
+ */
+export {
+  evaluate3DClayShapeMatch,
+  SCULPT_MATCH_COMPLETE_THRESHOLD,
+  SCULPT_MATCH_HALFWAY_THRESHOLD,
+  type SculptShapeMatchResult,
+} from './tohe3d/sculptClayEngine';
+
