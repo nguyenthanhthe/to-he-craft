@@ -2277,3 +2277,15 @@ test('test_telemetry_server_ids_and_append_only_inserts', async () => {
   );
   assert.ok(executedSql.length > 0);
 });
+
+test('test_ready_gate_and_webgl_fallback_strings_and_contracts', () => {
+  for (const lang of GAME_LANG_ORDER) {
+    const ui6 = getUiStringsV6(lang);
+    assert.ok(ui6.rushReadyBtn.trim().length > 0, `Missing rushReadyBtn for ${lang}`);
+    assert.ok(ui6.rushReadyPrompt.trim().length > 0, `Missing rushReadyPrompt for ${lang}`);
+    assert.ok(ui6.webglFallbackNotice.trim().length > 0, `Missing webglFallbackNotice for ${lang}`);
+  }
+  const continuityScript = path.join(process.cwd(), 'scripts', 'verify-continuity.py');
+  assert.ok(fs.existsSync(continuityScript), 'scripts/verify-continuity.py must exist');
+});
+

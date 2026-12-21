@@ -95,6 +95,9 @@ export interface GameUiStringsV6 {
   rushBackOrdersBtn: string;
   rushTimeBonus: (secs: number) => string;
   rushPatienceLabel: string;
+  rushReadyBtn: string;
+  rushReadyPrompt: string;
+  webglFallbackNotice: string;
   // Native-language handover politeness explanations (ZERO VI/EN fallback leaks!)
   handoverHints: { blunt: string; friendly: string; respectful: string };
   // Daily Mystery Challenge
@@ -229,6 +232,9 @@ export const UI_STRINGS_V6: Record<GameLangId, GameUiStringsV6> = {
     rushBackOrdersBtn: 'Cozy Stall',
     rushTimeBonus: (secs) => `+${secs}s Bonus!`,
     rushPatienceLabel: 'Time Left',
+    rushReadyBtn: 'Ready',
+    rushReadyPrompt: '60s on the clock. Tap Ready to start the timer.',
+    webglFallbackNotice: 'Diagnostic 2D fallback (WebGL unavailable)',
     handoverHints: {
       blunt: 'Too abrupt for a festival guest — choose a warmer greeting!',
       friendly: 'Warm, cheerful, and natural — perfect for a friend your age!',
@@ -368,6 +374,9 @@ export const UI_STRINGS_V6: Record<GameLangId, GameUiStringsV6> = {
     rushBackOrdersBtn: '여유 모드',
     rushTimeBonus: (secs) => `+${secs}초 보너스!`,
     rushPatienceLabel: '남은 시간',
+    rushReadyBtn: '준비 완료',
+    rushReadyPrompt: '60초 도전! 준비 완료를 누르면 타이머가 시작됩니다.',
+    webglFallbackNotice: '진단용 2D 대체 모드 (WebGL 사용 불가)',
     handoverHints: {
       blunt: '처음 만난 손님에게 반말은 너무 무례해요 — 더 따뜻한 인사를 골라보세요!',
       friendly: '부드러운 해요체는 또래 친구에게 딱 맞는 친근한 인사예요!',
@@ -507,6 +516,9 @@ export const UI_STRINGS_V6: Record<GameLangId, GameUiStringsV6> = {
     rushBackOrdersBtn: 'のんびり屋台',
     rushTimeBonus: (secs) => `+${secs}秒ボーナス！`,
     rushPatienceLabel: '残り時間',
+    rushReadyBtn: '準備完了',
+    rushReadyPrompt: '制限時間は60秒。準備完了を押すとタイマーが始まります。',
+    webglFallbackNotice: '診断用2Dフォールバック（WebGL無効）',
     handoverHints: {
       blunt: 'お客様には少しぶっきらぼうかも — もっと丁寧な挨拶を選ぼう！',
       friendly: '明るく親しみやすい表現 — 同世代のお友だちにぴったり！',
@@ -646,6 +658,9 @@ export const UI_STRINGS_V6: Record<GameLangId, GameUiStringsV6> = {
     rushBackOrdersBtn: 'Stand calme',
     rushTimeBonus: (secs) => `+${secs}s Bonus !`,
     rushPatienceLabel: 'Temps restant',
+    rushReadyBtn: 'Prêt',
+    rushReadyPrompt: '60 s au chrono. Appuyez sur Prêt pour lancer le compte à rebours.',
+    webglFallbackNotice: 'Mode diagnostic 2D (WebGL indisponible)',
     handoverHints: {
       blunt: 'Un peu trop sec pour un invité — choisis une formule plus chaleureuse !',
       friendly: 'Le tutoiement amical est parfait pour un nouvel ami de ton âge !',
@@ -785,6 +800,9 @@ export const UI_STRINGS_V6: Record<GameLangId, GameUiStringsV6> = {
     rushBackOrdersBtn: '休闲模式',
     rushTimeBonus: (secs) => `+${secs}秒奖励！`,
     rushPatienceLabel: '剩余时间',
+    rushReadyBtn: '准备就绪',
+    rushReadyPrompt: '60秒计时挑战，点击“准备就绪”开始倒计时。',
+    webglFallbackNotice: '诊断用2D降级模式（WebGL不可用）',
     handoverHints: {
       blunt: '这样说话太生硬了 — 换一句温暖有礼的问候吧！',
       friendly: '亲切自然，正好适合送给同龄的新朋友！',
@@ -924,6 +942,9 @@ export const UI_STRINGS_V6: Record<GameLangId, GameUiStringsV6> = {
     rushBackOrdersBtn: 'Обычный режим',
     rushTimeBonus: (secs) => `+${secs}с бонус!`,
     rushPatienceLabel: 'Осталось',
+    rushReadyBtn: 'Готово',
+    rushReadyPrompt: '60 секунд на раунд. Нажмите «Готово», чтобы запустить таймер.',
+    webglFallbackNotice: 'Диагностический 2D-режим (WebGL недоступен)',
     handoverHints: {
       blunt: 'Слишком резко для гостя — выберите более доброе приветствие!',
       friendly: 'Тёплое обращение на «ты» идеально подходит новому другу!',
@@ -1063,6 +1084,9 @@ export const UI_STRINGS_V6: Record<GameLangId, GameUiStringsV6> = {
     rushBackOrdersBtn: 'Đón khách thường',
     rushTimeBonus: (secs) => `+${secs} giây thưởng!`,
     rushPatienceLabel: 'Còn lại',
+    rushReadyBtn: 'Sẵn sàng',
+    rushReadyPrompt: '60 giây thử thách. Bấm Sẵn sàng để bắt đầu đếm ngược.',
+    webglFallbackNotice: 'Chế độ chẩn đoán 2D (không có WebGL)',
     handoverHints: {
       blunt: 'Nói trống không hơi cộc lốc — thử chọn lời trao ấm áp hơn nhé!',
       friendly: 'Gần gũi, vui vẻ — rất tự nhiên khi tặng bạn bè cùng lứa!',

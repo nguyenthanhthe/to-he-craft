@@ -439,13 +439,10 @@ export function GameStallScreen({
   }, []);
 
   /* ───────────── Festival Rush 60s state ───────────── */
-  const [rushDeadline, setRushDeadline] = useState<number>(() =>
-    playMode === 'rush' ? Date.now() + RUSH_INITIAL_SECONDS * 1000 : 0,
-  );
-  const [guestStartAt, setGuestStartAt] = useState<number>(() =>
-    playMode === 'rush' ? Date.now() : 0,
-  );
-  const [rushNow, setRushNow] = useState<number>(() => (playMode === 'rush' ? Date.now() : 0));
+  const [rushReady, setRushReady] = useState<boolean>(false);
+  const [rushDeadline, setRushDeadline] = useState<number>(0);
+  const [guestStartAt, setGuestStartAt] = useState<number>(0);
+  const [rushNow, setRushNow] = useState<number>(0);
   const [rushScore, setRushScore] = useState<number>(0);
   const [rushCombo, setRushCombo] = useState<number>(0);
   const [rushFever, setRushFever] = useState<boolean>(false);
@@ -458,10 +455,15 @@ export function GameStallScreen({
     rushScoreRef.current = rushScore;
   }, [rushScore]);
 
-  const rushSecs = isRush ? Math.max(0, Math.ceil((rushDeadline - rushNow) / 1000)) : 0;
-  const patiencePct = isRush
-    ? Math.max(0, Math.min(1, 1 - (rushNow - guestStartAt) / (RUSH_GUEST_PATIENCE_SEC * 1000)))
-    : 1;
+  const rushSecs = !isRush
+    ? 0
+    : !rushReady || rushDeadline === 0
+      ? RUSH_INITIAL_SECONDS
+      : Math.max(0, Math.ceil((rushDeadline - rushNow) / 1000));
+  const patiencePct =
+    !isRush || !rushReady || guestStartAt === 0
+      ? 1
+      : Math.max(0, Math.min(1, 1 - (rushNow - guestStartAt) / (RUSH_GUEST_PATIENCE_SEC * 1000)));
 
   const announceWord = useCallback(
     (word: WordEntry, wordLang: GameLangId, accentHex?: string, speak = true, forceUnmute = false) => {
@@ -517,7 +519,7 @@ export function GameStallScreen({
 
   // Rush clock + per-guest patience (real Date.now() deadline so the timer never drifts)
   useEffect(() => {
-    if (!isRush || rushFinished || rushDeadline === 0) return;
+    if (!isRush || !rushReady || rushFinished || rushDeadline === 0) return;
     const id = window.setInterval(() => {
       const now = Date.now();
       setRushNow(now);
@@ -532,10 +534,10 @@ export function GameStallScreen({
       }
     }, 250);
     return () => window.clearInterval(id);
-  }, [bestRushScore, isRush, onRecordRushScore, rushDeadline, rushFinished]);
+  }, [bestRushScore, isRush, onRecordRushScore, rushDeadline, rushFinished, rushReady]);
 
   // Guest walks away when patience runs out (combo breaks, next guest arrives)
-  const patienceExpired = isRush && !rushFinished && patiencePct <= 0;
+  const patienceExpired = isRush && rushReady && !rushFinished && patiencePct <= 0;
   useEffect(() => {
     if (!patienceExpired) return;
     const t = window.setTimeout(() => {
@@ -965,9 +967,22 @@ export function GameStallScreen({
     announceWord(langProfile.orderGreeting, lang, '#D7A764', true);
   };
 
+  /** Start Challenge (Rush) countdown only after the player clicks Ready. */
+  const handleStartRush = () => {
+    if (!isRush || rushReady) return;
+    unlockAndStartBgm();
+    playGameSfx('sfx-whistle-tote', 0.72);
+    const now = Date.now();
+    setRushNow(now);
+    setGuestStartAt(now);
+    setRushDeadline(now + RUSH_INITIAL_SECONDS * 1000);
+    setRushReady(true);
+    orderStartRef.current = now;
+  };
+
   /** Festival Rush fast serve: combo, Fever and time bonus. */
   const handleRushServe = () => {
-    if (!isRush || rushFinished) return;
+    if (!isRush || !rushReady || rushFinished) return;
     if (!kneadReady || !sculptDone) {
       setPhase(!kneadReady ? 'dye' : 'sculpt');
       return;
@@ -1006,6 +1021,7 @@ export function GameStallScreen({
     setRushServed(0);
     setRushFinished(false);
     setRushNewRecord(false);
+    setRushReady(true);
     const now = Date.now();
     setRushNow(now);
     setGuestStartAt(now);
@@ -1228,27 +1244,29 @@ export function GameStallScreen({
         </nav>
 
         <div className="ml-auto flex shrink-0 items-center gap-1 lg:ml-0">
-          {/* Coins + streak + rank */}
-          <span
-            className="paper-inset inline-flex min-h-9 items-center gap-1.5 rounded-xl px-2 text-[11px] font-extrabold text-[#1C140D] sm:min-h-10"
-            data-testid="coins-pill"
-            title={`${ui6.coinsShortLabel} · ${ui6.streakShortLabel}`}
-          >
-            <Coins className="size-4 text-[var(--accent-gold-ink)]" aria-hidden="true" />
-            <span className="tabular-nums" aria-label={ui6.coinsShortLabel}>
-              {coins}
-            </span>
-            {streak > 0 && (
-              <span className="inline-flex items-center gap-0.5 text-[#C93B2B]" aria-label={ui6.streakShortLabel}>
-                <Flame className="size-3.5" aria-hidden="true" />
-                <span className="tabular-nums">{streak}</span>
+          {/* Coins + streak + rank (hidden in Free mode to keep Free untimed & ungraded) */}
+          {!isFree && (
+            <span
+              className="paper-inset inline-flex min-h-9 items-center gap-1.5 rounded-xl px-2 text-[11px] font-extrabold text-[#1C140D] sm:min-h-10"
+              data-testid="coins-pill"
+              title={`${ui6.coinsShortLabel} · ${ui6.streakShortLabel}`}
+            >
+              <Coins className="size-4 text-[var(--accent-gold-ink)]" aria-hidden="true" />
+              <span className="tabular-nums" aria-label={ui6.coinsShortLabel}>
+                {coins}
               </span>
-            )}
-            <span className="hidden items-center gap-0.5 border-l border-[#DFD2B8] pl-1.5 text-[var(--bamboo-deep)] xl:inline-flex">
-              <Crown className="size-3.5" aria-hidden="true" />
-              {ui6.rankLabels[rank]}
+              {streak > 0 && (
+                <span className="inline-flex items-center gap-0.5 text-[#C93B2B]" aria-label={ui6.streakShortLabel}>
+                  <Flame className="size-3.5" aria-hidden="true" />
+                  <span className="tabular-nums">{streak}</span>
+                </span>
+              )}
+              <span className="hidden items-center gap-0.5 border-l border-[#DFD2B8] pl-1.5 text-[var(--bamboo-deep)] xl:inline-flex">
+                <Crown className="size-3.5" aria-hidden="true" />
+                {ui6.rankLabels[rank]}
+              </span>
             </span>
-          </span>
+          )}
 
           <button
             type="button"
@@ -1414,12 +1432,17 @@ export function GameStallScreen({
           {isOrderDriven ? (
             <section className="paper-card order-1 flex shrink-0 flex-col gap-1.5 rounded-2xl p-2 text-[#1C140D] sm:p-2.5 lg:order-none">
               {isRush && (
-                <div className="flex flex-col gap-1">
+                <div
+                  className="flex flex-col gap-1"
+                  data-testid="rush-hud"
+                  data-rush-state={rushFinished ? 'finished' : rushReady ? 'running' : 'ready'}
+                >
                   <div className="paper-inset flex items-center justify-between gap-2 rounded-xl px-2.5 py-1 font-mono text-[11px] font-extrabold">
                     <span
+                      data-testid="rush-timer"
                       className={cn(
                         'inline-flex items-center gap-1',
-                        rushSecs <= 10 ? 'animate-pulse text-[#C93B2B]' : 'text-[#1C140D]',
+                        rushReady && rushSecs <= 10 ? 'animate-pulse text-[#C93B2B]' : 'text-[#1C140D]',
                       )}
                     >
                       <Timer className="size-3.5" aria-hidden="true" />
@@ -1447,6 +1470,7 @@ export function GameStallScreen({
                     <Hourglass className="size-3 shrink-0" aria-hidden="true" />
                     <span className="shrink-0">{ui6.rushPatienceLabel}</span>
                     <div
+                      data-testid="rush-patience-bar"
                       className="h-2 flex-1 overflow-hidden rounded-full bg-[#EADFC8]"
                       role="progressbar"
                       aria-label={ui6.rushPatienceLabel}
@@ -1655,7 +1679,7 @@ export function GameStallScreen({
           {/* ARTISAN DRAWER */}
           <footer className="paper-card order-3 flex max-h-[46dvh] shrink-0 flex-col gap-2 overflow-hidden rounded-2xl p-2 text-[#1C140D] sm:p-3 lg:order-none lg:max-h-none lg:min-h-0 lg:flex-1 lg:gap-3 lg:p-4">
             {/* 4-stage stepper */}
-            {!stagePlanted && !rushFinished && (
+            {!stagePlanted && !rushFinished && (!isRush || rushReady) && (
               <ol className={cn('grid gap-1 rounded-xl', isRush ? 'grid-cols-3' : 'grid-cols-4')} aria-label={ui6.sculptHeaderTitle}>
                 {phaseList.map((p, i) => {
                   const active = phase === p;
@@ -1689,7 +1713,30 @@ export function GameStallScreen({
               </ol>
             )}
 
-            {isRush && rushFinished ? (
+            {isRush && !rushReady && !rushFinished ? (
+              /* RUSH READY GATE */
+              <div
+                data-testid="rush-ready-gate"
+                className="flex flex-1 flex-col items-center justify-center gap-3 py-2 text-center"
+              >
+                <div className="paper-inset w-full space-y-1.5 rounded-xl px-4 py-3">
+                  <div className="flex items-center justify-center gap-1.5">
+                    <Flame className="size-4 text-[#C93B2B]" aria-hidden="true" />
+                    <h3 className="font-serif text-base font-extrabold">{ui6.rushTitle}</h3>
+                  </div>
+                  <p className="text-xs font-semibold leading-snug text-[#5C4A38]">{ui6.rushReadyPrompt}</p>
+                </div>
+                <button
+                  type="button"
+                  data-testid="rush-ready-btn"
+                  onClick={handleStartRush}
+                  className="lacquer-btn inline-flex min-h-12 w-full items-center justify-center gap-2 rounded-2xl px-5 font-serif text-base font-extrabold"
+                >
+                  <Flame className="size-4.5" aria-hidden="true" />
+                  <span>{ui6.rushReadyBtn}</span>
+                </button>
+              </div>
+            ) : isRush && rushFinished ? (
               /* RUSH FINALE */
               <div className="flex flex-1 flex-col justify-between gap-2.5 py-1 text-center">
                 <div className="paper-inset space-y-1 rounded-xl px-3.5 py-3">

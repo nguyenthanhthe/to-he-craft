@@ -7,6 +7,7 @@
  * warm Dó paper menu card, honey bamboo chips and a vermilion lacquer Play CTA.
  * Every visible string comes from `getUiStrings(lang)` / `getUiStringsV6(lang)`.
  */
+import { useSyncExternalStore } from 'react';
 import { motion, useReducedMotion } from 'framer-motion';
 import {
   Award,
@@ -60,6 +61,10 @@ export interface LandingScreenProps {
   onOpenFeedback: () => void;
 }
 
+const emptySubscribe = () => () => {};
+const getHydratedClient = () => true;
+const getHydratedServer = () => false;
+
 /** Floating sunlit flour motes (decorative, skipped for reduced motion). */
 const MOTES = [
   { left: '9%', top: '22%', size: 6 },
@@ -89,6 +94,8 @@ export function LandingScreen({
   onOpenFeedback,
 }: LandingScreenProps) {
   const prefersReduced = useReducedMotion();
+  const hydrated = useSyncExternalStore(emptySubscribe, getHydratedClient, getHydratedServer);
+  const reduceMotion = hydrated && Boolean(prefersReduced);
   const ui = getUiStrings(lang);
   const ui6 = getUiStringsV6(lang);
   const rank = getArtisanRank(coins);
@@ -149,21 +156,23 @@ export function LandingScreen({
         }}
       />
 
-      {/* 3. Sunlit flour motes */}
-      {!prefersReduced && (
-        <div className="pointer-events-none fixed inset-0 overflow-hidden" aria-hidden="true">
-          {MOTES.map((m, i) => (
-            <motion.span
-              key={i}
-              initial={{ opacity: 0.3, y: 0 }}
-              animate={{ opacity: [0.25, 0.85, 0.25], y: [-6, -26, -6], x: [0, i % 2 === 0 ? 8 : -8, 0] }}
-              transition={{ duration: 5 + i * 0.6, repeat: Infinity, ease: 'easeInOut', delay: i * 0.4 }}
-              className="absolute rounded-full bg-[#FFF3D6] shadow-[0_0_10px_rgba(255,226,160,0.9)]"
-              style={{ left: m.left, top: m.top, width: m.size, height: m.size }}
-            />
-          ))}
-        </div>
-      )}
+      {/* 3. Sunlit flour motes (hidden via CSS for reduced motion; hydration-safe) */}
+      <div className="pointer-events-none fixed inset-0 overflow-hidden motion-reduce:hidden" aria-hidden="true">
+        {MOTES.map((m, i) => (
+          <motion.span
+            key={i}
+            initial={{ opacity: 0.3, y: 0 }}
+            animate={
+              reduceMotion
+                ? undefined
+                : { opacity: [0.25, 0.85, 0.25], y: [-6, -26, -6], x: [0, i % 2 === 0 ? 8 : -8, 0] }
+            }
+            transition={{ duration: 5 + i * 0.6, repeat: Infinity, ease: 'easeInOut', delay: i * 0.4 }}
+            className="absolute rounded-full bg-[#FFF3D6] shadow-[0_0_10px_rgba(255,226,160,0.9)]"
+            style={{ left: m.left, top: m.top, width: m.size, height: m.size }}
+          />
+        ))}
+      </div>
 
       <div className="relative z-10 flex min-h-full flex-col">
         {/* 4. Top utility bar */}
@@ -244,9 +253,9 @@ export function LandingScreen({
         {/* 5. Menu card — right column on desktop so the stall art stays visible */}
         <main className="flex flex-1 items-end justify-center px-3 pb-4 sm:px-6 lg:items-center lg:justify-end lg:pb-8 lg:pr-[5vw]">
           <motion.div
-            initial={prefersReduced ? false : { opacity: 0, y: 18 }}
+            initial={{ opacity: 0, y: 18 }}
             animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.5, ease: [0.22, 1, 0.36, 1] }}
+            transition={{ duration: reduceMotion ? 0 : 0.5, ease: [0.22, 1, 0.36, 1] }}
             className="paper-card lantern-crest relative w-full max-w-[468px] rounded-[28px] px-5 pb-5 pt-6 sm:px-7 sm:pb-6 sm:pt-7"
           >
             {/* Bamboo binding strip */}

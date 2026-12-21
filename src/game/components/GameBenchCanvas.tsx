@@ -14,7 +14,7 @@
  *    fallback if WebGL is unavailable).
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ArrowUp, Hand, RotateCw, Sparkles, Volume2, Wand2 } from 'lucide-react';
+import { AlertTriangle, ArrowUp, Hand, RotateCw, Sparkles, Volume2, Wand2 } from 'lucide-react';
 import {
   applyAutoKneadBurst,
   applyPointerImpulse,
@@ -146,7 +146,10 @@ export function GameBenchCanvas({
   const containerRef = useRef<HTMLDivElement | null>(null);
   const studioRef = useRef<ToHe3DStudio | null>(null);
   const webglFailedRef = useRef(false);
-  const [is3DActive, setIs3DActive] = useState(true);
+  const [rendererMode, setRendererMode] = useState<
+    'initializing' | 'threejs-webgl' | 'diagnostic-2d-fallback'
+  >('initializing');
+  const is3DActive = rendererMode !== 'diagnostic-2d-fallback';
 
   const simRef = useRef<ClaySimState>(createClaySim());
   const dnaRef = useRef<FigurineDNA>(dna);
@@ -238,10 +241,18 @@ export function GameBenchCanvas({
   useEffect(() => {
     const glCanvas = glCanvasRef.current;
     if (!glCanvas) return;
+    const handleContextLost = () => {
+      studioRef.current = null;
+      webglFailedRef.current = true;
+      setRendererMode('diagnostic-2d-fallback');
+      preloadGameSprites(() => wakeRef.current?.());
+    };
+    glCanvas.addEventListener('webglcontextlost', handleContextLost);
     try {
       const studio = new ToHe3DStudio(glCanvas);
       studioRef.current = studio;
       webglFailedRef.current = false;
+      queueMicrotask(() => setRendererMode('threejs-webgl'));
       const box = containerRef.current?.getBoundingClientRect();
       if (box && box.width > 0 && box.height > 0) {
         studio.resize(box.width, box.height, Math.min(window.devicePixelRatio || 1, 2));
@@ -249,10 +260,11 @@ export function GameBenchCanvas({
     } catch {
       studioRef.current = null;
       webglFailedRef.current = true;
-      queueMicrotask(() => setIs3DActive(false));
+      queueMicrotask(() => setRendererMode('diagnostic-2d-fallback'));
       preloadGameSprites(() => wakeRef.current?.());
     }
     return () => {
+      glCanvas.removeEventListener('webglcontextlost', handleContextLost);
       studioRef.current?.dispose();
       studioRef.current = null;
     };
@@ -906,6 +918,8 @@ export function GameBenchCanvas({
   return (
     <div
       ref={containerRef}
+      data-testid="bench-container"
+      data-renderer={rendererMode}
       className={cn(
         'relative flex h-full w-full items-center justify-center overflow-hidden rounded-2xl border border-[#DFD2B8] bg-[#E9D9BC] shadow-[0_3px_0_#CBB896]',
         className,
@@ -914,9 +928,22 @@ export function GameBenchCanvas({
       {/* Layer 1: Real-Time Three.js PBR 3D Clay Workshop */}
       <canvas
         ref={glCanvasRef}
+        data-testid="bench-gl-canvas"
         aria-hidden="true"
         className={cn('pointer-events-none absolute inset-0 block h-full w-full', !is3DActive && 'hidden')}
       />
+
+      {/* Explicit diagnostic banner when WebGL fails (never mistaken for 3D demo success) */}
+      {rendererMode === 'diagnostic-2d-fallback' && (
+        <div
+          role="status"
+          data-testid="webgl-fallback-notice"
+          className="pointer-events-none absolute right-2.5 top-2.5 z-30 inline-flex max-w-[calc(100%-1.25rem)] items-center gap-1.5 rounded-full border border-[#C93B2B]/50 bg-[#FFF5E8]/95 px-3 py-1 text-[11px] font-extrabold text-[#8F2217] shadow-sm"
+        >
+          <AlertTriangle className="size-3.5 shrink-0 text-[#C93B2B]" aria-hidden="true" />
+          <span className="truncate">{ui6.webglFallbackNotice}</span>
+        </div>
+      )}
 
       {/* Layer 2: Interactive Pointer + 2D Guide Overlay (and graceful 2D fallback) */}
       <canvas
