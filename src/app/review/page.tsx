@@ -21,7 +21,7 @@ import {
   type FacultyTrackId,
 } from '@/data/ulisMultilangData';
 import { ToHeSealStamp } from '@/components/ToHeArtifact';
-import { Badge, Button, Input } from '@/components/ui';
+import { Badge, Button, Field, Input } from '@/components/ui';
 import { cn } from '@/lib/utils';
 
 type ReviewStatus = 'approved' | 'needs_edit';
@@ -213,12 +213,18 @@ function AuditToolbar({
 
       {isEditing && (
         <div className="flex flex-col gap-2 rounded-xl border border-[#CBD5E1] bg-[#F7F5EE] p-3 sm:flex-row sm:items-center">
-          <Input
-            value={draftNote}
-            onChange={(e) => onDraftNoteChange(e.target.value)}
-            placeholder="Ghi chú điểm cần chỉnh sửa (ngữ nghĩa, IPA, ví dụ câu)..."
-            className="min-h-10 flex-1 bg-white text-xs"
-          />
+          <Field
+            label="Ghi chú điểm cần chỉnh sửa"
+            srOnlyLabel
+            className="flex-1"
+          >
+            <Input
+              value={draftNote}
+              onChange={(e) => onDraftNoteChange(e.target.value)}
+              placeholder="Ghi chú điểm cần chỉnh sửa (ngữ nghĩa, IPA, ví dụ câu)..."
+              className="min-h-10 bg-white text-xs"
+            />
+          </Field>
           <div className="flex shrink-0 gap-1.5">
             <Button
               variant="amber"
