@@ -11,6 +11,13 @@
                         "sha":  "ba855f13ebc779c972d93486a83b8f04d831404d"
                     },
                     {
+                        "role":  "integration",
+                        "state":  "ready",
+                        "outcome":  "in_progress",
+                        "liveness":  "live",
+                        "sha":  "9d9b47ed3b99fe483eda3f743579e8bbaed7f55f"
+                    },
+                    {
                         "role":  "qa",
                         "state":  "succeeded",
                         "outcome":  "unknown",
@@ -19,10 +26,10 @@
                     },
                     {
                         "role":  "storyboard",
-                        "state":  "ready",
-                        "outcome":  "in_progress",
+                        "state":  "succeeded",
+                        "outcome":  "unknown",
                         "liveness":  "live",
-                        "sha":  "9d9b47ed3b99fe483eda3f743579e8bbaed7f55f"
+                        "sha":  "862a87d7402a84be1aeaa2d821efb9cfaa410192"
                     }
                 ]
 }
