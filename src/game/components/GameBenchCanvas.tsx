@@ -14,7 +14,8 @@
  *    fallback if WebGL is unavailable).
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ArrowUp, Hand, RotateCw, Sparkles, Volume2, Wand2 } from 'lucide-react';
+import { ArrowUp, Hand, RotateCcw, RotateCw, Scissors, Sparkles, Volume2, Wand2 } from 'lucide-react';
+import { AccessibleCanvas } from '@/components/AccessibleCanvas';
 import {
   applyAutoKneadBurst,
   applyPointerImpulse,
@@ -52,14 +53,15 @@ import {
   getSculptStrokeCanvasPoints,
 } from '@/game/engine/accessoryAnchors';
 import { ToHe3DStudio, type DragPreview3D } from '@/game/engine/tohe3d/ToHe3DScene';
-import type {
-  CraftPhase,
-  FestivalTimeOfDay,
-  KneadMetrics,
-  SculptChallengeState,
+import {
+  SCULPT_TAP_ASSIST_ACCURACY,
+  type CraftPhase,
+  type FestivalTimeOfDay,
+  type KneadMetrics,
+  type SculptChallengeState,
 } from '@/game/engine/craftLoopEngine';
 import { playGameSfx, playNativeVoice, unlockAndStartBgm } from '@/game/audio/soundEngine';
-import type { GameLangId, WordEntry } from '@/game/data/lexicon';
+import { GAME_LANG_PROFILES, type GameLangId, type WordEntry } from '@/game/data/lexicon';
 import { getUiStrings } from '@/game/data/uiStrings';
 import { getUiStringsV6 } from '@/game/data/uiStringsV6';
 import type { GlossLang } from '@/game/store/game-ui-store';
@@ -112,6 +114,12 @@ interface GameBenchCanvasProps {
 const KNEAD_GAIN = 0.4;
 const KNEAD_SAMPLE_PX = 6;
 const KNEAD_REPORT_MS = 120;
+const BENCH_PRESET_CARVES: readonly GrooveStroke[] = [
+  [68, 86, 186, 108],
+  [76, 134, 182, 146],
+  [92, 64, 166, 182],
+  [164, 72, 92, 178],
+];
 
 export function GameBenchCanvas({
   phase,
@@ -885,6 +893,8 @@ export function GameBenchCanvas({
     applyAutoKneadBurst(simRef.current);
     viewRef.current.dentStrength = 0.7;
     metricsRef.current.usedAutoAssist = true;
+    metricsRef.current.totalArc += 0.09;
+    metricsRef.current.smoothArc += 0.085;
     playGameSfx('sfx-clay-squish', 0.72, 60);
     syncMixProgress();
     reportMetrics(true);
@@ -897,8 +907,103 @@ export function GameBenchCanvas({
     wakeRef.current?.();
   };
 
+  const handleOrbitStep = (deltaYaw: number) => {
+    playGameSfx('sfx-bamboo-tap', 0.35);
+    viewRef.current.yaw += deltaYaw;
+    viewRef.current.yawVel = deltaYaw * 2.2;
+    wakeRef.current?.();
+  };
+
+  const handleBlowWhistle = () => {
+    unlockAndStartBgm();
+    whistlePulseRef.current = 1;
+    playGameSfx('sfx-whistle-tote', 0.8);
+    wakeRef.current?.();
+  };
+
+  const handlePresetCarve = () => {
+    unlockAndStartBgm();
+    const stroke = BENCH_PRESET_CARVES[dnaRef.current.grooves.length % BENCH_PRESET_CARVES.length];
+    onAddGroove(stroke);
+    playGameSfx('sfx-comb-carve', 0.7);
+    wakeRef.current?.();
+  };
+
+  const handlePlantFromBench = () => {
+    if (!allowFlickToPlant || !onFlickPlant) return;
+    unlockAndStartBgm();
+    const h = overlayCanvasRef.current?.getBoundingClientRect().height || 360;
+    launchRef.current = startFlickLaunch(h);
+    onFlickPlant();
+    wakeRef.current?.();
+  };
+
+  const handleCanvasKeyDown = (e: React.KeyboardEvent<HTMLCanvasElement>) => {
+    const curPhase = phaseRef.current;
+    if (e.key === 'ArrowLeft' && (curPhase === 'style' || curPhase === 'serve')) {
+      e.preventDefault();
+      handleOrbitStep(-0.35);
+      return;
+    }
+    if (e.key === 'ArrowRight' && (curPhase === 'style' || curPhase === 'serve')) {
+      e.preventDefault();
+      handleOrbitStep(0.35);
+      return;
+    }
+    if (e.key === 'ArrowUp' && (curPhase === 'style' || curPhase === 'serve')) {
+      e.preventDefault();
+      viewRef.current.pitch = Math.max(-0.28, Math.min(0.28, viewRef.current.pitch - 0.1));
+      wakeRef.current?.();
+      return;
+    }
+    if (e.key === 'ArrowDown' && (curPhase === 'style' || curPhase === 'serve')) {
+      e.preventDefault();
+      viewRef.current.pitch = Math.max(-0.28, Math.min(0.28, viewRef.current.pitch + 0.1));
+      wakeRef.current?.();
+      return;
+    }
+    if (e.key === 'w' || e.key === 'W') {
+      e.preventDefault();
+      handleBlowWhistle();
+      return;
+    }
+    if ((e.key === 'c' || e.key === 'C') && curPhase === 'style' && combRef.current) {
+      e.preventDefault();
+      handlePresetCarve();
+      return;
+    }
+    if ((e.key === 'p' || e.key === 'P') && allowFlickToPlant && onFlickPlant && curPhase === 'style' && !combRef.current) {
+      e.preventDefault();
+      handlePlantFromBench();
+      return;
+    }
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      if (curPhase === 'dye' && dyeReadyRef.current) {
+        handleAutoKnead();
+      } else if (curPhase === 'sculpt' && mascotPickedRef.current && sculptRef.current && !sculptRef.current.completed) {
+        unlockAndStartBgm();
+        onSculptStroke?.(SCULPT_TAP_ASSIST_ACCURACY);
+      } else if (curPhase === 'style' && combRef.current) {
+        handlePresetCarve();
+      } else if (allowFlickToPlant && onFlickPlant && curPhase === 'style' && !combRef.current) {
+        handlePlantFromBench();
+      } else {
+        handleBlowWhistle();
+      }
+    }
+  };
+
   const displayMix = mixTracker.tick === resetSimTick ? mixTracker.pct : dna.mix;
   const sculptActive = phase === 'sculpt' && mascotPicked && sculptChallenge && !sculptChallenge.completed;
+  const mascotName = GAME_LANG_PROFILES[lang].bases[dna.baseId].native;
+  const doughColorName = lang === 'vi' ? blend.nameVi : blend.nameEn;
+  const benchAriaLabel =
+    phase === 'dye'
+      ? `${ui.benchCanvasTitle} — ${doughColorName}, ${displayMix}%`
+      : phase === 'sculpt'
+        ? `${ui.benchCanvasTitle} — ${mascotPicked ? mascotName : ui6.sculptPickMascotFirst}${sculptActive ? ` (${ui6.sculptStepProgress(sculptChallenge?.stepIndex ?? 0, 2)})` : ''}`
+        : `${ui.benchCanvasTitle} — ${mascotName} (${doughColorName})`;
 
   const pill =
     'pointer-events-none inline-flex min-w-0 items-center gap-1.5 rounded-full border border-[#DFD2B8] bg-[#FFFDF8]/95 px-3 py-1.5 text-[11px] font-bold text-[#1C140D] shadow-[0_2px_0_#CBB896]';
@@ -919,29 +1024,84 @@ export function GameBenchCanvas({
       />
 
       {/* Layer 2: Interactive Pointer + 2D Guide Overlay (and graceful 2D fallback) */}
-      <canvas
+      <AccessibleCanvas
         ref={overlayCanvasRef}
+        ariaLabel={benchAriaLabel}
+        focusable
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
         onPointerCancel={handlePointerCancel}
+        onKeyDown={handleCanvasKeyDown}
         onLostPointerCapture={(e) => {
           if (ptrRef.current.active && ptrRef.current.id === e.pointerId) handlePointerCancel(e);
         }}
         data-testid="bench-canvas"
         className="clay-canvas-surface relative z-10 block h-full w-full touch-none cursor-grab active:cursor-grabbing"
-      />
+      >
+        {benchAriaLabel}
+      </AccessibleCanvas>
 
-      {/* Interactive 360° Spin pill in Style & Serve phases */}
+      {/* Interactive 3D Orbit & 360° Spin controls in Style & Serve phases */}
       {is3DActive && (phase === 'style' || phase === 'serve') && (
+        <div className="absolute right-2.5 top-2.5 z-20 flex items-center gap-1">
+          <button
+            type="button"
+            data-testid="bench-rotate-left"
+            onClick={() => handleOrbitStep(-0.35)}
+            aria-label={ui.benchRotateLeftAria}
+            className="teak-btn inline-flex min-h-11 min-w-11 items-center justify-center rounded-full px-2"
+          >
+            <RotateCcw className="size-4 text-[#916033]" aria-hidden="true" />
+          </button>
+          <button
+            type="button"
+            data-testid="bench-spin-360"
+            onClick={handleSpin360}
+            aria-label={ui.benchSpin360Aria}
+            className="teak-btn inline-flex min-h-11 items-center gap-1 rounded-full px-2.5 font-mono text-[10px] font-extrabold"
+          >
+            <RotateCw className="size-3.5 text-[#916033]" aria-hidden="true" />
+            <span>360°</span>
+          </button>
+          <button
+            type="button"
+            data-testid="bench-rotate-right"
+            onClick={() => handleOrbitStep(0.35)}
+            aria-label={ui.benchRotateRightAria}
+            className="teak-btn inline-flex min-h-11 min-w-11 items-center justify-center rounded-full px-2"
+          >
+            <RotateCw className="size-4 text-[#916033]" aria-hidden="true" />
+          </button>
+        </div>
+      )}
+
+      {/* Accessible single-pointer Whistle button (top-right in dye/sculpt, bottom-right in style/serve) */}
+      {!combActive && (
         <button
           type="button"
-          onClick={handleSpin360}
-          aria-label="360°"
-          className="teak-btn absolute right-2.5 top-2.5 z-20 inline-flex min-h-8 items-center gap-1 rounded-full px-2.5 font-mono text-[10px] font-extrabold"
+          data-testid="bench-whistle-btn"
+          onClick={handleBlowWhistle}
+          aria-label={ui.benchWhistleAria}
+          className={cn(
+            'teak-btn absolute right-2.5 z-20 inline-flex min-h-11 min-w-11 items-center justify-center rounded-full px-2.5 text-[#C93B2B]',
+            phase === 'style' || phase === 'serve' ? 'bottom-2.5' : 'top-2.5',
+          )}
         >
-          <RotateCw className="size-3.5 text-[#916033]" aria-hidden="true" />
-          <span>360°</span>
+          <Volume2 className="size-4" aria-hidden="true" />
+        </button>
+      )}
+
+      {/* Accessible single-pointer preset comb-carve button when comb is active */}
+      {phase === 'style' && combActive && (
+        <button
+          type="button"
+          data-testid="bench-comb-carve-btn"
+          onClick={handlePresetCarve}
+          className="teak-btn absolute bottom-2.5 right-2.5 z-20 inline-flex min-h-11 items-center gap-1.5 rounded-xl px-3 text-xs font-bold"
+        >
+          <Scissors className="size-4 text-[#916033]" aria-hidden="true" />
+          <span>{ui.autoCarveBtn}</span>
         </button>
       )}
 
@@ -998,7 +1158,7 @@ export function GameBenchCanvas({
               type="button"
               data-testid="quick-knead-btn"
               onClick={handleAutoKnead}
-              className="teak-btn inline-flex min-h-10 shrink-0 items-center gap-1.5 rounded-xl px-3 text-xs font-bold"
+              className="teak-btn inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-xl px-3 text-xs font-bold"
             >
               <Wand2 className="size-4" aria-hidden="true" />
               <span>{ui.quickKneadBtn}</span>
@@ -1031,12 +1191,17 @@ export function GameBenchCanvas({
         </div>
       )}
 
-      {/* Stage Express upward-flick hint */}
+      {/* Stage Express upward-flick / single-pointer plant button */}
       {allowFlickToPlant && phase === 'style' && !combActive && !dragAcc && (
-        <div className="pointer-events-none absolute bottom-2.5 left-1/2 z-20 inline-flex -translate-x-1/2 items-center gap-1.5 whitespace-nowrap rounded-full bg-[#C93B2B] px-3.5 py-1.5 text-xs font-bold text-white shadow-lg">
+        <button
+          type="button"
+          data-testid="bench-plant-btn"
+          onClick={handlePlantFromBench}
+          className="absolute bottom-2.5 left-1/2 z-20 inline-flex min-h-11 -translate-x-1/2 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-full bg-[#C93B2B] px-4 py-2 text-xs font-bold text-white shadow-lg transition-transform hover:bg-[#B23223] active:scale-95"
+        >
           <ArrowUp className="size-3.5 shrink-0 animate-bounce" aria-hidden="true" />
           <span>{ui.flickUpHint}</span>
-        </div>
+        </button>
       )}
     </div>
   );

@@ -1965,7 +1965,7 @@ export function GameStallScreen({
                         unlockAndStartBgm();
                         handleSculptStroke(SCULPT_TAP_ASSIST_ACCURACY);
                       }}
-                      className="teak-btn inline-flex min-h-9 shrink-0 items-center gap-1 rounded-xl px-2.5 text-[11px] font-bold"
+                      className="teak-btn inline-flex min-h-11 shrink-0 items-center gap-1 rounded-xl px-3 text-[11px] font-bold"
                     >
                       <Wand2 className="size-3.5" aria-hidden="true" />
                       <span>{ui6.sculptTapAssistBtn}</span>

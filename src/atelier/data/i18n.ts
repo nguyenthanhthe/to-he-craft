@@ -85,6 +85,7 @@ export interface AtelierCopy {
   stageCountUnit: string;
   stageOfflineBadge: string;
   stageLiveBadge: string;
+  whistleBtn: string;
   tierLabels: {
     blunt: string;
     friendly: string;
@@ -172,6 +173,7 @@ const VI_COPY: AtelierCopy = {
   stageCountUnit: 'que tò he',
   stageOfflineBadge: 'Đồng bộ cục bộ',
   stageLiveBadge: 'Trực tiếp D1',
+  whistleBtn: 'Thổi còi tò te',
   tierLabels: {
     blunt: 'Hơi cộc lốc',
     friendly: 'Thân thiện',
@@ -259,6 +261,7 @@ const EN_COPY: AtelierCopy = {
   stageCountUnit: 'figurines',
   stageOfflineBadge: 'Local Sync',
   stageLiveBadge: 'Live D1 Relay',
+  whistleBtn: 'Blow Whistle',
   tierLabels: {
     blunt: 'Too Blunt',
     friendly: 'Friendly Peer',

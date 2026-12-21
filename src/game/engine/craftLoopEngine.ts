@@ -80,7 +80,7 @@ export const GLAZE_UNLOCK_ORDERS = 3;
 export const KNEAD_READY_THRESHOLD = 80;
 export const SCULPT_TOTAL_STEPS = 2 as const;
 export const SCULPT_MIN_ACCURACY = 0.4;
-export const SCULPT_TAP_ASSIST_ACCURACY = 0.78;
+export const SCULPT_TAP_ASSIST_ACCURACY = 0.9;
 
 export const RUSH_INITIAL_SECONDS = 60;
 export const RUSH_FEVER_THRESHOLD = 3;
@@ -305,9 +305,9 @@ export function getKneadBonusCoins(quality: KneadQuality): number {
 
 /**
  * Evaluate kneading quality and Sculpt unlock readiness.
- * Requires `mixPct >= 80` (or explicit Auto-Assist fill to 100%) to unlock Sculpt.
- * Accessibility Auto-Assist is never penalized (`'good'`), while real smooth swirling
- * earns `'silky'` (+10 coins) or `'master'` (+20 coins).
+ * Requires `mixPct >= 80` to unlock Sculpt.
+ * Both swirl-kneading and repeated single-tap `Quick Knead` clicks can build smoothness
+ * up to `'silky'` (+10 coins) and `'master'` (+20 coins) with full reward parity.
  */
 export function evaluateKneadQuality(
   metrics: KneadMetrics,
@@ -328,15 +328,19 @@ export function evaluateKneadQuality(
   const reversalPenalty = Math.min(0.35, Math.max(0, safeReversals - 2) * 0.05);
   const adjustedRatio = Math.max(0, Math.min(1, rawRatio - reversalPenalty));
 
-  const smoothnessPct = metrics.usedAutoAssist
-    ? safeTotal > 1e-4
-      ? Math.round(adjustedRatio * 100)
-      : readyToSculpt
-        ? 70
-        : 0
-    : Math.round(adjustedRatio * 100);
+  const autoProgressRatio =
+    safeMix >= KNEAD_READY_THRESHOLD
+      ? (safeMix - KNEAD_READY_THRESHOLD) / Math.max(1, 100 - KNEAD_READY_THRESHOLD)
+      : 0;
 
-  if (!readyToSculpt || metrics.usedAutoAssist) {
+  const smoothnessPct =
+    safeTotal > 1e-4
+      ? Math.round(adjustedRatio * 100)
+      : metrics.usedAutoAssist && readyToSculpt
+        ? Math.round(65 + autoProgressRatio * 25)
+        : 0;
+
+  if (!readyToSculpt) {
     return {
       quality: 'good',
       smoothnessPct,
@@ -345,10 +349,17 @@ export function evaluateKneadQuality(
     };
   }
 
+  const effectiveTotal =
+    safeTotal > 1e-4
+      ? safeTotal
+      : metrics.usedAutoAssist
+        ? 0.3 + autoProgressRatio * 0.25
+        : 0;
+
   let quality: KneadQuality = 'good';
-  if (smoothnessPct >= 85 && safeReversals <= 2 && safeTotal >= 0.5) {
+  if (smoothnessPct >= 85 && safeReversals <= 2 && effectiveTotal >= 0.5) {
     quality = 'master';
-  } else if (smoothnessPct >= 65 && safeTotal >= 0.25) {
+  } else if (smoothnessPct >= 65 && effectiveTotal >= 0.25) {
     quality = 'silky';
   }
 
@@ -402,7 +413,7 @@ export function createSculptChallenge(baseId: FolkBaseId): SculptChallengeState 
 
 /**
  * Advance the 2-stroke tactile sculpting mini-game state machine.
- * Supports both real pointer gesture accuracy (`0.4..1.0`) and accessible tap-assist (`0.78`).
+ * Supports both real pointer gesture accuracy (`0.4..1.0`) and accessible tap-assist (`0.9`).
  */
 export function recordSculptStroke(
   state: SculptChallengeState,

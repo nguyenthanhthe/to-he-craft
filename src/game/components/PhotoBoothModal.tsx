@@ -16,6 +16,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Camera,
   Check,
+  Crosshair,
   Download,
   Hand,
   Loader2,
@@ -24,6 +25,7 @@ import {
   Sparkles,
   X,
 } from 'lucide-react';
+import { AccessibleCanvas } from '@/components/AccessibleCanvas';
 import type { FigurineDNA } from '@/atelier/engine/figurineDna';
 import { shareOrDownloadPostcard } from '@/atelier/engine/postcardExporter';
 import {
@@ -37,7 +39,7 @@ import {
 } from '@/game/engine/foldMath';
 import { fireHeritageConfetti } from '@/game/engine/confettiBurst';
 import { playGameSfx } from '@/game/audio/soundEngine';
-import type { GameLangId } from '@/game/data/lexicon';
+import { GAME_LANG_PROFILES, type GameLangId } from '@/game/data/lexicon';
 import { getUiStrings } from '@/game/data/uiStrings';
 import type { GlossLang } from '@/game/store/game-ui-store';
 import { cn } from '@/lib/utils';
@@ -63,6 +65,11 @@ interface HandLandmarkerLike {
 
 const SNAP_W = 1080;
 const SNAP_H = 1350;
+const DEFAULT_POS = { x: 0.56, y: 0.56 };
+const POS_X_MIN = 0.16;
+const POS_X_MAX = 0.84;
+const POS_Y_MIN = 0.18;
+const POS_Y_MAX = 0.82;
 
 export function PhotoBoothModal({
   open,
@@ -88,17 +95,28 @@ export function PhotoBoothModal({
   const [arStatus, setArStatus] = useState<'idle' | 'loading' | 'tracking' | 'searching' | 'error'>('idle');
   const [scale, setScale] = useState(0.95);
   const [tiltDeg, setTiltDeg] = useState(-6);
+  const [posX, setPosX] = useState(DEFAULT_POS.x);
+  const [posY, setPosY] = useState(DEFAULT_POS.y);
   const [snapshotUrl, setSnapshotUrl] = useState<string>('');
   const [snapshotBlob, setSnapshotBlob] = useState<Blob | null>(null);
   const [shareStatus, setShareStatus] = useState<'idle' | 'shared' | 'downloaded'>('idle');
   const captureGenRef = useRef<number>(0);
 
   // Normalized (0..1) Tò He anchor in viewfinder (mutable ref for 60fps drag & AR smoothing)
-  const posRef = useRef({ x: 0.56, y: 0.56 });
+  const posRef = useRef({ x: DEFAULT_POS.x, y: DEFAULT_POS.y });
   const dragRef = useRef({ active: false, id: -1, dx: 0, dy: 0 });
   const scaleRef = useRef(scale);
   const tiltRef = useRef(tiltDeg);
   const arEnabledRef = useRef(arEnabled);
+
+  const updatePosition = useCallback((nextX: number, nextY: number) => {
+    const clampedX = Math.round(Math.max(POS_X_MIN, Math.min(POS_X_MAX, nextX)) * 100) / 100;
+    const clampedY = Math.round(Math.max(POS_Y_MIN, Math.min(POS_Y_MAX, nextY)) * 100) / 100;
+    posRef.current.x = clampedX;
+    posRef.current.y = clampedY;
+    setPosX(clampedX);
+    setPosY(clampedY);
+  }, []);
 
   useEffect(() => {
     scaleRef.current = scale;
@@ -478,16 +496,47 @@ export function PhotoBoothModal({
     const r = e.currentTarget.getBoundingClientRect();
     const nx = (e.clientX - r.left) / Math.max(1, r.width);
     const ny = (e.clientY - r.top) / Math.max(1, r.height);
-    posRef.current.x = Math.max(0.16, Math.min(0.84, nx + d.dx));
-    posRef.current.y = Math.max(0.18, Math.min(0.82, ny + d.dy));
+    posRef.current.x = Math.max(POS_X_MIN, Math.min(POS_X_MAX, nx + d.dx));
+    posRef.current.y = Math.max(POS_Y_MIN, Math.min(POS_Y_MAX, ny + d.dy));
   };
 
   const handlePointerUp = (e: React.PointerEvent<HTMLCanvasElement>) => {
     if (dragRef.current.id === e.pointerId) {
       dragRef.current.active = false;
       e.currentTarget.releasePointerCapture?.(e.pointerId);
+      setPosX(Math.round(posRef.current.x * 100) / 100);
+      setPosY(Math.round(posRef.current.y * 100) / 100);
     }
   };
+
+  const handleCanvasKeyDown = (e: React.KeyboardEvent<HTMLCanvasElement>) => {
+    const step = e.shiftKey ? 0.08 : 0.04;
+    if (e.key === 'ArrowLeft') {
+      e.preventDefault();
+      updatePosition(posRef.current.x - step, posRef.current.y);
+    } else if (e.key === 'ArrowRight') {
+      e.preventDefault();
+      updatePosition(posRef.current.x + step, posRef.current.y);
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      updatePosition(posRef.current.x, posRef.current.y - step);
+    } else if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      updatePosition(posRef.current.x, posRef.current.y + step);
+    } else if (e.key === 'Home' || e.key === '0') {
+      e.preventDefault();
+      updatePosition(DEFAULT_POS.x, DEFAULT_POS.y);
+    }
+  };
+
+  const mascotName = GAME_LANG_PROFILES[lang].bases[dna.baseId].native;
+  const backdropLabel =
+    cameraState === 'live'
+      ? ui.arLiveCam
+      : cameraState === 'starting'
+        ? ui.arStartingCam
+        : ui.arVillageBackdrop;
+  const viewfinderAriaLabel = `${ui.arTitle} — ${mascotName} (${backdropLabel}, ${Math.round(posX * 100)}%, ${Math.round(posY * 100)}%)`;
 
   const handleCapture = async () => {
     playGameSfx('sfx-whistle-tote', 0.72);
@@ -577,14 +626,21 @@ export function PhotoBoothModal({
               />
             ) : (
               <>
-                <canvas
+                <AccessibleCanvas
                   ref={canvasRef}
+                  ariaLabel={viewfinderAriaLabel}
+                  ariaDescribedBy="photobooth-drag-tip"
+                  focusable
                   onPointerDown={handlePointerDown}
                   onPointerMove={handlePointerMove}
                   onPointerUp={handlePointerUp}
                   onPointerCancel={handlePointerUp}
+                  onKeyDown={handleCanvasKeyDown}
+                  data-testid="photobooth-canvas"
                   className="clay-canvas-surface block h-full w-full cursor-move"
-                />
+                >
+                  {viewfinderAriaLabel}
+                </AccessibleCanvas>
 
                 {/* Top-Left Live Status Pill */}
                 <div className="pointer-events-none absolute left-2.5 top-2.5 flex flex-wrap items-center gap-1.5">
@@ -635,8 +691,8 @@ export function PhotoBoothModal({
 
           {!snapshotUrl ? (
             <div className="mt-3 space-y-2.5">
-              {/* Sliders: Size & Tilt */}
-              <div className="paper-inset grid grid-cols-2 gap-3 rounded-2xl px-3 py-2.5 text-xs font-bold text-[#3F3024]">
+              {/* Sliders: Size, Tilt, Horizontal & Vertical Position */}
+              <div className="paper-inset grid grid-cols-2 gap-x-3 gap-y-2 rounded-2xl px-3 py-2.5 text-xs font-bold text-[#3F3024]">
                 <label className="flex flex-col gap-1">
                   <span>{ui.arSizeLabel}</span>
                   <input
@@ -661,9 +717,47 @@ export function PhotoBoothModal({
                     className="h-2 accent-[#C93B2B]"
                   />
                 </label>
+                <label className="flex flex-col gap-1">
+                  <span>{ui.arHorizontalLabel}</span>
+                  <input
+                    type="range"
+                    min={POS_X_MIN}
+                    max={POS_X_MAX}
+                    step={0.02}
+                    value={posX}
+                    data-testid="photobooth-pos-x"
+                    onChange={(e) => updatePosition(Number(e.target.value), posRef.current.y)}
+                    className="h-2 accent-[#C93B2B]"
+                  />
+                </label>
+                <label className="flex flex-col gap-1">
+                  <span>{ui.arVerticalLabel}</span>
+                  <input
+                    type="range"
+                    min={POS_Y_MIN}
+                    max={POS_Y_MAX}
+                    step={0.02}
+                    value={posY}
+                    data-testid="photobooth-pos-y"
+                    onChange={(e) => updatePosition(posRef.current.x, Number(e.target.value))}
+                    className="h-2 accent-[#C93B2B]"
+                  />
+                </label>
               </div>
 
               <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  data-testid="photobooth-reset-pos"
+                  onClick={() => {
+                    playGameSfx('sfx-bamboo-tap', 0.45);
+                    updatePosition(DEFAULT_POS.x, DEFAULT_POS.y);
+                  }}
+                  className="teak-btn inline-flex min-h-11 shrink-0 items-center justify-center gap-1.5 rounded-xl px-3 text-xs font-bold"
+                >
+                  <Crosshair className="size-4" aria-hidden="true" />
+                  <span>{ui.arResetPosBtn}</span>
+                </button>
                 {cameraState === 'live' && (
                   <>
                     <button
@@ -698,7 +792,7 @@ export function PhotoBoothModal({
                   <span>{ui.arSnapBtn}</span>
                 </button>
               </div>
-              <p className="text-center text-[11px] text-[#5B4A3A]">
+              <p id="photobooth-drag-tip" className="text-center text-[11px] text-[#5B4A3A]">
                 {ui.arDragTip}
               </p>
             </div>

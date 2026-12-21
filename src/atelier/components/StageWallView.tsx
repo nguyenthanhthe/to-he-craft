@@ -77,6 +77,7 @@ import {
   type WallEntry,
 } from '@/atelier/lib/wallChannel';
 import { useAtelierStore } from '@/atelier/store/atelier-store';
+import { AccessibleCanvas } from '@/components/AccessibleCanvas';
 import { ToHeStickIcon } from '@/components/icons/ToHeAnimatedIcons';
 import { playButtonPress } from '@/lib/audioFeedback';
 import { buildWallJoinUrl, ROUTES } from '@/lib/routes';
@@ -977,10 +978,19 @@ export function StageWallView() {
     setChallengeRunning(true);
   };
 
+  const stageCanvasAriaLabel = `${copy.stagePageTitle} — ${entries.length} ${copy.stageCountUnit}, ${filledSectors}/6 (${wallCode})`;
+
   return (
     <div ref={containerRef} className="atelier-viewport relative select-none">
       {/* Full-bleed 60fps Bamboo Tray Canvas */}
-      <canvas ref={canvasRef} className="block h-full w-full" />
+      <AccessibleCanvas
+        ref={canvasRef}
+        ariaLabel={stageCanvasAriaLabel}
+        data-testid="stage-wall-canvas"
+        className="block h-full w-full"
+      >
+        {stageCanvasAriaLabel}
+      </AccessibleCanvas>
 
       {/* Top HUD Row: Stitch Lacquer & Lantern Title Plaque + Live Voice Arrival Spotlight */}
       <div className="pointer-events-none absolute left-4 right-4 top-4 z-20 flex items-start justify-between gap-3 sm:left-6 sm:top-5 lg:right-[328px]">

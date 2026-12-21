@@ -94,6 +94,11 @@ export interface GameUiStrings {
   quickKneadBtn: string;
   whistleHint: string;
   flickUpHint: string;
+  benchWhistleAria: string;
+  benchRotateLeftAria: string;
+  benchRotateRightAria: string;
+  benchSpin360Aria: string;
+  benchCanvasTitle: string;
   // Coach overlay
   coachCloseAria: string;
   coachSkipBtn: string;
@@ -119,6 +124,9 @@ export interface GameUiStrings {
   arShowHand: string;
   arSizeLabel: string;
   arTiltLabel: string;
+  arHorizontalLabel: string;
+  arVerticalLabel: string;
+  arResetPosBtn: string;
   arFlipCamAria: string;
   arHandToggleBtn: string;
   arSnapBtn: string;
@@ -213,6 +221,11 @@ export const UI_STRINGS: Record<GameLangId, GameUiStrings> = {
     quickKneadBtn: 'Quick Knead',
     whistleHint: 'Tap the red whistle for “tò te”!',
     flickUpHint: 'Flick up to plant on tray!',
+    benchWhistleAria: 'Blow red clay whistle',
+    benchRotateLeftAria: 'Rotate figurine left',
+    benchRotateRightAria: 'Rotate figurine right',
+    benchSpin360Aria: 'Spin figurine 360 degrees',
+    benchCanvasTitle: 'Interactive Tò He clay workbench',
     coachCloseAria: 'Close guide',
     coachSkipBtn: 'Skip',
     coachNextBtn: 'Next',
@@ -239,6 +252,9 @@ export const UI_STRINGS: Record<GameLangId, GameUiStrings> = {
     arShowHand: 'Show your hand',
     arSizeLabel: 'Size',
     arTiltLabel: 'Tilt',
+    arHorizontalLabel: 'Horizontal',
+    arVerticalLabel: 'Vertical',
+    arResetPosBtn: 'Reset Position',
     arFlipCamAria: 'Flip camera',
     arHandToggleBtn: 'AR Hand',
     arSnapBtn: 'Snap Photo',
@@ -330,6 +346,11 @@ export const UI_STRINGS: Record<GameLangId, GameUiStrings> = {
     swirlToKneadHint: '문질러 반죽하기',
     quickKneadBtn: '빠른 반죽',
     whistleHint: '빨간 피리를 눌러 “또떼” 소리를 들어보세요!',
+    benchWhistleAria: '빨간 피리 불기',
+    benchRotateLeftAria: '인형 왼쪽으로 회전',
+    benchRotateRightAria: '인형 오른쪽으로 회전',
+    benchSpin360Aria: '인형 360도 회전',
+    benchCanvasTitle: '또헤 점토 작업대',
     flickUpHint: '위로 밀어 무대 쟁반에 꽂으세요!',
     coachCloseAria: '안내 닫기',
     coachSkipBtn: '건너뛰기',
@@ -357,6 +378,9 @@ export const UI_STRINGS: Record<GameLangId, GameUiStrings> = {
     arShowHand: '손을 비춰보세요',
     arSizeLabel: '크기',
     arTiltLabel: '기울기',
+    arHorizontalLabel: '가로 위치',
+    arVerticalLabel: '세로 위치',
+    arResetPosBtn: '위치 초기화',
     arFlipCamAria: '카메라 전환',
     arHandToggleBtn: 'AR 손 추적',
     arSnapBtn: '사진 찍기',
@@ -449,6 +473,11 @@ export const UI_STRINGS: Record<GameLangId, GameUiStrings> = {
     quickKneadBtn: 'すぐこねる',
     whistleHint: '赤い笛をタップして「トーテー」を鳴らそう！',
     flickUpHint: '上にスワイプして竹ザルへ！',
+    benchWhistleAria: '赤い笛を吹く',
+    benchRotateLeftAria: '人形を左に回転',
+    benchRotateRightAria: '人形を右に回転',
+    benchSpin360Aria: '人形を360度回転',
+    benchCanvasTitle: 'トーヘ粘土ワークベンチ',
     coachCloseAria: 'ガイドを閉じる',
     coachSkipBtn: 'スキップ',
     coachNextBtn: '次へ',
@@ -475,6 +504,9 @@ export const UI_STRINGS: Record<GameLangId, GameUiStrings> = {
     arShowHand: '手をかざしてね',
     arSizeLabel: '大きさ',
     arTiltLabel: '傾き',
+    arHorizontalLabel: '左右の位置',
+    arVerticalLabel: '上下の位置',
+    arResetPosBtn: '位置をリセット',
     arFlipCamAria: 'カメラ切替',
     arHandToggleBtn: 'AR手追尾',
     arSnapBtn: '写真を撮る',
@@ -567,6 +599,11 @@ export const UI_STRINGS: Record<GameLangId, GameUiStrings> = {
     quickKneadBtn: 'Pétrir vite',
     whistleHint: 'Touchez le sifflet rouge pour entendre « tò te » !',
     flickUpHint: 'Glissez vers le haut pour planter !',
+    benchWhistleAria: 'Souffler dans le sifflet rouge',
+    benchRotateLeftAria: 'Tourner la figurine à gauche',
+    benchRotateRightAria: 'Tourner la figurine à droite',
+    benchSpin360Aria: 'Faire pivoter la figurine à 360 degrés',
+    benchCanvasTitle: 'Atelier de pâte Tò He interactif',
     coachCloseAria: 'Fermer le guide',
     coachSkipBtn: 'Passer',
     coachNextBtn: 'Suivant',
@@ -593,6 +630,9 @@ export const UI_STRINGS: Record<GameLangId, GameUiStrings> = {
     arShowHand: 'Montrez votre main',
     arSizeLabel: 'Taille',
     arTiltLabel: 'Angle',
+    arHorizontalLabel: 'Horizontal',
+    arVerticalLabel: 'Vertical',
+    arResetPosBtn: 'Recentrer',
     arFlipCamAria: 'Inverser caméra',
     arHandToggleBtn: 'Suivi Main AR',
     arSnapBtn: 'Prendre la photo',
@@ -685,6 +725,11 @@ export const UI_STRINGS: Record<GameLangId, GameUiStrings> = {
     quickKneadBtn: '快速揉匀',
     whistleHint: '点一下红哨子听听“嘀嘀”声！',
     flickUpHint: '向上轻滑插上展盘！',
+    benchWhistleAria: '吹响红泥小笛',
+    benchRotateLeftAria: '向左旋转面人',
+    benchRotateRightAria: '向右旋转面人',
+    benchSpin360Aria: '360度旋转面人',
+    benchCanvasTitle: '面人手作工作台',
     coachCloseAria: '关闭引导',
     coachSkipBtn: '跳过',
     coachNextBtn: '下一步',
@@ -711,6 +756,9 @@ export const UI_STRINGS: Record<GameLangId, GameUiStrings> = {
     arShowHand: '请向镜头伸出手',
     arSizeLabel: '大小',
     arTiltLabel: '倾斜',
+    arHorizontalLabel: '水平位置',
+    arVerticalLabel: '垂直位置',
+    arResetPosBtn: '重置位置',
     arFlipCamAria: '切换前后摄像头',
     arHandToggleBtn: 'AR 追手',
     arSnapBtn: '拍下合影',
@@ -803,6 +851,11 @@ export const UI_STRINGS: Record<GameLangId, GameUiStrings> = {
     quickKneadBtn: 'Быстро смешать',
     whistleHint: 'Нажмите красный свисток для звука «то-те»!',
     flickUpHint: 'Смахните вверх на поднос!',
+    benchWhistleAria: 'Подуть в красный свисток',
+    benchRotateLeftAria: 'Повернуть фигурку влево',
+    benchRotateRightAria: 'Повернуть фигурку вправо',
+    benchSpin360Aria: 'Повернуть фигурку на 360 градусов',
+    benchCanvasTitle: 'Интерактивный стол для лепки То Хе',
     coachCloseAria: 'Закрыть подсказку',
     coachSkipBtn: 'Пропустить',
     coachNextBtn: 'Далее',
@@ -829,6 +882,9 @@ export const UI_STRINGS: Record<GameLangId, GameUiStrings> = {
     arShowHand: 'Покажите ладонь',
     arSizeLabel: 'Размер',
     arTiltLabel: 'Наклон',
+    arHorizontalLabel: 'По горизонтали',
+    arVerticalLabel: 'По вертикали',
+    arResetPosBtn: 'Сбросить позицию',
     arFlipCamAria: 'Сменить камеру',
     arHandToggleBtn: 'AR Рука',
     arSnapBtn: 'Сделать фото',
@@ -921,6 +977,11 @@ export const UI_STRINGS: Record<GameLangId, GameUiStrings> = {
     quickKneadBtn: 'Nhào nhanh',
     whistleHint: 'Chạm còi đỏ nghe tiếng “tò te”!',
     flickUpHint: 'Vuốt lên để cắm vào Mẹt!',
+    benchWhistleAria: 'Thổi còi tò te màu đỏ',
+    benchRotateLeftAria: 'Xoay Tò He sang trái',
+    benchRotateRightAria: 'Xoay Tò He sang phải',
+    benchSpin360Aria: 'Xoay Tò He 360 độ',
+    benchCanvasTitle: 'Bàn nặn Tò He tương tác',
     coachCloseAria: 'Đóng hướng dẫn',
     coachSkipBtn: 'Bỏ qua',
     coachNextBtn: 'Tiếp theo',
@@ -947,6 +1008,9 @@ export const UI_STRINGS: Record<GameLangId, GameUiStrings> = {
     arShowHand: 'Giơ tay trước cam',
     arSizeLabel: 'Cỡ Tò He',
     arTiltLabel: 'Độ nghiêng',
+    arHorizontalLabel: 'Vị trí ngang',
+    arVerticalLabel: 'Vị trí dọc',
+    arResetPosBtn: 'Đặt lại vị trí',
     arFlipCamAria: 'Đổi camera trước sau',
     arHandToggleBtn: 'Bám tay AR',
     arSnapBtn: 'Chụp Ảnh Tò He',

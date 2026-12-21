@@ -1555,13 +1555,30 @@ test('test_guard_zero_legacy_village_name_repo_wide', () => {
 });
 
 test('test_craft_loop_engine_progression_and_scoring', () => {
-  // 1. Kneading smoothness quality & ready threshold
+  // 1. Kneading smoothness quality & ready threshold (including Quick Knead reward parity)
   const initMetrics = createInitialKneadMetrics();
   assert.equal(evaluateKneadQuality(initMetrics, KNEAD_READY_THRESHOLD - 1).readyToSculpt, false);
-  const autoRes = evaluateKneadQuality({ ...initMetrics, usedAutoAssist: true }, 100);
-  assert.equal(autoRes.readyToSculpt, true);
-  assert.equal(autoRes.quality, 'good');
-  assert.equal(autoRes.bonusCoins, 0);
+  const autoSilkyRes = evaluateKneadQuality({ ...initMetrics, usedAutoAssist: true }, KNEAD_READY_THRESHOLD);
+  assert.equal(autoSilkyRes.readyToSculpt, true);
+  assert.equal(autoSilkyRes.quality, 'silky');
+  assert.equal(autoSilkyRes.bonusCoins, 10);
+  const autoMasterRes = evaluateKneadQuality({ ...initMetrics, usedAutoAssist: true }, 100);
+  assert.equal(autoMasterRes.readyToSculpt, true);
+  assert.equal(autoMasterRes.quality, 'master');
+  assert.equal(autoMasterRes.bonusCoins, 20);
+  // Repeated single-tap Quick Knead accumulating arc metrics reaches silky -> master
+  const autoTap5 = evaluateKneadQuality(
+    { totalArc: 0.45, smoothArc: 0.425, reversals: 0, usedAutoAssist: true },
+    93,
+  );
+  assert.equal(autoTap5.quality, 'silky');
+  assert.equal(autoTap5.bonusCoins, 10);
+  const autoTap6 = evaluateKneadQuality(
+    { totalArc: 0.54, smoothArc: 0.51, reversals: 0, usedAutoAssist: true },
+    100,
+  );
+  assert.equal(autoTap6.quality, 'master');
+  assert.equal(autoTap6.bonusCoins, 20);
   const silkyRes = evaluateKneadQuality(
     { totalArc: 0.6, smoothArc: 0.45, reversals: 1, usedAutoAssist: false },
     KNEAD_READY_THRESHOLD,
@@ -1576,7 +1593,7 @@ test('test_craft_loop_engine_progression_and_scoring', () => {
   assert.equal(masterRes.quality, 'master');
   assert.equal(masterRes.bonusCoins, 20);
 
-  // 2. 2-step sculpt challenge + minimum accuracy guard + tap-assist
+  // 2. 2-step sculpt challenge + minimum accuracy guard + tap-assist masterpiece parity
   const ch0 = createSculptChallenge('carp');
   const rejected = recordSculptStroke(ch0, SCULPT_MIN_ACCURACY - 0.1);
   assert.equal(rejected.stepJustCompleted, false);
@@ -1588,8 +1605,13 @@ test('test_craft_loop_engine_progression_and_scoring', () => {
   const s2 = recordSculptStroke(s1.next, SCULPT_TAP_ASSIST_ACCURACY);
   assert.equal(s2.finishedNow, true);
   assert.equal(s2.next.completed, true);
-  assert.equal(s2.next.quality, 'great');
-  assert.equal(s2.bonusCoins, 10);
+  assert.equal(s2.next.quality, 'masterpiece');
+  assert.equal(s2.bonusCoins, 20);
+  // Great tier (0.68..0.84 avg)
+  const g1 = recordSculptStroke(createSculptChallenge('lotus'), 0.75);
+  const g2 = recordSculptStroke(g1.next, 0.75);
+  assert.equal(g2.next.quality, 'great');
+  assert.equal(g2.bonusCoins, 10);
   // Masterpiece threshold (>= 0.85 avg)
   const m1 = recordSculptStroke(createSculptChallenge('dragon'), 0.92);
   const m2 = recordSculptStroke(m1.next, 0.9);

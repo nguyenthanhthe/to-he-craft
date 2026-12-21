@@ -5,7 +5,9 @@
  * Runs 60fps spring-mass clay physics & rendering outside React state (`dpr <= 2`, `touch-action: none`).
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ArrowUp, Hand, Sparkles, Wand2 } from 'lucide-react';
+import { ArrowUp, Hand, Scissors, Sparkles, Volume2, Wand2 } from 'lucide-react';
+import { AccessibleCanvas } from '@/components/AccessibleCanvas';
+import { getFolkBaseMeta } from '@/atelier/data/atelierCatalog';
 import {
   applyAutoKneadBurst,
   applyPointerImpulse,
@@ -48,6 +50,13 @@ import { getAtelierCopy } from '@/atelier/data/i18n';
 import { cn } from '@/lib/utils';
 
 export type BenchMode = 'raw-dough' | 'knead' | 'sculpt' | 'present';
+
+const ATELIER_PRESET_CARVES: readonly GrooveStroke[] = [
+  [68, 86, 186, 108],
+  [76, 134, 182, 146],
+  [92, 64, 166, 182],
+  [164, 72, 92, 178],
+];
 
 interface ClayBenchCanvasProps {
   mode: BenchMode;
@@ -655,12 +664,95 @@ export function ClayBenchCanvas({
     wakeBenchRef.current?.();
   };
 
+  const handleBlowWhistle = () => {
+    unlockAudioNow();
+    whistlePulseRef.current = 1;
+    wobbleRef.current = 0.7;
+    playToTeWhistle();
+    wakeBenchRef.current?.();
+  };
+
+  const handlePresetCarve = () => {
+    unlockAudioNow();
+    const stroke = ATELIER_PRESET_CARVES[dnaRef.current.grooves.length % ATELIER_PRESET_CARVES.length];
+    onAddGroove(stroke);
+    playCombCarve();
+    wobbleRef.current = 0.55;
+    simRef.current.bounceAmp = 0.45;
+    wakeBenchRef.current?.();
+  };
+
+  const handlePlantFromBench = () => {
+    if (!allowFlickToPlant || !onFlickPlant) return;
+    unlockAudioNow();
+    const h = canvasRef.current?.getBoundingClientRect().height || 360;
+    const prefersReduced =
+      typeof window !== 'undefined' &&
+      window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    if (!prefersReduced) {
+      launchRef.current = startFlickLaunch(h);
+    } else {
+      simRef.current.bounceAmp = 0.4;
+    }
+    onFlickPlant();
+    wakeBenchRef.current?.();
+  };
+
+  const handleCanvasKeyDown = (e: React.KeyboardEvent<HTMLCanvasElement>) => {
+    if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+      e.preventDefault();
+      unlockAudioNow();
+      wobbleRef.current = e.key === 'ArrowLeft' ? -0.55 : 0.55;
+      simRef.current.bounceAmp = 0.45;
+      playClaySquish(0.35);
+      wakeBenchRef.current?.();
+      return;
+    }
+    if (e.key === 'w' || e.key === 'W') {
+      e.preventDefault();
+      handleBlowWhistle();
+      return;
+    }
+    if ((e.key === 'c' || e.key === 'C') && mode === 'sculpt' && combActive) {
+      e.preventDefault();
+      handlePresetCarve();
+      return;
+    }
+    if ((e.key === 'p' || e.key === 'P') && mode === 'sculpt' && !combActive && allowFlickToPlant && onFlickPlant) {
+      e.preventDefault();
+      handlePlantFromBench();
+      return;
+    }
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      if (mode === 'knead') {
+        handleQuickKnead();
+      } else if (mode === 'sculpt' && combActive) {
+        handlePresetCarve();
+      } else if (mode === 'sculpt' && !combActive && allowFlickToPlant && onFlickPlant) {
+        handlePlantFromBench();
+      } else {
+        handleBlowWhistle();
+      }
+    }
+  };
+
   const liveMixShown =
     mode === 'knead'
       ? mixTracker.tick === resetSimTick
         ? mixTracker.pct
         : dna.mix
       : dna.mix;
+
+  const baseMeta = getFolkBaseMeta(dna.baseId);
+  const mascotLabel = locale === 'vi' ? baseMeta.nameVi : baseMeta.nameEn;
+  const doughLabel = locale === 'vi' ? blend.nameVi : blend.nameEn;
+  const atelierCanvasAriaLabel =
+    mode === 'raw-dough'
+      ? `${copy.step1Title} — ${locale === 'vi' ? 'Bột Nếp Thảo Mộc' : 'Raw Rice Dough'}`
+      : mode === 'knead'
+        ? `${copy.step2Title} — ${doughLabel}, ${liveMixShown}%`
+        : `${copy.step3Title} — ${mascotLabel} (${doughLabel})`;
 
   return (
     <div
@@ -670,19 +762,16 @@ export function ClayBenchCanvas({
         className,
       )}
     >
-      <canvas
+      <AccessibleCanvas
         ref={canvasRef}
+        ariaLabel={atelierCanvasAriaLabel}
+        focusable
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
         onPointerCancel={handlePointerUp}
-        aria-label={
-          mode === 'raw-dough'
-            ? copy.step1Title
-            : mode === 'knead'
-              ? copy.step2Title
-              : copy.step3Title
-        }
+        onKeyDown={handleCanvasKeyDown}
+        data-testid="atelier-bench-canvas"
         className={cn(
           'clay-canvas-surface block h-full w-full',
           mode === 'knead'
@@ -691,7 +780,22 @@ export function ClayBenchCanvas({
               ? 'cursor-crosshair'
               : 'cursor-pointer',
         )}
-      />
+      >
+        {atelierCanvasAriaLabel}
+      </AccessibleCanvas>
+
+      {/* Accessible single-pointer Whistle button */}
+      {!combActive && (
+        <button
+          type="button"
+          data-testid="atelier-whistle-btn"
+          onClick={handleBlowWhistle}
+          aria-label={copy.whistleBtn}
+          className="tactile-btn absolute right-2.5 top-2.5 inline-flex min-h-11 min-w-11 items-center justify-center rounded-full border-[#E11D48]/40 bg-white/95 px-2.5 text-[#E11D48] shadow-xs hover:bg-[#FFF1F2]"
+        >
+          <Volume2 className="size-4" aria-hidden="true" />
+        </button>
+      )}
 
       {/* Top-left live botanical pigment recipe pill (shows raw rice dough cleanly on Step 1) */}
       <div className="pointer-events-none absolute left-2.5 top-2.5 flex items-center gap-2 rounded-full border border-[#DFD8C8]/90 bg-white/94 px-2.5 py-1 shadow-xs backdrop-blur-xs">
@@ -758,31 +862,47 @@ export function ClayBenchCanvas({
         </div>
       )}
 
-      {/* Step 3 comb active hint */}
+      {/* Step 3 comb active hint + accessible single-pointer carve button */}
       {mode === 'sculpt' && combActive && (
-        <div className="pointer-events-none absolute right-2.5 top-2.5 rounded-full border border-[#1D4ED8]/35 bg-[#EFF6FF]/95 px-2.5 py-1 text-[11px] font-bold text-[#1D4ED8] shadow-xs">
-          <span className="inline-flex items-center gap-1.5">
-            <Sparkles className="size-3.5 shrink-0" aria-hidden="true" />
-            <span className="hidden sm:inline">
-              {locale === 'vi'
-                ? 'Quẹt trực tiếp lên Tò He để khắc vân lược tre'
-                : 'Swipe across the clay to carve bamboo-comb lines'}
+        <>
+          <div className="pointer-events-none absolute right-2.5 top-2.5 rounded-full border border-[#1D4ED8]/35 bg-[#EFF6FF]/95 px-2.5 py-1 text-[11px] font-bold text-[#1D4ED8] shadow-xs">
+            <span className="inline-flex items-center gap-1.5">
+              <Sparkles className="size-3.5 shrink-0" aria-hidden="true" />
+              <span className="hidden sm:inline">
+                {locale === 'vi'
+                  ? 'Quẹt trực tiếp lên Tò He để khắc vân lược tre'
+                  : 'Swipe across the clay to carve bamboo-comb lines'}
+              </span>
+              <span className="sm:hidden">
+                {locale === 'vi' ? 'Quẹt để khắc' : 'Swipe to carve'}
+              </span>
             </span>
-            <span className="sm:hidden">
-              {locale === 'vi' ? 'Quẹt để khắc' : 'Swipe to carve'}
-            </span>
-          </span>
-        </div>
+          </div>
+          <button
+            type="button"
+            data-testid="atelier-comb-carve-btn"
+            onClick={handlePresetCarve}
+            className="tactile-btn absolute bottom-2.5 right-2.5 inline-flex min-h-11 items-center gap-1.5 rounded-xl border-[#1D4ED8]/40 bg-white/95 px-3.5 py-2 text-xs font-bold text-[#1D4ED8] shadow-xs hover:bg-[#EFF6FF]"
+          >
+            <Scissors className="size-4 shrink-0" aria-hidden="true" />
+            <span>{copy.step3AutoCarve}</span>
+          </button>
+        </>
       )}
 
-      {/* Stage Express upward-flick hint */}
-      {mode === 'sculpt' && !combActive && allowFlickToPlant && (
-        <div className="pointer-events-none absolute bottom-2.5 left-1/2 max-w-[90%] -translate-x-1/2 rounded-full border border-[#E11D48]/35 bg-[#FFF1F2]/95 px-3 py-1 text-[11px] font-bold text-[#E11D48] shadow-xs">
+      {/* Stage Express upward-flick / single-pointer plant button */}
+      {mode === 'sculpt' && !combActive && allowFlickToPlant && onFlickPlant && (
+        <button
+          type="button"
+          data-testid="atelier-plant-btn"
+          onClick={handlePlantFromBench}
+          className="tactile-btn absolute bottom-2.5 left-1/2 min-h-11 max-w-[90%] -translate-x-1/2 rounded-full border-[#E11D48]/35 bg-[#FFF1F2]/95 px-4 py-2 text-xs font-bold text-[#E11D48] shadow-xs hover:bg-[#FFE4E6]"
+        >
           <span className="inline-flex items-center gap-1.5">
             <ArrowUp className="size-3.5 shrink-0 animate-bounce motion-reduce:animate-none" aria-hidden="true" />
             <span>{copy.stageFlickHint}</span>
           </span>
-        </div>
+        </button>
       )}
     </div>
   );
