@@ -60,7 +60,7 @@ import type { FestivalTimeOfDay } from './craftLoopEngine';
 export type { FestivalTimeOfDay };
 export type { AnchoredAccessoryId };
 
-type ClaySpriteKey =
+export type ClaySpriteKey =
   | FolkBaseId
   | 'raw-dough'
   | 'workbench'
@@ -98,26 +98,101 @@ const PRELOAD_KEYS: readonly ClaySpriteKey[] = (Object.keys(SPRITE_PATHS) as Cla
 );
 
 const imageCache = new Map<string, HTMLImageElement>();
+const pendingSpriteLoadCallbacks = new WeakMap<HTMLImageElement, Set<() => void>>();
+const errorTrackedSpriteImages = new WeakSet<HTMLImageElement>();
 const tintedSpriteCache = new Map<string, HTMLCanvasElement>();
 const carvedFigureCache = new Map<string, HTMLCanvasElement>();
 const ushankaFrontCache = new WeakMap<HTMLImageElement, HTMLCanvasElement>();
 const MAX_TINT_CACHE = 40;
 const MAX_CARVED_CACHE = 24;
 
-/** Preload all WebP game sprites so canvas swaps happen in 0ms. */
-export function preloadGameSprites(onAnyLoaded?: () => void): void {
+/** Derive unique mascot and accessory sprite keys needed for one or more figurines (excluding workbench & raw-dough). */
+export function collectFigurineSpriteKeys(
+  dnas: FigurineDNA | ReadonlyArray<FigurineDNA>,
+): ClaySpriteKey[] {
+  const list = Array.isArray(dnas) ? dnas : [dnas];
+  const keys = new Set<ClaySpriteKey>();
+  for (const dna of list) {
+    if (dna.baseId in SPRITE_PATHS) {
+      keys.add(dna.baseId);
+    }
+    if (dna.accId !== 'none') {
+      const accKey = `acc-${dna.accId}` as ClaySpriteKey;
+      if (accKey in SPRITE_PATHS) {
+        keys.add(accKey);
+      }
+    }
+  }
+  return Array.from(keys);
+}
+
+/** Track one error listener per image and deduplicate load callbacks by reference. */
+function trackSpriteImage(img: HTMLImageElement, src: string, onLoaded?: () => void): void {
+  if (!errorTrackedSpriteImages.has(img)) {
+    errorTrackedSpriteImages.add(img);
+    img.addEventListener(
+      'error',
+      () => {
+        pendingSpriteLoadCallbacks.delete(img);
+        if (imageCache.get(src) === img) {
+          imageCache.delete(src);
+        }
+      },
+      { once: true },
+    );
+  }
+  if (!onLoaded) return;
+  let subscribers = pendingSpriteLoadCallbacks.get(img);
+  if (!subscribers) {
+    subscribers = new Set<() => void>();
+    pendingSpriteLoadCallbacks.set(img, subscribers);
+  }
+  if (subscribers.has(onLoaded)) return;
+  subscribers.add(onLoaded);
+  img.addEventListener(
+    'load',
+    () => {
+      if (pendingSpriteLoadCallbacks.get(img) !== subscribers) return;
+      subscribers.delete(onLoaded);
+      onLoaded();
+    },
+    { once: true },
+  );
+}
+
+/** Preload only the requested sprite keys, notifying each in-flight callback once. */
+export function preloadSpriteKeys(
+  keys: ReadonlyArray<ClaySpriteKey>,
+  onAnyLoaded?: () => void,
+): void {
   if (typeof window === 'undefined' || typeof Image === 'undefined') return;
-  for (const key of PRELOAD_KEYS) {
+  const uniqueKeys = new Set(keys);
+  for (const key of uniqueKeys) {
     const src = SPRITE_PATHS[key];
-    if (imageCache.has(src)) continue;
+    if (!src) continue;
+    const existing = imageCache.get(src);
+    if (existing) {
+      const failed = existing.complete && existing.naturalWidth === 0;
+      if (!failed) {
+        if (!existing.complete) {
+          trackSpriteImage(existing, src, onAnyLoaded);
+        }
+        continue;
+      }
+      pendingSpriteLoadCallbacks.delete(existing);
+      imageCache.delete(src);
+    }
     const img = new Image();
     img.decoding = 'async';
-    img.onload = () => {
-      onAnyLoaded?.();
-    };
-    img.src = src;
+    trackSpriteImage(img, src, onAnyLoaded);
     imageCache.set(src, img);
+    img.src = src;
   }
+}
+
+/** Preload all WebP game sprites so canvas swaps happen in 0ms. */
+export function preloadGameSprites(onAnyLoaded?: () => void): void {
+  preloadSpriteKeys(PRELOAD_KEYS, onAnyLoaded);
 }
 
 /** Await a set of sprites with bounded timeout (postcard / photo export). */
@@ -156,10 +231,11 @@ export async function ensureGameSpritesReady(
 export async function ensureFigurineSpritesReady(
   dna: FigurineDNA,
   timeoutMs = 1200,
+  includeWorkbench = true,
 ): Promise<void> {
-  const keys: ClaySpriteKey[] = [dna.baseId, 'workbench'];
-  if (dna.accId !== 'none') {
-    keys.push(`acc-${dna.accId}` as ClaySpriteKey);
+  const keys = collectFigurineSpriteKeys(dna);
+  if (includeWorkbench) {
+    keys.push('workbench');
   }
   await ensureGameSpritesReady(keys, timeoutMs);
 }
