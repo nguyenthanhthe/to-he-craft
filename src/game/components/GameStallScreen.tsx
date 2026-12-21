@@ -145,6 +145,13 @@ import {
   type VolumetricQuality,
   type VolumetricTool,
 } from '@/game/engine/tohe3d/volumetricSdf';
+import {
+  createVolumetricQualityGuardState,
+  flushPendingQualityDowngrade,
+  handleManualQualityTransition,
+  handleSlowFrameTransition,
+  type VolumetricQualityGuardState,
+} from '@/game/engine/tohe3d/volumetricPerfGuard';
 import { PhotoBoothModal } from './PhotoBoothModal';
 import { InlineStarRatingBar } from './FeedbackModal';
 import { cn } from '@/lib/utils';
@@ -381,6 +388,11 @@ export function GameStallScreen({
   const [volStrokeCount, setVolStrokeCount] = useState(() => volVolume.getStrokeCount());
   const [volRevision, setVolRevision] = useState(0);
   const [volAutoDowngraded, setVolAutoDowngraded] = useState(false);
+  const [volRenderFallback, setVolRenderFallback] = useState(false);
+  const [volPerfResetTick, setVolPerfResetTick] = useState(0);
+  const volPerfGuardRef = useRef<VolumetricQualityGuardState>(
+    createVolumetricQualityGuardState(initialVolumetricDoc?.quality ?? 'balanced'),
+  );
   const benchStudioHandleRef = useRef<BenchStudioHandle | null>(null);
 
   const volDyeLabels = useMemo<Record<PigmentId, string>>(
@@ -1145,6 +1157,14 @@ export function GameStallScreen({
   };
 
   const handleVolumetricStrokeEnd = useCallback(() => {
+    const { nextState, appliedBalanced } = flushPendingQualityDowngrade(volPerfGuardRef.current);
+    volPerfGuardRef.current = nextState;
+    if (appliedBalanced) {
+      volVolume.setQuality('balanced');
+      setVolQuality('balanced');
+      setVolAutoDowngraded(true);
+      setVolRevision((r) => r + 1);
+    }
     setVolStrokeCount(volVolume.getStrokeCount());
     onChangeVolumetricDraft?.(volVolume.exportDoc());
   }, [onChangeVolumetricDraft, volVolume]);
@@ -1168,24 +1188,53 @@ export function GameStallScreen({
 
   const handleVolumetricQuality = useCallback(
     (nextQuality: VolumetricQuality) => {
-      if (nextQuality === volQuality) return;
+      const cur = volPerfGuardRef.current;
+      if (
+        nextQuality === cur.quality &&
+        !cur.pendingBalancedDowngrade &&
+        !cur.autoDowngraded &&
+        !(nextQuality === 'detailed' && cur.renderFallback)
+      ) {
+        return;
+      }
       playGameSfx('sfx-bamboo-tap', 0.5);
-      volVolume.setQuality(nextQuality);
-      setVolQuality(nextQuality);
+      const { nextState, resetFallback } = handleManualQualityTransition(cur, nextQuality);
+      volPerfGuardRef.current = nextState;
+      if (nextQuality !== volQuality) {
+        volVolume.setQuality(nextQuality);
+        setVolQuality(nextQuality);
+        setVolRevision((r) => r + 1);
+      }
       setVolAutoDowngraded(false);
-      setVolRevision((r) => r + 1);
+      if (resetFallback || nextQuality === 'detailed') {
+        setVolRenderFallback(false);
+        setVolPerfResetTick((t) => t + 1);
+      }
       onChangeVolumetricDraft?.(volVolume.exportDoc());
     },
     [onChangeVolumetricDraft, volQuality, volVolume],
   );
 
-  const handleVolumetricFrameSlow = useCallback(() => {
-    if (volQuality !== 'detailed') return;
-    volVolume.setQuality('balanced');
-    setVolQuality('balanced');
-    setVolAutoDowngraded(true);
-    setVolRevision((r) => r + 1);
-  }, [volQuality, volVolume]);
+  const handleVolumetricFrameSlow = useCallback(
+    (isStrokeActive: boolean) => {
+      const { nextState, action } = handleSlowFrameTransition(
+        volPerfGuardRef.current,
+        isStrokeActive,
+      );
+      volPerfGuardRef.current = nextState;
+      if (action === 'apply-balanced') {
+        volVolume.setQuality('balanced');
+        setVolQuality('balanced');
+        setVolAutoDowngraded(true);
+        setVolRevision((r) => r + 1);
+        onChangeVolumetricDraft?.(volVolume.exportDoc());
+      } else if (action === 'enable-fallback') {
+        setVolRenderFallback(true);
+        setVolAutoDowngraded(true);
+      }
+    },
+    [onChangeVolumetricDraft, volVolume],
+  );
 
   const handleSaveVolumetricToShelf = useCallback(() => {
     playGameSfx('sfx-whistle-tote', 0.72);
@@ -1574,6 +1623,8 @@ export function GameStallScreen({
                 volumetricColorHex={volColorHex}
                 volumetricSymmetry={volSymmetry}
                 volumetricRevision={volRevision}
+                volumetricPerformanceFallback={volRenderFallback}
+                volumetricPerfResetTick={volPerfResetTick}
                 onVolumetricStrokeEnd={handleVolumetricStrokeEnd}
                 onVolumetricFrameSlow={handleVolumetricFrameSlow}
                 studioHandleRef={benchStudioHandleRef}
@@ -1593,6 +1644,7 @@ export function GameStallScreen({
                 glazeEnabled={glazeEnabled}
                 strokeCount={volStrokeCount}
                 autoDowngraded={volAutoDowngraded}
+                renderFallback={volRenderFallback}
                 onChangeQuality={handleVolumetricQuality}
                 onChangeBrushSize={setVolBrushSize}
                 onChangeBlendSmoothness={setVolSmoothness}

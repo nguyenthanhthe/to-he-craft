@@ -159,6 +159,7 @@ interface VolumetricStudioDrawerProps {
   glazeEnabled: boolean;
   strokeCount: number;
   autoDowngraded: boolean;
+  renderFallback?: boolean;
   onChangeQuality: (q: VolumetricQuality) => void;
   onChangeBrushSize: (v: number) => void;
   onChangeBlendSmoothness: (v: number) => void;
@@ -178,6 +179,7 @@ export function VolumetricStudioDrawer({
   glazeEnabled,
   strokeCount,
   autoDowngraded,
+  renderFallback = false,
   onChangeQuality,
   onChangeBrushSize,
   onChangeBlendSmoothness,
@@ -235,9 +237,14 @@ export function VolumetricStudioDrawer({
           </div>
         </div>
 
-        {autoDowngraded && (
-          <p className="rounded-lg border border-[#E1BFB9] bg-[#FFF1EA] px-2.5 py-1.5 text-[11px] font-medium text-[#59413D]">
-            Switched to Balanced quality to keep sculpting smooth (&lt;33 ms/frame).
+        {(autoDowngraded || renderFallback) && (
+          <p
+            data-testid="volumetric-auto-downgrade-banner"
+            className="rounded-lg border border-[#E1BFB9] bg-[#FFF1EA] px-2.5 py-1.5 text-[11px] font-medium text-[#59413D]"
+          >
+            {renderFallback
+              ? 'Performance fallback active (1x resolution, shadows off) to keep sculpting smooth (<33 ms/frame).'
+              : 'Switched to Balanced quality to keep sculpting smooth (<33 ms/frame).'}
           </p>
         )}
 

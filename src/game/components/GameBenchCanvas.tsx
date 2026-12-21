@@ -53,6 +53,12 @@ import {
 } from '@/game/engine/accessoryAnchors';
 import { ToHe3DStudio, type DragPreview3D } from '@/game/engine/tohe3d/ToHe3DScene';
 import type { VolumetricSdfVolume, VolumetricTool } from '@/game/engine/tohe3d/volumetricSdf';
+import {
+  createFramePacingState,
+  markVisibilityResumed,
+  recordRafFrameDelta,
+  resetFramePacingState,
+} from '@/game/engine/tohe3d/volumetricPerfGuard';
 import type {
   CraftPhase,
   FestivalTimeOfDay,
@@ -120,8 +126,10 @@ interface GameBenchCanvasProps {
   volumetricColorHex?: string;
   volumetricSymmetry?: boolean;
   volumetricRevision?: number;
+  volumetricPerformanceFallback?: boolean;
+  volumetricPerfResetTick?: number;
   onVolumetricStrokeEnd?: () => void;
-  onVolumetricFrameSlow?: () => void;
+  onVolumetricFrameSlow?: (isStrokeActive: boolean) => void;
   studioHandleRef?: React.MutableRefObject<BenchStudioHandle | null>;
   className?: string;
 }
@@ -162,6 +170,8 @@ export function GameBenchCanvas({
   volumetricColorHex = '#E11D48',
   volumetricSymmetry = true,
   volumetricRevision = 0,
+  volumetricPerformanceFallback = false,
+  volumetricPerfResetTick = 0,
   onVolumetricStrokeEnd,
   onVolumetricFrameSlow,
   studioHandleRef,
@@ -197,9 +207,11 @@ export function GameBenchCanvas({
   const volSmoothnessRef = useRef(volumetricSmoothness);
   const volColorHexRef = useRef(volumetricColorHex);
   const volSymmetryRef = useRef(volumetricSymmetry);
+  const volPerfFallbackRef = useRef(volumetricPerformanceFallback);
   const onVolStrokeEndRef = useRef(onVolumetricStrokeEnd);
   const onVolFrameSlowRef = useRef(onVolumetricFrameSlow);
-  const slowFrameStreakRef = useRef(0);
+  const framePacingRef = useRef(createFramePacingState());
+  const resizeRef = useRef<(() => void) | null>(null);
   const volStrokeRef = useRef<{
     active: boolean;
     lastPt: [number, number, number] | null;
@@ -283,6 +295,7 @@ export function GameBenchCanvas({
     volSmoothnessRef.current = volumetricSmoothness;
     volColorHexRef.current = volumetricColorHex;
     volSymmetryRef.current = volumetricSymmetry;
+    volPerfFallbackRef.current = volumetricPerformanceFallback;
     onVolStrokeEndRef.current = onVolumetricStrokeEnd;
     onVolFrameSlowRef.current = onVolumetricFrameSlow;
   });
@@ -303,9 +316,24 @@ export function GameBenchCanvas({
       wakeRef.current?.();
     } else if (!volumetricMode && studioRef.current) {
       studioRef.current.attachVolumetricVolume(null);
+      studioRef.current.setPerformanceFallback(false);
+      resetFramePacingState(framePacingRef.current, { resetCooldown: true });
       wakeRef.current?.();
     }
   }, [volumetricMode, volumetricVolume, volumetricRevision]);
+
+  useEffect(() => {
+    volPerfFallbackRef.current = volumetricPerformanceFallback;
+    const enabled = Boolean(volumetricMode && volumetricPerformanceFallback);
+    studioRef.current?.setPerformanceFallback(enabled);
+    resizeRef.current?.();
+    wakeRef.current?.();
+  }, [volumetricMode, volumetricPerformanceFallback]);
+
+  useEffect(() => {
+    if (volumetricPerfResetTick === 0) return;
+    resetFramePacingState(framePacingRef.current, { resetCooldown: true });
+  }, [volumetricPerfResetTick]);
 
   // Mount Three.js 3D Clay Studio once
   useEffect(() => {
@@ -315,12 +343,15 @@ export function GameBenchCanvas({
       const studio = new ToHe3DStudio(glCanvas);
       studioRef.current = studio;
       webglFailedRef.current = false;
+      const fallbackActive = Boolean(volModeRef.current && volPerfFallbackRef.current);
+      studio.setPerformanceFallback(fallbackActive);
       if (volModeRef.current && volVolumeRef.current) {
         studio.attachVolumetricVolume(volVolumeRef.current);
       }
       const box = containerRef.current?.getBoundingClientRect();
       if (box && box.width > 0 && box.height > 0) {
-        studio.resize(box.width, box.height, Math.min(window.devicePixelRatio || 1, 2));
+        const initDpr = fallbackActive ? 1 : Math.min(window.devicePixelRatio || 1, 2);
+        studio.resize(box.width, box.height, initDpr);
       }
     } catch {
       studioRef.current = null;
@@ -475,7 +506,8 @@ export function GameBenchCanvas({
       const box = container.getBoundingClientRect();
       width = Math.max(220, Math.round(box.width));
       height = Math.max(220, Math.round(box.height));
-      dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const fallbackActive = volModeRef.current && volPerfFallbackRef.current;
+      dpr = fallbackActive ? 1 : Math.min(window.devicePixelRatio || 1, 2);
       overlay.width = Math.round(width * dpr);
       overlay.height = Math.round(height * dpr);
       overlay.style.width = `${width}px`;
@@ -483,6 +515,7 @@ export function GameBenchCanvas({
       rectRef.current = { x: width * 0.08, y: height * 0.05, w: width * 0.84, h: height * 0.88 };
       studioRef.current?.resize(width, height, dpr);
     };
+    resizeRef.current = resize;
 
     const drawSculptGuidesOverlay = (timeSec: number) => {
       const sc = sculptRef.current;
@@ -561,6 +594,7 @@ export function GameBenchCanvas({
         running = false;
         return;
       }
+      const prevTs = lastTs;
       const dt = lastTs === 0 ? 0.016 : Math.min(0.033, Math.max(0.004, (ts - lastTs) / 1000));
       lastTs = ts;
       const timeSec = reducedMotion ? 0 : ts / 1000;
@@ -591,7 +625,6 @@ export function GameBenchCanvas({
 
       // 1. Render real-time 3D WebGL scene
       if (studioRef.current && !webglFailedRef.current) {
-        const frameStart = volModeRef.current ? performance.now() : 0;
         studioRef.current.render(
           {
             phase: curPhase,
@@ -616,17 +649,14 @@ export function GameBenchCanvas({
           },
           timeSec,
         );
-        if (volModeRef.current) {
-          const frameMs = performance.now() - frameStart;
-          if (frameMs > 33) {
-            slowFrameStreakRef.current += 1;
-            if (slowFrameStreakRef.current >= 4) {
-              slowFrameStreakRef.current = 0;
-              onVolFrameSlowRef.current?.();
-            }
-          } else {
-            slowFrameStreakRef.current = 0;
-          }
+        if (
+          volModeRef.current &&
+          recordRafFrameDelta(framePacingRef.current, ts, prevTs, {
+            active: true,
+            reducedMotion,
+          })
+        ) {
+          onVolFrameSlowRef.current?.(volStrokeRef.current.active);
         }
       }
 
@@ -717,6 +747,8 @@ export function GameBenchCanvas({
     ro.observe(container);
 
     const onVis = () => {
+      markVisibilityResumed(framePacingRef.current);
+      lastTs = 0;
       if (!document.hidden) wake();
     };
     document.addEventListener('visibilitychange', onVis);
@@ -726,6 +758,7 @@ export function GameBenchCanvas({
       document.removeEventListener('visibilitychange', onVis);
       window.cancelAnimationFrame(rafId);
       wakeRef.current = null;
+      resizeRef.current = null;
     };
   }, []);
 
@@ -1159,6 +1192,7 @@ export function GameBenchCanvas({
       <canvas
         ref={glCanvasRef}
         aria-hidden="true"
+        data-perf-fallback={volumetricMode && volumetricPerformanceFallback ? 'true' : 'false'}
         className={cn('pointer-events-none absolute inset-0 block h-full w-full', !is3DActive && 'hidden')}
       />
 

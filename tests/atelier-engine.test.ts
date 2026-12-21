@@ -125,6 +125,20 @@ import {
   sanitizeVolumetricDoc,
 } from '@/game/engine/tohe3d/volumetricSdf';
 import { extractChunkSurfaceNet } from '@/game/engine/tohe3d/volumetricMesher';
+import {
+  DOWNGRADE_COOLDOWN_MS,
+  SLOW_FRAME_STREAK_REQUIRED,
+  SLOW_FRAME_THRESHOLD_MS,
+  VISIBILITY_SPIKE_THRESHOLD_MS,
+  createFramePacingState,
+  createVolumetricQualityGuardState,
+  flushPendingQualityDowngrade,
+  handleManualQualityTransition,
+  handleSlowFrameTransition,
+  markVisibilityResumed,
+  recordRafFrameDelta,
+  resetFramePacingState,
+} from '@/game/engine/tohe3d/volumetricPerfGuard';
 
 // Pure Cloudflare Pages Function validator & handlers (compiled to CJS by run-atelier-tests.mjs)
 // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -2397,4 +2411,140 @@ test('test_telemetry_server_ids_and_append_only_inserts', async () => {
     ),
   );
   assert.ok(executedSql.length > 0);
+});
+
+test('test_volumetric_raf_frame_pacing_hysteresis_cooldown_and_visibility_filter', () => {
+  const pacing = createFramePacingState();
+
+  // 1. First frame after wake (lastTs === 0) is always skipped
+  assert.equal(recordRafFrameDelta(pacing, 1000, 0), false);
+  assert.equal(pacing.slowStreak, 0);
+
+  // 2. Three slow frames followed by a fast frame reset streak without triggering
+  let ts = 1000;
+  for (let i = 0; i < SLOW_FRAME_STREAK_REQUIRED - 1; i += 1) {
+    const next = ts + SLOW_FRAME_THRESHOLD_MS + 10;
+    assert.equal(recordRafFrameDelta(pacing, next, ts), false);
+    ts = next;
+  }
+  assert.equal(pacing.slowStreak, 3);
+  assert.equal(recordRafFrameDelta(pacing, ts + 16.6, ts), false);
+  ts += 16.6;
+  assert.equal(pacing.slowStreak, 0);
+
+  // 3. Four consecutive slow active RAF deltas (>33.3ms) trigger downgrade
+  for (let i = 0; i < SLOW_FRAME_STREAK_REQUIRED - 1; i += 1) {
+    const next = ts + 50;
+    assert.equal(recordRafFrameDelta(pacing, next, ts), false);
+    ts = next;
+  }
+  const triggerTs = ts + 50;
+  assert.equal(recordRafFrameDelta(pacing, triggerTs, ts), true);
+  assert.equal(pacing.slowStreak, 0);
+  assert.equal(pacing.lastTriggerTs, triggerTs);
+  ts = triggerTs;
+
+  // 4. Post-downgrade 3000ms cooldown blocks re-triggering even on consecutive slow frames
+  for (let i = 0; i < 8; i += 1) {
+    const next = ts + 100;
+    assert.equal(recordRafFrameDelta(pacing, next, ts), false);
+    ts = next;
+  }
+  assert.ok(ts - triggerTs < DOWNGRADE_COOLDOWN_MS);
+
+  // 5. After 3000ms cooldown elapses, 4 fresh consecutive slow frames trigger again
+  ts = triggerTs + DOWNGRADE_COOLDOWN_MS;
+  for (let i = 0; i < SLOW_FRAME_STREAK_REQUIRED - 1; i += 1) {
+    const next = ts + 60;
+    assert.equal(recordRafFrameDelta(pacing, next, ts), false);
+    ts = next;
+  }
+  const secondTriggerTs = ts + 60;
+  assert.equal(recordRafFrameDelta(pacing, secondTriggerTs, ts), true);
+  ts = secondTriggerTs + DOWNGRADE_COOLDOWN_MS;
+
+  // 6. Tab-resume visibilitychange spike (>250ms) is filtered and resets streak
+  for (let i = 0; i < 3; i += 1) {
+    const next = ts + 50;
+    assert.equal(recordRafFrameDelta(pacing, next, ts), false);
+    ts = next;
+  }
+  assert.equal(pacing.slowStreak, 3);
+  markVisibilityResumed(pacing);
+  assert.equal(pacing.slowStreak, 0);
+  // First frame back has lastTs === 0 (skipped), then next frame has >250ms spike (filtered)
+  assert.equal(recordRafFrameDelta(pacing, ts + 500, 0), false);
+  ts += 500;
+  assert.equal(
+    recordRafFrameDelta(pacing, ts + VISIBILITY_SPIKE_THRESHOLD_MS + 100, ts),
+    false,
+  );
+  assert.equal(pacing.slowStreak, 0);
+
+  // 7. prefers-reduced-motion never triggers slow-frame downgrades
+  resetFramePacingState(pacing, { resetCooldown: true });
+  for (let i = 0; i < 6; i += 1) {
+    const next = ts + 120;
+    assert.equal(recordRafFrameDelta(pacing, next, ts, { reducedMotion: true }), false);
+    ts = next;
+  }
+  assert.equal(pacing.slowStreak, 0);
+  assert.equal(pacing.lastTriggerTs, null);
+});
+
+test('test_volumetric_deferred_pointerup_downgrade_and_balanced_fallback_escalation', () => {
+  const vol = new VolumetricSdfVolume('detailed', '#C83E2B');
+  let guard = createVolumetricQualityGuardState('detailed');
+
+  // 1. Mid-stroke slow frame in Detailed mode defers setQuality('balanced') until pointerup
+  vol.beginStroke('add', 0.16, 0.08, '#FECD66', true);
+  vol.appendStrokeSegment([0.1, 0.2, 0.45], [0.22, 0.34, 0.45]);
+
+  const deferred = handleSlowFrameTransition(guard, true);
+  guard = deferred.nextState;
+  assert.equal(deferred.action, 'defer-balanced');
+  assert.equal(guard.quality, 'detailed');
+  assert.equal(guard.pendingBalancedDowngrade, true);
+  assert.equal(vol.quality, 'detailed');
+
+  // 2. Stroke commits on pointerup / pointercancel -> queued downgrade flushes cleanly
+  vol.commitStroke();
+  const flushed = flushPendingQualityDowngrade(guard);
+  guard = flushed.nextState;
+  assert.equal(flushed.appliedBalanced, true);
+  assert.equal(guard.quality, 'balanced');
+  assert.equal(guard.autoDowngraded, true);
+  assert.equal(guard.pendingBalancedDowngrade, false);
+  assert.equal(vol.setQuality('balanced'), true);
+  assert.equal(vol.quality, 'balanced');
+  assert.equal(vol.getStrokeCount(), 1);
+
+  // 3. Sustained slow frames in Balanced mode escalate to render fallback (1x DPR, shadows off)
+  const escalated = handleSlowFrameTransition(guard, true);
+  guard = escalated.nextState;
+  assert.equal(escalated.action, 'enable-fallback');
+  assert.equal(guard.quality, 'balanced');
+  assert.equal(guard.renderFallback, true);
+  assert.equal(guard.autoDowngraded, true);
+
+  // Already in fallback -> no-op
+  const steady = handleSlowFrameTransition(guard, false);
+  assert.equal(steady.action, 'none');
+  assert.equal(steady.nextState.renderFallback, true);
+
+  // 4. Manual Detailed selection resets fallback tier and clears autoDowngraded
+  const manualDetailed = handleManualQualityTransition(guard, 'detailed');
+  guard = manualDetailed.nextState;
+  assert.equal(manualDetailed.resetFallback, true);
+  assert.equal(guard.quality, 'detailed');
+  assert.equal(guard.renderFallback, false);
+  assert.equal(guard.autoDowngraded, false);
+  assert.equal(guard.pendingBalancedDowngrade, false);
+
+  // 5. Idle slow frame in Detailed mode applies balanced immediately
+  const immediate = handleSlowFrameTransition(guard, false);
+  assert.equal(immediate.action, 'apply-balanced');
+  assert.equal(immediate.nextState.quality, 'balanced');
+  assert.equal(immediate.nextState.autoDowngraded, true);
+  assert.equal(immediate.nextState.pendingBalancedDowngrade, false);
 });

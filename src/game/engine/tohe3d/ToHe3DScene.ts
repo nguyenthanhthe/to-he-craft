@@ -140,6 +140,10 @@ export class ToHe3DStudio {
   private volumetricChunksPerAxis = 0;
   private volumetricSkewerGroup: THREE.Group | null = null;
   private volumetricRaycaster = new THREE.Raycaster();
+  private performanceFallback = false;
+  private lastResizeWidth = 1;
+  private lastResizeHeight = 1;
+  private lastRequestedDpr = 1;
   private disposed = false;
 
   constructor(canvas: HTMLCanvasElement) {
@@ -905,11 +909,44 @@ export class ToHe3DStudio {
     }
   }
 
+  setPerformanceFallback(enabled: boolean): void {
+    if (this.disposed) return;
+    const next = Boolean(enabled);
+    if (this.performanceFallback === next) return;
+    this.performanceFallback = next;
+    this.renderer.shadowMap.enabled = !next;
+    this.keyLight.castShadow = !next;
+    this.renderer.shadowMap.needsUpdate = true;
+    const effectiveDpr = next ? 1 : this.lastRequestedDpr;
+    this.renderer.setPixelRatio(effectiveDpr);
+    if (this.lastResizeWidth > 0 && this.lastResizeHeight > 0) {
+      this.renderer.setSize(this.lastResizeWidth, this.lastResizeHeight, false);
+    }
+  }
+
+  getRenderPerformanceState(): {
+    performanceFallback: boolean;
+    pixelRatio: number;
+    shadowMapEnabled: boolean;
+    keyLightCastShadow: boolean;
+  } {
+    return {
+      performanceFallback: this.performanceFallback,
+      pixelRatio: this.renderer.getPixelRatio(),
+      shadowMapEnabled: this.renderer.shadowMap.enabled,
+      keyLightCastShadow: this.keyLight.castShadow,
+    };
+  }
+
   resize(widthCss: number, heightCss: number, dpr: number): void {
     if (this.disposed) return;
     const w = Math.max(1, Math.round(widthCss));
     const h = Math.max(1, Math.round(heightCss));
-    this.renderer.setPixelRatio(Math.min(2, Math.max(1, dpr)));
+    this.lastResizeWidth = w;
+    this.lastResizeHeight = h;
+    this.lastRequestedDpr = Math.min(2, Math.max(1, dpr));
+    const effectiveDpr = this.performanceFallback ? 1 : this.lastRequestedDpr;
+    this.renderer.setPixelRatio(effectiveDpr);
     this.renderer.setSize(w, h, false);
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
