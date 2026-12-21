@@ -61,6 +61,68 @@ export function Button({
   );
 }
 
+/* ------------------------ ResponsiveLabelButton ------------------------ */
+
+export type ResponsiveLabelVisibility = 'always' | 'sm' | 'md';
+
+const LABEL_VISIBILITY_CLASSES: Record<ResponsiveLabelVisibility, string> = {
+  always: '',
+  sm: 'sr-only sm:not-sr-only',
+  md: 'sr-only md:not-sr-only',
+};
+
+const COMPACT_HIDE_CLASSES: Record<Exclude<ResponsiveLabelVisibility, 'always'>, string> = {
+  sm: 'sm:hidden',
+  md: 'md:hidden',
+};
+
+export interface ResponsiveLabelButtonProps
+  extends Omit<ButtonHTMLAttributes<HTMLButtonElement>, 'aria-label' | 'children'> {
+  icon?: ReactNode;
+  label: ReactNode;
+  compactLabel?: ReactNode;
+  labelVisibility?: ResponsiveLabelVisibility;
+  labelClassName?: string;
+  compactLabelClassName?: string;
+  srContext?: string;
+}
+
+/**
+ * Accessible button primitive that keeps visible text first in the accessible name
+ * (WCAG 2.2 SC 2.5.3 / G208) and uses `sr-only` + `sm:not-sr-only` / `md:not-sr-only`
+ * instead of `display: none` so narrow viewports preserve a native text name
+ * without `aria-label` overrides (WCAG 2.2 SC 4.1.2 / G108).
+ */
+export function ResponsiveLabelButton({
+  type = 'button',
+  icon,
+  label,
+  compactLabel,
+  labelVisibility = 'always',
+  labelClassName,
+  compactLabelClassName,
+  srContext,
+  className,
+  ...props
+}: ResponsiveLabelButtonProps) {
+  const showCompact = compactLabel != null && labelVisibility !== 'always';
+  return (
+    <button type={type} className={className} {...props}>
+      {icon}
+      {showCompact ? (
+        <span className={cn(COMPACT_HIDE_CLASSES[labelVisibility], compactLabelClassName)}>
+          {compactLabel}
+        </span>
+      ) : null}
+      <span className={cn(LABEL_VISIBILITY_CLASSES[labelVisibility], labelClassName)}>
+        {showCompact ? ' ' : null}
+        {label}
+      </span>
+      {srContext ? <span className="sr-only">{` — ${srContext}`}</span> : null}
+    </button>
+  );
+}
+
 /* -------------------------------- Badge ------------------------------- */
 
 export function Badge({

@@ -23,7 +23,6 @@ import {
 } from 'react';
 import {
   ArrowLeft,
-  Globe,
   Maximize2,
   Minimize2,
   Radio,
@@ -35,6 +34,7 @@ import {
   VolumeX,
   WifiOff,
 } from 'lucide-react';
+import { LocaleToggleButton } from '@/atelier/components/LocaleToggleButton';
 import {
   getAccessoryMeta,
   getFolkBaseMeta,
@@ -1239,15 +1239,12 @@ export function StageWallView() {
           <span>{copy.stageClearTray}</span>
         </button>
 
-        <button
-          type="button"
+        <LocaleToggleButton
+          locale={locale}
           onClick={toggleLocale}
-          aria-label={locale === 'vi' ? 'Switch to English' : 'Chuyển sang Tiếng Việt'}
+          iconClassName="size-3.5"
           className="teak-btn inline-flex min-h-10 items-center justify-center gap-1 rounded-xl px-2.5 font-mono text-xs font-bold text-[#FDBA49]"
-        >
-          <Globe className="size-3.5" aria-hidden="true" />
-          <span>{locale === 'vi' ? 'VI | EN' : 'EN | VI'}</span>
-        </button>
+        />
 
         <button
           type="button"
