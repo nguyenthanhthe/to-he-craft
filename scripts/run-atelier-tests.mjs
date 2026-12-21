@@ -14,6 +14,7 @@ const testEntry = resolve(root, 'tests', 'atelier-engine.test.ts');
 const wallApiFile = resolve(root, 'functions', 'api', 'wall.js');
 const ttsApiFile = resolve(root, 'functions', 'api', 'tts.js');
 const reviewsApiFile = resolve(root, 'functions', 'api', 'reviews.js');
+const telemetryApiFile = resolve(root, 'functions', 'api', 'telemetry.js');
 
 async function walkFiles(dir) {
   const entries = await readdir(dir, { withFileTypes: true });
@@ -59,7 +60,7 @@ const workDir = await mkdtemp(join(tmpdir(), 'tohe-atelier-tests-'));
 
 try {
   const rootFiles = [testEntry];
-  for (const apiFile of [wallApiFile, ttsApiFile, reviewsApiFile]) {
+  for (const apiFile of [wallApiFile, ttsApiFile, reviewsApiFile, telemetryApiFile]) {
     try {
       await readFile(apiFile, 'utf8');
       rootFiles.push(apiFile);
