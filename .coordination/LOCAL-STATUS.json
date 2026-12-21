@@ -44,6 +44,13 @@
                         "outcome":  "unknown",
                         "liveness":  "unknown",
                         "sha":  "862a87d7402a84be1aeaa2d821efb9cfaa410192"
+                    },
+                    {
+                        "role":  "studio-s0",
+                        "state":  "ready",
+                        "outcome":  "in_progress",
+                        "liveness":  "live",
+                        "sha":  "3455ad97277ec0bf8352986f1e691e82e5d9dec0"
                     }
                 ]
 }
