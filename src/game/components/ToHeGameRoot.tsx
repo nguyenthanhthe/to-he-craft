@@ -35,6 +35,11 @@ import { GameStallScreen, type PlayMode } from './GameStallScreen';
 import { PhotoBoothModal } from './PhotoBoothModal';
 import { PhrasebookModal } from './PhrasebookModal';
 import { FeedbackModal } from './FeedbackModal';
+import {
+  installGlobalErrorTelemetry,
+  trackGameEvent,
+  type TelemetryPlayMode,
+} from '@/game/telemetry/clientTelemetry';
 
 const emptySubscribe = () => () => {};
 function readUrlSearch(): string {
@@ -154,7 +159,42 @@ export function ToHeGameRoot() {
 
   const activeView = wallCode ? 'play' : view;
   const activeMode: PlayMode = wallCode ? 'stage-express' : playMode;
+  const telemetryMode: TelemetryPlayMode = activeView === 'play' ? activeMode : 'landing';
   const ui = getUiStrings(lang);
+
+  const pageViewSentRef = useRef(false);
+  const telemetryCtxRef = useRef({
+    lang,
+    glossLang,
+    playMode: telemetryMode,
+  });
+
+  useEffect(() => {
+    telemetryCtxRef.current = { lang, glossLang, playMode: telemetryMode };
+  }, [lang, glossLang, telemetryMode]);
+
+  // Record cookieless page_view once after store hydration (skipping legacy /?pin= redirects)
+  useEffect(() => {
+    if (!hasHydrated || legacyPin || pageViewSentRef.current) return;
+    pageViewSentRef.current = true;
+    trackGameEvent('page_view', {
+      lang,
+      glossLang,
+      playMode: wallCode ? 'stage-express' : 'landing',
+    });
+    if (wallCode) {
+      trackGameEvent('mode_start', {
+        lang,
+        glossLang,
+        playMode: 'stage-express',
+      });
+    }
+  }, [hasHydrated, legacyPin, wallCode, lang, glossLang]);
+
+  // Global unhandled error & promise rejection telemetry (deduplicated per tab session)
+  useEffect(() => {
+    return installGlobalErrorTelemetry(() => telemetryCtxRef.current);
+  }, []);
 
   // Sync <html lang> + browser tab title with the ONE active language on mount, hydration,
   // every language change, and if Next.js streaming metadata touches <title> post-mount.
@@ -181,9 +221,25 @@ export function ToHeGameRoot() {
   }, [lang, hasHydrated, activeView]);
 
   const toggleMute = () => setGameMuted(!audioState.muted);
+  const handleSelectLang = (nextLang: GameLangId) => {
+    if (nextLang !== lang) {
+      trackGameEvent('lang_change', {
+        lang: nextLang,
+        glossLang,
+        playMode: telemetryMode,
+        meta: { prevLang: lang },
+      });
+    }
+    setLang(nextLang);
+  };
   const startMode = (mode: PlayMode) => {
     setPlayMode(mode);
     setView('play');
+    trackGameEvent('mode_start', {
+      lang,
+      glossLang,
+      playMode: mode,
+    });
   };
 
   const openSavedPostcard = (item: CollectedToHe) => {
@@ -226,7 +282,7 @@ export function ToHeGameRoot() {
           bestRushScore={bestRushScore}
           dailyCompletedToday={dailyCompletedToday}
           coins={coins}
-          onSelectLang={setLang}
+          onSelectLang={handleSelectLang}
           onCycleGloss={cycleGlossLang}
           onToggleMute={toggleMute}
           onStartPlay={() => startMode('orders')}
@@ -260,8 +316,15 @@ export function ToHeGameRoot() {
           showInitialCoach={hasHydrated && !coachSeen}
           collectionCount={collection.length}
           onGoHome={() => setView('landing')}
-          onSwitchPlayMode={(nextMode) => setPlayMode(nextMode)}
-          onSelectLang={setLang}
+          onSwitchPlayMode={(nextMode) => {
+            setPlayMode(nextMode);
+            trackGameEvent('mode_start', {
+              lang,
+              glossLang,
+              playMode: nextMode,
+            });
+          }}
+          onSelectLang={handleSelectLang}
           onCycleGloss={cycleGlossLang}
           onSetAtmosphere={setAtmosphereOverride}
           onToggleMute={toggleMute}
@@ -441,6 +504,7 @@ export function ToHeGameRoot() {
         payload={albumPostcard}
         lang={lang}
         glossLang={glossLang}
+        playMode={telemetryMode}
         onClose={() => {
           setAlbumPostcard(null);
           window.setTimeout(() => albumNestedOpenerRef.current?.focus(), 0);
@@ -454,6 +518,7 @@ export function ToHeGameRoot() {
           dna={albumPhotoItem.dna}
           lang={lang}
           glossLang={glossLang}
+          playMode={telemetryMode}
           nativeLine={
             albumPhotoItem.nativeLine ??
             (GAME_LANG_PROFILES[albumPhotoItem.lang] ?? GAME_LANG_PROFILES.en).handoverCards[1]

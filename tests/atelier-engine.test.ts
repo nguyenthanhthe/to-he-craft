@@ -118,6 +118,16 @@ import {
   mergeWallEntries,
   type WallEntry,
 } from '@/atelier/lib/wallChannel';
+import {
+  buildTelemetryPayload,
+  extractReferrerDomain,
+  extractUtmParams,
+  getViewportCategory,
+  installGlobalErrorTelemetry,
+  resetTelemetryClientStateForTests,
+  sanitizeErrorSignature,
+  trackGameEvent,
+} from '@/game/telemetry/clientTelemetry';
 
 // Pure Cloudflare Pages Function validator & handlers (compiled to CJS by run-atelier-tests.mjs)
 // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -136,6 +146,47 @@ const wallApi = require('../functions/api/wall.js') as {
   }) => Promise<Response>;
 };
 const { validateWallPostBody, onRequestGet: wallGet, onRequestPost: wallPost } = wallApi;
+
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+const telemetryApi = require('../functions/api/telemetry.js') as {
+  ALLOWED_GAME_EVENTS: Set<string>;
+  MAX_PAYLOAD_BYTES: number;
+  RATE_LIMIT_MAX: number;
+  RETENTION_DAYS: number;
+  isSameOrigin: (request: Request) => boolean;
+  isAuthorizedAdmin: (
+    request: Request,
+    env: { TELEMETRY_ADMIN_TOKEN?: string },
+  ) => { attempted: boolean; authorized: boolean };
+  validateGameEventPayload: (body: unknown) =>
+    | {
+        ok: true;
+        data: {
+          eventName: string;
+          sessionId: string;
+          lang: string;
+          glossLang: string;
+          playMode: string;
+          referrerDomain: string;
+          utmSource: string;
+          utmMedium: string;
+          utmCampaign: string;
+          viewportCategory: string;
+          detail: string;
+        };
+      }
+    | { ok: false; error: string };
+  resetTelemetryRateLimitForTests: () => void;
+  onRequestGet: (ctx: {
+    request: Request;
+    env: { ROOMS?: unknown; TELEMETRY_ADMIN_TOKEN?: string };
+  }) => Promise<Response>;
+  onRequestPost: (ctx: {
+    request: Request;
+    env: { ROOMS?: unknown; TELEMETRY_ADMIN_TOKEN?: string };
+    waitUntil?: (p: Promise<unknown>) => void;
+  }) => Promise<Response>;
+};
 
 const HEX_RE = /^#[0-9A-Fa-f]{6}$/;
 
@@ -1739,3 +1790,953 @@ test('test_mascot_accessory_anchors_60_grid_and_hat_invariants', () => {
   }
   assert.equal(totalChecked, 60);
 });
+
+test('test_client_telemetry_helpers_and_error_dedup', async () => {
+  resetTelemetryClientStateForTests();
+
+  // Referrer domain strips paths/queries and ignores same-origin or invalid URLs
+  assert.equal(
+    extractReferrerDomain('https://www.google.com/search?q=secret+email@example.com', 'tohe-ulis.pages.dev'),
+    'www.google.com',
+  );
+  assert.equal(
+    extractReferrerDomain('https://tohe-ulis.pages.dev/stage?wall=ABC123', 'tohe-ulis.pages.dev'),
+    '',
+  );
+  assert.equal(extractReferrerDomain('javascript:alert(1)', 'tohe-ulis.pages.dev'), '');
+
+  // UTM extraction sanitizes values cleanly
+  assert.deepEqual(extractUtmParams('?utm_source=Reddit!&utm_medium=Social_Post&utm_campaign=Launch-2026'), {
+    utmSource: 'reddit',
+    utmMedium: 'social_post',
+    utmCampaign: 'launch-2026',
+  });
+
+  // Viewport categories
+  assert.equal(getViewportCategory(390), 'mobile');
+  assert.equal(getViewportCategory(820), 'tablet');
+  assert.equal(getViewportCategory(1440), 'desktop');
+
+  // Error signature sanitization strips PII (emails, URLs, paths, long IDs)
+  const sig = sanitizeErrorSignature(
+    new TypeError('Failed for user@example.com at https://tohe-ulis.pages.dev/secret/path?token=987654321 in /Users/dev/app.js:12:4'),
+  );
+  assert.ok(!sig.includes('user@example.com'), `email leaked in ${sig}`);
+  assert.ok(!sig.includes('987654321'), `token leaked in ${sig}`);
+  assert.ok(sig.includes('<email>'));
+  assert.ok(sig.includes('<url>'));
+  assert.ok(sig.length <= 140);
+
+  // Payload builder produces zero-PII shape
+  const payload = buildTelemetryPayload(
+    'mode_start',
+    { lang: 'jp', glossLang: 'en', playMode: 'rush' },
+    {
+      sessionId: 'tab-session-1234',
+      referrer: 'https://news.ycombinator.com/item?id=12345',
+      currentHost: 'tohe-ulis.pages.dev',
+      search: '?utm_source=hn&utm_medium=link',
+      innerWidth: 412,
+    },
+  );
+  assert.deepEqual(payload, {
+    kind: 'event',
+    event: 'mode_start',
+    sessionId: 'tab-session-1234',
+    lang: 'jp',
+    glossLang: 'en',
+    playMode: 'rush',
+    referrerDomain: 'news.ycombinator.com',
+    utmSource: 'hn',
+    utmMedium: 'link',
+    utmCampaign: '',
+    viewportCategory: 'mobile',
+  });
+
+  // Transport: sendBeacon primary, fetch keepalive fallback, silent on failure, plus error deduplication
+  const listeners = new Map<string, Array<(ev: unknown) => void>>();
+  const sessionStore = new Map<string, string>();
+  const beaconCalls: Array<{ url: string; body: string }> = [];
+  const fetchCalls: Array<{ url: string; init: RequestInit }> = [];
+  let beaconReturn = true;
+
+  const origWindow = (globalThis as Record<string, unknown>).window;
+  const origDocument = (globalThis as Record<string, unknown>).document;
+  const origNavigator = (globalThis as Record<string, unknown>).navigator;
+  const origFetch = globalThis.fetch;
+
+  try {
+    (globalThis as Record<string, unknown>).window = {
+      innerWidth: 1280,
+      location: { host: 'tohe-ulis.pages.dev', search: '?utm_source=github' },
+      sessionStorage: {
+        getItem: (k: string) => sessionStore.get(k) ?? null,
+        setItem: (k: string, v: string) => sessionStore.set(k, v),
+      },
+      addEventListener: (type: string, fn: (ev: unknown) => void) => {
+        const arr = listeners.get(type) ?? [];
+        arr.push(fn);
+        listeners.set(type, arr);
+      },
+      removeEventListener: (type: string, fn: (ev: unknown) => void) => {
+        const arr = listeners.get(type) ?? [];
+        listeners.set(
+          type,
+          arr.filter((f) => f !== fn),
+        );
+      },
+    };
+    (globalThis as Record<string, unknown>).document = {
+      referrer: 'https://github.com/nguyenthanhthe/to-he-craft',
+    };
+    Object.defineProperty(globalThis, 'navigator', {
+      configurable: true,
+      value: {
+        sendBeacon: (url: string, data: Blob) => {
+          if (beaconReturn) {
+            void data.text().then((text) => beaconCalls.push({ url, body: text }));
+          }
+          return beaconReturn;
+        },
+      },
+    });
+    globalThis.fetch = (async (url: string | URL | Request, init?: RequestInit) => {
+      fetchCalls.push({ url: String(url), init: init ?? {} });
+      return new Response(null, { status: 202 });
+    }) as typeof fetch;
+
+    // 1. sendBeacon succeeds
+    assert.equal(trackGameEvent('page_view', { lang: 'en', glossLang: 'off', playMode: 'landing' }), true);
+    await new Promise((r) => setTimeout(r, 10));
+    assert.equal(beaconCalls.length, 1);
+    assert.equal(beaconCalls[0].url, '/api/telemetry');
+    const parsedBeacon = JSON.parse(beaconCalls[0].body) as Record<string, unknown>;
+    assert.equal(parsedBeacon.event, 'page_view');
+    assert.equal(parsedBeacon.referrerDomain, 'github.com');
+    assert.equal(parsedBeacon.utmSource, 'github');
+
+    // 2. Fallback to fetch(..., { keepalive: true }) when sendBeacon returns false
+    beaconReturn = false;
+    assert.equal(trackGameEvent('lang_change', { lang: 'kr', glossLang: 'vi', playMode: 'orders', meta: { prevLang: 'en' } }), true);
+    assert.equal(fetchCalls.length, 1);
+    assert.equal(fetchCalls[0].url, '/api/telemetry');
+    assert.equal(fetchCalls[0].init.keepalive, true);
+    assert.equal(fetchCalls[0].init.credentials, 'omit');
+
+    // 3. Global error handler deduplicates identical errors per tab session
+    beaconReturn = true;
+    const cleanup = installGlobalErrorTelemetry(() => ({
+      lang: 'fr',
+      glossLang: 'off',
+      playMode: 'daily',
+    }));
+    const onErrorList = listeners.get('error') ?? [];
+    const onRejList = listeners.get('unhandledrejection') ?? [];
+    assert.equal(onErrorList.length, 1);
+    assert.equal(onRejList.length, 1);
+
+    const beforeCount = beaconCalls.length;
+    onErrorList[0]({ error: new Error('Canvas context lost'), message: 'Canvas context lost' });
+    onErrorList[0]({ error: new Error('Canvas context lost'), message: 'Canvas context lost' });
+    onRejList[0]({ reason: 'Audio decode failed' });
+    onRejList[0]({ reason: 'Audio decode failed' });
+    await new Promise((r) => setTimeout(r, 10));
+    // Only 2 unique events emitted (1 error + 1 unhandledrejection)
+    assert.equal(beaconCalls.length - beforeCount, 2);
+    const errPayload = JSON.parse(beaconCalls[beforeCount].body) as {
+      event: string;
+      lang: string;
+      playMode: string;
+      meta: { errorSignature: string; source: string };
+    };
+    assert.equal(errPayload.event, 'client_error');
+    assert.equal(errPayload.lang, 'fr');
+    assert.equal(errPayload.playMode, 'daily');
+    assert.equal(errPayload.meta.source, 'error');
+    assert.ok(errPayload.meta.errorSignature.includes('Canvas context lost'));
+    cleanup();
+  } finally {
+    (globalThis as Record<string, unknown>).window = origWindow;
+    (globalThis as Record<string, unknown>).document = origDocument;
+    Object.defineProperty(globalThis, 'navigator', { configurable: true, value: origNavigator });
+    globalThis.fetch = origFetch;
+    resetTelemetryClientStateForTests();
+  }
+});
+
+interface MockGameEventRow {
+  id: string;
+  event_date: string;
+  event_name: string;
+  session_id: string;
+  lang: string;
+  gloss_lang: string;
+  play_mode: string;
+  country: string;
+  referrer_domain: string;
+  utm_source: string;
+  utm_medium: string;
+  utm_campaign: string;
+  viewport_category: string;
+  detail: string;
+  created_at: number;
+}
+
+interface MockLegacySessionRow {
+  id: string;
+  anon_code: string;
+  faculty: string;
+  mode: string;
+  campaign_id: string | null;
+  score: number;
+  first_try_accuracy: number | null;
+  retry_accuracy: number | null;
+  duration_sec: number;
+  completed: number;
+  confidence: number | null;
+  failed_trap: string | null;
+  created_at: number;
+}
+
+interface MockStudentFeedbackRow {
+  id: string;
+  anon_code: string;
+  faculty: string;
+  learned_new: number;
+  comment: string;
+  created_at: number;
+}
+
+function createMockTelemetryDb() {
+  const gameEvents: MockGameEventRow[] = [];
+  const sessions: MockLegacySessionRow[] = [];
+  const feedbacks: MockStudentFeedbackRow[] = [];
+
+  const db = {
+    gameEvents,
+    sessions,
+    feedbacks,
+    prepare(sql: string) {
+      const normalized = sql.replace(/\s+/g, ' ').trim();
+      return {
+        args: [] as unknown[],
+        bind(...args: unknown[]) {
+          this.args = args;
+          return this;
+        },
+        async run() {
+          if (normalized.startsWith('INSERT INTO game_telemetry_events')) {
+            const [
+              id,
+              event_date,
+              event_name,
+              session_id,
+              lang,
+              gloss_lang,
+              play_mode,
+              country,
+              referrer_domain,
+              utm_source,
+              utm_medium,
+              utm_campaign,
+              viewport_category,
+              detail,
+              created_at,
+            ] = this.args as [
+              string,
+              string,
+              string,
+              string,
+              string,
+              string,
+              string,
+              string,
+              string,
+              string,
+              string,
+              string,
+              string,
+              string,
+              number,
+            ];
+            gameEvents.push({
+              id,
+              event_date,
+              event_name,
+              session_id,
+              lang,
+              gloss_lang,
+              play_mode,
+              country,
+              referrer_domain,
+              utm_source,
+              utm_medium,
+              utm_campaign,
+              viewport_category,
+              detail,
+              created_at,
+            });
+          } else if (normalized.startsWith('DELETE FROM game_telemetry_events WHERE created_at < ?1')) {
+            const cutoff = Number(this.args[0]);
+            for (let i = gameEvents.length - 1; i >= 0; i -= 1) {
+              if (gameEvents[i].created_at < cutoff) gameEvents.splice(i, 1);
+            }
+          } else if (normalized.startsWith('INSERT INTO telemetry_sessions')) {
+            const [
+              id,
+              anon_code,
+              faculty,
+              mode,
+              campaign_id,
+              score,
+              first_try_accuracy,
+              retry_accuracy,
+              duration_sec,
+              completed,
+              confidence,
+              failed_trap,
+              created_at,
+            ] = this.args as [
+              string,
+              string,
+              string,
+              string,
+              string | null,
+              number,
+              number | null,
+              number | null,
+              number,
+              number,
+              number | null,
+              string | null,
+              number,
+            ];
+            sessions.push({
+              id,
+              anon_code,
+              faculty,
+              mode,
+              campaign_id,
+              score,
+              first_try_accuracy,
+              retry_accuracy,
+              duration_sec,
+              completed,
+              confidence,
+              failed_trap,
+              created_at,
+            });
+          } else if (normalized.startsWith('INSERT INTO student_feedback')) {
+            const [id, anon_code, faculty, learned_new, comment, created_at] = this.args as [
+              string,
+              string,
+              string,
+              number,
+              string,
+              number,
+            ];
+            feedbacks.push({ id, anon_code, faculty, learned_new, comment, created_at });
+          }
+          return { success: true };
+        },
+        async first() {
+          if (normalized.includes('FROM telemetry_sessions') && normalized.includes('COUNT(*) AS total')) {
+            const total = sessions.length;
+            const completed_count = sessions.filter((s) => s.completed === 1).length;
+            const avg_duration =
+              total > 0 ? Math.round(sessions.reduce((a, b) => a + b.duration_sec, 0) / total) : 0;
+            return {
+              total,
+              completed_count,
+              avg_duration,
+              avg_confidence: null,
+              avg_first_try: null,
+              avg_retry: null,
+            };
+          }
+          if (normalized.includes('AS total_feedback FROM student_feedback')) {
+            return { total_feedback: feedbacks.length };
+          }
+          if (normalized.includes('AS total_events') && normalized.includes('FROM game_telemetry_events')) {
+            const since = Number(this.args[0] ?? 0);
+            const rows = gameEvents.filter((e) => e.created_at >= since);
+            return {
+              total_events: rows.length,
+              unique_sessions: new Set(rows.map((r) => r.session_id)).size,
+              page_views: rows.filter((r) => r.event_name === 'page_view').length,
+              lang_changes: rows.filter((r) => r.event_name === 'lang_change').length,
+              mode_starts: rows.filter((r) => r.event_name === 'mode_start').length,
+              mode_completes: rows.filter((r) => r.event_name === 'mode_complete').length,
+              share_actions: rows.filter((r) => r.event_name === 'share_action').length,
+              client_errors: rows.filter((r) => r.event_name === 'client_error').length,
+            };
+          }
+          return null;
+        },
+        async all() {
+          const since = Number(this.args[0] ?? 0);
+          const filteredGame = gameEvents.filter((e) => e.created_at >= since);
+
+          if (normalized.includes('GROUP BY faculty')) {
+            const byFac = new Map<string, { sessions: number; scoreSum: number; sculpted: number }>();
+            for (const s of sessions) {
+              const cur = byFac.get(s.faculty) ?? { sessions: 0, scoreSum: 0, sculpted: 0 };
+              cur.sessions += 1;
+              cur.scoreSum += s.score;
+              cur.sculpted += s.completed === 1 ? 1 : 0;
+              byFac.set(s.faculty, cur);
+            }
+            return {
+              results: Array.from(byFac.entries()).map(([faculty, v]) => ({
+                faculty,
+                sessions: v.sessions,
+                avg_score: Math.round(v.scoreSum / v.sessions),
+                figurines_sculpted: v.sculpted,
+              })),
+            };
+          }
+          if (normalized.includes("FROM telemetry_sessions GROUP BY date")) {
+            return { results: [] };
+          }
+          if (normalized.includes('FROM student_feedback ORDER BY')) {
+            return { results: [...feedbacks].sort((a, b) => b.created_at - a.created_at) };
+          }
+          if (normalized.includes('FROM telemetry_sessions ORDER BY')) {
+            return { results: [...sessions].sort((a, b) => b.created_at - a.created_at) };
+          }
+          if (normalized.includes('GROUP BY event_date, country, lang, referrer_domain, play_mode')) {
+            const map = new Map<string, MockGameEventRow[]>();
+            for (const r of filteredGame) {
+              const k = `${r.event_date}|${r.country}|${r.lang}|${r.referrer_domain}|${r.play_mode}`;
+              const list = map.get(k) ?? [];
+              list.push(r);
+              map.set(k, list);
+            }
+            return {
+              results: Array.from(map.values()).map((rows) => ({
+                date: rows[0].event_date,
+                country: rows[0].country,
+                lang: rows[0].lang,
+                referrerDomain: rows[0].referrer_domain,
+                playMode: rows[0].play_mode,
+                events: rows.length,
+                unique_sessions: new Set(rows.map((r) => r.session_id)).size,
+                page_views: rows.filter((r) => r.event_name === 'page_view').length,
+                mode_starts: rows.filter((r) => r.event_name === 'mode_start').length,
+                mode_completes: rows.filter((r) => r.event_name === 'mode_complete').length,
+                share_actions: rows.filter((r) => r.event_name === 'share_action').length,
+                client_errors: rows.filter((r) => r.event_name === 'client_error').length,
+              })),
+            };
+          }
+          if (normalized.includes('GROUP BY event_date ORDER BY event_date DESC')) {
+            const map = new Map<string, MockGameEventRow[]>();
+            for (const r of filteredGame) {
+              const list = map.get(r.event_date) ?? [];
+              list.push(r);
+              map.set(r.event_date, list);
+            }
+            return {
+              results: Array.from(map.entries()).map(([date, rows]) => ({
+                date,
+                unique_sessions: new Set(rows.map((r) => r.session_id)).size,
+                page_views: rows.filter((r) => r.event_name === 'page_view').length,
+                lang_changes: rows.filter((r) => r.event_name === 'lang_change').length,
+                mode_starts: rows.filter((r) => r.event_name === 'mode_start').length,
+                mode_completes: rows.filter((r) => r.event_name === 'mode_complete').length,
+                share_actions: rows.filter((r) => r.event_name === 'share_action').length,
+                client_errors: rows.filter((r) => r.event_name === 'client_error').length,
+              })),
+            };
+          }
+          if (normalized.includes('GROUP BY country')) {
+            const map = new Map<string, MockGameEventRow[]>();
+            for (const r of filteredGame) {
+              const list = map.get(r.country) ?? [];
+              list.push(r);
+              map.set(r.country, list);
+            }
+            return {
+              results: Array.from(map.entries()).map(([country, rows]) => ({
+                country,
+                unique_sessions: new Set(rows.map((r) => r.session_id)).size,
+                page_views: rows.filter((r) => r.event_name === 'page_view').length,
+                mode_starts: rows.filter((r) => r.event_name === 'mode_start').length,
+                mode_completes: rows.filter((r) => r.event_name === 'mode_complete').length,
+                share_actions: rows.filter((r) => r.event_name === 'share_action').length,
+              })),
+            };
+          }
+          if (normalized.includes('GROUP BY lang')) {
+            const map = new Map<string, MockGameEventRow[]>();
+            for (const r of filteredGame) {
+              const list = map.get(r.lang) ?? [];
+              list.push(r);
+              map.set(r.lang, list);
+            }
+            return {
+              results: Array.from(map.entries()).map(([lang, rows]) => ({
+                lang,
+                unique_sessions: new Set(rows.map((r) => r.session_id)).size,
+                page_views: rows.filter((r) => r.event_name === 'page_view').length,
+                lang_changes: rows.filter((r) => r.event_name === 'lang_change').length,
+                mode_starts: rows.filter((r) => r.event_name === 'mode_start').length,
+                mode_completes: rows.filter((r) => r.event_name === 'mode_complete').length,
+                share_actions: rows.filter((r) => r.event_name === 'share_action').length,
+              })),
+            };
+          }
+          if (normalized.includes('GROUP BY referrer_domain')) {
+            const map = new Map<string, MockGameEventRow[]>();
+            for (const r of filteredGame) {
+              const list = map.get(r.referrer_domain) ?? [];
+              list.push(r);
+              map.set(r.referrer_domain, list);
+            }
+            return {
+              results: Array.from(map.entries()).map(([referrerDomain, rows]) => ({
+                referrerDomain,
+                unique_sessions: new Set(rows.map((r) => r.session_id)).size,
+                page_views: rows.filter((r) => r.event_name === 'page_view').length,
+                mode_starts: rows.filter((r) => r.event_name === 'mode_start').length,
+                mode_completes: rows.filter((r) => r.event_name === 'mode_complete').length,
+              })),
+            };
+          }
+          if (normalized.includes('GROUP BY utm_source')) {
+            const map = new Map<string, MockGameEventRow[]>();
+            for (const r of filteredGame.filter((e) => e.utm_source !== '')) {
+              const k = `${r.utm_source}|${r.utm_medium}|${r.utm_campaign}`;
+              const list = map.get(k) ?? [];
+              list.push(r);
+              map.set(k, list);
+            }
+            return {
+              results: Array.from(map.values()).map((rows) => ({
+                utmSource: rows[0].utm_source,
+                utmMedium: rows[0].utm_medium,
+                utmCampaign: rows[0].utm_campaign,
+                unique_sessions: new Set(rows.map((r) => r.session_id)).size,
+                page_views: rows.filter((r) => r.event_name === 'page_view').length,
+                mode_completes: rows.filter((r) => r.event_name === 'mode_complete').length,
+              })),
+            };
+          }
+          if (normalized.includes('GROUP BY play_mode')) {
+            const map = new Map<string, MockGameEventRow[]>();
+            for (const r of filteredGame) {
+              const list = map.get(r.play_mode) ?? [];
+              list.push(r);
+              map.set(r.play_mode, list);
+            }
+            return {
+              results: Array.from(map.entries()).map(([playMode, rows]) => ({
+                playMode,
+                unique_sessions: new Set(rows.map((r) => r.session_id)).size,
+                mode_starts: rows.filter((r) => r.event_name === 'mode_start').length,
+                mode_completes: rows.filter((r) => r.event_name === 'mode_complete').length,
+                share_actions: rows.filter((r) => r.event_name === 'share_action').length,
+                client_errors: rows.filter((r) => r.event_name === 'client_error').length,
+              })),
+            };
+          }
+          if (normalized.includes("event_name = 'client_error'")) {
+            const errs = filteredGame.filter((r) => r.event_name === 'client_error');
+            return {
+              results: errs.map((r) => ({
+                date: r.event_date,
+                lang: r.lang,
+                playMode: r.play_mode,
+                detail: r.detail,
+                occurrences: 1,
+              })),
+            };
+          }
+          return { results: [] };
+        },
+      };
+    },
+  };
+  return db;
+}
+
+test('test_telemetry_post_validation_security_and_retention', async () => {
+  telemetryApi.resetTelemetryRateLimitForTests();
+  const db = createMockTelemetryDb();
+
+  // Seed one expired row (>90 days old) to verify retention pruning
+  db.gameEvents.push({
+    id: 'expired-row',
+    event_date: '2025-01-01',
+    event_name: 'page_view',
+    session_id: 'old-session-1',
+    lang: 'en',
+    gloss_lang: 'off',
+    play_mode: 'landing',
+    country: 'US',
+    referrer_domain: '',
+    utm_source: '',
+    utm_medium: '',
+    utm_campaign: '',
+    viewport_category: 'desktop',
+    detail: '',
+    created_at: Date.now() - (telemetryApi.RETENTION_DAYS + 5) * 24 * 60 * 60 * 1000,
+  });
+
+  // 1. Cross-origin Origin header rejected with 403
+  const crossOriginRes = await telemetryApi.onRequestPost({
+    request: new Request('https://tohe-ulis.pages.dev/api/telemetry', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Origin: 'https://evil.example',
+      },
+      body: JSON.stringify({ kind: 'event', event: 'page_view', lang: 'en' }),
+    }),
+    env: { ROOMS: db },
+  });
+  assert.equal(crossOriginRes.status, 403);
+
+  // 2. Cross-site Sec-Fetch-Site rejected with 403
+  const crossSiteRes = await telemetryApi.onRequestPost({
+    request: new Request('https://tohe-ulis.pages.dev/api/telemetry', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Sec-Fetch-Site': 'cross-site',
+      },
+      body: JSON.stringify({ kind: 'event', event: 'page_view', lang: 'en' }),
+    }),
+    env: { ROOMS: db },
+  });
+  assert.equal(crossSiteRes.status, 403);
+
+  // 3. Oversized payload rejected with 400
+  const oversizedRes = await telemetryApi.onRequestPost({
+    request: new Request('https://tohe-ulis.pages.dev/api/telemetry', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Origin: 'https://tohe-ulis.pages.dev',
+      },
+      body: JSON.stringify({
+        kind: 'event',
+        event: 'page_view',
+        meta: { padding: 'x'.repeat(telemetryApi.MAX_PAYLOAD_BYTES + 200) },
+      }),
+    }),
+    env: { ROOMS: db },
+  });
+  assert.equal(oversizedRes.status, 400);
+
+  // 4. Unknown event name rejected with 400
+  const unknownEvRes = await telemetryApi.onRequestPost({
+    request: new Request('https://tohe-ulis.pages.dev/api/telemetry', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Origin: 'https://tohe-ulis.pages.dev',
+      },
+      body: JSON.stringify({ kind: 'event', event: 'arbitrary_custom_event', lang: 'en' }),
+    }),
+    env: { ROOMS: db },
+  });
+  assert.equal(unknownEvRes.status, 400);
+
+  // 5. All 6 allowlisted events succeed (202), capture cf.country, and trigger 90-day retention prune
+  const waitUntilPromises: Array<Promise<unknown>> = [];
+  const validEvents = [
+    { event: 'page_view', lang: 'en', glossLang: 'off', playMode: 'landing' },
+    { event: 'lang_change', lang: 'jp', glossLang: 'en', playMode: 'landing', meta: { prevLang: 'en' } },
+    { event: 'mode_start', lang: 'jp', glossLang: 'en', playMode: 'orders' },
+    { event: 'mode_complete', lang: 'jp', glossLang: 'en', playMode: 'orders', meta: { stars: 3, orderId: 'ord-1', durationSec: 42 } },
+    { event: 'share_action', lang: 'jp', glossLang: 'en', playMode: 'orders', meta: { channel: 'postcard', outcome: 'shared' } },
+    { event: 'client_error', lang: 'jp', glossLang: 'en', playMode: 'rush', meta: { errorSignature: 'TypeError: oops for user@example.com', source: 'error' } },
+  ];
+
+  for (const ev of validEvents) {
+    const req = new Request('https://tohe-ulis.pages.dev/api/telemetry', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Origin: 'https://tohe-ulis.pages.dev',
+        'CF-Connecting-IP': '203.0.113.10',
+        'User-Agent': 'SecretAgent/9.9',
+      },
+      body: JSON.stringify({
+        kind: 'event',
+        sessionId: 'sess_abcdef1234',
+        referrerDomain: 'https://reddit.com/r/webgames/comments/123',
+        utmSource: 'reddit',
+        viewportCategory: 'mobile',
+        ...ev,
+      }),
+    });
+    (req as Request & { cf?: { country?: string } }).cf = { country: 'jp' };
+
+    const res = await telemetryApi.onRequestPost({
+      request: req,
+      env: { ROOMS: db },
+      waitUntil: (p) => waitUntilPromises.push(p),
+    });
+    assert.equal(res.status, 202, `expected 202 for ${ev.event}`);
+  }
+
+  await Promise.all(waitUntilPromises);
+  assert.equal(waitUntilPromises.length, 1, 'retention prune should run once per interval');
+  assert.equal(
+    db.gameEvents.some((r) => r.id === 'expired-row'),
+    false,
+    'expired >90d row must be pruned',
+  );
+  assert.equal(db.gameEvents.length, 6);
+  // Verify zero PII stored (country uppercased, referrer stripped to domain, email stripped in error detail)
+  assert.equal(db.gameEvents[0].country, 'JP');
+  assert.equal(db.gameEvents[0].referrer_domain, 'reddit.com');
+  const errRow = db.gameEvents.find((r) => r.event_name === 'client_error');
+  assert.ok(errRow);
+  assert.ok(!errRow.detail.includes('user@example.com'));
+  assert.ok(!JSON.stringify(db.gameEvents).includes('203.0.113.10'));
+  assert.ok(!JSON.stringify(db.gameEvents).includes('SecretAgent'));
+
+  // 6. Legacy /study session & feedback writes remain functional
+  const legacyRes = await telemetryApi.onRequestPost({
+    request: new Request('https://tohe-ulis.pages.dev/api/telemetry', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Origin: 'https://tohe-ulis.pages.dev' },
+      body: JSON.stringify({
+        kind: 'session',
+        faculty: 'EN',
+        mode: 'ladder',
+        score: 90,
+        durationSec: 30,
+        completed: true,
+      }),
+    }),
+    env: { ROOMS: db },
+  });
+  assert.equal(legacyRes.status, 200);
+  assert.equal(db.sessions.length, 1);
+
+  // 7. Per-IP rate limiting returns 429
+  telemetryApi.resetTelemetryRateLimitForTests();
+  let got429 = false;
+  for (let i = 0; i < telemetryApi.RATE_LIMIT_MAX + 2; i += 1) {
+    const r = await telemetryApi.onRequestPost({
+      request: new Request('https://tohe-ulis.pages.dev/api/telemetry', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Origin: 'https://tohe-ulis.pages.dev',
+          'CF-Connecting-IP': '198.51.100.77',
+        },
+        body: JSON.stringify({ kind: 'event', event: 'page_view', lang: 'en' }),
+      }),
+      env: { ROOMS: db },
+    });
+    if (r.status === 429) {
+      got429 = true;
+      assert.ok(r.headers.get('Retry-After'));
+      break;
+    }
+  }
+  assert.equal(got429, true, 'expected 429 after exceeding per-IP rate limit');
+});
+
+test('test_telemetry_get_auth_privacy_and_funnel_reports', async () => {
+  const db = createMockTelemetryDb();
+  const now = Date.now();
+  const today = new Date(now).toISOString().slice(0, 10);
+
+  // Seed legacy /study session & sensitive free-text student feedback
+  db.sessions.push({
+    id: 'legacy-1',
+    anon_code: 'SV-1234',
+    faculty: 'EN',
+    mode: 'ladder',
+    campaign_id: 'c1',
+    score: 95,
+    first_try_accuracy: 90,
+    retry_accuracy: 100,
+    duration_sec: 45,
+    completed: 1,
+    confidence: 5,
+    failed_trap: 'trap-x',
+    created_at: now,
+  });
+  db.feedbacks.push({
+    id: 'fb-1',
+    anon_code: 'SV-1234',
+    faculty: 'EN',
+    learned_new: 1,
+    comment: 'Private classroom note that must never leak publicly',
+    created_at: now,
+  });
+
+  // Seed main game events across countries, languages, referrers, UTMs, and modes
+  db.gameEvents.push(
+    {
+      id: 'ev-1',
+      event_date: today,
+      event_name: 'page_view',
+      session_id: 's-1',
+      lang: 'en',
+      gloss_lang: 'off',
+      play_mode: 'landing',
+      country: 'US',
+      referrer_domain: 'google.com',
+      utm_source: 'launch',
+      utm_medium: 'social',
+      utm_campaign: 'v6',
+      viewport_category: 'desktop',
+      detail: '',
+      created_at: now,
+    },
+    {
+      id: 'ev-2',
+      event_date: today,
+      event_name: 'mode_start',
+      session_id: 's-1',
+      lang: 'en',
+      gloss_lang: 'off',
+      play_mode: 'orders',
+      country: 'US',
+      referrer_domain: 'google.com',
+      utm_source: 'launch',
+      utm_medium: 'social',
+      utm_campaign: 'v6',
+      viewport_category: 'desktop',
+      detail: '',
+      created_at: now,
+    },
+    {
+      id: 'ev-3',
+      event_date: today,
+      event_name: 'mode_complete',
+      session_id: 's-1',
+      lang: 'en',
+      gloss_lang: 'off',
+      play_mode: 'orders',
+      country: 'US',
+      referrer_domain: 'google.com',
+      utm_source: 'launch',
+      utm_medium: 'social',
+      utm_campaign: 'v6',
+      viewport_category: 'desktop',
+      detail: '{"stars":3}',
+      created_at: now,
+    },
+    {
+      id: 'ev-4',
+      event_date: today,
+      event_name: 'share_action',
+      session_id: 's-2',
+      lang: 'vi',
+      gloss_lang: 'vi',
+      play_mode: 'stage-express',
+      country: 'VN',
+      referrer_domain: '',
+      utm_source: '',
+      utm_medium: '',
+      utm_campaign: '',
+      viewport_category: 'mobile',
+      detail: '{"channel":"photo_booth","outcome":"shared"}',
+      created_at: now,
+    },
+  );
+
+  const secret = 'super-secret-telemetry-token-2026';
+
+  // 1. Unauthenticated GET returns public aggregates ONLY (zero raw sessions, zero feedback comments)
+  const publicRes = await telemetryApi.onRequestGet({
+    request: new Request('https://tohe-ulis.pages.dev/api/telemetry'),
+    env: { ROOMS: db, TELEMETRY_ADMIN_TOKEN: secret },
+  });
+  assert.equal(publicRes.status, 200);
+  const publicJson = (await publicRes.json()) as Record<string, unknown>;
+  assert.equal(publicJson.ok, true);
+  assert.equal(publicJson.authenticated, false);
+  assert.equal(publicJson.totalLiveSessions, 1);
+  assert.equal(publicJson.totalFeedback, 1);
+  assert.ok(Array.isArray(publicJson.facultyCup));
+  assert.equal(publicJson.recentSessions, undefined, 'unauthenticated GET must omit recentSessions');
+  assert.equal(publicJson.recentFeedback, undefined, 'unauthenticated GET must omit recentFeedback');
+  assert.equal(publicJson.gameReport, undefined, 'unauthenticated GET must omit gameReport');
+  assert.ok(!JSON.stringify(publicJson).includes('Private classroom note'));
+  assert.ok(!JSON.stringify(publicJson).includes('SV-1234'));
+
+  // 2. Wrong bearer token or explicit ?scope=admin without token returns 401
+  const badAuthRes = await telemetryApi.onRequestGet({
+    request: new Request('https://tohe-ulis.pages.dev/api/telemetry', {
+      headers: { Authorization: 'Bearer wrong-token' },
+    }),
+    env: { ROOMS: db, TELEMETRY_ADMIN_TOKEN: secret },
+  });
+  assert.equal(badAuthRes.status, 401);
+
+  const unauthAdminScopeRes = await telemetryApi.onRequestGet({
+    request: new Request('https://tohe-ulis.pages.dev/api/telemetry?scope=admin'),
+    env: { ROOMS: db, TELEMETRY_ADMIN_TOKEN: secret },
+  });
+  assert.equal(unauthAdminScopeRes.status, 401);
+
+  // 3. Authenticated GET returns full gameReport rollups + legacy detailed rows
+  const authRes = await telemetryApi.onRequestGet({
+    request: new Request('https://tohe-ulis.pages.dev/api/telemetry?days=14', {
+      headers: { Authorization: `Bearer ${secret}` },
+    }),
+    env: { ROOMS: db, TELEMETRY_ADMIN_TOKEN: secret },
+  });
+  assert.equal(authRes.status, 200);
+  const authJson = (await authRes.json()) as {
+    ok: boolean;
+    authenticated: boolean;
+    recentSessions: unknown[];
+    recentFeedback: unknown[];
+    gameReport: {
+      windowDays: number;
+      retentionDays: number;
+      totals: {
+        totalEvents: number;
+        uniqueSessions: number;
+        pageViews: number;
+        modeStarts: number;
+        modeCompletes: number;
+        shareActions: number;
+      };
+      dailyFunnel: Array<{ date: string; pageViews: number }>;
+      byCountry: Array<{ country: string; pageViews: number }>;
+      byLang: Array<{ lang: string; uniqueSessions: number }>;
+      byReferrer: Array<{ referrerDomain: string; pageViews: number }>;
+      byUtmSource: Array<{ utmSource: string; pageViews: number }>;
+      byPlayMode: Array<{ playMode: string; modeStarts: number; modeCompletes: number }>;
+      dailyBreakdown: Array<{
+        date: string;
+        country: string;
+        lang: string;
+        referrerDomain: string;
+        playMode: string;
+      }>;
+    };
+  };
+  assert.equal(authJson.ok, true);
+  assert.equal(authJson.authenticated, true);
+  assert.equal(authJson.recentSessions.length, 1);
+  assert.equal(authJson.recentFeedback.length, 1);
+  assert.equal(authJson.gameReport.windowDays, 14);
+  assert.equal(authJson.gameReport.retentionDays, 90);
+  assert.equal(authJson.gameReport.totals.totalEvents, 4);
+  assert.equal(authJson.gameReport.totals.uniqueSessions, 2);
+  assert.equal(authJson.gameReport.totals.pageViews, 1);
+  assert.equal(authJson.gameReport.totals.modeStarts, 1);
+  assert.equal(authJson.gameReport.totals.modeCompletes, 1);
+  assert.equal(authJson.gameReport.totals.shareActions, 1);
+  assert.equal(authJson.gameReport.dailyFunnel.length, 1);
+  assert.ok(authJson.gameReport.byCountry.some((c) => c.country === 'US' && c.pageViews === 1));
+  assert.ok(authJson.gameReport.byLang.some((l) => l.lang === 'en' && l.uniqueSessions === 1));
+  assert.ok(authJson.gameReport.byReferrer.some((r) => r.referrerDomain === 'google.com'));
+  assert.ok(authJson.gameReport.byUtmSource.some((u) => u.utmSource === 'launch'));
+  assert.ok(authJson.gameReport.byPlayMode.some((m) => m.playMode === 'orders' && m.modeCompletes === 1));
+  assert.ok(authJson.gameReport.dailyBreakdown.length >= 2);
+});
+

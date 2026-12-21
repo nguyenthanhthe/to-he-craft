@@ -132,6 +132,7 @@ import type {
 import { GameBenchCanvas, type AccDragState, type FloatingWordCue } from './GameBenchCanvas';
 import { PhotoBoothModal } from './PhotoBoothModal';
 import { InlineStarRatingBar } from './FeedbackModal';
+import { trackGameEvent } from '@/game/telemetry/clientTelemetry';
 import { cn } from '@/lib/utils';
 
 export type PlayMode = 'orders' | 'rush' | 'daily' | 'free' | 'stage-express';
@@ -453,10 +454,15 @@ export function GameStallScreen({
   const [rushFinished, setRushFinished] = useState<boolean>(false);
   const [rushNewRecord, setRushNewRecord] = useState<boolean>(false);
   const rushScoreRef = useRef<number>(0);
+  const rushServedRef = useRef<number>(0);
 
   useEffect(() => {
     rushScoreRef.current = rushScore;
   }, [rushScore]);
+
+  useEffect(() => {
+    rushServedRef.current = rushServed;
+  }, [rushServed]);
 
   const rushSecs = isRush ? Math.max(0, Math.ceil((rushDeadline - rushNow) / 1000)) : 0;
   const patiencePct = isRush
@@ -527,12 +533,18 @@ export function GameStallScreen({
         const finalScore = rushScoreRef.current;
         if (finalScore > bestRushScore && finalScore > 0) setRushNewRecord(true);
         onRecordRushScore(finalScore);
+        trackGameEvent('mode_complete', {
+          lang,
+          glossLang,
+          playMode: 'rush',
+          meta: { score: finalScore, served: rushServedRef.current },
+        });
         playGameSfx('sfx-celebrate', 0.72);
         fireHeritageConfetti(finalScore >= 600 ? 'grand' : 'normal');
       }
     }, 250);
     return () => window.clearInterval(id);
-  }, [bestRushScore, isRush, onRecordRushScore, rushDeadline, rushFinished]);
+  }, [bestRushScore, glossLang, isRush, lang, onRecordRushScore, rushDeadline, rushFinished]);
 
   // Guest walks away when patience runs out (combo breaks, next guest arrives)
   const patienceExpired = isRush && !rushFinished && patiencePct <= 0;
@@ -876,6 +888,16 @@ export function GameStallScreen({
       glazeUnlocked: result.glazeUnlocked,
     });
     if (playMode === 'daily') onCompleteDaily(dailyOrder.dateKey);
+    trackGameEvent('mode_complete', {
+      lang,
+      glossLang,
+      playMode,
+      meta: {
+        stars: result.stars,
+        orderId: currentOrder.id,
+        durationSec: Math.max(0, Math.round((Date.now() - orderStartRef.current) / 1000)),
+      },
+    });
 
     playGameSfx('sfx-whistle-tote', 0.76);
     fireHeritageConfetti(voiceAwarded || result.stars === 3 ? 'grand' : 'normal');
@@ -1085,6 +1107,11 @@ export function GameStallScreen({
       setStagePlanted(true);
       setCelebrationTick((t) => t + 1);
       fireHeritageConfetti('normal');
+      trackGameEvent('mode_complete', {
+        lang,
+        glossLang,
+        playMode: 'stage-express',
+      });
       const winCard = langProfile.handoverCards[1];
       onSaveResult({
         dna,
@@ -1099,7 +1126,7 @@ export function GameStallScreen({
         culturalTitleEn: culturalStory.titleEn,
       });
     }
-  }, [culturalStory.titleEn, culturalStory.titleVi, dna, lang, langProfile.handoverCards, onSaveResult, stagePlanted, stageSubmitting, wallCode]);
+  }, [culturalStory.titleEn, culturalStory.titleVi, dna, glossLang, lang, langProfile.handoverCards, onSaveResult, stagePlanted, stageSubmitting, wallCode]);
 
   const shuffledCards = useMemo(() => {
     const shift = orderIdx % 3;
@@ -2522,6 +2549,7 @@ export function GameStallScreen({
         payload={postcardPayload}
         lang={lang}
         glossLang={glossLang}
+        playMode={playMode}
         wallCode={wallCode}
         onClose={() => setPostcardPayload(null)}
         onPlantToWall={wallCode ? () => void handlePlantToStage() : undefined}
@@ -2532,6 +2560,7 @@ export function GameStallScreen({
         dna={dna}
         lang={lang}
         glossLang={glossLang}
+        playMode={playMode}
         nativeLine={
           (langProfile.handoverCards.find((c) => c.tier === currentOrder.targetTier) ?? langProfile.handoverCards[1]).native
         }
