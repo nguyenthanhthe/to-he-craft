@@ -10,8 +10,10 @@
  *    physically attached 3D hats/fans/bamboo-hook lanterns + 3D carved comb grooves in
  *    `style` & `serve`.
  *  - Crisp transparent 2D HUD overlay canvas for glowing sculpt-gesture guide arrows,
- *    live 3-tooth comb preview strokes, and pointer-flour trails (plus automatic 2D Canvas
- *    fallback if WebGL is unavailable).
+ *    live 3-tooth comb preview strokes, and pointer-flour trails. Legacy routes keep
+ *    an illustrated fallback if WebGL is unavailable; Studio opts into `require3D`
+ *    so an unavailable/lost context is surfaced explicitly and never plays as a
+ *    fallback success.
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
@@ -73,13 +75,17 @@ import {
   brushSizePctToRadius,
   brushStrengthPctToFactor,
 } from '@/game/engine/tohe3d/sculptEngine';
+import {
+  createBenchRendererSession,
+  usesIllustratedBench,
+  type BenchRendererState,
+} from '@/game/engine/benchRenderer';
 import type {
   CraftPhase,
   FestivalTimeOfDay,
   KneadMetrics,
   SculptChallengeState,
 } from '@/game/engine/craftLoopEngine';
-import { playGameSfx, playNativeVoice, unlockAndStartBgm } from '@/game/audio/soundEngine';
 import type { GameLangId, WordEntry } from '@/game/data/lexicon';
 import { getUiStrings } from '@/game/data/uiStrings';
 import { getUiStringsV6 } from '@/game/data/uiStringsV6';
@@ -105,6 +111,8 @@ export interface AccDragState {
 }
 
 interface GameBenchCanvasProps {
+  sounds: Pick<typeof import('@/game/audio/soundEngine'), 'playGameSfx' | 'playNativeVoice' | 'unlockAndStartBgm'> | null;
+  normalizedFolds?: boolean;
   phase: CraftPhase;
   dyeReady: boolean;
   dna: FigurineDNA;
@@ -139,6 +147,11 @@ interface GameBenchCanvasProps {
   onToggleMirror?: () => void;
   onToggleOrbit?: () => void;
   onCommitBrushStrokes?: (strokes: SculptBrushStroke[]) => void;
+  /** Studio modes require a real Three.js WebGL context and never play a 2D fallback. */
+  require3D?: boolean;
+  /** Increment to remount the WebGL canvas after an unavailable/lost context. */
+  rendererRetryTick?: number;
+  onRendererStateChange?: (state: BenchRendererState) => void;
   className?: string;
 }
 
@@ -148,6 +161,8 @@ const KNEAD_REPORT_MS = 120;
 const MAX_DABS_PER_DRAG = 4;
 
 export function GameBenchCanvas({
+  sounds,
+  normalizedFolds = false,
   phase,
   dyeReady,
   dna,
@@ -181,6 +196,9 @@ export function GameBenchCanvas({
   onToggleMirror,
   onToggleOrbit,
   onCommitBrushStrokes,
+  require3D = false,
+  rendererRetryTick = 0,
+  onRendererStateChange,
   className,
 }: GameBenchCanvasProps) {
   const ui = getUiStrings(lang);
@@ -190,10 +208,15 @@ export function GameBenchCanvas({
   const overlayCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const studioRef = useRef<ToHe3DStudio | null>(null);
-  const webglFailedRef = useRef(false);
-  const [is3DActive, setIs3DActive] = useState(true);
+  const [rendererState, setRendererState] = useState<BenchRendererState>('initializing');
+  const rendererStateRef = useRef<BenchRendererState>('initializing');
+  const stopLoopRef = useRef<(() => void) | null>(null);
+  const onRendererStateChangeRef = useRef(onRendererStateChange);
+  const require3DRef = useRef(require3D);
+  const interactive = !require3D || rendererState === 'active';
+  const is3DActive = rendererState === 'active';
 
-  const simRef = useRef<ClaySimState>(createClaySim());
+  const simRef = useRef<ClaySimState>(createClaySim(require3D ? dna.mix / 100 : 0));
   const dnaRef = useRef<FigurineDNA>(dna);
   const phaseRef = useRef<CraftPhase>(phase);
   const dyeReadyRef = useRef<boolean>(dyeReady);
@@ -302,6 +325,8 @@ export function GameBenchCanvas({
     onAccDropRef.current = onAccDrop;
     onKneadMetricsRef.current = onKneadMetrics;
     onCommitBrushStrokesRef.current = onCommitBrushStrokes;
+    onRendererStateChangeRef.current = onRendererStateChange;
+    require3DRef.current = require3D;
   });
 
   useEffect(() => {
@@ -319,29 +344,60 @@ export function GameBenchCanvas({
     wakeRef.current?.();
   }, [freeBrushMode, brushTool, brushSize, brushStrength, brushMirror, orbitMode]);
 
-  // Mount Three.js 3D Clay Studio once
+  // Mount Three.js 3D Clay Studio once per retry. A retry changes the canvas key,
+  // so a fresh WebGL context is created instead of reusing a lost one.
   useEffect(() => {
     const glCanvas = glCanvasRef.current;
     if (!glCanvas) return;
-    try {
-      const studio = new ToHe3DStudio(glCanvas);
-      studioRef.current = studio;
-      webglFailedRef.current = false;
+    rendererStateRef.current = 'initializing';
+    setRendererState('initializing');
+    onRendererStateChangeRef.current?.('initializing');
+
+    const session = createBenchRendererSession({
+      canvas: glCanvas,
+      require3D,
+      createStudio: () => new ToHe3DStudio(glCanvas),
+      onState: (nextState) => {
+        rendererStateRef.current = nextState;
+        setRendererState(nextState);
+        onRendererStateChangeRef.current?.(nextState);
+        if (nextState === 'active') {
+          wakeRef.current?.();
+        } else {
+          // Cancel in-flight gestures and stop the loop when the 3D surface
+          // goes away. Legacy fallback keeps its own RAF loop.
+          ptrRef.current.active = false;
+          ptrRef.current.isCarving = false;
+          ptrRef.current.isOrbiting = false;
+          ptrRef.current.isKneading = false;
+          brushDragRef.current = { active: false, strokes: [], lastLocalPt: null, lastSfxAt: 0 };
+          pinchOrbitRef.current.active = false;
+          sculptDragRef.current = { active: false, samples: [], progress: 0, pointer: null };
+          dragPreviewRef.current = null;
+          if (require3D) stopLoopRef.current?.();
+        }
+      },
+      onContextLost: () => stopLoopRef.current?.(),
+      onContextRestored: () => wakeRef.current?.(),
+      onFallback: () => {
+        // Cached sprites do not emit a fresh load; wake the vector fallback now.
+        wakeRef.current?.();
+        preloadGameSprites(() => wakeRef.current?.());
+      },
+    });
+    const studio = session.getStudio();
+    studioRef.current = studio;
+    if (studio) {
       const box = containerRef.current?.getBoundingClientRect();
       if (box && box.width > 0 && box.height > 0) {
         studio.resize(box.width, box.height, Math.min(window.devicePixelRatio || 1, 2));
       }
-    } catch {
-      studioRef.current = null;
-      webglFailedRef.current = true;
-      queueMicrotask(() => setIs3DActive(false));
-      preloadGameSprites(() => wakeRef.current?.());
     }
     return () => {
-      studioRef.current?.dispose();
-      studioRef.current = null;
+      session.dispose();
+      if (studioRef.current === studio) studioRef.current = null;
     };
-  }, []);
+  }, [require3D, rendererRetryTick]);
 
   useEffect(() => {
     dnaRef.current = dna;
@@ -383,11 +439,15 @@ export function GameBenchCanvas({
 
   useEffect(() => {
     if (resetSimTick === 0) return;
-    resetClaySim(simRef.current);
+    // Studio can remount with a nonzero reset generation after timeout.
+    // Keep the session's saved mix in that case. Explicit Studio pigment and
+    // new-order resets already set DNA mix to zero; legacy resets still do too.
+    const resetMix = require3DRef.current ? dnaRef.current.mix : 0;
+    resetClaySim(simRef.current, resetMix / 100);
     metricsRef.current = { totalArc: 0, smoothArc: 0, reversals: 0, usedAutoAssist: false };
     kneadSampleRef.current = { lastX: 0, lastY: 0, prevDx: 0, prevDy: 0, hasDir: false, lastReportAt: 0 };
     sculptDragRef.current = { active: false, samples: [], progress: 0, pointer: null };
-    lastReportedMixRef.current = 0;
+    lastReportedMixRef.current = resetMix;
     launchRef.current = { offset: 0, vel: 0 };
     whistlePulseRef.current = 0;
     viewRef.current = { yaw: 0.14, yawVel: 0, pitch: 0, dentX: 0, dentY: 0, dentStrength: 0 };
@@ -570,6 +630,12 @@ export function GameBenchCanvas({
         running = false;
         return;
       }
+      // Studio stops until real WebGL is back. Legacy Stage Express keeps
+      // a live illustrated preview of the current work while WebGL is lost.
+      if (require3DRef.current && rendererStateRef.current !== 'active') {
+        running = false;
+        return;
+      }
       const dt = lastTs === 0 ? 0.016 : Math.min(0.033, Math.max(0.004, (ts - lastTs) / 1000));
       lastTs = ts;
       const timeSec = reducedMotion ? 0 : ts / 1000;
@@ -600,8 +666,8 @@ export function GameBenchCanvas({
       const atmo = timeOfDayRef.current;
       const sc = sculptRef.current;
 
-      // 1. Render real-time 3D WebGL scene
-      if (studioRef.current && !webglFailedRef.current) {
+      // 1. Render real-time 3D WebGL scene only while its context is live
+      if (studioRef.current && rendererStateRef.current === 'active') {
         studioRef.current.render(
           {
             phase: curPhase,
@@ -627,7 +693,8 @@ export function GameBenchCanvas({
         );
       }
 
-      // 2. Render transparent 2D HUD overlay (or full 2D fallback if WebGL unavailable)
+      // 2. Render transparent 2D HUD overlay. Legacy routes keep their illustrated
+      // 2D fallback when WebGL is unavailable; Studio never enters this branch.
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       ctx.clearRect(0, 0, width, height);
 
@@ -636,7 +703,7 @@ export function GameBenchCanvas({
         y: rectRef.current.y - launchRef.current.offset,
       };
 
-      if (webglFailedRef.current) {
+      if (usesIllustratedBench(require3DRef.current, rendererStateRef.current)) {
         renderIllustratedWorkbench(ctx, width, height, timeSec, atmo);
         if (curPhase === 'dye') {
           renderTactileRawDoughBench(ctx, rectRef.current, timeSec, simRef.current, curDna, whistlePulseRef.current, atmo);
@@ -696,13 +763,25 @@ export function GameBenchCanvas({
       }
     };
 
+    const stop = () => {
+      running = false;
+      if (rafId) {
+        window.cancelAnimationFrame(rafId);
+        rafId = 0;
+      }
+    };
+
     const wake = () => {
+      if (require3DRef.current && rendererStateRef.current !== 'active') {
+        return;
+      }
       if (running) return;
       running = true;
       lastTs = 0;
       rafId = window.requestAnimationFrame(drawFrame);
     };
     wakeRef.current = wake;
+    stopLoopRef.current = stop;
 
     resize();
     wake();
@@ -721,8 +800,9 @@ export function GameBenchCanvas({
     return () => {
       ro.disconnect();
       document.removeEventListener('visibilitychange', onVis);
-      window.cancelAnimationFrame(rafId);
+      stop();
       wakeRef.current = null;
+      if (stopLoopRef.current === stop) stopLoopRef.current = null;
     };
   }, []);
 
@@ -794,17 +874,18 @@ export function GameBenchCanvas({
       const now = performance.now();
       if (now - bd.lastSfxAt >= 120) {
         bd.lastSfxAt = now;
-        playGameSfx('sfx-clay-squish', 0.42, 85);
+        sounds?.playGameSfx('sfx-clay-squish', 0.42, 85);
       }
     }
     return true;
   };
 
   const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (require3DRef.current && rendererStateRef.current !== 'active') return;
     const fb = freeBrushRef.current;
     const isRightButtonOrbit = e.pointerType === 'mouse' && e.button === 2 && fb.active;
     if (e.pointerType === 'mouse' && e.button !== 0 && !isRightButtonOrbit) return;
-    unlockAndStartBgm();
+    sounds?.unlockAndStartBgm();
     const { x, y, w, h } = toLocal(e);
     const curPhase = phaseRef.current;
 
@@ -835,7 +916,7 @@ export function GameBenchCanvas({
       const wPos = studioRef.current?.getWhistleNormalized(curPhase) ?? { nx: 0.72, ny: 0.78 };
       if (Math.hypot(x - wPos.nx * w, y - wPos.ny * h) <= Math.max(36, Math.min(w, h) * 0.11)) {
         whistlePulseRef.current = 1;
-        playGameSfx('sfx-whistle-tote', 0.8);
+        sounds?.playGameSfx('sfx-whistle-tote', 0.8);
         wakeRef.current?.();
         return;
       }
@@ -898,16 +979,17 @@ export function GameBenchCanvas({
       const accentHex = mixPigments(dnaRef.current.p1, dnaRef.current.p2, 1).highlightHex;
       applyPointerImpulse(simRef.current, nx, ny, 0.08, -0.05, accentHex);
       pushPointerTrail(simRef.current, x / w, y / h, accentHex);
-      playGameSfx('sfx-clay-squish', 0.55, 80);
+      sounds?.playGameSfx('sfx-clay-squish', 0.55, 80);
       syncMixProgress();
     } else if (curPhase === 'sculpt' && mascotPickedRef.current && sculptRef.current && !sculptRef.current.completed) {
       sculptDragRef.current = { active: true, samples: [{ x, y }], progress: 0, pointer: { x, y } };
-      playGameSfx('sfx-clay-squish', 0.45, 70);
+      sounds?.playGameSfx('sfx-clay-squish', 0.45, 70);
     }
     wakeRef.current?.();
   };
 
   const handlePointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (require3DRef.current && rendererStateRef.current !== 'active') return;
     const { x, y, w, h } = toLocal(e);
     const fb = freeBrushRef.current;
 
@@ -960,7 +1042,14 @@ export function GameBenchCanvas({
       viewRef.current.dentY = ny;
       viewRef.current.dentStrength = 1.0;
 
-      const gain = foldGain(dx, dy, rad, KNEAD_GAIN);
+      // The review uses foldGain's unit-circle endpoints. Keep the existing
+      // stall's input response unchanged outside this opt-in.
+      const gain = normalizedFolds
+        ? foldGain(
+            (p.lastX - w / 2) / rad, (p.lastY - h / 2) / rad,
+            (x - w / 2) / rad, (y - h / 2) / rad,
+          )
+        : foldGain(dx, dy, rad, KNEAD_GAIN);
       if (gain > 0) {
         const accentHex = mixPigments(dnaRef.current.p1, dnaRef.current.p2, 1).highlightHex;
         const prevProg = simRef.current.kneadProgress;
@@ -998,7 +1087,7 @@ export function GameBenchCanvas({
         p.lastTrailY = y;
       }
       if (Math.hypot(x - p.lastSquishX, y - p.lastSquishY) >= 48) {
-        playGameSfx('sfx-clay-squish', 0.42, 110);
+        sounds?.playGameSfx('sfx-clay-squish', 0.42, 110);
         p.lastSquishX = x;
         p.lastSquishY = y;
       }
@@ -1102,7 +1191,7 @@ export function GameBenchCanvas({
           (y - gy) / gh,
         );
         onAddGroove(stroke);
-        playGameSfx('sfx-comb-carve', 0.7);
+        sounds?.playGameSfx('sfx-comb-carve', 0.7);
       }
       wakeRef.current?.();
       return;
@@ -1146,18 +1235,20 @@ export function GameBenchCanvas({
   };
 
   const handleAutoKnead = () => {
-    unlockAndStartBgm();
+    if (require3DRef.current && rendererStateRef.current !== 'active') return;
+    sounds?.unlockAndStartBgm();
     applyAutoKneadBurst(simRef.current);
     viewRef.current.dentStrength = 0.7;
     metricsRef.current.usedAutoAssist = true;
-    playGameSfx('sfx-clay-squish', 0.72, 60);
+    sounds?.playGameSfx('sfx-clay-squish', 0.72, 60);
     syncMixProgress();
     reportMetrics(true);
     wakeRef.current?.();
   };
 
   const handleSpin360 = () => {
-    playGameSfx('sfx-bamboo-tap', 0.45);
+    if (require3DRef.current && rendererStateRef.current !== 'active') return;
+    sounds?.playGameSfx('sfx-bamboo-tap', 0.45);
     viewRef.current.yawVel = 4.6;
     wakeRef.current?.();
   };
@@ -1176,14 +1267,18 @@ export function GameBenchCanvas({
         className,
       )}
     >
-      {/* Layer 1: Real-Time Three.js PBR 3D Clay Workshop */}
+      {/* Layer 1: Real-Time Three.js PBR 3D Clay Workshop. Keyed by retry tick
+          so a fresh WebGL context is created instead of reusing a lost one. */}
       <canvas
+        key={rendererRetryTick}
         ref={glCanvasRef}
         aria-hidden="true"
         className={cn('pointer-events-none absolute inset-0 block h-full w-full', !is3DActive && 'hidden')}
       />
 
-      {/* Layer 2: Interactive Pointer + 2D Guide Overlay (and graceful 2D fallback) */}
+      {/* Layer 2: Interactive Pointer + 2D Guide Overlay (and legacy 2D fallback).
+          When Studio requires 3D and the context is not active, input is disabled
+          so no stroke, knead, groove or orbit can register against a dead surface. */}
       <canvas
         ref={overlayCanvasRef}
         onPointerDown={handlePointerDown}
@@ -1203,7 +1298,11 @@ export function GameBenchCanvas({
         data-testid="bench-canvas"
         className={cn(
           'clay-canvas-surface relative z-10 block h-full w-full touch-none',
-          freeBrushMode && !orbitMode ? 'cursor-crosshair' : 'cursor-grab active:cursor-grabbing',
+          !interactive
+            ? 'pointer-events-none cursor-default'
+            : freeBrushMode && !orbitMode
+              ? 'cursor-crosshair'
+              : 'cursor-grab active:cursor-grabbing',
         )}
       />
 
@@ -1230,7 +1329,7 @@ export function GameBenchCanvas({
                 data-brush-tool={id}
                 aria-pressed={active}
                 onClick={() => {
-                  playGameSfx('sfx-bamboo-tap', 0.45);
+                  sounds?.playGameSfx('sfx-bamboo-tap', 0.45);
                   onBrushToolChange?.(id);
                 }}
                 className={cn(
@@ -1253,7 +1352,7 @@ export function GameBenchCanvas({
             data-testid="brush-mirror-toggle"
             aria-pressed={brushMirror}
             onClick={() => {
-              playGameSfx('sfx-bamboo-tap', 0.45);
+              sounds?.playGameSfx('sfx-bamboo-tap', 0.45);
               onToggleMirror?.();
             }}
             className={cn(
@@ -1272,7 +1371,7 @@ export function GameBenchCanvas({
             data-testid="brush-orbit-toggle"
             aria-pressed={orbitMode}
             onClick={() => {
-              playGameSfx('sfx-bamboo-tap', 0.45);
+              sounds?.playGameSfx('sfx-bamboo-tap', 0.45);
               onToggleOrbit?.();
             }}
             className={cn(
@@ -1325,8 +1424,8 @@ export function GameBenchCanvas({
               key={floatingWord.id}
               type="button"
               onClick={() => {
-                unlockAndStartBgm();
-                playNativeVoice(floatingWord.lang, floatingWord.word.audioKey, floatingWord.word.native, {
+                sounds?.unlockAndStartBgm();
+                sounds?.playNativeVoice(floatingWord.lang, floatingWord.word.audioKey, floatingWord.word.native, {
                   forceUnmute: true,
                 });
               }}
@@ -1352,6 +1451,7 @@ export function GameBenchCanvas({
 
       {/* Dye: kneading bar + Quick Knead assist */}
       {phase === 'dye' &&
+        interactive &&
         (dyeReady ? (
           <div className="absolute inset-x-2.5 bottom-2.5 z-20 flex items-center justify-between gap-2">
             <span className={pill}>
@@ -1378,7 +1478,7 @@ export function GameBenchCanvas({
         ))}
 
       {/* Sculpt: pick-first hint or live gesture hint */}
-      {phase === 'sculpt' && (!mascotPicked || sculptActive) && (
+      {phase === 'sculpt' && interactive && (!mascotPicked || sculptActive) && (
         <div className={cn(pill, 'absolute bottom-2.5 left-1/2 z-20 max-w-[92%] -translate-x-1/2')}>
           <Hand className="size-3.5 shrink-0 text-[#916033]" aria-hidden="true" />
           <span className="truncate">
@@ -1390,7 +1490,7 @@ export function GameBenchCanvas({
       )}
 
       {/* Style: drop target hint while dragging */}
-      {phase === 'style' && dragAcc && !dragAcc.released && (
+      {phase === 'style' && interactive && dragAcc && !dragAcc.released && (
         <div className={cn(pill, 'absolute bottom-2.5 left-1/2 z-20 max-w-[92%] -translate-x-1/2')}>
           <Sparkles className="size-3.5 shrink-0 text-[#D7A764]" aria-hidden="true" />
           <span className="truncate">{ui6.dropAccHere}</span>
@@ -1398,7 +1498,7 @@ export function GameBenchCanvas({
       )}
 
       {/* Stage Express upward-flick hint */}
-      {allowFlickToPlant && phase === 'style' && !combActive && !dragAcc && (
+      {allowFlickToPlant && interactive && phase === 'style' && !combActive && !dragAcc && (
         <div className="pointer-events-none absolute bottom-2.5 left-1/2 z-20 inline-flex -translate-x-1/2 items-center gap-1.5 whitespace-nowrap rounded-full bg-[#C93B2B] px-3.5 py-1.5 text-xs font-bold text-white shadow-lg">
           <ArrowUp className="size-3.5 shrink-0 animate-bounce" aria-hidden="true" />
           <span>{ui.flickUpHint}</span>
