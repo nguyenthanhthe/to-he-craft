@@ -1169,6 +1169,7 @@ export function StageWallView() {
       <footer className="absolute bottom-3 left-3 right-3 z-20 flex flex-wrap items-center gap-1.5 sm:bottom-5 sm:left-6 sm:right-auto">
         <Link
           href={ROUTES.HOME}
+          prefetch={false}
           className="teak-btn inline-flex min-h-10 items-center justify-center gap-1.5 rounded-xl px-3 text-xs font-bold text-[#FFDDAF]"
         >
           <ArrowLeft className="size-3.5" aria-hidden="true" />

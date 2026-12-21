@@ -11,6 +11,7 @@
  *   `document.title` and audio. `glossLang` (off | vi | en) is the only extra meaning layer.
  */
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import dynamic from 'next/dynamic';
 import { BookOpen, Camera, Download, Mic, Sparkles, Star, X } from 'lucide-react';
 import {
   getGameAudioState,
@@ -28,13 +29,57 @@ import { useToHeGameStore, type CollectedToHe } from '@/game/store/game-ui-store
 import { CULTURAL_ACCESSORIES, FOLK_BASES } from '@/atelier/data/atelierCatalog';
 import { mixPigments } from '@/atelier/engine/pigmentRecipes';
 import type { PostcardPayload } from '@/atelier/engine/postcardExporter';
-import { PostcardModal } from '@/atelier/components/PostcardModal';
 import { buildStudyPinUrl, normalizeWallCode } from '@/lib/routes';
 import { LandingScreen } from './LandingScreen';
-import { GameStallScreen, type PlayMode } from './GameStallScreen';
-import { PhotoBoothModal } from './PhotoBoothModal';
-import { PhrasebookModal } from './PhrasebookModal';
-import { FeedbackModal } from './FeedbackModal';
+import type { PlayMode } from './GameStallScreen';
+import { loadGameStallScreenModule } from './gameStallLoader';
+
+function GameStallLoadingShell() {
+  return (
+    <div
+      role="status"
+      aria-live="polite"
+      aria-busy="true"
+      className="flex h-[100dvh] w-full items-center justify-center bg-[#F6EEDD] text-[#1C140D]"
+    >
+      <div className="paper-card flex items-center gap-3 rounded-2xl px-5 py-3.5 text-sm font-bold text-[#5B4A3A] shadow-sm">
+        <span
+          aria-hidden="true"
+          className="inline-block size-4 animate-spin rounded-full border-2 border-[#D7A764] border-t-[#C93B2B]"
+        />
+        <span className="font-serif tracking-wide text-[#1C140D]">TÒ HE</span>
+      </div>
+    </div>
+  );
+}
+
+const GameStallScreen = dynamic(
+  () => loadGameStallScreenModule().then((mod) => mod.GameStallScreen),
+  {
+    ssr: false,
+    loading: () => <GameStallLoadingShell />,
+  },
+);
+
+const PostcardModal = dynamic(
+  () => import('@/atelier/components/PostcardModal').then((mod) => mod.PostcardModal),
+  { ssr: false },
+);
+
+const PhotoBoothModal = dynamic(
+  () => import('./PhotoBoothModal').then((mod) => mod.PhotoBoothModal),
+  { ssr: false },
+);
+
+const PhrasebookModal = dynamic(
+  () => import('./PhrasebookModal').then((mod) => mod.PhrasebookModal),
+  { ssr: false },
+);
+
+const FeedbackModal = dynamic(
+  () => import('./FeedbackModal').then((mod) => mod.FeedbackModal),
+  { ssr: false },
+);
 
 const emptySubscribe = () => () => {};
 function readUrlSearch(): string {
@@ -116,6 +161,8 @@ export function ToHeGameRoot() {
   const albumDialogRef = useRef<HTMLDivElement | null>(null);
   const albumOpenerRef = useRef<HTMLElement | null>(null);
   const albumNestedOpenerRef = useRef<HTMLElement | null>(null);
+  const phrasebookOpenerRef = useRef<HTMLElement | null>(null);
+  const feedbackOpenerRef = useRef<HTMLElement | null>(null);
   const prevAlbumOpenRef = useRef(false);
 
   useEffect(() => {
@@ -186,6 +233,47 @@ export function ToHeGameRoot() {
     setView('play');
   };
 
+  const openPhrasebook = () => {
+    if (typeof document !== 'undefined' && document.activeElement instanceof HTMLElement) {
+      phrasebookOpenerRef.current = document.activeElement;
+    }
+    setPhrasebookOpen(true);
+  };
+
+  const closePhrasebook = () => {
+    setPhrasebookOpen(false);
+    const opener = phrasebookOpenerRef.current;
+    phrasebookOpenerRef.current = null;
+    if (opener && typeof window !== 'undefined') {
+      window.setTimeout(() => {
+        if (opener.isConnected && document.activeElement !== opener) {
+          opener.focus();
+        }
+      }, 0);
+    }
+  };
+
+  const openFeedback = (initialStar = 0) => {
+    if (typeof document !== 'undefined' && document.activeElement instanceof HTMLElement) {
+      feedbackOpenerRef.current = document.activeElement;
+    }
+    setFeedbackInitialStar(initialStar);
+    setFeedbackOpen(true);
+  };
+
+  const closeFeedback = () => {
+    setFeedbackOpen(false);
+    const opener = feedbackOpenerRef.current;
+    feedbackOpenerRef.current = null;
+    if (opener && typeof window !== 'undefined') {
+      window.setTimeout(() => {
+        if (opener.isConnected && document.activeElement !== opener) {
+          opener.focus();
+        }
+      }, 0);
+    }
+  };
+
   const openSavedPostcard = (item: CollectedToHe) => {
     playGameSfx('sfx-bamboo-tap', 0.6);
     const prof = GAME_LANG_PROFILES[item.lang] ?? GAME_LANG_PROFILES.en;
@@ -233,11 +321,8 @@ export function ToHeGameRoot() {
           onStartRush={() => startMode('rush')}
           onStartDaily={() => startMode('daily')}
           onStartFree={() => startMode('free')}
-          onOpenPhrasebook={() => setPhrasebookOpen(true)}
-          onOpenFeedback={() => {
-            setFeedbackInitialStar(0);
-            setFeedbackOpen(true);
-          }}
+          onOpenPhrasebook={openPhrasebook}
+          onOpenFeedback={() => openFeedback(0)}
         />
       ) : (
         <GameStallScreen
@@ -269,11 +354,8 @@ export function ToHeGameRoot() {
           onToggleGlaze={toggleGlaze}
           onDismissCoach={markCoachSeen}
           onOpenAlbum={() => setAlbumOpen(true)}
-          onOpenPhrasebook={() => setPhrasebookOpen(true)}
-          onOpenFeedback={(initialStar = 0) => {
-            setFeedbackInitialStar(initialStar);
-            setFeedbackOpen(true);
-          }}
+          onOpenPhrasebook={openPhrasebook}
+          onOpenFeedback={(initialStar = 0) => openFeedback(initialStar)}
           onDiscoverWord={markWordDiscovered}
           onRecordRushScore={recordRushScore}
           onCompleteDaily={markDailyCompleted}
@@ -436,16 +518,18 @@ export function ToHeGameRoot() {
       )}
 
       {/* Re-open exact preserved Postcard from the album */}
-      <PostcardModal
-        open={Boolean(albumPostcard)}
-        payload={albumPostcard}
-        lang={lang}
-        glossLang={glossLang}
-        onClose={() => {
-          setAlbumPostcard(null);
-          window.setTimeout(() => albumNestedOpenerRef.current?.focus(), 0);
-        }}
-      />
+      {albumPostcard && (
+        <PostcardModal
+          open={Boolean(albumPostcard)}
+          payload={albumPostcard}
+          lang={lang}
+          glossLang={glossLang}
+          onClose={() => {
+            setAlbumPostcard(null);
+            window.setTimeout(() => albumNestedOpenerRef.current?.focus(), 0);
+          }}
+        />
+      )}
 
       {/* Re-open AR Photo Booth from the album */}
       {albumPhotoItem && (
@@ -475,24 +559,28 @@ export function ToHeGameRoot() {
       )}
 
       {/* 7-Language Artisan Phrasebook & Mastery Passport */}
-      <PhrasebookModal
-        open={phrasebookOpen}
-        lang={lang}
-        glossLang={glossLang}
-        initialLang={lang}
-        discoveredWordKeys={discoveredWordKeys}
-        onDiscoverWord={markWordDiscovered}
-        onClose={() => setPhrasebookOpen(false)}
-      />
+      {phrasebookOpen && (
+        <PhrasebookModal
+          open={phrasebookOpen}
+          lang={lang}
+          glossLang={glossLang}
+          initialLang={lang}
+          discoveredWordKeys={discoveredWordKeys}
+          onDiscoverWord={markWordDiscovered}
+          onClose={closePhrasebook}
+        />
+      )}
 
       {/* 5-Star Community Review & Feedback -> GitHub Issues */}
-      <FeedbackModal
-        open={feedbackOpen}
-        lang={lang}
-        glossLang={glossLang}
-        initialRating={feedbackInitialStar}
-        onClose={() => setFeedbackOpen(false)}
-      />
+      {feedbackOpen && (
+        <FeedbackModal
+          open={feedbackOpen}
+          lang={lang}
+          glossLang={glossLang}
+          initialRating={feedbackInitialStar}
+          onClose={closeFeedback}
+        />
+      )}
     </>
   );
 }

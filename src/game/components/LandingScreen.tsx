@@ -40,6 +40,7 @@ import {
   unlockAndStartBgm,
 } from '@/game/audio/soundEngine';
 import { cn } from '@/lib/utils';
+import { preloadGameStallScreen } from './gameStallLoader';
 
 export interface LandingScreenProps {
   lang: GameLangId;
@@ -336,6 +337,8 @@ export function LandingScreen({
             <button
               type="button"
               data-testid="landing-play-btn"
+              onPointerEnter={preloadGameStallScreen}
+              onFocus={preloadGameStallScreen}
               onClick={handlePlay}
               className="lacquer-btn mt-5 inline-flex min-h-[60px] w-full items-center justify-center gap-3 rounded-2xl px-8 font-serif text-2xl font-extrabold tracking-wide"
             >
@@ -351,6 +354,7 @@ export function LandingScreen({
                 iconClass="bg-[#FDE3D4] text-[#C2410C] ring-[#F4B58F]"
                 title={ui6.rushCta}
                 sub={bestRushScore > 0 ? `${ui6.rushBestLabel} ${bestRushScore}` : ui6.rushMatchHint}
+                onPreload={preloadGameStallScreen}
                 onClick={() => {
                   unlockAndStartBgm();
                   playGameSfx('sfx-whistle-tote', 0.72);
@@ -374,6 +378,7 @@ export function LandingScreen({
                 title={ui6.dailyCta}
                 sub={dailyCompletedToday ? ui6.dailyDoneBadge : ui6.dailyTitle(todayKey)}
                 done={dailyCompletedToday}
+                onPreload={preloadGameStallScreen}
                 onClick={() => {
                   unlockAndStartBgm();
                   playGameSfx('sfx-clay-pop', 0.7);
@@ -386,6 +391,7 @@ export function LandingScreen({
                 iconClass="bg-[#F7E2B8] text-[#916033] ring-[#D7A764]"
                 title={ui.freeSculptCta}
                 sub={ui.pillClay}
+                onPreload={preloadGameStallScreen}
                 onClick={() => {
                   unlockAndStartBgm();
                   playGameSfx('sfx-clay-pop', 0.7);
@@ -411,6 +417,7 @@ function ModeCard({
   title,
   sub,
   done = false,
+  onPreload,
   onClick,
 }: {
   testId: string;
@@ -419,12 +426,15 @@ function ModeCard({
   title: string;
   sub: string;
   done?: boolean;
+  onPreload?: () => void;
   onClick: () => void;
 }) {
   return (
     <button
       type="button"
       data-testid={testId}
+      onPointerEnter={onPreload}
+      onFocus={onPreload}
       onClick={onClick}
       className="teak-btn group relative flex min-h-[92px] min-w-0 flex-col items-center justify-start gap-1.5 rounded-2xl px-1.5 pb-2 pt-2.5 text-center"
     >

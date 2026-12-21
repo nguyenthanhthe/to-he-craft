@@ -1739,3 +1739,69 @@ test('test_mascot_accessory_anchors_60_grid_and_hat_invariants', () => {
   }
   assert.equal(totalChecked, 60);
 });
+
+test('test_landing_lazy_loads_gameplay_and_modals_with_stage_prefetch_disabled', () => {
+  const rootDir = process.cwd();
+  const gameRootSrc = fs.readFileSync(
+    path.join(rootDir, 'src', 'game', 'components', 'ToHeGameRoot.tsx'),
+    'utf8',
+  );
+  const landingSrc = fs.readFileSync(
+    path.join(rootDir, 'src', 'game', 'components', 'LandingScreen.tsx'),
+    'utf8',
+  );
+  const stageWallSrc = fs.readFileSync(
+    path.join(rootDir, 'src', 'atelier', 'components', 'StageWallView.tsx'),
+    'utf8',
+  );
+
+  // 1. ToHeGameRoot must not statically import gameplay or modal components (type-only allowed).
+  assert.doesNotMatch(
+    gameRootSrc,
+    /^\s*import\s+\{[^}]*\b(GameStallScreen|PostcardModal|PhotoBoothModal|PhrasebookModal|FeedbackModal)\b/m,
+    'ToHeGameRoot.tsx must not statically import GameStallScreen or modal components',
+  );
+  assert.match(gameRootSrc, /import\s+dynamic\s+from\s+['"]next\/dynamic['"]/);
+  assert.match(gameRootSrc, /import\s+type\s+\{\s*PlayMode\s*\}\s+from\s+['"]\.\/GameStallScreen['"]/);
+  assert.match(
+    gameRootSrc,
+    /import\s+type\s+\{\s*PostcardPayload\s*\}\s+from\s+['"]@\/atelier\/engine\/postcardExporter['"]/,
+  );
+
+  // 2. Modals must be conditionally mounted only when open so chunks stay deferred on landing.
+  assert.match(gameRootSrc, /\{albumPostcard\s*&&\s*\(\s*<PostcardModal/);
+  assert.match(gameRootSrc, /\{albumPhotoItem\s*&&\s*\(\s*<PhotoBoothModal/);
+  assert.match(gameRootSrc, /\{phrasebookOpen\s*&&\s*\(\s*<PhrasebookModal/);
+  assert.match(gameRootSrc, /\{feedbackOpen\s*&&\s*\(\s*<FeedbackModal/);
+
+  // 3. LandingScreen preloads GameStallScreen on hover/focus of play triggers.
+  assert.match(landingSrc, /preloadGameStallScreen/);
+  assert.match(landingSrc, /onPointerEnter=\{preloadGameStallScreen\}/);
+  assert.match(landingSrc, /onFocus=\{preloadGameStallScreen\}/);
+
+  // 4. StageWallView disables prefetch on the presenter footer Link to /.
+  assert.match(
+    stageWallSrc,
+    /<Link\s+[^>]*href=\{ROUTES\.HOME\}[^>]*prefetch=\{false\}/s,
+    'StageWallView home Link must set prefetch={false}',
+  );
+
+  // 5. If out/index.html is built, verify initial scripts exclude Three.js & ToHe3DStudio.
+  const indexHtmlPath = path.join(rootDir, 'out', 'index.html');
+  if (fs.existsSync(indexHtmlPath)) {
+    const html = fs.readFileSync(indexHtmlPath, 'utf8');
+    const activeScripts = [
+      ...new Set(
+        [...html.matchAll(/<script\b[^>]*\bsrc="([^"]+)"[^>]*>/gi)]
+          .filter((m) => !/\bnoModule\b/i.test(m[0]))
+          .map((m) => m[1]),
+      ),
+    ];
+    assert.ok(activeScripts.length > 0, 'out/index.html should reference active script chunks');
+    for (const src of activeScripts) {
+      const chunkText = fs.readFileSync(path.join(rootDir, 'out', src.replace(/^\//, '')), 'utf8');
+      assert.doesNotMatch(chunkText, /\bWebGLRenderer\b/, `${src} must not bundle three WebGLRenderer`);
+      assert.doesNotMatch(chunkText, /\bToHe3DStudio\b/, `${src} must not bundle ToHe3DStudio`);
+    }
+  }
+});
