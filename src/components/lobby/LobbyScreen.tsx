@@ -762,12 +762,12 @@ function MetToHeGrid({
                   className="rounded-md px-1.5 py-0.5 font-mono text-[10px] font-bold"
                   style={{
                     backgroundColor: unlocked ? meta.tintBg : '#EFECE3',
-                    color: unlocked ? meta.accentHex : '#64748B',
+                    color: unlocked ? meta.accentHex : 'var(--text-secondary)',
                   }}
                 >
                   {meta.code}
                 </span>
-                <span className="font-mono text-[10px] font-semibold text-[#64748B] tabular-nums">
+                <span className="font-mono text-[10px] font-semibold text-[var(--text-secondary)] tabular-nums">
                   {solvedCount}/{totalCount}
                 </span>
               </div>
@@ -2372,7 +2372,7 @@ export function LobbyScreen({ onOpenRoom }: { onOpenRoom?: () => void } = {}) {
                     >
                       {track.code}
                     </span>
-                    <span className="font-mono text-[10px] font-semibold text-[#64748B] tabular-nums">
+                    <span className="font-mono text-[10px] font-semibold text-[var(--text-secondary)] tabular-nums">
                       {solved}/{total}
                     </span>
                   </div>
@@ -2688,7 +2688,7 @@ export function LobbyScreen({ onOpenRoom }: { onOpenRoom?: () => void } = {}) {
                       >
                         <span
                           className="font-mono text-[10px] font-black leading-none"
-                          style={{ color: filled ? step.hex : '#94A3B8' }}
+                          style={{ color: filled ? step.hex : 'var(--text-secondary)' }}
                         >
                           {step.level}
                         </span>
@@ -3424,7 +3424,7 @@ export function LobbyScreen({ onOpenRoom }: { onOpenRoom?: () => void } = {}) {
         </div>
       </section>
 
-      <footer className="space-y-2 pt-1 text-xs text-[#64748B]">
+      <footer className="space-y-2 pt-1 text-xs text-[var(--text-secondary)]">
         {/* Liên kết phụ chỉ hiện trên mobile — header thu gọn không chứa chúng */}
         <nav aria-label="Liên kết phụ (mobile)" className="flex flex-wrap items-center gap-x-4 gap-y-1 sm:hidden">
           {[
