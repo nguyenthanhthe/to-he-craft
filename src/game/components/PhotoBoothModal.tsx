@@ -40,6 +40,7 @@ import { playGameSfx } from '@/game/audio/soundEngine';
 import type { GameLangId } from '@/game/data/lexicon';
 import { getUiStrings } from '@/game/data/uiStrings';
 import type { GlossLang } from '@/game/store/game-ui-store';
+import { trackEvent, type AnalyticsPlayMode } from '@/lib/analytics';
 import { cn } from '@/lib/utils';
 
 export interface PhotoBoothModalProps {
@@ -48,6 +49,7 @@ export interface PhotoBoothModalProps {
   lang: GameLangId;
   /** 'off' (default) hides the gloss line so only the target-language greeting shows. */
   glossLang?: GlossLang;
+  playMode?: AnalyticsPlayMode;
   nativeLine: string;
   glossLine: string;
   onClose: () => void;
@@ -69,6 +71,7 @@ export function PhotoBoothModal({
   dna,
   lang,
   glossLang = 'off',
+  playMode,
   nativeLine,
   glossLine,
   onClose,
@@ -520,7 +523,16 @@ export function PhotoBoothModal({
       `to-he-ar-photo-${dna.baseId}-${dna.lang}.png`,
       lang,
     );
-    if (res === 'shared' || res === 'downloaded') setShareStatus(res);
+    if (res === 'shared' || res === 'downloaded') {
+      setShareStatus(res);
+      trackEvent('share_action', {
+        lang,
+        glossLang,
+        playMode,
+        shareTarget: 'photo_booth',
+        shareMethod: res === 'shared' ? 'share' : 'download',
+      });
+    }
   };
 
   return (

@@ -14,6 +14,7 @@ import {
 import type { GameLangId } from '@/game/data/lexicon';
 import { getUiStrings } from '@/game/data/uiStrings';
 import type { GlossLang } from '@/game/store/game-ui-store';
+import { trackEvent, type AnalyticsPlayMode } from '@/lib/analytics';
 import { playButtonPress } from '@/lib/audioFeedback';
 
 interface PostcardModalProps {
@@ -23,6 +24,7 @@ interface PostcardModalProps {
   lang?: GameLangId;
   /** Gloss line on the card; falls back to `payload.glossLang`, then 'off'. */
   glossLang?: GlossLang;
+  playMode?: AnalyticsPlayMode;
   wallCode?: string;
   onPlantToWall?: () => void;
   onClose: () => void;
@@ -52,6 +54,7 @@ export function PostcardModal({
   payload,
   lang,
   glossLang,
+  playMode,
   wallCode,
   onPlantToWall,
   onClose,
@@ -141,6 +144,15 @@ export function PostcardModal({
     playButtonPress();
     const res = await shareOrDownloadPostcard(blob, dataUrl, filename, uiLang);
     setStatus(res);
+    if (res === 'shared' || res === 'downloaded') {
+      trackEvent('share_action', {
+        lang: uiLang,
+        glossLang: effectivePayload?.glossLang ?? 'off',
+        playMode,
+        shareTarget: 'postcard',
+        shareMethod: res === 'shared' ? 'share' : 'download',
+      });
+    }
   };
 
   const handleDownloadOnly = () => {
@@ -153,6 +165,13 @@ export function PostcardModal({
     link.click();
     document.body.removeChild(link);
     setStatus('downloaded');
+    trackEvent('share_action', {
+      lang: uiLang,
+      glossLang: effectivePayload?.glossLang ?? 'off',
+      playMode,
+      shareTarget: 'postcard',
+      shareMethod: 'download',
+    });
   };
 
   const modalTitle = ui.postcardModalTitle;

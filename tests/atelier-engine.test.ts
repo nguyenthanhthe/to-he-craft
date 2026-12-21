@@ -105,6 +105,13 @@ import {
 } from '@/atelier/engine/clayPhysics';
 import { getSpeechLocale, inferSpeechLang } from '@/lib/speech';
 import {
+  classifyClientError,
+  getAnalyticsConfig,
+  installGlobalErrorTracking,
+  sanitizeAnalyticsProps,
+  trackEvent,
+} from '@/lib/analytics';
+import {
   GUEST_ORDERS,
   evaluateOrderHandover,
 } from '@/atelier/data/guestOrders';
@@ -1738,4 +1745,331 @@ test('test_mascot_accessory_anchors_60_grid_and_hat_invariants', () => {
     }
   }
   assert.equal(totalChecked, 60);
+});
+
+test('test_cookieless_analytics_config_sanitization_and_failsafe_dispatch', () => {
+  // Disabled automatically when NEXT_PUBLIC_PLAUSIBLE_DOMAIN is omitted
+  const disabled = getAnalyticsConfig({});
+  assert.equal(disabled.enabled, false);
+  assert.equal(disabled.domain, '');
+
+  // Enabled with defaults when domain is configured
+  const enabled = getAnalyticsConfig({
+    NEXT_PUBLIC_PLAUSIBLE_DOMAIN: ' tohe-ulis.pages.dev ',
+  });
+  assert.equal(enabled.enabled, true);
+  assert.equal(enabled.domain, 'tohe-ulis.pages.dev');
+  assert.equal(enabled.scriptSrc, 'https://plausible.io/js/script.js');
+  assert.equal(enabled.apiEndpoint, undefined);
+
+  // Custom proxy overrides
+  const proxied = getAnalyticsConfig({
+    NEXT_PUBLIC_PLAUSIBLE_DOMAIN: 'tohe-ulis.pages.dev',
+    NEXT_PUBLIC_PLAUSIBLE_SCRIPT_SRC: '/api/analytics/script.js',
+    NEXT_PUBLIC_PLAUSIBLE_API: '/api/analytics/event',
+  });
+  assert.equal(proxied.scriptSrc, '/api/analytics/script.js');
+  assert.equal(proxied.apiEndpoint, '/api/analytics/event');
+
+  // Strict allowlist + flat zero-PII prop sanitization
+  const sanitized = sanitizeAnalyticsProps({
+    lang: 'jp\n',
+    glossLang: 'en',
+    playMode: 'rush',
+    shareTarget: 'photo_booth',
+    // @ts-expect-error verifying unknown keys are stripped at runtime
+    email: 'user@example.com',
+  });
+  assert.deepEqual(sanitized, {
+    lang: 'jp',
+    glossLang: 'en',
+    playMode: 'rush',
+    shareTarget: 'photo_booth',
+  });
+
+  // Error classification maps to safe low-cardinality categories
+  assert.equal(classifyClientError(new TypeError('Cannot read properties of undefined')), 'type_error');
+  assert.equal(classifyClientError(new ReferenceError('foo is not defined')), 'reference_error');
+  assert.equal(classifyClientError('Failed to fetch https://secret.internal/user?email=a@b.com'), 'network_error');
+  assert.equal(classifyClientError('ChunkLoadError: Loading chunk 42 failed'), 'chunk_load_error');
+  assert.equal(classifyClientError('arbitrary unknown message'), 'runtime_error');
+
+  // Fail-safe dispatch with mock window.plausible & global error listener
+  const originalWindow = (globalThis as Record<string, unknown>).window;
+  const captured: Array<{ name: string; opts: unknown }> = [];
+  const listeners = new Map<string, Set<(ev: Event) => void>>();
+  const mockWindow = {
+    plausible: (name: string, opts?: unknown) => {
+      captured.push({ name, opts });
+    },
+    addEventListener: (type: string, fn: (ev: Event) => void) => {
+      const set = listeners.get(type) ?? new Set();
+      set.add(fn);
+      listeners.set(type, set);
+    },
+    removeEventListener: (type: string, fn: (ev: Event) => void) => {
+      listeners.get(type)?.delete(fn);
+    },
+  };
+
+  try {
+    (globalThis as Record<string, unknown>).window = mockWindow;
+
+    trackEvent('lang_change', { lang: 'kr', glossLang: 'off', playMode: 'orders' });
+    trackEvent('mode_start', { lang: 'kr', glossLang: 'off', playMode: 'daily' });
+    trackEvent('mode_complete', { lang: 'kr', glossLang: 'off', playMode: 'daily' });
+    trackEvent('share_action', {
+      lang: 'kr',
+      glossLang: 'off',
+      playMode: 'daily',
+      shareTarget: 'postcard',
+      shareMethod: 'download',
+    });
+
+    assert.equal(captured.length, 4);
+    assert.deepEqual(captured[0], {
+      name: 'lang_change',
+      opts: { props: { lang: 'kr', glossLang: 'off', playMode: 'orders' } },
+    });
+    assert.deepEqual(captured[3], {
+      name: 'share_action',
+      opts: {
+        props: {
+          lang: 'kr',
+          glossLang: 'off',
+          playMode: 'daily',
+          shareTarget: 'postcard',
+          shareMethod: 'download',
+        },
+      },
+    });
+
+    // Global error tracking emits sanitized client_error and cleans up
+    const cleanup = installGlobalErrorTracking(
+      () => ({ lang: 'fr', glossLang: 'en', playMode: 'free' }),
+      mockWindow as unknown as Window,
+    );
+    for (const fn of listeners.get('error') ?? []) {
+      fn({ error: new TypeError('boom'), message: 'boom' } as unknown as Event);
+    }
+    assert.equal(captured.length, 5);
+    assert.deepEqual(captured[4], {
+      name: 'client_error',
+      opts: {
+        props: {
+          lang: 'fr',
+          glossLang: 'en',
+          playMode: 'free',
+          errorCategory: 'type_error',
+        },
+      },
+    });
+    cleanup();
+    assert.equal(listeners.get('error')?.size ?? 0, 0);
+    assert.equal(listeners.get('unhandledrejection')?.size ?? 0, 0);
+
+    // Throwing plausible implementation never propagates exceptions
+    mockWindow.plausible = () => {
+      throw new Error('blocked by extension');
+    };
+    assert.doesNotThrow(() => {
+      trackEvent('mode_start', { lang: 'en', playMode: 'rush' });
+    });
+  } finally {
+    if (originalWindow === undefined) {
+      delete (globalThis as Record<string, unknown>).window;
+    } else {
+      (globalThis as Record<string, unknown>).window = originalWindow;
+    }
+  }
+});
+
+test('test_telemetry_get_restricts_raw_rows_behind_admin_bearer_token', async () => {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const telemetryApi = require('../functions/api/telemetry.js') as {
+    onRequestGet: (ctx: {
+      request: Request;
+      env: { ROOMS?: unknown; TELEMETRY_ADMIN_TOKEN?: string };
+    }) => Promise<Response>;
+  };
+
+  const queriesRun: string[] = [];
+  const mockDb = {
+    prepare(sql: string) {
+      return {
+        async run() {
+          return { success: true };
+        },
+        async first() {
+          queriesRun.push(sql);
+          if (sql.includes('FROM student_feedback')) {
+            return { total: 4 };
+          }
+          return {
+            total: 9,
+            completed_count: 7,
+            avg_duration: 120,
+            avg_confidence: 4.2,
+            avg_first_try: 82.5,
+            avg_retry: 94.0,
+          };
+        },
+        async all() {
+          queriesRun.push(sql);
+          if (sql.includes('GROUP BY faculty')) {
+            return {
+              results: [{ faculty: 'EN', sessions: 9, avg_score: 850, figurines_sculpted: 7 }],
+            };
+          }
+          if (sql.includes('GROUP BY date')) {
+            return { results: [{ date: '2026-12-17', sessions: 9 }] };
+          }
+          if (sql.includes('FROM student_feedback')) {
+            return {
+              results: [
+                {
+                  id: 'fb-1',
+                  anon_code: 'SV-1234',
+                  faculty: 'EN',
+                  learned_new: 1,
+                  comment: 'Private student comment',
+                  created_at: 1700000000000,
+                },
+              ],
+            };
+          }
+          return {
+            results: [
+              {
+                id: 'sess-1',
+                anon_code: 'SV-1234',
+                faculty: 'EN',
+                mode: 'ladder',
+                campaign_id: 'en-1',
+                score: 900,
+                first_try_accuracy: 90,
+                retry_accuracy: 100,
+                duration_sec: 110,
+                completed: 1,
+                confidence: 5,
+                failed_trap: null,
+                created_at: 1700000000000,
+              },
+            ],
+          };
+        },
+      };
+    },
+  };
+
+  // 1. Unauthenticated GET returns 200 with safe aggregates + totalFeedback, ZERO raw rows
+  queriesRun.length = 0;
+  const pubRes = await telemetryApi.onRequestGet({
+    request: new Request('https://tohe-ulis.pages.dev/api/telemetry'),
+    env: { ROOMS: mockDb, TELEMETRY_ADMIN_TOKEN: 'secret-admin-token' },
+  });
+  assert.equal(pubRes.status, 200);
+  const pubJson = (await pubRes.json()) as Record<string, unknown>;
+  assert.equal(pubJson.ok, true);
+  assert.equal(pubJson.totalLiveSessions, 9);
+  assert.equal(pubJson.totalFeedback, 4);
+  assert.equal(pubJson.completedCount, 7);
+  assert.ok(Array.isArray(pubJson.facultyCup));
+  assert.ok(Array.isArray(pubJson.dailyTrend));
+  assert.equal('recentSessions' in pubJson, false);
+  assert.equal('recentFeedback' in pubJson, false);
+  assert.equal(
+    queriesRun.some((q) => q.includes('SELECT id, anon_code')),
+    false,
+    'Unauthenticated GET must not query raw rows',
+  );
+
+  // 2. Invalid bearer token returns 401
+  const badRes = await telemetryApi.onRequestGet({
+    request: new Request('https://tohe-ulis.pages.dev/api/telemetry', {
+      headers: { Authorization: 'Bearer wrong-token' },
+    }),
+    env: { ROOMS: mockDb, TELEMETRY_ADMIN_TOKEN: 'secret-admin-token' },
+  });
+  assert.equal(badRes.status, 401);
+
+  // 3. Valid admin bearer token returns aggregates + recentSessions + recentFeedback
+  const adminRes = await telemetryApi.onRequestGet({
+    request: new Request('https://tohe-ulis.pages.dev/api/telemetry', {
+      headers: { Authorization: 'Bearer secret-admin-token' },
+    }),
+    env: { ROOMS: mockDb, TELEMETRY_ADMIN_TOKEN: 'secret-admin-token' },
+  });
+  assert.equal(adminRes.status, 200);
+  const adminJson = (await adminRes.json()) as Record<string, unknown>;
+  assert.equal(adminJson.ok, true);
+  assert.ok(Array.isArray(adminJson.recentSessions) && adminJson.recentSessions.length === 1);
+  assert.ok(Array.isArray(adminJson.recentFeedback) && adminJson.recentFeedback.length === 1);
+});
+
+test('test_analytics_proxy_guards_origin_and_strips_cookies', async () => {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const eventProxy = require('../functions/api/analytics/event.js') as {
+    onRequestPost: (ctx: {
+      request: Request;
+      env: { PLAUSIBLE_ORIGIN?: string };
+    }) => Promise<Response>;
+  };
+
+  // Cross-origin POST is rejected with 403
+  const badOriginRes = await eventProxy.onRequestPost({
+    request: new Request('https://tohe-ulis.pages.dev/api/analytics/event', {
+      method: 'POST',
+      headers: { Origin: 'https://evil.example', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ n: 'pageview', d: 'tohe-ulis.pages.dev' }),
+    }),
+    env: {},
+  });
+  assert.equal(badOriginRes.status, 403);
+
+  // Oversized payload is rejected with 413
+  const bigRes = await eventProxy.onRequestPost({
+    request: new Request('https://tohe-ulis.pages.dev/api/analytics/event', {
+      method: 'POST',
+      headers: { Origin: 'https://tohe-ulis.pages.dev', 'Content-Type': 'application/json' },
+      body: 'x'.repeat(5000),
+    }),
+    env: {},
+  });
+  assert.equal(bigRes.status, 413);
+
+  // Valid same-origin POST forwards without Cookie/Authorization headers
+  const originalFetch = globalThis.fetch;
+  let forwardedUrl = '';
+  let forwardedHeaders: Record<string, string> = {};
+  globalThis.fetch = (async (url: string | URL | Request, init?: RequestInit) => {
+    forwardedUrl = String(url);
+    forwardedHeaders = (init?.headers ?? {}) as Record<string, string>;
+    return new Response(null, { status: 202 });
+  }) as typeof fetch;
+
+  try {
+    const okRes = await eventProxy.onRequestPost({
+      request: new Request('https://tohe-ulis.pages.dev/api/analytics/event', {
+        method: 'POST',
+        headers: {
+          Origin: 'https://tohe-ulis.pages.dev',
+          'Content-Type': 'application/json',
+          'User-Agent': 'TestBrowser/1.0',
+          'CF-Connecting-IP': '203.0.113.10',
+          Cookie: 'session=secret',
+          Authorization: 'Bearer secret',
+        },
+        body: JSON.stringify({ n: 'mode_start', d: 'tohe-ulis.pages.dev' }),
+      }),
+      env: {},
+    });
+    assert.equal(okRes.status, 202);
+    assert.equal(forwardedUrl, 'https://plausible.io/api/event');
+    assert.equal('Cookie' in forwardedHeaders, false);
+    assert.equal('Authorization' in forwardedHeaders, false);
+    assert.equal(forwardedHeaders['X-Forwarded-For'], '203.0.113.10');
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
 });

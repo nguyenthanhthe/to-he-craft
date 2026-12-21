@@ -1,4 +1,7 @@
 # Security headers cho Cloudflare Pages (file này được phục vụ tại root của out/)
+# Note: When adding a Content-Security-Policy header, allow only the configured
+# cookieless analytics origin (https://plausible.io or first-party /api/analytics/*)
+# in script-src and connect-src.
 /*
   X-Frame-Options: DENY
   X-Content-Type-Options: nosniff

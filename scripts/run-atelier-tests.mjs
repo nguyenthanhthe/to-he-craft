@@ -13,6 +13,9 @@ const root = process.cwd();
 const testEntry = resolve(root, 'tests', 'atelier-engine.test.ts');
 const wallApiFile = resolve(root, 'functions', 'api', 'wall.js');
 const ttsApiFile = resolve(root, 'functions', 'api', 'tts.js');
+const telemetryApiFile = resolve(root, 'functions', 'api', 'telemetry.js');
+const analyticsScriptApiFile = resolve(root, 'functions', 'api', 'analytics', 'script.js');
+const analyticsEventApiFile = resolve(root, 'functions', 'api', 'analytics', 'event.js');
 
 async function walkFiles(dir) {
   const entries = await readdir(dir, { withFileTypes: true });
@@ -58,7 +61,13 @@ const workDir = await mkdtemp(join(tmpdir(), 'tohe-atelier-tests-'));
 
 try {
   const rootFiles = [testEntry];
-  for (const apiFile of [wallApiFile, ttsApiFile]) {
+  for (const apiFile of [
+    wallApiFile,
+    ttsApiFile,
+    telemetryApiFile,
+    analyticsScriptApiFile,
+    analyticsEventApiFile,
+  ]) {
     try {
       await readFile(apiFile, 'utf8');
       rootFiles.push(apiFile);

@@ -30,6 +30,7 @@ import { mixPigments } from '@/atelier/engine/pigmentRecipes';
 import type { PostcardPayload } from '@/atelier/engine/postcardExporter';
 import { PostcardModal } from '@/atelier/components/PostcardModal';
 import { buildStudyPinUrl, normalizeWallCode } from '@/lib/routes';
+import { installGlobalErrorTracking, trackEvent } from '@/lib/analytics';
 import { LandingScreen } from './LandingScreen';
 import { GameStallScreen, type PlayMode } from './GameStallScreen';
 import { PhotoBoothModal } from './PhotoBoothModal';
@@ -156,6 +157,35 @@ export function ToHeGameRoot() {
   const activeMode: PlayMode = wallCode ? 'stage-express' : playMode;
   const ui = getUiStrings(lang);
 
+  const analyticsCtxRef = useRef<{
+    lang: GameLangId;
+    glossLang: typeof glossLang;
+    playMode?: PlayMode;
+  }>({ lang, glossLang, playMode: activeView === 'play' ? activeMode : undefined });
+  const trackedStageWallRef = useRef<string>('');
+
+  useEffect(() => {
+    analyticsCtxRef.current = {
+      lang,
+      glossLang,
+      playMode: activeView === 'play' ? activeMode : undefined,
+    };
+  }, [lang, glossLang, activeView, activeMode]);
+
+  useEffect(() => {
+    return installGlobalErrorTracking(() => analyticsCtxRef.current);
+  }, []);
+
+  useEffect(() => {
+    if (!wallCode || trackedStageWallRef.current === wallCode) return;
+    trackedStageWallRef.current = wallCode;
+    trackEvent('mode_start', {
+      lang: analyticsCtxRef.current.lang,
+      glossLang: analyticsCtxRef.current.glossLang,
+      playMode: 'stage-express',
+    });
+  }, [wallCode]);
+
   // Sync <html lang> + browser tab title with the ONE active language on mount, hydration,
   // every language change, and if Next.js streaming metadata touches <title> post-mount.
   useEffect(() => {
@@ -181,9 +211,34 @@ export function ToHeGameRoot() {
   }, [lang, hasHydrated, activeView]);
 
   const toggleMute = () => setGameMuted(!audioState.muted);
+  const handleSelectLang = (nextLang: GameLangId) => {
+    if (nextLang !== lang) {
+      trackEvent('lang_change', {
+        lang: nextLang,
+        glossLang,
+        playMode: activeView === 'play' ? activeMode : undefined,
+      });
+    }
+    setLang(nextLang);
+  };
   const startMode = (mode: PlayMode) => {
+    trackEvent('mode_start', {
+      lang,
+      glossLang,
+      playMode: mode,
+    });
     setPlayMode(mode);
     setView('play');
+  };
+  const handleSwitchPlayMode = (nextMode: PlayMode) => {
+    if (nextMode !== playMode) {
+      trackEvent('mode_start', {
+        lang,
+        glossLang,
+        playMode: nextMode,
+      });
+    }
+    setPlayMode(nextMode);
   };
 
   const openSavedPostcard = (item: CollectedToHe) => {
@@ -226,7 +281,7 @@ export function ToHeGameRoot() {
           bestRushScore={bestRushScore}
           dailyCompletedToday={dailyCompletedToday}
           coins={coins}
-          onSelectLang={setLang}
+          onSelectLang={handleSelectLang}
           onCycleGloss={cycleGlossLang}
           onToggleMute={toggleMute}
           onStartPlay={() => startMode('orders')}
@@ -260,8 +315,8 @@ export function ToHeGameRoot() {
           showInitialCoach={hasHydrated && !coachSeen}
           collectionCount={collection.length}
           onGoHome={() => setView('landing')}
-          onSwitchPlayMode={(nextMode) => setPlayMode(nextMode)}
-          onSelectLang={setLang}
+          onSwitchPlayMode={handleSwitchPlayMode}
+          onSelectLang={handleSelectLang}
           onCycleGloss={cycleGlossLang}
           onSetAtmosphere={setAtmosphereOverride}
           onToggleMute={toggleMute}

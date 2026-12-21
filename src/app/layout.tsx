@@ -1,6 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import { Fraunces, JetBrains_Mono, Plus_Jakarta_Sans } from "next/font/google";
 import "./globals.css";
+import { getAnalyticsConfig } from "@/lib/analytics";
 import { SITE_CONFIG } from "@/lib/siteConfig";
 import { StoreHydrator } from "@/store/StoreHydrator";
 
@@ -50,11 +51,23 @@ export const metadata: Metadata = {
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
+  const analytics = getAnalyticsConfig();
+
   return (
     <html
       lang="en"
       className={`${jakarta.variable} ${fraunces.variable} ${jetbrainsMono.variable} h-full antialiased`}
     >
+      {analytics.enabled && (
+        <head>
+          <script
+            defer
+            data-domain={analytics.domain}
+            {...(analytics.apiEndpoint ? { "data-api": analytics.apiEndpoint } : {})}
+            src={analytics.scriptSrc}
+          />
+        </head>
+      )}
       <body className="min-h-full flex flex-col">
         <StoreHydrator />
         {children}

@@ -57,6 +57,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { CLAY_FACES, CULTURAL_ACCESSORIES, FOLK_BASES } from '@/atelier/data/atelierCatalog';
+import { trackEvent } from '@/lib/analytics';
 import {
   ACCESSORY_IDS,
   createDefaultDna,
@@ -422,10 +423,16 @@ export function GameStallScreen({
   } | null>(null);
   const benchWrapRef = useRef<HTMLDivElement | null>(null);
   const orderCompletedRef = useRef<boolean>(false);
+  const freeCompletedRef = useRef<boolean>(false);
+  const analyticsLangRef = useRef<{ lang: GameLangId; glossLang: GlossLang }>({ lang, glossLang });
   const squashUndoRecordedRef = useRef<boolean>(false);
   const orderStartRef = useRef<number>(0);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const toastSeqRef = useRef(0);
+
+  useEffect(() => {
+    analyticsLangRef.current = { lang, glossLang };
+  }, [lang, glossLang]);
 
   useEffect(() => {
     orderStartRef.current = Date.now();
@@ -527,6 +534,11 @@ export function GameStallScreen({
         const finalScore = rushScoreRef.current;
         if (finalScore > bestRushScore && finalScore > 0) setRushNewRecord(true);
         onRecordRushScore(finalScore);
+        trackEvent('mode_complete', {
+          lang: analyticsLangRef.current.lang,
+          glossLang: analyticsLangRef.current.glossLang,
+          playMode: 'rush',
+        });
         playGameSfx('sfx-celebrate', 0.72);
         fireHeritageConfetti(finalScore >= 600 ? 'grand' : 'normal');
       }
@@ -876,6 +888,11 @@ export function GameStallScreen({
       glazeUnlocked: result.glazeUnlocked,
     });
     if (playMode === 'daily') onCompleteDaily(dailyOrder.dateKey);
+    trackEvent('mode_complete', {
+      lang,
+      glossLang,
+      playMode,
+    });
 
     playGameSfx('sfx-whistle-tote', 0.76);
     fireHeritageConfetti(voiceAwarded || result.stars === 3 ? 'grand' : 'normal');
@@ -1085,6 +1102,11 @@ export function GameStallScreen({
       setStagePlanted(true);
       setCelebrationTick((t) => t + 1);
       fireHeritageConfetti('normal');
+      trackEvent('mode_complete', {
+        lang,
+        glossLang,
+        playMode: 'stage-express',
+      });
       const winCard = langProfile.handoverCards[1];
       onSaveResult({
         dna,
@@ -1099,7 +1121,7 @@ export function GameStallScreen({
         culturalTitleEn: culturalStory.titleEn,
       });
     }
-  }, [culturalStory.titleEn, culturalStory.titleVi, dna, lang, langProfile.handoverCards, onSaveResult, stagePlanted, stageSubmitting, wallCode]);
+  }, [culturalStory.titleEn, culturalStory.titleVi, dna, glossLang, lang, langProfile.handoverCards, onSaveResult, stagePlanted, stageSubmitting, wallCode]);
 
   const shuffledCards = useMemo(() => {
     const shift = orderIdx % 3;
@@ -2187,6 +2209,14 @@ export function GameStallScreen({
                     data-testid="to-serve-btn"
                     onClick={() => {
                       playGameSfx('sfx-bamboo-tap', 0.6);
+                      if (playMode === 'free' && !freeCompletedRef.current) {
+                        freeCompletedRef.current = true;
+                        trackEvent('mode_complete', {
+                          lang,
+                          glossLang,
+                          playMode: 'free',
+                        });
+                      }
                       setPhase('serve');
                     }}
                     className={ctaCls}
@@ -2522,6 +2552,7 @@ export function GameStallScreen({
         payload={postcardPayload}
         lang={lang}
         glossLang={glossLang}
+        playMode={playMode}
         wallCode={wallCode}
         onClose={() => setPostcardPayload(null)}
         onPlantToWall={wallCode ? () => void handlePlantToStage() : undefined}
@@ -2532,6 +2563,7 @@ export function GameStallScreen({
         dna={dna}
         lang={lang}
         glossLang={glossLang}
+        playMode={playMode}
         nativeLine={
           (langProfile.handoverCards.find((c) => c.tier === currentOrder.targetTier) ?? langProfile.handoverCards[1]).native
         }
