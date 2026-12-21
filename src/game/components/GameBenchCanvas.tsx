@@ -51,7 +51,8 @@ import {
   evaluateSculptGesture,
   getSculptStrokeCanvasPoints,
 } from '@/game/engine/accessoryAnchors';
-import { ToHe3DStudio, type DragPreview3D } from '@/game/engine/tohe3d/ToHe3DScene';
+import { evaluatePullZoneDrag } from '@/game/engine/sculptPullZones';
+import { ToHe3DStudio, type DragPreview3D, type PullVector2D } from '@/game/engine/tohe3d/ToHe3DScene';
 import type {
   CraftPhase,
   FestivalTimeOfDay,
@@ -199,7 +200,20 @@ export function GameBenchCanvas({
     samples: Array<{ x: number; y: number }>;
     progress: number;
     pointer: { x: number; y: number } | null;
-  }>({ active: false, samples: [], progress: 0, pointer: null });
+    pullOrigin: PullVector2D | null;
+    pullCurrent: PullVector2D | null;
+    pullStrength: number;
+    offTargetPulse: number;
+  }>({
+    active: false,
+    samples: [],
+    progress: 0,
+    pointer: null,
+    pullOrigin: null,
+    pullCurrent: null,
+    pullStrength: 0,
+    offTargetPulse: 0,
+  });
 
   const ptrRef = useRef({
     active: false,
@@ -277,7 +291,16 @@ export function GameBenchCanvas({
   useEffect(() => {
     phaseRef.current = phase;
     launchRef.current = { offset: 0, vel: 0 };
-    sculptDragRef.current = { active: false, samples: [], progress: 0, pointer: null };
+    sculptDragRef.current = {
+      active: false,
+      samples: [],
+      progress: 0,
+      pointer: null,
+      pullOrigin: null,
+      pullCurrent: null,
+      pullStrength: 0,
+      offTargetPulse: 0,
+    };
     if (phase === 'style') {
       // Gently reset view toward front 3/4 showcase when entering Style
       viewRef.current.yawVel = 0;
@@ -301,7 +324,16 @@ export function GameBenchCanvas({
     resetClaySim(simRef.current);
     metricsRef.current = { totalArc: 0, smoothArc: 0, reversals: 0, usedAutoAssist: false };
     kneadSampleRef.current = { lastX: 0, lastY: 0, prevDx: 0, prevDy: 0, hasDir: false, lastReportAt: 0 };
-    sculptDragRef.current = { active: false, samples: [], progress: 0, pointer: null };
+    sculptDragRef.current = {
+      active: false,
+      samples: [],
+      progress: 0,
+      pointer: null,
+      pullOrigin: null,
+      pullCurrent: null,
+      pullStrength: 0,
+      offTargetPulse: 0,
+    };
     lastReportedMixRef.current = 0;
     launchRef.current = { offset: 0, vel: 0 };
     whistlePulseRef.current = 0;
@@ -412,41 +444,48 @@ export function GameBenchCanvas({
       const sc = sculptRef.current;
       if (!mascotPickedRef.current || !sc || sc.completed) return;
       const strokeIdx = Math.min(1, sc.stepIndex) as 0 | 1;
-      const pts = getSculptStrokeCanvasPoints(rectRef.current, dnaRef.current.baseId, strokeIdx, dnaRef.current);
+      const zone2d = studioRef.current?.getSculptPullZoneNormalized(strokeIdx);
+      const pts = zone2d
+        ? [
+            { x: zone2d.origin.nx * width, y: zone2d.origin.ny * height },
+            { x: zone2d.target.nx * width, y: zone2d.target.ny * height },
+          ]
+        : getSculptStrokeCanvasPoints(rectRef.current, dnaRef.current.baseId, strokeIdx, dnaRef.current);
       if (pts.length < 2) return;
 
+      const offPulse = sculptDragRef.current.offTargetPulse;
       ctx.save();
-      // Soft glowing dashed guide trajectory
+      // Soft glowing dashed pull trajectory aligned with the 3D pull zone
       ctx.lineCap = 'round';
       ctx.lineJoin = 'round';
-      ctx.strokeStyle = 'rgba(255, 253, 246, 0.92)';
-      ctx.lineWidth = 7;
-      ctx.setLineDash([12, 10]);
+      ctx.strokeStyle = offPulse > 0.1 ? 'rgba(255, 241, 224, 0.96)' : 'rgba(255, 253, 246, 0.88)';
+      ctx.lineWidth = 6 + offPulse * 2.5;
+      ctx.setLineDash([11, 9]);
       ctx.lineDashOffset = -timeSec * 36;
       ctx.beginPath();
       pts.forEach((p, i) => (i === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y)));
       ctx.stroke();
 
-      ctx.strokeStyle = '#C93B2B';
-      ctx.lineWidth = 3.5;
+      ctx.strokeStyle = sculptDragRef.current.progress > 0.1 ? '#16A34A' : '#C93B2B';
+      ctx.lineWidth = 3.2;
       ctx.stroke();
       ctx.setLineDash([]);
 
-      // Start pulsing beacon & end arrowhead target
+      // Start pulsing beacon (subtle when 3D pinch ring is already rendered on the clay) & end arrowhead target
       const start = pts[0];
       const end = pts[pts.length - 1];
       const prev = pts[pts.length - 2];
-      const pulse = 1 + Math.sin(timeSec * 5.2) * 0.16;
+      const pulse = 1 + Math.sin(timeSec * 5.2) * 0.16 + offPulse * 0.28;
 
-      ctx.fillStyle = 'rgba(201, 59, 43, 0.22)';
+      ctx.fillStyle = offPulse > 0.1 ? 'rgba(239, 68, 68, 0.30)' : 'rgba(201, 59, 43, 0.20)';
       ctx.beginPath();
-      ctx.arc(start.x, start.y, 18 * pulse, 0, Math.PI * 2);
+      ctx.arc(start.x, start.y, 16 * pulse, 0, Math.PI * 2);
       ctx.fill();
       ctx.fillStyle = '#C93B2B';
       ctx.strokeStyle = '#FFFDF8';
-      ctx.lineWidth = 3;
+      ctx.lineWidth = 2.5;
       ctx.beginPath();
-      ctx.arc(start.x, start.y, 10, 0, Math.PI * 2);
+      ctx.arc(start.x, start.y, 8, 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
 
@@ -455,7 +494,7 @@ export function GameBenchCanvas({
       ctx.save();
       ctx.translate(end.x, end.y);
       ctx.rotate(ang);
-      ctx.fillStyle = '#F59E0B';
+      ctx.fillStyle = sculptDragRef.current.progress > 0.65 ? '#22C55E' : '#F59E0B';
       ctx.strokeStyle = '#1C140D';
       ctx.lineWidth = 2;
       ctx.beginPath();
@@ -472,7 +511,7 @@ export function GameBenchCanvas({
       const samples = sculptDragRef.current.samples;
       if (samples.length >= 2) {
         ctx.strokeStyle = '#F59E0B';
-        ctx.lineWidth = 5;
+        ctx.lineWidth = 4.5;
         ctx.beginPath();
         samples.forEach((p, i) => (i === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y)));
         ctx.stroke();
@@ -494,6 +533,9 @@ export function GameBenchCanvas({
 
       const v = viewRef.current;
       v.dentStrength = Math.max(0, v.dentStrength - dt * 3.8);
+      if (sculptDragRef.current.offTargetPulse > 0) {
+        sculptDragRef.current.offTargetPulse = Math.max(0, sculptDragRef.current.offTargetPulse - dt * 1.8);
+      }
       if (!ptrRef.current.isOrbiting) {
         v.yaw += v.yawVel * dt;
         v.yawVel *= Math.exp(-3.4 * dt);
@@ -527,6 +569,11 @@ export function GameBenchCanvas({
             dentStrength: v.dentStrength,
             sculptStep: mascotPickedRef.current ? (sc?.stepIndex ?? 2) : 0,
             sculptStrokeProgress: sculptDragRef.current.progress,
+            pullOrigin: curPhase === 'sculpt' ? sculptDragRef.current.pullOrigin : null,
+            pullCurrent: curPhase === 'sculpt' ? sculptDragRef.current.pullCurrent : null,
+            pullStrength: curPhase === 'sculpt' ? sculptDragRef.current.pullStrength : 0,
+            offTargetPulse: curPhase === 'sculpt' ? sculptDragRef.current.offTargetPulse : 0,
+            mascotPicked: mascotPickedRef.current,
             yaw: v.yaw,
             pitch: v.pitch,
             bounce: simRef.current.snapScale,
@@ -699,8 +746,21 @@ export function GameBenchCanvas({
       pushPointerTrail(simRef.current, x / w, y / h, accentHex);
       playGameSfx('sfx-clay-squish', 0.55, 80);
       syncMixProgress();
-    } else if (curPhase === 'sculpt' && mascotPickedRef.current && sculptRef.current && !sculptRef.current.completed) {
-      sculptDragRef.current = { active: true, samples: [{ x, y }], progress: 0, pointer: { x, y } };
+    } else if (curPhase === 'sculpt' && (!sculptRef.current || !sculptRef.current.completed)) {
+      const pullOrigin: PullVector2D = {
+        nx: Math.max(0, Math.min(1, x / Math.max(1, w))),
+        ny: Math.max(0, Math.min(1, y / Math.max(1, h))),
+      };
+      sculptDragRef.current = {
+        active: true,
+        samples: [{ x, y }],
+        progress: 0,
+        pointer: { x, y },
+        pullOrigin,
+        pullCurrent: pullOrigin,
+        pullStrength: 1,
+        offTargetPulse: sculptDragRef.current.offTargetPulse,
+      };
       playGameSfx('sfx-clay-squish', 0.45, 70);
     }
     wakeRef.current?.();
@@ -764,20 +824,45 @@ export function GameBenchCanvas({
         p.lastSquishX = x;
         p.lastSquishY = y;
       }
-    } else if (curPhase === 'sculpt' && sculptDragRef.current.active && sculptRef.current && !sculptRef.current.completed) {
+    } else if (curPhase === 'sculpt' && sculptDragRef.current.active && (!sculptRef.current || !sculptRef.current.completed)) {
       const sd = sculptDragRef.current;
+      sd.pullCurrent = {
+        nx: Math.max(0, Math.min(1, x / Math.max(1, w))),
+        ny: Math.max(0, Math.min(1, y / Math.max(1, h))),
+      };
+      sd.pullStrength = 1;
       const last = sd.samples[sd.samples.length - 1];
       if (!last || Math.hypot(x - last.x, y - last.y) >= 4) {
         sd.samples.push({ x, y });
-        const strokeIdx = Math.min(1, sculptRef.current.stepIndex) as 0 | 1;
-        const score = evaluateSculptGesture(rectRef.current, dnaRef.current.baseId, strokeIdx, sd.samples, dnaRef.current);
-        sd.progress = score.progress;
+        if (mascotPickedRef.current && sculptRef.current) {
+          const strokeIdx = Math.min(1, sculptRef.current.stepIndex) as 0 | 1;
+          const zone2d = !webglFailedRef.current ? studioRef.current?.getSculptPullZoneNormalized(strokeIdx) : null;
+          if (zone2d) {
+            const evalRes = evaluatePullZoneDrag(
+              { x: zone2d.origin.nx * w, y: zone2d.origin.ny * h },
+              { x: zone2d.target.nx * w, y: zone2d.target.ny * h },
+              zone2d.radiusNorm * Math.min(w, h),
+              sd.samples[0],
+              { x, y },
+              sd.samples,
+            );
+            sd.progress = evalRes.progress;
+          } else {
+            const score = evaluateSculptGesture(rectRef.current, dnaRef.current.baseId, strokeIdx, sd.samples, dnaRef.current);
+            sd.progress = score.progress;
+          }
+        }
       }
       sd.pointer = { x, y };
       if (Math.hypot(x - p.lastTrailX, y - p.lastTrailY) >= 8) {
         pushPointerTrail(simRef.current, x / w, y / h, '#F59E0B');
         p.lastTrailX = x;
         p.lastTrailY = y;
+      }
+      if (Math.hypot(x - p.lastSquishX, y - p.lastSquishY) >= 56) {
+        playGameSfx('sfx-clay-squish', 0.34, 120);
+        p.lastSquishX = x;
+        p.lastSquishY = y;
       }
     } else if (curPhase === 'style' && p.isCarving && combRef.current) {
       p.carveCurX = x;
@@ -818,15 +903,36 @@ export function GameBenchCanvas({
       sd.samples = [];
       sd.progress = 0;
       sd.pointer = null;
-      if (sculptRef.current && !sculptRef.current.completed && samples.length >= 2) {
+      sd.pullOrigin = null;
+      sd.pullCurrent = null;
+      sd.pullStrength = 0;
+      if (mascotPickedRef.current && sculptRef.current && !sculptRef.current.completed && samples.length >= 2) {
         const strokeIdx = Math.min(1, sculptRef.current.stepIndex) as 0 | 1;
-        const score = evaluateSculptGesture(rectRef.current, dnaRef.current.baseId, strokeIdx, samples, dnaRef.current);
-        let pathLen = 0;
-        for (let i = 1; i < samples.length; i += 1) {
-          pathLen += Math.hypot(samples[i].x - samples[i - 1].x, samples[i].y - samples[i - 1].y);
+        const zone2d = !webglFailedRef.current ? studioRef.current?.getSculptPullZoneNormalized(strokeIdx) : null;
+        if (zone2d) {
+          const evalRes = evaluatePullZoneDrag(
+            { x: zone2d.origin.nx * w, y: zone2d.origin.ny * h },
+            { x: zone2d.target.nx * w, y: zone2d.target.ny * h },
+            zone2d.radiusNorm * Math.min(w, h),
+            samples[0],
+            samples[samples.length - 1],
+            samples,
+          );
+          if (evalRes.complete) {
+            onSculptStroke?.(evalRes.accuracy);
+          } else if (evalRes.offTarget) {
+            sd.offTargetPulse = 1;
+            onSculptStroke?.(0);
+          }
+        } else {
+          const score = evaluateSculptGesture(rectRef.current, dnaRef.current.baseId, strokeIdx, samples, dnaRef.current);
+          let pathLen = 0;
+          for (let i = 1; i < samples.length; i += 1) {
+            pathLen += Math.hypot(samples[i].x - samples[i - 1].x, samples[i].y - samples[i - 1].y);
+          }
+          if (score.complete) onSculptStroke?.(score.accuracy);
+          else if (pathLen > 24) onSculptStroke?.(0);
         }
-        if (score.complete) onSculptStroke?.(score.accuracy);
-        else if (pathLen > 24) onSculptStroke?.(0);
       }
       wakeRef.current?.();
       return;
@@ -875,7 +981,16 @@ export function GameBenchCanvas({
       kneadSampleRef.current.hasDir = false;
       reportMetrics(true);
     }
-    sculptDragRef.current = { active: false, samples: [], progress: 0, pointer: null };
+    sculptDragRef.current = {
+      active: false,
+      samples: [],
+      progress: 0,
+      pointer: null,
+      pullOrigin: null,
+      pullCurrent: null,
+      pullStrength: 0,
+      offTargetPulse: 0,
+    };
     e.currentTarget.releasePointerCapture?.(e.pointerId);
     wakeRef.current?.();
   };

@@ -36,6 +36,15 @@ import {
   getAccessoryAnchor,
   type AnchoredAccessoryId,
 } from '@/game/engine/accessoryAnchors';
+import {
+  MASCOT_PULL_ZONES_3D,
+  computePartEmergenceTransform,
+  computeVertexPullDeformation,
+  evaluatePullZoneDrag,
+} from '@/game/engine/sculptPullZones';
+import { buildMascot3D } from '@/game/engine/tohe3d/mascots3d';
+import type { ClayMaterialSet } from '@/game/engine/tohe3d/clayMaterials';
+import * as THREE from 'three';
 import { foldGain, mapVideoLandmarkToViewfinder } from '@/game/engine/foldMath';
 import { scoreSpokenMatch } from '@/game/audio/voiceCoach';
 import { getCulturalBridge } from '@/game/data/culturalBridges';
@@ -1739,3 +1748,141 @@ test('test_mascot_accessory_anchors_60_grid_and_hat_invariants', () => {
   }
   assert.equal(totalChecked, 60);
 });
+
+test('test_phase2_pull_zones_all_10_mascots_and_emergence_math', () => {
+  // Mock minimal ClayMaterialSet (no DOM canvas required) to test all 10 3D mascot builders
+  const dummyPhys = new THREE.MeshPhysicalMaterial({ color: '#D63228' });
+  const dummyStd = new THREE.MeshStandardMaterial({ color: '#F3B63A' });
+  const mockMats: ClayMaterialSet = {
+    primary: dummyPhys,
+    accent: dummyPhys,
+    cream: dummyPhys,
+    blush: dummyPhys,
+    gold: dummyStd,
+    crimson: dummyPhys,
+    jade: dummyPhys,
+    navy: dummyPhys,
+    charcoal: dummyPhys,
+    eye: dummyPhys,
+    bamboo: dummyStd,
+    straw: dummyStd,
+    wood: dummyStd,
+    fur: dummyStd,
+    paper: dummyStd,
+    dispose: () => {
+      dummyPhys.dispose();
+      dummyStd.dispose();
+    },
+  };
+
+  for (const baseId of FOLK_BASE_IDS) {
+    const zones = MASCOT_PULL_ZONES_3D[baseId];
+    assert.equal(zones.length, 2, `${baseId} must define exactly 2 pull zones`);
+    for (const z of zones) {
+      const len = Math.hypot(z.pullDir[0], z.pullDir[1], z.pullDir[2]);
+      assert.ok(len >= 0.3, `${baseId}/${z.id} pullDir should have meaningful pull length`);
+      assert.ok(z.radius >= 0.2, `${baseId}/${z.id} radius should be generous`);
+
+      // At progress 0: hidden; at progress 0.5: emerging; at progress 1: exact identity (zero socket drift)
+      const t0 = computePartEmergenceTransform(z, 0);
+      assert.equal(t0.visible, false);
+      const tMid = computePartEmergenceTransform(z, 0.5);
+      assert.equal(tMid.visible, true);
+      assert.ok(tMid.scale > 0.2 && tMid.scale < 1.0);
+      const t1 = computePartEmergenceTransform(z, 1);
+      assert.equal(t1.visible, true);
+      assert.equal(t1.scale, 1);
+      assert.deepEqual(t1.position, [0, 0, 0]);
+    }
+
+    const built = buildMascot3D(baseId, 'smile', mockMats);
+    assert.ok(built.coreGroup.children.length > 0, `${baseId} coreGroup must contain meshes`);
+    assert.ok(built.sculptParts[0].children.length > 0, `${baseId} sculptParts[0] must contain meshes`);
+    assert.ok(built.sculptParts[1].children.length > 0, `${baseId} sculptParts[1] must contain meshes`);
+    assert.equal(built.pullZones.length, 2);
+  }
+  mockMats.dispose();
+
+  // Screen-projected directional drag evaluation: on-target pull completes with high accuracy
+  const onTarget = evaluatePullZoneDrag(
+    { x: 200, y: 200 },
+    { x: 200, y: 110 },
+    36,
+    { x: 204, y: 198 },
+    { x: 198, y: 115 },
+    [
+      { x: 204, y: 198 },
+      { x: 201, y: 155 },
+      { x: 198, y: 115 },
+    ],
+  );
+  assert.equal(onTarget.nearZone, true);
+  assert.equal(onTarget.complete, true);
+  assert.equal(onTarget.offTarget, false);
+  assert.ok(onTarget.progress >= 0.85);
+  assert.ok(onTarget.accuracy >= 0.85, `Expected masterpiece accuracy, got ${onTarget.accuracy}`);
+
+  // Off-target drag on the opposite side does not complete and signals offTarget=true
+  const offTarget = evaluatePullZoneDrag(
+    { x: 200, y: 200 },
+    { x: 200, y: 110 },
+    36,
+    { x: 70, y: 310 },
+    { x: 30, y: 330 },
+    [
+      { x: 70, y: 310 },
+      { x: 50, y: 320 },
+      { x: 30, y: 330 },
+    ],
+  );
+  assert.equal(offTarget.nearZone, false);
+  assert.equal(offTarget.complete, false);
+  assert.equal(offTarget.offTarget, true);
+  assert.equal(offTarget.progress, 0);
+
+  // Vertex pull-and-pinch deformation stretches nearby vertex toward pull vector and tapers completed zones
+  const [px, py, pz] = computeVertexPullDeformation({
+    bx: 0.2,
+    by: 0.3,
+    bz: 0.4,
+    originX: 0.2,
+    originY: 0.3,
+    originZ: 0.4,
+    pullX: 0.0,
+    pullY: 0.45,
+    pullZ: 0.0,
+    radius: 0.46,
+    completedZones: [],
+    breathe: 1.0,
+  });
+  assert.ok(py > 0.70, `Vertex at pull origin should stretch along +Y (got ${py})`);
+  assert.ok(Math.abs(px - 0.2) < 1e-6 && Math.abs(pz - 0.4) < 1e-6);
+
+  const [tx, ty, tz] = computeVertexPullDeformation({
+    bx: 0.4,
+    by: 0.2,
+    bz: 0.3,
+    originX: 0,
+    originY: 0,
+    originZ: 0,
+    pullX: 0,
+    pullY: 0,
+    pullZ: 0,
+    radius: 0.46,
+    completedZones: [{ x: 0.4, y: 0.2, z: 0.3, radius: 0.3, weight: 1 }],
+    breathe: 1.0,
+  });
+  assert.ok(
+    Math.hypot(tx, ty, tz) < Math.hypot(0.4, 0.2, 0.3),
+    'Completed zone taper should shrink blank vertex radius inward to prevent Z-fighting',
+  );
+
+  // Guard: uniform whole-model scaling (morphSX / morphSY) must remain removed from ToHe3DScene.ts
+  const sceneSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/game/engine/tohe3d/ToHe3DScene.ts'),
+    'utf8',
+  );
+  assert.equal(sceneSrc.includes('morphSX'), false, 'morphSX must be removed from ToHe3DScene.ts');
+  assert.equal(sceneSrc.includes('morphSY'), false, 'morphSY must be removed from ToHe3DScene.ts');
+});
+

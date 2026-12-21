@@ -29,7 +29,12 @@ import {
   type MascotSockets,
   type SkewerAssembly,
 } from './accessories3d';
-import { buildMascot3D } from './mascots3d';
+import { buildMascot3D, type BuiltMascot3D } from './mascots3d';
+import {
+  computePartEmergenceTransform,
+  computeVertexPullDeformation,
+  type SculptPullZone3D,
+} from '@/game/engine/sculptPullZones';
 
 export interface DragPreview3D {
   accId: Exclude<AccessoryId, 'none'>;
@@ -37,6 +42,12 @@ export interface DragPreview3D {
   nx: number;
   ny: number;
   snapped: boolean;
+}
+
+export interface PullVector2D {
+  /** Normalized canvas coordinates 0..1 */
+  nx: number;
+  ny: number;
 }
 
 export interface Scene3DState {
@@ -53,6 +64,16 @@ export interface Scene3DState {
   /** 0..2 sculpt step progress */
   sculptStep: number;
   sculptStrokeProgress: number;
+  /** Live Phase 2 clay pull drag origin in normalized [0..1] canvas space */
+  pullOrigin?: PullVector2D | null;
+  /** Live Phase 2 clay pull current pointer in normalized [0..1] canvas space */
+  pullCurrent?: PullVector2D | null;
+  /** 0..1 live pull strength while dragging */
+  pullStrength?: number;
+  /** 0..1 off-target rebound pulse to highlight the active pull zone */
+  offTargetPulse?: number;
+  /** Whether a mascot has been selected in Phase 2 */
+  mascotPicked?: boolean;
   /** Interactive 360° turntable yaw (radians) */
   yaw: number;
   pitch: number;
@@ -92,12 +113,16 @@ export class ToHe3DStudio {
   private doughGroup: THREE.Group;
   private doughMesh: THREE.Mesh;
   private doughBasePos: Float32Array;
+  private sculptBlankBasePos: Float32Array;
   private doughCanvas: HTMLCanvasElement;
   private doughTexture: THREE.CanvasTexture;
   private doughMat: THREE.MeshPhysicalMaterial;
   private doughWhistleRings: THREE.Mesh[];
   private figurinePivot: THREE.Group;
   private socketRing: THREE.Mesh;
+  private pullZoneGroup: THREE.Group;
+  private pullZoneRing: THREE.Mesh;
+  private pullZoneCore: THREE.Mesh;
   private particlePoints: THREE.Points;
   private particlePositions: Float32Array;
   private particleSeeds: Float32Array;
@@ -105,6 +130,7 @@ export class ToHe3DStudio {
 
   private activeClayMats: ClayMaterialSet | null = null;
   private activeSkewer: SkewerAssembly | null = null;
+  private activeMascot: BuiltMascot3D | null = null;
   private activeSockets: MascotSockets | null = null;
   private activePreviewGroup: THREE.Group | null = null;
   private activePreviewKey = '';
@@ -112,6 +138,18 @@ export class ToHe3DStudio {
   private lastDoughPaintKey = '';
   private lastAtmo: FestivalTimeOfDay | null = null;
   private bgTextures: Partial<Record<FestivalTimeOfDay, THREE.CanvasTexture>> = {};
+  private doughOnSkewer = false;
+  private doughMatInSculptMode = false;
+  private raycaster = new THREE.Raycaster();
+  private pullSpringOrigin = new THREE.Vector3(0, 0.2, 0.45);
+  private pullSpringVec = new THREE.Vector3();
+  private pullSpringVel = new THREE.Vector3();
+  private lastObservedSculptStep = 0;
+  private lastObservedBaseId: string | null = null;
+  private autoPullStep: 0 | 1 | null = null;
+  private autoPullT = 0;
+  private blankFadeT = 0;
+  private lastRenderTimeSec = 0;
   private disposed = false;
 
   constructor(canvas: HTMLCanvasElement) {
@@ -194,7 +232,19 @@ export class ToHe3DStudio {
 
     const doughGeo = new THREE.SphereGeometry(0.95, 36, 26);
     const posAttr = doughGeo.attributes.position as THREE.BufferAttribute;
-    // Slightly flatten into a plump steamed rice-dough mound resting on the tray
+    // Build Phase 2 ovoid clay blank base positions (envelops mascot torso+head on the bamboo skewer)
+    this.sculptBlankBasePos = new Float32Array(posAttr.array.length);
+    for (let i = 0; i < posAttr.count; i += 1) {
+      const ux = posAttr.getX(i) / 0.95;
+      const uy = posAttr.getY(i) / 0.95;
+      const uz = posAttr.getZ(i) / 0.95;
+      // Plump pear/ovoid clay lump resting snugly on the bamboo skewer
+      const pinchTop = uy > 0 ? 1 - uy * 0.08 : 1 + uy * 0.05;
+      this.sculptBlankBasePos[i * 3] = ux * 0.52 * pinchTop;
+      this.sculptBlankBasePos[i * 3 + 1] = uy * 0.64;
+      this.sculptBlankBasePos[i * 3 + 2] = uz * 0.48 * pinchTop;
+    }
+    // Slightly flatten into a plump steamed rice-dough mound resting on the tray for Phase 1
     for (let i = 0; i < posAttr.count; i += 1) {
       const x = posAttr.getX(i);
       const y = posAttr.getY(i);
@@ -213,7 +263,7 @@ export class ToHe3DStudio {
     this.doughWhistleRings = whistleRings;
     this.stageRoot.add(this.doughGroup);
 
-    // Phase 3/4 Figurine turntable pivot
+    // Phase 2/3/4 Figurine turntable pivot
     this.figurinePivot = new THREE.Group();
     this.figurinePivot.position.set(0, 0.34, 0.15);
     this.stageRoot.add(this.figurinePivot);
@@ -228,6 +278,30 @@ export class ToHe3DStudio {
     this.socketRing = new THREE.Mesh(new THREE.RingGeometry(0.32, 0.42, 32), ringMat);
     this.socketRing.visible = false;
     this.figurinePivot.add(this.socketRing);
+
+    // Glowing 3D pinch-zone indicator for Phase 2 pull-to-emerge zones
+    this.pullZoneGroup = new THREE.Group();
+    this.pullZoneGroup.name = 'sculpt-pull-zone-indicator';
+    const pullRingMat = new THREE.MeshBasicMaterial({
+      color: '#F59E0B',
+      transparent: true,
+      opacity: 0.86,
+      side: THREE.DoubleSide,
+      depthTest: false,
+    });
+    this.pullZoneRing = new THREE.Mesh(new THREE.RingGeometry(0.16, 0.23, 28), pullRingMat);
+    this.pullZoneRing.renderOrder = 10;
+    const pullCoreMat = new THREE.MeshBasicMaterial({
+      color: '#FFFBEB',
+      transparent: true,
+      opacity: 0.78,
+      depthTest: false,
+    });
+    this.pullZoneCore = new THREE.Mesh(new THREE.SphereGeometry(0.085, 14, 12), pullCoreMat);
+    this.pullZoneCore.renderOrder = 11;
+    this.pullZoneGroup.add(this.pullZoneRing, this.pullZoneCore);
+    this.pullZoneGroup.visible = false;
+    this.figurinePivot.add(this.pullZoneGroup);
 
     // Floating sunlit dust motes / golden petals / lantern fireflies
     const count = 28;
@@ -572,8 +646,14 @@ export class ToHe3DStudio {
     if (key === this.lastModelKey) return;
     this.lastModelKey = key;
 
-    // Clear previous figurine meshes cleanly (keep socketRing)
-    const toRemove = this.figurinePivot.children.filter((c) => c !== this.socketRing && c !== this.activePreviewGroup);
+    // Clear previous figurine meshes cleanly (keep socketRing, pullZoneGroup, doughMesh, activePreviewGroup)
+    const toRemove = this.figurinePivot.children.filter(
+      (c) =>
+        c !== this.socketRing &&
+        c !== this.pullZoneGroup &&
+        c !== this.doughMesh &&
+        c !== this.activePreviewGroup,
+    );
     for (const c of toRemove) {
       this.figurinePivot.remove(c);
       disposeObjectTree(c);
@@ -588,6 +668,7 @@ export class ToHe3DStudio {
     this.figurinePivot.add(skewer.group);
 
     const mascot = buildMascot3D(dna.baseId, dna.faceId, mats);
+    this.activeMascot = mascot;
     this.activeSockets = mascot.sockets;
     this.figurinePivot.add(mascot.group);
 
@@ -677,6 +758,147 @@ export class ToHe3DStudio {
     return { nx: (wp.x + 1) * 0.5, ny: (1 - wp.y) * 0.5 };
   }
 
+  /**
+   * Project the active Phase 2 3D pull zone's anchor, target endpoint, and grab radius into
+   * normalized [0..1] canvas coordinates so drags evaluate in 3D screen-projected space.
+   */
+  getSculptPullZoneNormalized(stepIndex: 0 | 1): {
+    origin: PullVector2D;
+    target: PullVector2D;
+    radiusNorm: number;
+  } | null {
+    if (!this.activeMascot) return null;
+    const zone: SculptPullZone3D = this.activeMascot.pullZones[stepIndex];
+    this.figurinePivot.updateMatrixWorld(true);
+    this.camera.updateMatrixWorld();
+
+    const originWorld = new THREE.Vector3(...zone.anchor).applyMatrix4(this.figurinePivot.matrixWorld);
+    const targetWorld = new THREE.Vector3(
+      zone.anchor[0] + zone.pullDir[0],
+      zone.anchor[1] + zone.pullDir[1],
+      zone.anchor[2] + zone.pullDir[2],
+    ).applyMatrix4(this.figurinePivot.matrixWorld);
+
+    const originNdc = originWorld.clone().project(this.camera);
+    const targetNdc = targetWorld.clone().project(this.camera);
+
+    const edgeWorld = originWorld.clone().add(new THREE.Vector3(zone.radius, 0, 0));
+    const edgeNdc = edgeWorld.project(this.camera);
+    const radiusNorm = Math.max(0.09, Math.min(0.22, Math.abs(edgeNdc.x - originNdc.x) * 0.5));
+
+    return {
+      origin: { nx: (originNdc.x + 1) * 0.5, ny: (1 - originNdc.y) * 0.5 },
+      target: { nx: (targetNdc.x + 1) * 0.5, ny: (1 - targetNdc.y) * 0.5 },
+      radiusNorm,
+    };
+  }
+
+  private mountDoughForPhase(onSkewer: boolean): void {
+    if (onSkewer && !this.doughOnSkewer) {
+      this.doughGroup.remove(this.doughMesh);
+      this.figurinePivot.add(this.doughMesh);
+      this.doughMesh.position.set(0, 0.16, 0);
+      this.doughMesh.rotation.set(0, 0, 0);
+      this.doughMesh.scale.setScalar(1);
+      this.doughOnSkewer = true;
+    } else if (!onSkewer && this.doughOnSkewer) {
+      this.figurinePivot.remove(this.doughMesh);
+      this.doughGroup.add(this.doughMesh);
+      this.doughMesh.position.set(-0.14, 0.18, 0.06);
+      this.doughMesh.rotation.set(0, 0, 0);
+      this.doughMesh.scale.setScalar(1);
+      this.doughOnSkewer = false;
+    }
+  }
+
+  private syncDoughMaterialForPhase(sculptMode: boolean): void {
+    if (sculptMode) {
+      if (!this.doughMatInSculptMode) {
+        this.doughMat.map = null;
+        this.doughMat.needsUpdate = true;
+        this.doughMatInSculptMode = true;
+      }
+      if (this.activeClayMats) {
+        const primary = this.activeClayMats.primary;
+        this.doughMat.color.copy(primary.color);
+        this.doughMat.roughness = primary.roughness;
+        this.doughMat.clearcoat = primary.clearcoat;
+        this.doughMat.clearcoatRoughness = primary.clearcoatRoughness;
+        this.doughMat.sheen = primary.sheen;
+        this.doughMat.sheenRoughness = primary.sheenRoughness;
+        this.doughMat.sheenColor.copy(primary.sheenColor);
+        this.doughMat.bumpScale = primary.bumpScale;
+      }
+    } else {
+      if (this.doughMatInSculptMode) {
+        this.doughMat.map = this.doughTexture;
+        this.doughMat.color.set('#FFFFFF');
+        this.doughMat.roughness = 0.48;
+        this.doughMat.clearcoat = 0.16;
+        this.doughMat.clearcoatRoughness = 0.42;
+        this.doughMat.sheen = 0.4;
+        this.doughMat.sheenRoughness = 0.62;
+        this.doughMat.sheenColor.set('#FFF7E8');
+        this.doughMat.bumpScale = 0.018;
+        this.doughMat.transparent = false;
+        this.doughMat.opacity = 1;
+        this.doughMat.depthWrite = true;
+        this.doughMat.needsUpdate = true;
+        this.doughMatInSculptMode = false;
+      }
+    }
+  }
+
+  /** Project normalized [0..1] pointer drag onto the clay blank's local 3D surface and camera plane. */
+  private computeLocalPullFromPointer(
+    origin: PullVector2D,
+    current: PullVector2D,
+  ): { originLocal: THREE.Vector3; pullLocal: THREE.Vector3 } {
+    this.doughMesh.updateWorldMatrix(true, false);
+    this.camera.updateMatrixWorld();
+
+    const doughWorldCenter = new THREE.Vector3();
+    this.doughMesh.getWorldPosition(doughWorldCenter);
+
+    const camForward = new THREE.Vector3();
+    this.camera.getWorldDirection(camForward);
+    const dragPlane = new THREE.Plane().setFromNormalAndCoplanarPoint(camForward, doughWorldCenter);
+
+    // Raycast origin onto a bounding sphere around the clay blank (fallback to clamped plane point)
+    const originNdc = new THREE.Vector2(origin.nx * 2 - 1, 1 - origin.ny * 2);
+    this.raycaster.setFromCamera(originNdc, this.camera);
+    const hitSphere = new THREE.Sphere(doughWorldCenter, 0.62);
+    const originWorld = new THREE.Vector3();
+    const hit = this.raycaster.ray.intersectSphere(hitSphere, originWorld);
+    if (!hit) {
+      this.raycaster.ray.intersectPlane(dragPlane, originWorld);
+      const offset = originWorld.clone().sub(doughWorldCenter);
+      if (offset.length() > 0.56) {
+        offset.setLength(0.56);
+        originWorld.copy(doughWorldCenter).add(offset);
+      }
+    }
+
+    // Project current pointer onto camera-facing plane through originWorld
+    const curPlane = new THREE.Plane().setFromNormalAndCoplanarPoint(camForward, originWorld);
+    const curNdc = new THREE.Vector2(current.nx * 2 - 1, 1 - current.ny * 2);
+    this.raycaster.setFromCamera(curNdc, this.camera);
+    const curWorld = new THREE.Vector3();
+    if (!this.raycaster.ray.intersectPlane(curPlane, curWorld)) {
+      curWorld.copy(originWorld);
+    }
+
+    const invMat = this.doughMesh.matrixWorld.clone().invert();
+    const originLocal = originWorld.clone().applyMatrix4(invMat);
+    const currentLocal = curWorld.clone().applyMatrix4(invMat);
+    const pullLocal = currentLocal.sub(originLocal);
+    if (pullLocal.length() > 0.72) {
+      pullLocal.setLength(0.72);
+    }
+
+    return { originLocal, pullLocal };
+  }
+
   resize(widthCss: number, heightCss: number, dpr: number): void {
     if (this.disposed) return;
     const w = Math.max(1, Math.round(widthCss));
@@ -691,8 +913,15 @@ export class ToHe3DStudio {
     if (this.disposed) return;
     this.applyAtmosphere(state.timeOfDay);
 
+    const dt =
+      this.lastRenderTimeSec > 0 && timeSec > this.lastRenderTimeSec
+        ? Math.min(0.05, Math.max(0.004, timeSec - this.lastRenderTimeSec))
+        : 0.016;
+    this.lastRenderTimeSec = timeSec;
+
     const isDoughView = state.phase === 'dye';
-    const isMorphingSculpt = state.phase === 'sculpt' && state.sculptStep < 2;
+    const isSculptPhase = state.phase === 'sculpt';
+    const mascotPicked = state.mascotPicked ?? true;
 
     // Smooth camera framing per phase
     const targetCamY = isDoughView ? 3.25 : 1.15;
@@ -716,8 +945,18 @@ export class ToHe3DStudio {
     (this.particlePoints.geometry.attributes.position as THREE.BufferAttribute).needsUpdate = true;
 
     if (isDoughView) {
+      this.mountDoughForPhase(false);
+      this.syncDoughMaterialForPhase(false);
+      this.doughMesh.visible = true;
       this.doughGroup.visible = true;
       this.figurinePivot.visible = false;
+      this.pullZoneGroup.visible = false;
+      this.blankFadeT = 0;
+      this.autoPullStep = null;
+      this.autoPullT = 0;
+      this.lastObservedSculptStep = 0;
+      this.pullSpringVec.set(0, 0, 0);
+      this.pullSpringVel.set(0, 0, 0);
 
       // Update dynamic swirling marbled texture on the 3D rice dough
       const p1Hex = getPigmentMeta(state.dna.p1).hex;
@@ -764,20 +1003,14 @@ export class ToHe3DStudio {
       this.syncFigurineModel(state.dna, state.glaze);
       this.syncDragPreview(state.dragPreviewAcc);
 
-      // Smooth sculpt morph scale during Phase 2 before final step finishes
-      const morphT = isMorphingSculpt
-        ? Math.min(1, (state.sculptStep + state.sculptStrokeProgress * 0.85) / 2)
-        : 1;
+      // Apply elastic squash & bounce (no uniform whole-model sculpt scaling)
       const squashFactor = 1 + (state.dna.squash / 100) * 0.36;
       const bounceX = 1 + state.bounce * 0.14;
       const bounceY = 1 - state.bounce * 0.10;
-      const morphSX = isMorphingSculpt ? 1.18 - morphT * 0.18 : 1;
-      const morphSY = isMorphingSculpt ? 0.66 + morphT * 0.34 : 1;
-
       this.figurinePivot.scale.set(
-        squashFactor * bounceX * morphSX,
-        (1 / Math.sqrt(squashFactor)) * bounceY * morphSY,
-        squashFactor * bounceX * morphSX,
+        squashFactor * bounceX,
+        (1 / Math.sqrt(squashFactor)) * bounceY,
+        squashFactor * bounceX,
       );
       this.figurinePivot.position.y =
         0.34 + Math.abs(Math.sin(state.bounce * Math.PI)) * 0.20 + state.flickOffset * 2.2;
@@ -786,6 +1019,217 @@ export class ToHe3DStudio {
       this.figurinePivot.rotation.y = state.yaw + idleSway;
       this.figurinePivot.rotation.x = state.pitch;
       this.figurinePivot.rotation.z = Math.sin(timeSec * 1.3) * 0.024;
+
+      if (isSculptPhase && this.activeMascot) {
+        this.mountDoughForPhase(true);
+        this.syncDoughMaterialForPhase(true);
+
+        // Reset sculpt transition trackers when switching mascots
+        if (this.lastObservedBaseId !== state.dna.baseId) {
+          this.lastObservedBaseId = state.dna.baseId;
+          this.lastObservedSculptStep = state.sculptStep;
+          this.autoPullStep = null;
+          this.autoPullT = 0;
+          this.blankFadeT = state.sculptStep >= 2 ? 1 : 0;
+          this.pullSpringVec.set(0, 0, 0);
+          this.pullSpringVel.set(0, 0, 0);
+        }
+
+        // Detect tap-assist step advancement (step incremented while clay blank was idle, not manually pulled)
+        if (state.sculptStep > this.lastObservedSculptStep && mascotPicked) {
+          const completedStep = Math.max(0, Math.min(1, state.sculptStep - 1)) as 0 | 1;
+          const hadManualPull = (state.pullStrength ?? 0) > 0.15 || this.pullSpringVec.length() > 0.12;
+          if (!hadManualPull) {
+            this.autoPullStep = completedStep;
+            this.autoPullT = 0;
+          }
+        } else if (state.sculptStep < this.lastObservedSculptStep) {
+          this.autoPullStep = null;
+          this.autoPullT = 0;
+        }
+        this.lastObservedSculptStep = state.sculptStep;
+
+        // Advance tap-assist automatic outward pull animation (~0.42s)
+        if (this.autoPullStep !== null) {
+          this.autoPullT = Math.min(1, this.autoPullT + dt / 0.42);
+          if (this.autoPullT >= 1) {
+            this.autoPullStep = null;
+          }
+        }
+
+        // Seamless cross-fade / shrink of residual clay blank after all pull zones finish
+        if (!mascotPicked || state.sculptStep < 2) {
+          this.blankFadeT = 0;
+        } else if (this.autoPullStep === null) {
+          this.blankFadeT = Math.min(1, this.blankFadeT + dt / 0.45);
+        }
+
+        const blankStillVisible = this.blankFadeT < 0.99;
+        this.doughMesh.visible = blankStillVisible;
+
+        // Update live elastic pull spring (manual drag OR tap-assist auto-pull OR elastic rebound)
+        const manualPullStrength = state.pullStrength ?? 0;
+        if (blankStillVisible) {
+          if (manualPullStrength > 0.01 && state.pullOrigin && state.pullCurrent) {
+            const { originLocal, pullLocal } = this.computeLocalPullFromPointer(
+              state.pullOrigin,
+              state.pullCurrent,
+            );
+            this.pullSpringOrigin.lerp(originLocal, 0.55);
+            const targetPull = pullLocal.multiplyScalar(Math.min(1, manualPullStrength));
+            this.pullSpringVec.lerp(targetPull, 0.48);
+            this.pullSpringVel.set(0, 0, 0);
+          } else if (this.autoPullStep !== null) {
+            const zone = this.activeMascot.pullZones[this.autoPullStep];
+            // Offset from figurinePivot to doughMesh local space (doughMesh is at y = 0.16)
+            this.pullSpringOrigin.set(zone.anchor[0], zone.anchor[1] - 0.16, zone.anchor[2]);
+            // Smooth pull outward then rebound wave
+            const wave = Math.sin(this.autoPullT * Math.PI);
+            this.pullSpringVec.set(
+              zone.pullDir[0] * wave * 0.92,
+              zone.pullDir[1] * wave * 0.92,
+              zone.pullDir[2] * wave * 0.92,
+            );
+            this.pullSpringVel.set(0, 0, 0);
+          } else {
+            // Underdamped harmonic spring for tactile elastic rice-dough rebound!
+            const k = 145;
+            const damping = 11.5;
+            this.pullSpringVel.x += (-k * this.pullSpringVec.x - damping * this.pullSpringVel.x) * dt;
+            this.pullSpringVel.y += (-k * this.pullSpringVec.y - damping * this.pullSpringVel.y) * dt;
+            this.pullSpringVel.z += (-k * this.pullSpringVec.z - damping * this.pullSpringVel.z) * dt;
+            this.pullSpringVec.addScaledVector(this.pullSpringVel, dt);
+            if (this.pullSpringVec.lengthSq() < 1e-6 && this.pullSpringVel.lengthSq() < 1e-6) {
+              this.pullSpringVec.set(0, 0, 0);
+              this.pullSpringVel.set(0, 0, 0);
+            }
+          }
+
+          // Taper completed pull zones inward on the clay blank to prevent Z-fighting
+          const completedZones: Array<{ x: number; y: number; z: number; radius: number; weight: number }> = [];
+          if (mascotPicked) {
+            for (let zi = 0; zi < 2; zi += 1) {
+              const zone = this.activeMascot.pullZones[zi];
+              let weight = 0;
+              if (zi < state.sculptStep) {
+                weight = this.autoPullStep === zi ? this.autoPullT : 1;
+              } else if (zi === state.sculptStep) {
+                weight = state.sculptStrokeProgress * 0.6;
+              }
+              if (weight > 0.01) {
+                completedZones.push({
+                  x: zone.anchor[0],
+                  y: zone.anchor[1] - 0.16,
+                  z: zone.anchor[2],
+                  radius: zone.radius * 1.15,
+                  weight,
+                });
+              }
+            }
+          }
+
+          // Directional pull-and-pinch vertex deformation pass on doughMesh
+          const posAttr = this.doughMesh.geometry.attributes.position as THREE.BufferAttribute;
+          const breathe = 1 + Math.sin(timeSec * 2.4) * 0.014;
+          for (let i = 0; i < posAttr.count; i += 1) {
+            const [vx, vy, vz] = computeVertexPullDeformation({
+              bx: this.sculptBlankBasePos[i * 3],
+              by: this.sculptBlankBasePos[i * 3 + 1],
+              bz: this.sculptBlankBasePos[i * 3 + 2],
+              originX: this.pullSpringOrigin.x,
+              originY: this.pullSpringOrigin.y,
+              originZ: this.pullSpringOrigin.z,
+              pullX: this.pullSpringVec.x,
+              pullY: this.pullSpringVec.y,
+              pullZ: this.pullSpringVec.z,
+              radius: 0.46,
+              completedZones,
+              breathe,
+            });
+            posAttr.setXYZ(i, vx, vy, vz);
+          }
+          posAttr.needsUpdate = true;
+          this.doughMesh.geometry.computeVertexNormals();
+
+          // Shrink & cross-fade blank smoothly into the torso on completion (zero Z-fighting)
+          const fadeEase = this.blankFadeT * this.blankFadeT * (3 - 2 * this.blankFadeT);
+          const blankScale = 1 - fadeEase * 0.52;
+          this.doughMesh.scale.setScalar(blankScale);
+          if (fadeEase > 0.02) {
+            this.doughMat.transparent = true;
+            this.doughMat.opacity = Math.max(0, 1 - fadeEase);
+            this.doughMat.depthWrite = false;
+          } else {
+            this.doughMat.transparent = false;
+            this.doughMat.opacity = 1;
+            this.doughMat.depthWrite = true;
+          }
+        }
+
+        // Progressive emergence of mascot core & step-aligned appendages
+        const { coreGroup, sculptParts, pullZones } = this.activeMascot;
+        if (!mascotPicked) {
+          coreGroup.visible = false;
+          sculptParts[0].visible = false;
+          sculptParts[1].visible = false;
+          this.pullZoneGroup.visible = false;
+        } else {
+          coreGroup.visible = true;
+          // Keep core inset slightly inside blank during steps 0/1 to prevent Z-fighting,
+          // then pop smoothly to 1.0 as blank shrinks & fades away
+          const baseCoreScale = state.sculptStep === 0 ? 0.80 : state.sculptStep === 1 ? 0.88 : 0.90;
+          const fadeEase = this.blankFadeT * this.blankFadeT * (3 - 2 * this.blankFadeT);
+          const coreScale = state.sculptStep >= 2 ? baseCoreScale + (1 - baseCoreScale) * fadeEase : baseCoreScale;
+          coreGroup.scale.setScalar(coreScale);
+
+          for (let idx = 0; idx < 2; idx += 1) {
+            let partProg = 0;
+            if (idx < state.sculptStep) {
+              partProg = this.autoPullStep === idx ? this.autoPullT : 1;
+            } else if (idx === state.sculptStep) {
+              partProg = Math.max(0, Math.min(1, state.sculptStrokeProgress));
+            }
+            const xform = computePartEmergenceTransform(pullZones[idx], partProg);
+            sculptParts[idx].visible = xform.visible;
+            sculptParts[idx].scale.setScalar(xform.scale);
+            sculptParts[idx].position.set(...xform.position);
+          }
+
+          // Glowing 3D pinch-zone halo on the active pull zone
+          if (state.sculptStep < 2) {
+            const activeZone = pullZones[state.sculptStep as 0 | 1];
+            const offPulse = state.offTargetPulse ?? 0;
+            this.pullZoneGroup.visible = true;
+            this.pullZoneGroup.position.set(...activeZone.anchor);
+            // Billboard ring gently toward camera
+            this.pullZoneGroup.quaternion.copy(this.camera.quaternion);
+            const pulse = 1 + Math.sin(timeSec * 5.2) * 0.14 + offPulse * 0.34;
+            this.pullZoneGroup.scale.setScalar(pulse);
+            const ringMat = this.pullZoneRing.material as THREE.MeshBasicMaterial;
+            const coreMat = this.pullZoneCore.material as THREE.MeshBasicMaterial;
+            ringMat.color.set(offPulse > 0.15 ? '#EF4444' : state.sculptStrokeProgress > 0.1 ? '#22C55E' : '#F59E0B');
+            ringMat.opacity = Math.min(1, 0.72 + Math.sin(timeSec * 4.5) * 0.16 + offPulse * 0.25);
+            coreMat.opacity = Math.min(1, 0.55 + Math.sin(timeSec * 5.2) * 0.22 + offPulse * 0.3);
+          } else {
+            this.pullZoneGroup.visible = false;
+          }
+        }
+      } else {
+        // Phase 3 & 4 (`style` / `serve`): full completed multi-tone figurine, zero blank residual
+        this.doughMesh.visible = false;
+        this.pullZoneGroup.visible = false;
+        this.blankFadeT = 1;
+        this.autoPullStep = null;
+        if (this.activeMascot) {
+          this.activeMascot.coreGroup.visible = true;
+          this.activeMascot.coreGroup.scale.setScalar(1);
+          for (const part of this.activeMascot.sculptParts) {
+            part.visible = true;
+            part.scale.setScalar(1);
+            part.position.set(0, 0, 0);
+          }
+        }
+      }
 
       // Whistle pulse & gentle lantern sway
       if (this.activeSkewer) {
