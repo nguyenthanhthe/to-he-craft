@@ -1,6 +1,6 @@
 # Cloud checkpoint
 
-- Windows scheduled sync was observed succeeding at 17:43 ICT after the initial repaired run. The coordination branch is not an integration branch; main remains 9d9b47e.
-- Gameplay candidate ba855f13 (local): worker finished isolated Challenge/Free state and reported 28/28 tests including six new cases. Challenge timing gated on Ready, Free untimed/unscored. This is a model-layer commit, not wired to the game screen.
-- Visual worker handed back desktop/mobile frame evidence for a silent, full-frame 2.5D standalone prototype. Verify the exact rendered artifact before asking for integration; do not count visual-only evidence as gameplay QA.
-- No new production deploy, merge or source push. OpenCode static QA is not runtime sign-off. Next: integrate behind a local candidate and verify an accessible silent cut into timed Challenge and untimed Free. Keep portrait focal points visible with cover cropping, preserve saves.
+- Owner decision: the Antigravity visual and standalone HTML preview are superseded. The old integration was stopped; do not reuse that visual candidate. Google Stitch supplies the images and the existing Motion package handles cuts in the real game.
+- Eight independent Stitch JPEGs downloaded and inspected: four landscape shots (1376×768) and four portrait shots (768×1376). No text or UI seen. Four shots show dough, pigment, shaping on bamboo, and completed tò he. Still frames are not runtime proof.
+- One local Codex integration candidate is running in an isolated review worktree. The previous gameplay commit ba855f13 is local, 28/28 tested on the model layer; Challenge clock after Ready, Free untimed. Await exact commit/build, portrait and desktop proof, then review only.
+- Windows sync published the stopped state for the prior integration on this coordination branch. Main remains 9d9b47e; no app code push, merge, or production deploy.
