@@ -140,9 +140,10 @@ import {
   VolumetricStudioDrawer,
 } from './VolumetricStudioControls';
 import {
-  VolumetricSdfVolume,
+  createVolumetricVolumeForMode,
   type VolumetricFigurineDoc,
   type VolumetricQuality,
+  type VolumetricSdfVolume,
   type VolumetricTool,
 } from '@/game/engine/tohe3d/volumetricSdf';
 import { PhotoBoothModal } from './PhotoBoothModal';
@@ -359,16 +360,13 @@ export function GameStallScreen({
   const dailyOrder = useMemo(() => getDailyFestivalOrder(), []);
 
   /* ───────────── Volumetric SDF Free Sculpt State (isolated to playMode === 'free') ───────────── */
-  const [volVolume] = useState<VolumetricSdfVolume>(() => {
-    const v = new VolumetricSdfVolume(
-      initialVolumetricDoc?.quality ?? 'balanced',
-      initialVolumetricDoc?.baseColorHex ?? getPigmentMeta('gac').hex,
-    );
-    if (initialVolumetricDoc) {
-      v.loadDoc(initialVolumetricDoc);
-    }
-    return v;
-  });
+  const [volVolume, setVolVolume] = useState<VolumetricSdfVolume | null>(() =>
+    createVolumetricVolumeForMode(
+      playMode,
+      initialVolumetricDoc,
+      getPigmentMeta('gac').hex,
+    ),
+  );
   const [volTool, setVolTool] = useState<VolumetricTool>('add');
   const [volSymmetry, setVolSymmetry] = useState(true);
   const [volQuality, setVolQuality] = useState<VolumetricQuality>(
@@ -378,10 +376,32 @@ export function GameStallScreen({
   const [volSmoothness, setVolSmoothness] = useState(75);
   const [volActiveDye, setVolActiveDye] = useState<PigmentId>('gac');
   const [volDrawerOpen, setVolDrawerOpen] = useState(true);
-  const [volStrokeCount, setVolStrokeCount] = useState(() => volVolume.getStrokeCount());
+  const [volStrokeCount, setVolStrokeCount] = useState(() => volVolume?.getStrokeCount() ?? 0);
   const [volRevision, setVolRevision] = useState(0);
   const [volAutoDowngraded, setVolAutoDowngraded] = useState(false);
   const benchStudioHandleRef = useRef<BenchStudioHandle | null>(null);
+
+  // Lazy-initialize volumetric SDF volume if playMode transitions into 'free' while mounted
+  useEffect(() => {
+    if (!isVolumetricFree || volVolume) return;
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (cancelled) return;
+      const next = createVolumetricVolumeForMode(
+        playMode,
+        initialVolumetricDoc,
+        getPigmentMeta('gac').hex,
+      );
+      if (!next) return;
+      setVolVolume(next);
+      setVolQuality(next.quality);
+      setVolStrokeCount(next.getStrokeCount());
+      setVolRevision((r) => r + 1);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [initialVolumetricDoc, isVolumetricFree, playMode, volVolume]);
 
   const volDyeLabels = useMemo<Record<PigmentId, string>>(
     () => ({
@@ -1145,12 +1165,13 @@ export function GameStallScreen({
   };
 
   const handleVolumetricStrokeEnd = useCallback(() => {
+    if (!volVolume) return;
     setVolStrokeCount(volVolume.getStrokeCount());
     onChangeVolumetricDraft?.(volVolume.exportDoc());
   }, [onChangeVolumetricDraft, volVolume]);
 
   const handleVolumetricUndo = useCallback(() => {
-    if (!volVolume.undoLastStroke()) return;
+    if (!volVolume || !volVolume.undoLastStroke()) return;
     playGameSfx('sfx-bamboo-tap', 0.55);
     setVolStrokeCount(volVolume.getStrokeCount());
     setVolRevision((r) => r + 1);
@@ -1158,6 +1179,7 @@ export function GameStallScreen({
   }, [onChangeVolumetricDraft, volVolume]);
 
   const handleVolumetricReset = useCallback(() => {
+    if (!volVolume) return;
     playGameSfx('sfx-clay-pop', 0.6);
     volVolume.resetMound(getPigmentMeta(volActiveDye).hex);
     setVolStrokeCount(0);
@@ -1168,7 +1190,7 @@ export function GameStallScreen({
 
   const handleVolumetricQuality = useCallback(
     (nextQuality: VolumetricQuality) => {
-      if (nextQuality === volQuality) return;
+      if (!volVolume || nextQuality === volQuality) return;
       playGameSfx('sfx-bamboo-tap', 0.5);
       volVolume.setQuality(nextQuality);
       setVolQuality(nextQuality);
@@ -1180,7 +1202,7 @@ export function GameStallScreen({
   );
 
   const handleVolumetricFrameSlow = useCallback(() => {
-    if (volQuality !== 'detailed') return;
+    if (!volVolume || volQuality !== 'detailed') return;
     volVolume.setQuality('balanced');
     setVolQuality('balanced');
     setVolAutoDowngraded(true);
@@ -1188,6 +1210,7 @@ export function GameStallScreen({
   }, [volQuality, volVolume]);
 
   const handleSaveVolumetricToShelf = useCallback(() => {
+    if (!volVolume) return;
     playGameSfx('sfx-whistle-tote', 0.72);
     const doc = volVolume.exportDoc();
     const snapshotDataUrl = benchStudioHandleRef.current?.captureSnapshot(384) ?? undefined;
@@ -1745,6 +1768,7 @@ export function GameStallScreen({
                     <img
                       src={langProfile.guestPortrait}
                       alt={langProfile.guestName}
+                      decoding="async"
                       className={cn(
                         'h-full w-full object-contain transition-transform duration-300',
                         guestMood === 'happy' && 'scale-110',
@@ -1849,7 +1873,7 @@ export function GameStallScreen({
                         onClick={() => announceWord(langProfile.bases[currentOrder.targetBase], lang, targetBlend.hex, true, true)}
                         className={chipCls(baseMatched)}
                       >
-                        <img src={CLAY_THUMB_PATH[currentOrder.targetBase]} alt="" className="size-4 shrink-0 object-contain" />
+                        <img src={CLAY_THUMB_PATH[currentOrder.targetBase]} alt="" decoding="async" className="size-4 shrink-0 object-contain" />
                         <span>{langProfile.bases[currentOrder.targetBase].native}</span>
                         {baseMatched && <Check className="size-3.5" aria-hidden="true" />}
                       </button>
@@ -1859,7 +1883,7 @@ export function GameStallScreen({
                         onClick={() => announceWord(langProfile.accessories[currentOrder.targetAcc], lang, '#D7A764', true, true)}
                         className={chipCls(accMatched)}
                       >
-                        <img src={ACC_THUMB_PATH[currentOrder.targetAcc]} alt="" className="size-4 shrink-0 object-contain" />
+                        <img src={ACC_THUMB_PATH[currentOrder.targetAcc]} alt="" decoding="async" className="size-4 shrink-0 object-contain" />
                         <span>{langProfile.accessories[currentOrder.targetAcc].native}</span>
                         {accMatched && <Check className="size-3.5" aria-hidden="true" />}
                       </button>
@@ -2174,7 +2198,7 @@ export function GameStallScreen({
                         title={locked && rule ? ui6.lockedMascotHint(rule.unlockCoins) : w.native}
                         className={cn(tileCls(active), 'relative !min-h-[4.4rem] flex-col !items-center !gap-0.5 !py-1.5 text-center lg:!min-h-20', locked && 'cursor-not-allowed opacity-60')}
                       >
-                        <img src={CLAY_THUMB_PATH[b.id]} alt="" className={cn('size-9 shrink-0 object-contain lg:size-11', locked && 'opacity-70 grayscale')} />
+                        <img src={CLAY_THUMB_PATH[b.id]} alt="" loading="lazy" decoding="async" className={cn('size-9 shrink-0 object-contain lg:size-11', locked && 'opacity-70 grayscale')} />
                         <span className="block max-w-full shrink-0 truncate text-[10px] font-bold leading-tight lg:text-xs">{w.native}</span>
                         {locked && rule ? (
                           <span className="inline-flex max-w-full shrink-0 items-center gap-0.5 truncate text-[9px] font-bold leading-tight text-[#916033]">
@@ -2303,7 +2327,7 @@ export function GameStallScreen({
                             }}
                             className={cn(tileCls(active), '!min-h-[4.25rem] touch-none flex-col !items-center !gap-0.5 !py-1.5 text-center lg:!min-h-20')}
                           >
-                            <img src={ACC_THUMB_PATH[id]} alt="" draggable={false} className="pointer-events-none size-9 shrink-0 object-contain lg:size-11" />
+                            <img src={ACC_THUMB_PATH[id]} alt="" loading="lazy" decoding="async" draggable={false} className="pointer-events-none size-9 shrink-0 object-contain lg:size-11" />
                             <span className="block max-w-full shrink-0 truncate text-[10px] font-bold leading-tight lg:text-xs">{w.native}</span>
                             <span className="hidden max-w-full shrink-0 truncate font-mono text-[9px] leading-tight text-[#6B5440] lg:block">{wordSub(w)}</span>
                           </button>

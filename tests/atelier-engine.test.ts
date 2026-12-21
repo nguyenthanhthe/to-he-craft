@@ -122,6 +122,8 @@ import {
 } from '@/atelier/lib/wallChannel';
 import {
   VolumetricSdfVolume,
+  createVolumetricVolumeForMode,
+  getVolumetricStartupChunkBudgets,
   sanitizeVolumetricDoc,
 } from '@/game/engine/tohe3d/volumetricSdf';
 import { extractChunkSurfaceNet } from '@/game/engine/tohe3d/volumetricMesher';
@@ -2038,6 +2040,77 @@ test('test_volumetric_surface_nets_mesher_watertight_normals_and_quality_switch'
   assert.equal(vol.setQuality('detailed'), true);
   assert.equal(vol.resolution, 48);
   assert.ok(vol.sampleSdf(0.5, 0.6, 0.1) < 0, 'detailed quality switch should preserve added clay');
+});
+
+test('test_volumetric_incremental_dirty_chunk_slicing_and_lazy_mode_allocation', () => {
+  // 1. Non-free play modes must skip VolumetricSdfVolume allocation completely
+  const guidedModes = ['orders', 'rush', 'daily', 'stage-express'] as const;
+  for (const mode of guidedModes) {
+    assert.equal(
+      createVolumetricVolumeForMode(mode, null, '#E11D48'),
+      null,
+      `playMode="${mode}" must not allocate VolumetricSdfVolume`,
+    );
+  }
+
+  // Free mode allocates and replays saved volumetric doc
+  const seedVol = new VolumetricSdfVolume('balanced', '#E11D48');
+  seedVol.applyStroke('add', [0.32, 0.42, 0.1], [0.5, 0.56, 0.1], 0.2, 0.14, '#EAB308', true);
+  const savedDoc = seedVol.exportDoc();
+  const freeVol = createVolumetricVolumeForMode('free', savedDoc, '#E11D48');
+  assert.ok(freeVol instanceof VolumetricSdfVolume, 'playMode="free" must allocate VolumetricSdfVolume');
+  assert.equal(freeVol.getStrokeCount(), 1, 'saved doc strokes should be replayed in free mode');
+
+  // 2. Incremental clearDirtyChunk + 3-frame center-first slicing matches full extraction triangle count
+  for (const quality of ['balanced', 'detailed'] as const) {
+    const vol = new VolumetricSdfVolume(quality, '#E11D48');
+    vol.applyStroke('add', [0.35, 0.5, 0.08], [0.52, 0.62, 0.08], 0.2, 0.14, '#EAB308', true);
+
+    vol.markAllChunksDirty();
+    let fullVerts = 0;
+    let fullTris = 0;
+    for (const chunkIdx of vol.getDirtyChunkIndices()) {
+      const [cx, cy, cz] = vol.decodeChunkIndex(chunkIdx);
+      const mesh = extractChunkSurfaceNet(vol, cx, cy, cz);
+      fullVerts += mesh.vertexCount;
+      fullTris += mesh.triangleCount;
+    }
+    vol.clearDirtyChunks();
+    assert.equal(vol.hasDirtyChunks(), false);
+
+    vol.markAllChunksDirty();
+    const totalChunks = vol.chunksPerAxis ** 3;
+    const budgets = getVolumetricStartupChunkBudgets(totalChunks);
+    const frameBudgets = [budgets.initial, budgets.followup, budgets.followup];
+    let slicedVerts = 0;
+    let slicedTris = 0;
+    let firstFrameTris = 0;
+    let framesUsed = 0;
+    const processed = new Set<number>();
+
+    for (const budget of frameBudgets) {
+      if (!vol.hasDirtyChunks()) break;
+      framesUsed += 1;
+      const batch = vol.getDirtyChunkIndicesCenterFirst().slice(0, budget);
+      for (const chunkIdx of batch) {
+        assert.equal(processed.has(chunkIdx), false, 'chunk must not be meshed twice');
+        processed.add(chunkIdx);
+        const [cx, cy, cz] = vol.decodeChunkIndex(chunkIdx);
+        const mesh = extractChunkSurfaceNet(vol, cx, cy, cz);
+        slicedVerts += mesh.vertexCount;
+        slicedTris += mesh.triangleCount;
+        if (framesUsed === 1) firstFrameTris += mesh.triangleCount;
+        vol.clearDirtyChunk(chunkIdx);
+      }
+    }
+
+    assert.equal(vol.hasDirtyChunks(), false, `${quality}: all chunks should finish within 3 frames`);
+    assert.equal(processed.size, totalChunks, `${quality}: every chunk must be processed once`);
+    assert.ok(framesUsed <= 3, `${quality}: expected <= 3 frames, got ${framesUsed}`);
+    assert.ok(firstFrameTris > 0, `${quality}: center-first frame 1 must extract clay mound geometry`);
+    assert.equal(slicedVerts, fullVerts, `${quality}: sliced vertex count must match full extraction`);
+    assert.equal(slicedTris, fullTris, `${quality}: sliced triangle count must match full extraction`);
+  }
 });
 
 test('test_harden_out_secret_scan_and_no_obfuscation', () => {

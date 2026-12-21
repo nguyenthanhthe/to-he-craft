@@ -32,6 +32,7 @@ import {
 import { buildMascot3D } from './mascots3d';
 import { extractChunkSurfaceNet } from './volumetricMesher';
 import {
+  getVolumetricStartupChunkBudgets,
   VOLUME_MAX,
   VOLUME_MIN,
   type VolumetricSdfVolume,
@@ -138,6 +139,7 @@ export class ToHe3DStudio {
   private volumetricMat: THREE.MeshPhysicalMaterial;
   private volumetricVolume: VolumetricSdfVolume | null = null;
   private volumetricChunksPerAxis = 0;
+  private volumetricSliceBudget = 0;
   private volumetricSkewerGroup: THREE.Group | null = null;
   private volumetricRaycaster = new THREE.Raycaster();
   private disposed = false;
@@ -768,21 +770,54 @@ export class ToHe3DStudio {
     this.figurinePivot.add(group);
   }
 
-  /** Attach a `VolumetricSdfVolume` instance for real-time chunked Surface Nets rendering. */
-  attachVolumetricVolume(volume: VolumetricSdfVolume | null): void {
-    if (this.volumetricVolume !== volume) {
-      this.clearVolumetricChunkMeshes();
-      this.volumetricVolume = volume;
-      this.volumetricChunksPerAxis = volume ? volume.chunksPerAxis : 0;
-      if (volume) {
-        volume.markAllChunksDirty();
-      }
-    }
-    this.syncDirtyVolumetricChunks();
+  /** Whether attached volumetric SDF volume still has unmeshed dirty chunks. */
+  hasPendingVolumetricChunks(): boolean {
+    return Boolean(!this.disposed && this.volumetricVolume?.hasDirtyChunks());
   }
 
-  /** Remesh only dirty 8×8×8 chunks of the attached volumetric SDF volume. */
-  syncDirtyVolumetricChunks(): number {
+  /** Attach a `VolumetricSdfVolume` instance for real-time chunked Surface Nets rendering. */
+  attachVolumetricVolume(volume: VolumetricSdfVolume | null): void {
+    if (!volume) {
+      if (this.volumetricVolume !== null) {
+        this.clearVolumetricChunkMeshes();
+        this.volumetricVolume = null;
+        this.volumetricChunksPerAxis = 0;
+      }
+      this.volumetricSliceBudget = 0;
+      return;
+    }
+
+    const totalChunks = volume.chunksPerAxis * volume.chunksPerAxis * volume.chunksPerAxis;
+    const isNewVolume = this.volumetricVolume !== volume;
+    const qualityChanged = this.volumetricChunksPerAxis !== volume.chunksPerAxis;
+    const isFullRebuild = isNewVolume || qualityChanged || volume.getDirtyChunkCount() >= totalChunks;
+
+    if (isNewVolume || qualityChanged) {
+      this.clearVolumetricChunkMeshes();
+      this.volumetricVolume = volume;
+      this.volumetricChunksPerAxis = volume.chunksPerAxis;
+      volume.markAllChunksDirty();
+    } else if (isFullRebuild) {
+      // Clear stale chunk meshes when resetMound runs mid-slice so old geometry never lingers
+      this.clearVolumetricChunkMeshes();
+    }
+
+    if (isFullRebuild) {
+      const budgets = getVolumetricStartupChunkBudgets(totalChunks);
+      this.volumetricSliceBudget = budgets.followup;
+      this.syncDirtyVolumetricChunks(budgets.initial);
+    } else {
+      this.volumetricSliceBudget = 0;
+      this.syncDirtyVolumetricChunks();
+    }
+  }
+
+  /**
+   * Remesh dirty 8×8×8 chunks of the attached volumetric SDF volume.
+   * When `maxChunks` is provided, meshes at most `maxChunks` chunks in center-first order
+   * and clears each chunk individually so remaining chunks can finish over subsequent frames.
+   */
+  syncDirtyVolumetricChunks(maxChunks?: number): number {
     const vol = this.volumetricVolume;
     if (!vol || this.disposed) return 0;
 
@@ -792,10 +827,16 @@ export class ToHe3DStudio {
       vol.markAllChunksDirty();
     }
 
-    const dirty = vol.getDirtyChunkIndices();
-    if (dirty.length === 0) return 0;
+    if (!vol.hasDirtyChunks()) {
+      this.volumetricSliceBudget = 0;
+      return 0;
+    }
 
-    for (const chunkIdx of dirty) {
+    const useBudget = typeof maxChunks === 'number' && maxChunks > 0;
+    const dirty = useBudget ? vol.getDirtyChunkIndicesCenterFirst() : vol.getDirtyChunkIndices();
+    const batch = useBudget && dirty.length > maxChunks ? dirty.slice(0, maxChunks) : dirty;
+
+    for (const chunkIdx of batch) {
       const [cx, cy, cz] = vol.decodeChunkIndex(chunkIdx);
       const data = extractChunkSurfaceNet(vol, cx, cy, cz);
 
@@ -806,30 +847,34 @@ export class ToHe3DStudio {
         this.volumetricChunkMeshes.delete(chunkIdx);
       }
 
-      if (data.triangleCount === 0) continue;
+      if (data.triangleCount > 0) {
+        // Convert sRGB pigment colors to linear RGB for physically-based Three.js vertex colors
+        const linearColors = new Float32Array(data.colors.length);
+        for (let i = 0; i < data.colors.length; i += 1) {
+          linearColors[i] = srgbToLinear(data.colors[i]);
+        }
 
-      // Convert sRGB pigment colors to linear RGB for physically-based Three.js vertex colors
-      const linearColors = new Float32Array(data.colors.length);
-      for (let i = 0; i < data.colors.length; i += 1) {
-        linearColors[i] = srgbToLinear(data.colors[i]);
+        const geo = new THREE.BufferGeometry();
+        geo.setAttribute('position', new THREE.BufferAttribute(data.positions, 3));
+        geo.setAttribute('normal', new THREE.BufferAttribute(data.normals, 3));
+        geo.setAttribute('color', new THREE.BufferAttribute(linearColors, 3));
+        geo.setIndex(new THREE.BufferAttribute(data.indices, 1));
+        geo.computeBoundingSphere();
+
+        const mesh = new THREE.Mesh(geo, this.volumetricMat);
+        mesh.castShadow = true;
+        mesh.receiveShadow = true;
+        this.volumetricGroup.add(mesh);
+        this.volumetricChunkMeshes.set(chunkIdx, mesh);
       }
 
-      const geo = new THREE.BufferGeometry();
-      geo.setAttribute('position', new THREE.BufferAttribute(data.positions, 3));
-      geo.setAttribute('normal', new THREE.BufferAttribute(data.normals, 3));
-      geo.setAttribute('color', new THREE.BufferAttribute(linearColors, 3));
-      geo.setIndex(new THREE.BufferAttribute(data.indices, 1));
-      geo.computeBoundingSphere();
-
-      const mesh = new THREE.Mesh(geo, this.volumetricMat);
-      mesh.castShadow = true;
-      mesh.receiveShadow = true;
-      this.volumetricGroup.add(mesh);
-      this.volumetricChunkMeshes.set(chunkIdx, mesh);
+      vol.clearDirtyChunk(chunkIdx);
     }
 
-    vol.clearDirtyChunks();
-    return dirty.length;
+    if (!vol.hasDirtyChunks()) {
+      this.volumetricSliceBudget = 0;
+    }
+    return batch.length;
   }
 
   /**
@@ -843,6 +888,9 @@ export class ToHe3DStudio {
     fallbackWorldDepth?: number,
   ): VolumetricHitResult | null {
     if (this.disposed || !this.volumetricVolume) return null;
+    if (this.volumetricVolume.hasDirtyChunks()) {
+      this.syncDirtyVolumetricChunks();
+    }
     this.camera.updateMatrixWorld();
     this.figurinePivot.updateMatrixWorld(true);
     this.volumetricRaycaster.setFromCamera(new THREE.Vector2(ndcX, ndcY), this.camera);
@@ -885,6 +933,10 @@ export class ToHe3DStudio {
   /** Capture a crisp square baked snapshot of the live 3D studio canvas for Shelf & Postcards. */
   captureSnapshotDataUrl(size = 384): string | null {
     if (this.disposed || typeof document === 'undefined') return null;
+    if (this.volumetricVolume?.hasDirtyChunks()) {
+      this.syncDirtyVolumetricChunks();
+      this.renderer.render(this.scene, this.camera);
+    }
     try {
       const src = this.renderer.domElement;
       if (src.width === 0 || src.height === 0) return null;
@@ -937,7 +989,9 @@ export class ToHe3DStudio {
       // Sync glaze finish onto volumetric clay material
       this.volumetricMat.roughness = state.glaze ? 0.24 : 0.44;
       this.volumetricMat.clearcoat = state.glaze ? 0.72 : 0.22;
-      this.syncDirtyVolumetricChunks();
+      this.syncDirtyVolumetricChunks(
+        this.volumetricSliceBudget > 0 ? this.volumetricSliceBudget : undefined,
+      );
 
       const targetCamY = 1.02;
       const targetCamZ = state.volumetricZoom ?? 5.15;

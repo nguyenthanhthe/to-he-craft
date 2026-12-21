@@ -692,7 +692,9 @@ export function GameBenchCanvas({
         Math.min(rectRef.current.w, rectRef.current.h) * 0.42,
       );
 
-      if (!reducedMotion) {
+      const hasPendingVolumetric =
+        volModeRef.current && Boolean(studioRef.current?.hasPendingVolumetricChunks());
+      if (!reducedMotion || hasPendingVolumetric) {
         rafId = window.requestAnimationFrame(drawFrame);
       } else {
         running = false;

@@ -215,6 +215,33 @@ export function sanitizeVolumetricDoc(raw: unknown): VolumetricFigurineDoc | nul
   return { v: 1, baseColorHex, quality, ops };
 }
 
+export function getVolumetricStartupChunkBudgets(totalChunks: number): {
+  initial: number;
+  followup: number;
+} {
+  if (totalChunks <= 0) return { initial: 0, followup: 0 };
+  const initial = Math.max(8, Math.ceil(totalChunks * 0.2));
+  const remaining = Math.max(0, totalChunks - initial);
+  const followup = remaining > 0 ? Math.ceil(remaining / 2) : 0;
+  return { initial, followup };
+}
+
+export function createVolumetricVolumeForMode(
+  playMode: string,
+  initialDoc?: VolumetricFigurineDoc | null,
+  defaultBaseColorHex = '#E11D48',
+): VolumetricSdfVolume | null {
+  if (playMode !== 'free') return null;
+  const v = new VolumetricSdfVolume(
+    initialDoc?.quality ?? 'balanced',
+    initialDoc?.baseColorHex ?? defaultBaseColorHex,
+  );
+  if (initialDoc) {
+    v.loadDoc(initialDoc);
+  }
+  return v;
+}
+
 export class VolumetricSdfVolume {
   public quality: VolumetricQuality;
   /** Number of cells per axis (32 or 48). Grid vertices = (resolution + 1)^3. */
@@ -268,6 +295,35 @@ export class VolumetricSdfVolume {
 
   public getDirtyChunkIndices(): number[] {
     return Array.from(this.dirtyChunks);
+  }
+
+  public getDirtyChunkIndicesCenterFirst(): number[] {
+    const indices = Array.from(this.dirtyChunks);
+    if (indices.length <= 1) return indices;
+    const chunkSpanX = CHUNK_SIZE * this.cellSizeX;
+    const chunkSpanY = CHUNK_SIZE * this.cellSizeY;
+    const chunkSpanZ = CHUNK_SIZE * this.cellSizeZ;
+    const distSq = (idx: number): number => {
+      const [cx, cy, cz] = this.decodeChunkIndex(idx);
+      const wx = VOLUME_MIN[0] + (cx + 0.5) * chunkSpanX;
+      const wy = VOLUME_MIN[1] + (cy + 0.5) * chunkSpanY - 0.24;
+      const wz = VOLUME_MIN[2] + (cz + 0.5) * chunkSpanZ;
+      return wx * wx + wy * wy + wz * wz;
+    };
+    indices.sort((a, b) => distSq(a) - distSq(b) || a - b);
+    return indices;
+  }
+
+  public hasDirtyChunks(): boolean {
+    return this.dirtyChunks.size > 0;
+  }
+
+  public getDirtyChunkCount(): number {
+    return this.dirtyChunks.size;
+  }
+
+  public clearDirtyChunk(chunkIdx: number): void {
+    this.dirtyChunks.delete(chunkIdx);
   }
 
   public clearDirtyChunks(): void {
