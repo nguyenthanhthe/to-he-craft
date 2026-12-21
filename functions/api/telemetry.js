@@ -2,11 +2,157 @@
  * Tò He — Real Live Telemetry, Faculty Cup & 3s Student Feedback (/api/telemetry).
  *
  * GET  /api/telemetry -> tổng hợp số liệu ẩn danh phiên luyện tập ngôn ngữ.
- * POST /api/telemetry -> ghi nhận phiên chơi (kind: 'session') hoặc khảo sát 3s (kind: 'feedback').
+ * GET  /api/telemetry?kind=sculpt_perf -> daily aggregated 3D sculpt performance rollups.
+ * POST /api/telemetry -> ghi nhận phiên chơi (kind: 'session'), khảo sát 3s (kind: 'feedback'),
+ *                        hoặc tổng hợp histogram hiệu năng 3D sculpt (kind: 'sculpt_perf').
  */
 
 const RATE_WINDOW_MS = 60 * 1000;
 const RATE_LIMIT_MAX = 60;
+
+const SCULPT_PERF_SCHEMA_VERSION = 1;
+const SCULPT_PERF_MAX_BYTES = 2048;
+const SCULPT_PERF_BIN_COUNT = 8;
+const SCULPT_PERF_MAX_BIN_VALUE = 1_000_000;
+const SCULPT_PERF_MAX_SLOW_TRIGGERS = 100_000;
+const SCULPT_PERF_MAX_CONTEXT_EVENTS = 1_000;
+const SCULPT_PERF_BUILD_RE = /^[a-zA-Z0-9._-]{1,24}$/;
+
+const SCULPT_PERF_ALLOWED_KEYS = new Set([
+  'kind',
+  'schemaVersion',
+  'buildVersion',
+  'sculptMode',
+  'qualityTier',
+  'deviceClass',
+  'provenance',
+  'startupBins',
+  'rafBins',
+  'strokeBins',
+  'slowFrameTriggers',
+  'contextLostCount',
+  'contextRestoredCount',
+]);
+
+const SCULPT_PERF_MODES = new Set(['classic_3d', 'volumetric_sdf', 'fallback_2d']);
+const SCULPT_PERF_QUALITY_TIERS = new Set(['low', 'balanced', 'detailed', 'high']);
+const SCULPT_PERF_DEVICE_CLASSES = new Set([
+  'mobile_dpr1',
+  'mobile_dpr2',
+  'mobile_dpr3',
+  'tablet',
+  'desktop',
+]);
+const SCULPT_PERF_PROVENANCES = new Set([
+  'actual_handset_field',
+  'actual_handset_local',
+  'simulated_mobile_playwright_swiftshader',
+  'replayed_node_cpu',
+]);
+
+function isValidSculptBinArray(arr) {
+  if (!Array.isArray(arr) || arr.length !== SCULPT_PERF_BIN_COUNT) return false;
+  for (let i = 0; i < arr.length; i += 1) {
+    const v = arr[i];
+    if (
+      typeof v !== 'number' ||
+      !Number.isInteger(v) ||
+      v < 0 ||
+      v > SCULPT_PERF_MAX_BIN_VALUE
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+export function validateSculptPerfPayload(body, rawByteLen = 0) {
+  if (rawByteLen > SCULPT_PERF_MAX_BYTES) {
+    return { ok: false, error: 'payload_too_large' };
+  }
+  if (!body || typeof body !== 'object' || Array.isArray(body)) {
+    return { ok: false, error: 'invalid_payload' };
+  }
+
+  const keys = Object.keys(body);
+  for (let i = 0; i < keys.length; i += 1) {
+    if (!SCULPT_PERF_ALLOWED_KEYS.has(keys[i])) {
+      return { ok: false, error: `unknown_field:${keys[i]}` };
+    }
+  }
+
+  if (body.kind !== 'sculpt_perf') {
+    return { ok: false, error: 'invalid_kind' };
+  }
+  if (body.schemaVersion !== SCULPT_PERF_SCHEMA_VERSION) {
+    return { ok: false, error: 'invalid_schema_version' };
+  }
+  if (typeof body.buildVersion !== 'string' || !SCULPT_PERF_BUILD_RE.test(body.buildVersion)) {
+    return { ok: false, error: 'invalid_build_version' };
+  }
+  if (typeof body.sculptMode !== 'string' || !SCULPT_PERF_MODES.has(body.sculptMode)) {
+    return { ok: false, error: 'invalid_sculpt_mode' };
+  }
+  if (typeof body.qualityTier !== 'string' || !SCULPT_PERF_QUALITY_TIERS.has(body.qualityTier)) {
+    return { ok: false, error: 'invalid_quality_tier' };
+  }
+  if (typeof body.deviceClass !== 'string' || !SCULPT_PERF_DEVICE_CLASSES.has(body.deviceClass)) {
+    return { ok: false, error: 'invalid_device_class' };
+  }
+  if (typeof body.provenance !== 'string' || !SCULPT_PERF_PROVENANCES.has(body.provenance)) {
+    return { ok: false, error: 'invalid_provenance' };
+  }
+  if (!isValidSculptBinArray(body.startupBins)) {
+    return { ok: false, error: 'invalid_startup_bins' };
+  }
+  if (!isValidSculptBinArray(body.rafBins)) {
+    return { ok: false, error: 'invalid_raf_bins' };
+  }
+  if (!isValidSculptBinArray(body.strokeBins)) {
+    return { ok: false, error: 'invalid_stroke_bins' };
+  }
+  if (
+    typeof body.slowFrameTriggers !== 'number' ||
+    !Number.isInteger(body.slowFrameTriggers) ||
+    body.slowFrameTriggers < 0 ||
+    body.slowFrameTriggers > SCULPT_PERF_MAX_SLOW_TRIGGERS
+  ) {
+    return { ok: false, error: 'invalid_slow_frame_triggers' };
+  }
+  if (
+    typeof body.contextLostCount !== 'number' ||
+    !Number.isInteger(body.contextLostCount) ||
+    body.contextLostCount < 0 ||
+    body.contextLostCount > SCULPT_PERF_MAX_CONTEXT_EVENTS
+  ) {
+    return { ok: false, error: 'invalid_context_lost_count' };
+  }
+  if (
+    typeof body.contextRestoredCount !== 'number' ||
+    !Number.isInteger(body.contextRestoredCount) ||
+    body.contextRestoredCount < 0 ||
+    body.contextRestoredCount > SCULPT_PERF_MAX_CONTEXT_EVENTS
+  ) {
+    return { ok: false, error: 'invalid_context_restored_count' };
+  }
+
+  return {
+    ok: true,
+    payload: {
+      buildVersion: body.buildVersion,
+      sculptMode: body.sculptMode,
+      qualityTier: body.qualityTier,
+      deviceClass: body.deviceClass,
+      provenance: body.provenance,
+      startupBins: body.startupBins,
+      rafBins: body.rafBins,
+      strokeBins: body.strokeBins,
+      slowFrameTriggers: body.slowFrameTriggers,
+      contextLostCount: body.contextLostCount,
+      contextRestoredCount: body.contextRestoredCount,
+    },
+  };
+}
 
 const ipBuckets = new Map();
 const initializedDbs = new WeakSet();
@@ -91,15 +237,127 @@ async function ensureSchema(db) {
       'CREATE INDEX IF NOT EXISTS idx_student_feedback_created ON student_feedback(created_at DESC)',
     )
     .run();
+  await db
+    .prepare(
+      `CREATE TABLE IF NOT EXISTS sculpt_perf_daily_rollups (
+        day_utc TEXT NOT NULL,
+        build_version TEXT NOT NULL,
+        sculpt_mode TEXT NOT NULL,
+        quality_tier TEXT NOT NULL,
+        device_class TEXT NOT NULL,
+        provenance TEXT NOT NULL,
+        sessions_count INTEGER NOT NULL DEFAULT 0,
+        startup_b0 INTEGER NOT NULL DEFAULT 0,
+        startup_b1 INTEGER NOT NULL DEFAULT 0,
+        startup_b2 INTEGER NOT NULL DEFAULT 0,
+        startup_b3 INTEGER NOT NULL DEFAULT 0,
+        startup_b4 INTEGER NOT NULL DEFAULT 0,
+        startup_b5 INTEGER NOT NULL DEFAULT 0,
+        startup_b6 INTEGER NOT NULL DEFAULT 0,
+        startup_b7 INTEGER NOT NULL DEFAULT 0,
+        raf_b0 INTEGER NOT NULL DEFAULT 0,
+        raf_b1 INTEGER NOT NULL DEFAULT 0,
+        raf_b2 INTEGER NOT NULL DEFAULT 0,
+        raf_b3 INTEGER NOT NULL DEFAULT 0,
+        raf_b4 INTEGER NOT NULL DEFAULT 0,
+        raf_b5 INTEGER NOT NULL DEFAULT 0,
+        raf_b6 INTEGER NOT NULL DEFAULT 0,
+        raf_b7 INTEGER NOT NULL DEFAULT 0,
+        stroke_b0 INTEGER NOT NULL DEFAULT 0,
+        stroke_b1 INTEGER NOT NULL DEFAULT 0,
+        stroke_b2 INTEGER NOT NULL DEFAULT 0,
+        stroke_b3 INTEGER NOT NULL DEFAULT 0,
+        stroke_b4 INTEGER NOT NULL DEFAULT 0,
+        stroke_b5 INTEGER NOT NULL DEFAULT 0,
+        stroke_b6 INTEGER NOT NULL DEFAULT 0,
+        stroke_b7 INTEGER NOT NULL DEFAULT 0,
+        slow_frame_triggers INTEGER NOT NULL DEFAULT 0,
+        context_lost_count INTEGER NOT NULL DEFAULT 0,
+        context_restored_count INTEGER NOT NULL DEFAULT 0,
+        updated_at INTEGER NOT NULL,
+        PRIMARY KEY (day_utc, build_version, sculpt_mode, quality_tier, device_class, provenance)
+      )`,
+    )
+    .run();
+  await db
+    .prepare(
+      'CREATE INDEX IF NOT EXISTS idx_sculpt_perf_rollups_day ON sculpt_perf_daily_rollups(day_utc DESC)',
+    )
+    .run();
   initializedDbs.add(db);
 }
 
 export async function onRequestGet(context) {
-  const { env } = context;
+  const { env, request } = context;
   if (!env?.ROOMS) return json({ ok: false, error: 'db_not_configured' }, 503);
 
   try {
     await ensureSchema(env.ROOMS);
+
+    const reqKind = request?.url
+      ? new URL(request.url).searchParams.get('kind')?.trim().toLowerCase()
+      : '';
+
+    if (reqKind === 'sculpt_perf') {
+      const rollupRes = await env.ROOMS.prepare(
+        `SELECT
+          day_utc, build_version, sculpt_mode, quality_tier, device_class, provenance,
+          sessions_count,
+          startup_b0, startup_b1, startup_b2, startup_b3, startup_b4, startup_b5, startup_b6, startup_b7,
+          raf_b0, raf_b1, raf_b2, raf_b3, raf_b4, raf_b5, raf_b6, raf_b7,
+          stroke_b0, stroke_b1, stroke_b2, stroke_b3, stroke_b4, stroke_b5, stroke_b6, stroke_b7,
+          slow_frame_triggers, context_lost_count, context_restored_count, updated_at
+        FROM sculpt_perf_daily_rollups
+        ORDER BY day_utc DESC, sessions_count DESC
+        LIMIT 100`,
+      ).all();
+
+      const rollups = (Array.isArray(rollupRes?.results) ? rollupRes.results : []).map((row) => ({
+        dayUtc: row.day_utc,
+        buildVersion: row.build_version,
+        sculptMode: row.sculpt_mode,
+        qualityTier: row.quality_tier,
+        deviceClass: row.device_class,
+        provenance: row.provenance,
+        sessionsCount: Number(row.sessions_count) || 0,
+        startupBins: [
+          Number(row.startup_b0) || 0,
+          Number(row.startup_b1) || 0,
+          Number(row.startup_b2) || 0,
+          Number(row.startup_b3) || 0,
+          Number(row.startup_b4) || 0,
+          Number(row.startup_b5) || 0,
+          Number(row.startup_b6) || 0,
+          Number(row.startup_b7) || 0,
+        ],
+        rafBins: [
+          Number(row.raf_b0) || 0,
+          Number(row.raf_b1) || 0,
+          Number(row.raf_b2) || 0,
+          Number(row.raf_b3) || 0,
+          Number(row.raf_b4) || 0,
+          Number(row.raf_b5) || 0,
+          Number(row.raf_b6) || 0,
+          Number(row.raf_b7) || 0,
+        ],
+        strokeBins: [
+          Number(row.stroke_b0) || 0,
+          Number(row.stroke_b1) || 0,
+          Number(row.stroke_b2) || 0,
+          Number(row.stroke_b3) || 0,
+          Number(row.stroke_b4) || 0,
+          Number(row.stroke_b5) || 0,
+          Number(row.stroke_b6) || 0,
+          Number(row.stroke_b7) || 0,
+        ],
+        slowFrameTriggers: Number(row.slow_frame_triggers) || 0,
+        contextLostCount: Number(row.context_lost_count) || 0,
+        contextRestoredCount: Number(row.context_restored_count) || 0,
+        updatedAt: Number(row.updated_at) || 0,
+      }));
+
+      return json({ ok: true, kind: 'sculpt_perf', rollups });
+    }
 
     const [summaryRow, cupRes, trendRes, feedbackRes, sessionsRes] = await Promise.all([
       env.ROOMS.prepare(
@@ -211,9 +469,11 @@ export async function onRequestPost(context) {
     );
   }
 
+  let rawText = '';
   let body;
   try {
-    body = await request.json();
+    rawText = await request.text();
+    body = JSON.parse(rawText);
   } catch {
     return json({ ok: false, error: 'invalid_json' }, 400);
   }
@@ -222,6 +482,110 @@ export async function onRequestPost(context) {
 
   try {
     await ensureSchema(env.ROOMS);
+
+    if (kind === 'sculpt_perf') {
+      const rawByteLen = new TextEncoder().encode(rawText).length;
+      const validated = validateSculptPerfPayload(body, rawByteLen);
+      if (!validated.ok) {
+        return json({ ok: false, error: validated.error }, 400);
+      }
+      const p = validated.payload;
+      const dayUtc = new Date(now).toISOString().slice(0, 10);
+
+      await env.ROOMS.prepare(
+        `INSERT INTO sculpt_perf_daily_rollups (
+          day_utc, build_version, sculpt_mode, quality_tier, device_class, provenance,
+          sessions_count,
+          startup_b0, startup_b1, startup_b2, startup_b3, startup_b4, startup_b5, startup_b6, startup_b7,
+          raf_b0, raf_b1, raf_b2, raf_b3, raf_b4, raf_b5, raf_b6, raf_b7,
+          stroke_b0, stroke_b1, stroke_b2, stroke_b3, stroke_b4, stroke_b5, stroke_b6, stroke_b7,
+          slow_frame_triggers, context_lost_count, context_restored_count, updated_at
+        ) VALUES (
+          ?1, ?2, ?3, ?4, ?5, ?6,
+          1,
+          ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14,
+          ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22,
+          ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30,
+          ?31, ?32, ?33, ?34
+        )
+        ON CONFLICT(day_utc, build_version, sculpt_mode, quality_tier, device_class, provenance)
+        DO UPDATE SET
+          sessions_count = sessions_count + 1,
+          startup_b0 = startup_b0 + excluded.startup_b0,
+          startup_b1 = startup_b1 + excluded.startup_b1,
+          startup_b2 = startup_b2 + excluded.startup_b2,
+          startup_b3 = startup_b3 + excluded.startup_b3,
+          startup_b4 = startup_b4 + excluded.startup_b4,
+          startup_b5 = startup_b5 + excluded.startup_b5,
+          startup_b6 = startup_b6 + excluded.startup_b6,
+          startup_b7 = startup_b7 + excluded.startup_b7,
+          raf_b0 = raf_b0 + excluded.raf_b0,
+          raf_b1 = raf_b1 + excluded.raf_b1,
+          raf_b2 = raf_b2 + excluded.raf_b2,
+          raf_b3 = raf_b3 + excluded.raf_b3,
+          raf_b4 = raf_b4 + excluded.raf_b4,
+          raf_b5 = raf_b5 + excluded.raf_b5,
+          raf_b6 = raf_b6 + excluded.raf_b6,
+          raf_b7 = raf_b7 + excluded.raf_b7,
+          stroke_b0 = stroke_b0 + excluded.stroke_b0,
+          stroke_b1 = stroke_b1 + excluded.stroke_b1,
+          stroke_b2 = stroke_b2 + excluded.stroke_b2,
+          stroke_b3 = stroke_b3 + excluded.stroke_b3,
+          stroke_b4 = stroke_b4 + excluded.stroke_b4,
+          stroke_b5 = stroke_b5 + excluded.stroke_b5,
+          stroke_b6 = stroke_b6 + excluded.stroke_b6,
+          stroke_b7 = stroke_b7 + excluded.stroke_b7,
+          slow_frame_triggers = slow_frame_triggers + excluded.slow_frame_triggers,
+          context_lost_count = context_lost_count + excluded.context_lost_count,
+          context_restored_count = context_restored_count + excluded.context_restored_count,
+          updated_at = excluded.updated_at`,
+      )
+        .bind(
+          dayUtc,
+          p.buildVersion,
+          p.sculptMode,
+          p.qualityTier,
+          p.deviceClass,
+          p.provenance,
+          p.startupBins[0],
+          p.startupBins[1],
+          p.startupBins[2],
+          p.startupBins[3],
+          p.startupBins[4],
+          p.startupBins[5],
+          p.startupBins[6],
+          p.startupBins[7],
+          p.rafBins[0],
+          p.rafBins[1],
+          p.rafBins[2],
+          p.rafBins[3],
+          p.rafBins[4],
+          p.rafBins[5],
+          p.rafBins[6],
+          p.rafBins[7],
+          p.strokeBins[0],
+          p.strokeBins[1],
+          p.strokeBins[2],
+          p.strokeBins[3],
+          p.strokeBins[4],
+          p.strokeBins[5],
+          p.strokeBins[6],
+          p.strokeBins[7],
+          p.slowFrameTriggers,
+          p.contextLostCount,
+          p.contextRestoredCount,
+          now,
+        )
+        .run();
+
+      return json({
+        ok: true,
+        kind: 'sculpt_perf',
+        dayUtc,
+        provenance: p.provenance,
+        updatedAt: now,
+      });
+    }
 
     if (kind === 'session') {
       const faculty = clampStr(body?.faculty, 80);

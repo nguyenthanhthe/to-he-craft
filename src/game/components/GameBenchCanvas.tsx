@@ -13,7 +13,7 @@
  *    live 3-tooth comb preview strokes, and pointer-flour trails (plus automatic 2D Canvas
  *    fallback if WebGL is unavailable).
  */
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { ArrowUp, Hand, RotateCw, Sparkles, Volume2, Wand2 } from 'lucide-react';
 import {
   applyAutoKneadBurst,
@@ -52,6 +52,15 @@ import {
   getSculptStrokeCanvasPoints,
 } from '@/game/engine/accessoryAnchors';
 import { ToHe3DStudio, type DragPreview3D } from '@/game/engine/tohe3d/ToHe3DScene';
+import {
+  SculptTelemetryCollector,
+  detectProvenance,
+  isPerfHudEnabled,
+  isSculptTelemetryOptIn,
+  type SculptMode,
+  type SculptQualityTier,
+} from '@/game/engine/sculptTelemetry';
+import { SculptPerfHud } from './SculptPerfHud';
 import type {
   CraftPhase,
   FestivalTimeOfDay,
@@ -106,12 +115,18 @@ interface GameBenchCanvasProps {
   onKneadMetrics?: (metrics: KneadMetrics) => void;
   onAddGroove: (stroke: GrooveStroke) => void;
   onFlickPlant?: () => void;
+  onVolumetricFrameSlow?: () => void;
+  sculptMode?: SculptMode;
+  qualityTier?: SculptQualityTier;
+  telemetryOptIn?: boolean;
   className?: string;
 }
 
 const KNEAD_GAIN = 0.4;
 const KNEAD_SAMPLE_PX = 6;
 const KNEAD_REPORT_MS = 120;
+const EMPTY_SUBSCRIBE = () => () => {};
+const RETURN_FALSE = () => false;
 
 export function GameBenchCanvas({
   phase,
@@ -137,6 +152,10 @@ export function GameBenchCanvas({
   onKneadMetrics,
   onAddGroove,
   onFlickPlant,
+  onVolumetricFrameSlow,
+  sculptMode = 'classic_3d',
+  qualityTier = 'balanced',
+  telemetryOptIn,
   className,
 }: GameBenchCanvasProps) {
   const ui = getUiStrings(lang);
@@ -147,6 +166,18 @@ export function GameBenchCanvas({
   const studioRef = useRef<ToHe3DStudio | null>(null);
   const webglFailedRef = useRef(false);
   const [is3DActive, setIs3DActive] = useState(true);
+  const [collector] = useState(
+    () =>
+      new SculptTelemetryCollector({
+        sculptMode,
+        qualityTier,
+      }),
+  );
+  const perfHudEnabled = useSyncExternalStore(EMPTY_SUBSCRIBE, isPerfHudEnabled, RETURN_FALSE);
+  const slowFrameStreakRef = useRef(0);
+  const pendingStrokeTsRef = useRef(0);
+  const onVolumetricFrameSlowRef = useRef(onVolumetricFrameSlow);
+  const telemetryOptInRef = useRef(telemetryOptIn);
 
   const simRef = useRef<ClaySimState>(createClaySim());
   const dnaRef = useRef<FigurineDNA>(dna);
@@ -232,12 +263,55 @@ export function GameBenchCanvas({
   useEffect(() => {
     onAccDropRef.current = onAccDrop;
     onKneadMetricsRef.current = onKneadMetrics;
+    onVolumetricFrameSlowRef.current = onVolumetricFrameSlow;
+    telemetryOptInRef.current = telemetryOptIn;
   });
 
-  // Mount Three.js 3D Clay Studio once
+  useEffect(() => {
+    collector.setContext({
+      sculptMode: is3DActive ? sculptMode : 'fallback_2d',
+      qualityTier,
+    });
+  }, [collector, is3DActive, qualityTier, sculptMode]);
+
+  // Flush at most one compact (< 2 KB) telemetry beacon on visibilitychange or pagehide when opted in
+  useEffect(() => {
+    const tryFlush = () => {
+      const optIn = telemetryOptInRef.current ?? isSculptTelemetryOptIn();
+      collector.flushBeacon({ optIn });
+    };
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') {
+        tryFlush();
+      }
+    };
+    const onPageHide = () => {
+      tryFlush();
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    window.addEventListener('pagehide', onPageHide);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      window.removeEventListener('pagehide', onPageHide);
+    };
+  }, [collector]);
+
+  // Mount Three.js 3D Clay Studio once & attach WebGL context lifecycle listeners
   useEffect(() => {
     const glCanvas = glCanvasRef.current;
     if (!glCanvas) return;
+
+    const handleContextLost = (event: Event) => {
+      event.preventDefault();
+      collector.recordContextLost();
+    };
+    const handleContextRestored = () => {
+      collector.recordContextRestored();
+      wakeRef.current?.();
+    };
+    glCanvas.addEventListener('webglcontextlost', handleContextLost, false);
+    glCanvas.addEventListener('webglcontextrestored', handleContextRestored, false);
+
     try {
       const studio = new ToHe3DStudio(glCanvas);
       studioRef.current = studio;
@@ -246,17 +320,36 @@ export function GameBenchCanvas({
       if (box && box.width > 0 && box.height > 0) {
         studio.resize(box.width, box.height, Math.min(window.devicePixelRatio || 1, 2));
       }
+      // Classify SwiftShader locally for provenance enum only (renderer string is never stored or sent)
+      try {
+        const gl =
+          glCanvas.getContext('webgl2') ??
+          glCanvas.getContext('webgl');
+        const dbg = gl?.getExtension('WEBGL_debug_renderer_info');
+        const rendererStr =
+          gl && dbg ? String(gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) || '') : '';
+        if (/swiftshader/i.test(rendererStr)) {
+          collector.setContext({
+            provenance: detectProvenance({ isSwiftShader: true }),
+          });
+        }
+      } catch {
+        // Ignore renderer inspection errors
+      }
     } catch {
       studioRef.current = null;
       webglFailedRef.current = true;
+      collector.setContext({ sculptMode: 'fallback_2d' });
       queueMicrotask(() => setIs3DActive(false));
       preloadGameSprites(() => wakeRef.current?.());
     }
     return () => {
+      glCanvas.removeEventListener('webglcontextlost', handleContextLost, false);
+      glCanvas.removeEventListener('webglcontextrestored', handleContextRestored, false);
       studioRef.current?.dispose();
       studioRef.current = null;
     };
-  }, []);
+  }, [collector]);
 
   useEffect(() => {
     dnaRef.current = dna;
@@ -485,6 +578,15 @@ export function GameBenchCanvas({
         running = false;
         return;
       }
+      const frameNow = performance.now();
+      collector.recordFirstRaf(frameNow);
+      if (lastTs > 0) {
+        collector.recordRafIntervalMs(ts - lastTs);
+      }
+      if (pendingStrokeTsRef.current > 0) {
+        collector.recordStrokeToRafMs(frameNow - pendingStrokeTsRef.current);
+        pendingStrokeTsRef.current = 0;
+      }
       const dt = lastTs === 0 ? 0.016 : Math.min(0.033, Math.max(0.004, (ts - lastTs) / 1000));
       lastTs = ts;
       const timeSec = reducedMotion ? 0 : ts / 1000;
@@ -515,6 +617,7 @@ export function GameBenchCanvas({
 
       // 1. Render real-time 3D WebGL scene
       if (studioRef.current && !webglFailedRef.current) {
+        const renderStart = performance.now();
         studioRef.current.render(
           {
             phase: curPhase,
@@ -537,6 +640,17 @@ export function GameBenchCanvas({
           },
           timeSec,
         );
+        const renderDurationMs = performance.now() - renderStart;
+        if (renderDurationMs > 33) {
+          slowFrameStreakRef.current += 1;
+          if (slowFrameStreakRef.current >= 4) {
+            slowFrameStreakRef.current = 0;
+            collector.recordSlowFrameTrigger();
+            onVolumetricFrameSlowRef.current?.();
+          }
+        } else {
+          slowFrameStreakRef.current = 0;
+        }
       }
 
       // 2. Render transparent 2D HUD overlay (or full 2D fallback if WebGL unavailable)
@@ -636,7 +750,7 @@ export function GameBenchCanvas({
       window.cancelAnimationFrame(rafId);
       wakeRef.current = null;
     };
-  }, []);
+  }, [collector]);
 
   const toLocal = (e: React.PointerEvent<HTMLCanvasElement>) => {
     const c = overlayCanvasRef.current;
@@ -686,6 +800,7 @@ export function GameBenchCanvas({
     };
 
     if (curPhase === 'dye' && dyeReadyRef.current) {
+      if (pendingStrokeTsRef.current === 0) pendingStrokeTsRef.current = now;
       const nx = ((x / Math.max(1, w)) - 0.5) * 2.2;
       const ny = ((y / Math.max(1, h)) - 0.5) * 2.2;
       viewRef.current.dentX = nx;
@@ -700,8 +815,11 @@ export function GameBenchCanvas({
       playGameSfx('sfx-clay-squish', 0.55, 80);
       syncMixProgress();
     } else if (curPhase === 'sculpt' && mascotPickedRef.current && sculptRef.current && !sculptRef.current.completed) {
+      if (pendingStrokeTsRef.current === 0) pendingStrokeTsRef.current = now;
       sculptDragRef.current = { active: true, samples: [{ x, y }], progress: 0, pointer: { x, y } };
       playGameSfx('sfx-clay-squish', 0.45, 70);
+    } else if (curPhase === 'style' && combRef.current) {
+      if (pendingStrokeTsRef.current === 0) pendingStrokeTsRef.current = now;
     }
     wakeRef.current?.();
   };
@@ -715,6 +833,7 @@ export function GameBenchCanvas({
     const dy = y - p.lastY;
 
     if (curPhase === 'dye' && p.isKneading) {
+      if (pendingStrokeTsRef.current === 0) pendingStrokeTsRef.current = performance.now();
       const nx = ((x / Math.max(1, w)) - 0.5) * 2.2;
       const ny = ((y / Math.max(1, h)) - 0.5) * 2.2;
       const rad = Math.min(w, h) * 0.34;
@@ -765,6 +884,7 @@ export function GameBenchCanvas({
         p.lastSquishY = y;
       }
     } else if (curPhase === 'sculpt' && sculptDragRef.current.active && sculptRef.current && !sculptRef.current.completed) {
+      if (pendingStrokeTsRef.current === 0) pendingStrokeTsRef.current = performance.now();
       const sd = sculptDragRef.current;
       const last = sd.samples[sd.samples.length - 1];
       if (!last || Math.hypot(x - last.x, y - last.y) >= 4) {
@@ -780,6 +900,7 @@ export function GameBenchCanvas({
         p.lastTrailY = y;
       }
     } else if (curPhase === 'style' && p.isCarving && combRef.current) {
+      if (pendingStrokeTsRef.current === 0) pendingStrokeTsRef.current = performance.now();
       p.carveCurX = x;
       p.carveCurY = y;
     } else if (p.isOrbiting) {
@@ -914,9 +1035,13 @@ export function GameBenchCanvas({
       {/* Layer 1: Real-Time Three.js PBR 3D Clay Workshop */}
       <canvas
         ref={glCanvasRef}
+        data-testid="bench-gl-canvas"
         aria-hidden="true"
         className={cn('pointer-events-none absolute inset-0 block h-full w-full', !is3DActive && 'hidden')}
       />
+
+      {/* Query-gated (?perfHud=1) read-only diagnostics overlay */}
+      {perfHudEnabled && <SculptPerfHud collector={collector} />}
 
       {/* Layer 2: Interactive Pointer + 2D Guide Overlay (and graceful 2D fallback) */}
       <canvas

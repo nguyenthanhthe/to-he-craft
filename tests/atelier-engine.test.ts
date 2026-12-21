@@ -121,6 +121,20 @@ import {
   type WallEntry,
 } from '@/atelier/lib/wallChannel';
 
+import {
+  RAF_BIN_EDGES,
+  SCULPT_TELEMETRY_MAX_BYTES,
+  STARTUP_BIN_EDGES,
+  STROKE_BIN_EDGES,
+  SculptTelemetryCollector,
+  detectProvenance,
+  estimateHistogramPercentile,
+  findBinIndex,
+  isPerfHudEnabled,
+  isSculptTelemetryOptIn,
+  validateSculptPerfPayload,
+} from '@/game/engine/sculptTelemetry';
+
 // Pure Cloudflare Pages Function validator & handlers (compiled to CJS by run-atelier-tests.mjs)
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const wallApi = require('../functions/api/wall.js') as {
@@ -141,6 +155,10 @@ const { validateWallPostBody, onRequestGet: wallGet, onRequestPost: wallPost } =
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const telemetryApi = require('../functions/api/telemetry.js') as {
+  validateSculptPerfPayload: (
+    body: unknown,
+    rawByteLen?: number,
+  ) => { ok: true; payload: Record<string, unknown> } | { ok: false; error: string };
   onRequestGet: (ctx: {
     request?: Request;
     env: { ROOMS?: unknown };
@@ -150,7 +168,11 @@ const telemetryApi = require('../functions/api/telemetry.js') as {
     env: { ROOMS?: unknown };
   }) => Promise<Response>;
 };
-const { onRequestGet: telemetryGet, onRequestPost: telemetryPost } = telemetryApi;
+const {
+  validateSculptPerfPayload: validateServerSculptPerf,
+  onRequestGet: telemetryGet,
+  onRequestPost: telemetryPost,
+} = telemetryApi;
 
 const HEX_RE = /^#[0-9A-Fa-f]{6}$/;
 
@@ -2276,4 +2298,379 @@ test('test_telemetry_server_ids_and_append_only_inserts', async () => {
     ),
   );
   assert.ok(executedSql.length > 0);
+});
+
+test('test_sculpt_telemetry_histogram_bucketing_and_10k_frame_bounds', () => {
+  // Bin edge mapping checks
+  assert.equal(findBinIndex(80, STARTUP_BIN_EDGES), 0);
+  assert.equal(findBinIndex(100, STARTUP_BIN_EDGES), 0);
+  assert.equal(findBinIndex(101, STARTUP_BIN_EDGES), 1);
+  assert.equal(findBinIndex(1250, STARTUP_BIN_EDGES), 4);
+  assert.equal(findBinIndex(9000, STARTUP_BIN_EDGES), 7);
+
+  assert.equal(findBinIndex(16.6, RAF_BIN_EDGES), 1);
+  assert.equal(findBinIndex(33.3, RAF_BIN_EDGES), 3);
+  assert.equal(findBinIndex(250, RAF_BIN_EDGES), 7);
+
+  assert.equal(findBinIndex(5, STROKE_BIN_EDGES), 0);
+  assert.equal(findBinIndex(16, STROKE_BIN_EDGES), 1);
+  assert.equal(findBinIndex(45, STROKE_BIN_EDGES), 4);
+
+  const collector = new SculptTelemetryCollector({
+    buildVersion: 'v6.1-test',
+    sculptMode: 'classic_3d',
+    qualityTier: 'balanced',
+    deviceClass: 'mobile_dpr2',
+    provenance: 'actual_handset_field',
+    mountTs: 1000,
+  });
+
+  // Keep references to pre-allocated Uint32Arrays to verify zero reallocation across 10,000 frames
+  const beforeArrays = collector.getBinArrays();
+  assert.ok(beforeArrays.startupBins instanceof Uint32Array);
+  assert.ok(beforeArrays.rafBins instanceof Uint32Array);
+  assert.ok(beforeArrays.strokeBins instanceof Uint32Array);
+  assert.equal(beforeArrays.startupBins.length, 8);
+  assert.equal(beforeArrays.rafBins.length, 8);
+  assert.equal(beforeArrays.strokeBins.length, 8);
+
+  // First RAF startup latency is idempotent (subsequent calls ignored)
+  collector.recordFirstRaf(1380);
+  collector.recordFirstRaf(2900);
+
+  // Simulate 10,000 frames + 500 stroke samples + slow-frame & WebGL context events
+  for (let i = 0; i < 10_000; i += 1) {
+    const intervalMs = i % 20 === 0 ? 42 : 16.5;
+    collector.recordRafIntervalMs(intervalMs);
+    if (i % 20 === 0) {
+      collector.recordStrokeToRafMs(14 + (i % 3) * 10);
+    }
+  }
+  collector.recordSlowFrameTrigger();
+  collector.recordSlowFrameTrigger();
+  collector.recordContextLost();
+  collector.recordContextRestored();
+
+  const afterArrays = collector.getBinArrays();
+  assert.strictEqual(afterArrays.startupBins, beforeArrays.startupBins);
+  assert.strictEqual(afterArrays.rafBins, beforeArrays.rafBins);
+  assert.strictEqual(afterArrays.strokeBins, beforeArrays.strokeBins);
+
+  const snap = collector.buildSnapshot();
+  assert.equal(snap.startupFirstRafMs, 380);
+  assert.equal(snap.rafCount, 10_000);
+  assert.equal(snap.strokeCount, 500);
+  assert.equal(snap.slowFrameTriggers, 2);
+  assert.equal(snap.contextLostCount, 1);
+  assert.equal(snap.contextRestoredCount, 1);
+  assert.ok(snap.rafP50Ms !== null && snap.rafP50Ms >= 12 && snap.rafP50Ms <= 18);
+  assert.ok(snap.rafP95Ms !== null && snap.rafP95Ms >= 12 && snap.rafP95Ms <= 50);
+  assert.equal(estimateHistogramPercentile([0, 0, 0, 0, 0, 0, 0, 0], RAF_BIN_EDGES, 0.5), null);
+
+  // Provenance & query helper checks
+  assert.equal(isPerfHudEnabled('?perfHud=1'), true);
+  assert.equal(isPerfHudEnabled('?foo=bar'), false);
+  assert.equal(isSculptTelemetryOptIn('?perfTelemetry=1'), true);
+  assert.equal(isSculptTelemetryOptIn('?perfTelemetry=0'), false);
+  assert.equal(
+    detectProvenance({ search: '', hostname: 'tohe-ulis.pages.dev', webdriver: false, perfHudEnabled: false }),
+    'actual_handset_field',
+  );
+  assert.equal(
+    detectProvenance({ search: '?perfHud=1', hostname: 'tohe-ulis.pages.dev', webdriver: false }),
+    'actual_handset_local',
+  );
+  assert.equal(
+    detectProvenance({ search: '', hostname: 'localhost', webdriver: true }),
+    'simulated_mobile_playwright_swiftshader',
+  );
+  assert.equal(
+    detectProvenance({ search: '?perfProvenance=replayed_node_cpu', hostname: 'localhost', webdriver: false }),
+    'replayed_node_cpu',
+  );
+});
+
+test('test_sculpt_telemetry_zero_pii_validation_and_beacon_opt_in', () => {
+  const collector = new SculptTelemetryCollector({
+    buildVersion: 'v6.1',
+    sculptMode: 'volumetric_sdf',
+    qualityTier: 'detailed',
+    deviceClass: 'mobile_dpr3',
+    provenance: 'actual_handset_field',
+    mountTs: 0,
+  });
+  collector.recordFirstRaf(420);
+  collector.recordRafIntervalMs(16.7);
+  collector.recordStrokeToRafMs(12.3);
+
+  const payload = collector.buildPayload();
+  const payloadJson = JSON.stringify(payload);
+  assert.ok(Buffer.byteLength(payloadJson, 'utf8') < SCULPT_TELEMETRY_MAX_BYTES);
+  assert.equal(validateSculptPerfPayload(payload).ok, true);
+
+  // Reject PII & unknown fields
+  for (const forbidden of [
+    { anonCode: 'SV-1234' },
+    { sessionId: 'abc-123' },
+    { userAgent: 'Mozilla/5.0' },
+    { ip: '192.168.1.1' },
+    { strokeCoords: [[1, 2]] },
+    { logs: 'raw text' },
+  ]) {
+    const res = validateSculptPerfPayload({ ...payload, ...forbidden });
+    assert.equal(res.ok, false);
+  }
+
+  // Reject invalid bins & enums
+  assert.equal(validateSculptPerfPayload({ ...payload, provenance: 'unknown_source' }).ok, false);
+  assert.equal(validateSculptPerfPayload({ ...payload, rafBins: [1, 2, 3] }).ok, false);
+  assert.equal(validateSculptPerfPayload({ ...payload, rafBins: [-1, 0, 0, 0, 0, 0, 0, 0] }).ok, false);
+  assert.equal(validateSculptPerfPayload({ ...payload, buildVersion: 'bad build with spaces!' }).ok, false);
+
+  // Opt-in disabled -> sends zero requests
+  const sentUrls: string[] = [];
+  const optOutRes = collector.flushBeacon({
+    optIn: false,
+    sendBeacon: (url) => {
+      sentUrls.push(url);
+      return true;
+    },
+  });
+  assert.equal(optOutRes.sent, false);
+  assert.equal(optOutRes.reason, 'opt_out');
+  assert.equal(sentUrls.length, 0);
+
+  // Opt-in enabled -> sends at most 1 request under 2 KB even if triggered twice
+  const beaconPayloads: Array<{ url: string; body: unknown }> = [];
+  const firstFlush = collector.flushBeacon({
+    optIn: true,
+    sendBeacon: (url, data) => {
+      beaconPayloads.push({ url, body: data });
+      return true;
+    },
+  });
+  assert.equal(firstFlush.sent, true);
+  assert.equal(firstFlush.transport, 'sendBeacon');
+  assert.ok((firstFlush.bytes ?? 9999) < SCULPT_TELEMETRY_MAX_BYTES);
+
+  const secondFlush = collector.flushBeacon({
+    optIn: true,
+    sendBeacon: (url, data) => {
+      beaconPayloads.push({ url, body: data });
+      return true;
+    },
+  });
+  assert.equal(secondFlush.sent, false);
+  assert.equal(secondFlush.reason, 'already_flushed');
+  assert.equal(beaconPayloads.length, 1);
+
+  // Fallback to fetch keepalive when sendBeacon returns false
+  const fallbackCollector = new SculptTelemetryCollector({
+    provenance: 'actual_handset_field',
+    mountTs: 0,
+  });
+  fallbackCollector.recordFirstRaf(200);
+  const fetchCalls: Array<{ url: string; init?: RequestInit }> = [];
+  const fbRes = fallbackCollector.flushBeacon({
+    optIn: true,
+    sendBeacon: () => false,
+    fetchImpl: async (url, init) => {
+      fetchCalls.push({ url, init });
+      return { ok: true };
+    },
+  });
+  assert.equal(fbRes.sent, true);
+  assert.equal(fbRes.transport, 'fetch');
+  assert.equal(fetchCalls.length, 1);
+  assert.equal(fetchCalls[0].init?.keepalive, true);
+});
+
+test('test_telemetry_api_sculpt_perf_validation_and_daily_d1_rollup_merge', async () => {
+  interface RollupRow {
+    day_utc: string;
+    build_version: string;
+    sculpt_mode: string;
+    quality_tier: string;
+    device_class: string;
+    provenance: string;
+    sessions_count: number;
+    [key: string]: string | number;
+  }
+
+  const rollupMap = new Map<string, RollupRow>();
+
+  const mockDb = {
+    prepare(sql: string) {
+      const normalized = sql.replace(/\s+/g, ' ').trim();
+      const upper = normalized.toUpperCase();
+      return {
+        args: [] as unknown[],
+        bind(...args: unknown[]) {
+          this.args = args;
+          return this;
+        },
+        async run() {
+          if (upper.startsWith('INSERT INTO SCULPT_PERF_DAILY_ROLLUPS')) {
+            const a = this.args as [
+              string, string, string, string, string, string,
+              number, number, number, number, number, number, number, number,
+              number, number, number, number, number, number, number, number,
+              number, number, number, number, number, number, number, number,
+              number, number, number, number,
+            ];
+            const key = `${a[0]}|${a[1]}|${a[2]}|${a[3]}|${a[4]}|${a[5]}`;
+            const existing = rollupMap.get(key);
+            if (!existing) {
+              const row: RollupRow = {
+                day_utc: a[0],
+                build_version: a[1],
+                sculpt_mode: a[2],
+                quality_tier: a[3],
+                device_class: a[4],
+                provenance: a[5],
+                sessions_count: 1,
+                slow_frame_triggers: a[30],
+                context_lost_count: a[31],
+                context_restored_count: a[32],
+                updated_at: a[33],
+              };
+              for (let i = 0; i < 8; i += 1) {
+                row[`startup_b${i}`] = a[6 + i];
+                row[`raf_b${i}`] = a[14 + i];
+                row[`stroke_b${i}`] = a[22 + i];
+              }
+              rollupMap.set(key, row);
+            } else {
+              existing.sessions_count += 1;
+              for (let i = 0; i < 8; i += 1) {
+                existing[`startup_b${i}`] = Number(existing[`startup_b${i}`]) + Number(a[6 + i]);
+                existing[`raf_b${i}`] = Number(existing[`raf_b${i}`]) + Number(a[14 + i]);
+                existing[`stroke_b${i}`] = Number(existing[`stroke_b${i}`]) + Number(a[22 + i]);
+              }
+              existing.slow_frame_triggers = Number(existing.slow_frame_triggers) + a[30];
+              existing.context_lost_count = Number(existing.context_lost_count) + a[31];
+              existing.context_restored_count = Number(existing.context_restored_count) + a[32];
+              existing.updated_at = a[33];
+            }
+          }
+          return { success: true };
+        },
+        async all() {
+          if (upper.includes('FROM SCULPT_PERF_DAILY_ROLLUPS')) {
+            return { results: Array.from(rollupMap.values()) };
+          }
+          return { results: [] };
+        },
+        async first() {
+          return { total: 0, completed_count: 0, avg_duration: 0 };
+        },
+      };
+    },
+  };
+
+  const validBeacon = {
+    kind: 'sculpt_perf',
+    schemaVersion: 1,
+    buildVersion: 'v6-main',
+    sculptMode: 'classic_3d',
+    qualityTier: 'balanced',
+    deviceClass: 'mobile_dpr2',
+    provenance: 'actual_handset_field',
+    startupBins: [0, 0, 1, 0, 0, 0, 0, 0],
+    rafBins: [0, 100, 10, 2, 0, 0, 0, 0],
+    strokeBins: [2, 15, 3, 0, 0, 0, 0, 0],
+    slowFrameTriggers: 1,
+    contextLostCount: 1,
+    contextRestoredCount: 1,
+  };
+
+  // 1. Validator rejects unknown / PII / oversize / malformed payloads with 400
+  assert.equal(validateServerSculptPerf({ ...validBeacon, anonCode: 'SV-0001' }).ok, false);
+  const badRes = await telemetryPost({
+    request: new Request('https://tohe-ulis.pages.dev/api/telemetry', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'CF-Connecting-IP': '10.0.9.1' },
+      body: JSON.stringify({ ...validBeacon, userAgent: 'Chrome/130' }),
+    }),
+    env: { ROOMS: mockDb },
+  });
+  assert.equal(badRes.status, 400);
+
+  const badEnumRes = await telemetryPost({
+    request: new Request('https://tohe-ulis.pages.dev/api/telemetry', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'CF-Connecting-IP': '10.0.9.1' },
+      body: JSON.stringify({ ...validBeacon, deviceClass: 'iphone_15_pro_max_serial_xyz' }),
+    }),
+    env: { ROOMS: mockDb },
+  });
+  assert.equal(badEnumRes.status, 400);
+
+  // 2. Two valid beacons for the same day + dimensions merge into ONE daily rollup row
+  for (let i = 0; i < 2; i += 1) {
+    const res = await telemetryPost({
+      request: new Request('https://tohe-ulis.pages.dev/api/telemetry', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'CF-Connecting-IP': '10.0.9.2' },
+        body: JSON.stringify(validBeacon),
+      }),
+      env: { ROOMS: mockDb },
+    });
+    assert.equal(res.status, 200);
+    const body = (await res.json()) as { ok: boolean; kind: string; provenance: string };
+    assert.equal(body.ok, true);
+    assert.equal(body.kind, 'sculpt_perf');
+    assert.equal(body.provenance, 'actual_handset_field');
+  }
+
+  // 3. A third beacon with different provenance creates a separate rollup row
+  const simRes = await telemetryPost({
+    request: new Request('https://tohe-ulis.pages.dev/api/telemetry', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'CF-Connecting-IP': '10.0.9.3' },
+      body: JSON.stringify({
+        ...validBeacon,
+        provenance: 'simulated_mobile_playwright_swiftshader',
+      }),
+    }),
+    env: { ROOMS: mockDb },
+  });
+  assert.equal(simRes.status, 200);
+
+  // Only 2 daily aggregate rows stored (never 3 per-session rows!)
+  assert.equal(rollupMap.size, 2);
+
+  // 4. GET /api/telemetry?kind=sculpt_perf returns merged daily rollups
+  const getRes = await telemetryGet({
+    request: new Request('https://tohe-ulis.pages.dev/api/telemetry?kind=sculpt_perf'),
+    env: { ROOMS: mockDb },
+  });
+  assert.equal(getRes.status, 200);
+  const getJson = (await getRes.json()) as {
+    ok: boolean;
+    kind: string;
+    rollups: Array<{
+      provenance: string;
+      sessionsCount: number;
+      startupBins: number[];
+      rafBins: number[];
+      strokeBins: number[];
+      slowFrameTriggers: number;
+      contextLostCount: number;
+      contextRestoredCount: number;
+    }>;
+  };
+  assert.equal(getJson.ok, true);
+  assert.equal(getJson.kind, 'sculpt_perf');
+  assert.equal(getJson.rollups.length, 2);
+
+  const fieldRow = getJson.rollups.find((r) => r.provenance === 'actual_handset_field');
+  assert.ok(fieldRow);
+  assert.equal(fieldRow.sessionsCount, 2);
+  assert.deepEqual(fieldRow.startupBins, [0, 0, 2, 0, 0, 0, 0, 0]);
+  assert.deepEqual(fieldRow.rafBins, [0, 200, 20, 4, 0, 0, 0, 0]);
+  assert.deepEqual(fieldRow.strokeBins, [4, 30, 6, 0, 0, 0, 0, 0]);
+  assert.equal(fieldRow.slowFrameTriggers, 2);
+  assert.equal(fieldRow.contextLostCount, 2);
+  assert.equal(fieldRow.contextRestoredCount, 2);
 });
