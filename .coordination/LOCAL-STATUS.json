@@ -5,10 +5,10 @@
     "workers":  [
                     {
                         "role":  "engine-rd",
-                        "state":  "ready",
-                        "outcome":  "in_progress",
+                        "state":  "succeeded",
+                        "outcome":  "unknown",
                         "liveness":  "live",
-                        "sha":  "d8a9d27555c2bdeea413b257aed8d87cbbcd4ef4"
+                        "sha":  "e6e7d87f9c1a13de74e77957c5f77a138eaee69d"
                     },
                     {
                         "role":  "gameplay",
@@ -19,10 +19,10 @@
                     },
                     {
                         "role":  "integration",
-                        "state":  "ready",
-                        "outcome":  "in_progress",
+                        "state":  "succeeded",
+                        "outcome":  "unknown",
                         "liveness":  "live",
-                        "sha":  "f4283b11b1da0f7d09c73d3929027287a7d7e068"
+                        "sha":  "273250f09e83507c7e5bc01a0e8a360704ab6b34"
                     },
                     {
                         "role":  "qa",
