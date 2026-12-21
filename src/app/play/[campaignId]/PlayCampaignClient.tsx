@@ -16,6 +16,7 @@ import {
 } from '@/data/scenarios';
 import { LANDMARKS } from '@/data/ulisCampusData';
 import { resolveQuestById, useGameStore } from '@/store/game-store';
+import { StoreHydrator } from '@/store/StoreHydrator';
 
 interface QuestGetApiResponse {
   quest?: {
@@ -327,5 +328,10 @@ function PlayCampaignContent({ campaignId }: { campaignId: string }) {
 }
 
 export function PlayCampaignClient({ campaignId }: { campaignId: string }) {
-  return <PlayCampaignContent campaignId={campaignId} />;
+  return (
+    <>
+      <StoreHydrator />
+      <PlayCampaignContent campaignId={campaignId} />
+    </>
+  );
 }
