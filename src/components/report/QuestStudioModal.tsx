@@ -21,7 +21,7 @@ import {
   registerCustomCampaign,
 } from '@/data/scenarios';
 import { cn } from '@/lib/utils';
-import { Button, Input, Modal, Select } from '@/components/ui';
+import { Button, Field, Input, Modal, Select } from '@/components/ui';
 
 export type StudioLanguageKey = 'fr' | 'kr' | 'jp' | 'en' | 'cn' | 'ru';
 
@@ -1729,21 +1729,23 @@ export function QuestStudioModal({
 
         {/* Compact inline form */}
         <div className="grid gap-2.5 rounded-xl border border-[#E2DFD5] bg-white p-3.5 sm:grid-cols-12 sm:items-end">
-          <div className="sm:col-span-5">
-            <label className="mb-1 block text-xs font-semibold text-[#475569]">
-              Chủ đề tình huống
-            </label>
+          <Field
+            label="Chủ đề tình huống"
+            className="sm:col-span-5"
+            labelClassName="text-xs text-[#475569]"
+          >
             <Input
               value={topic}
               onChange={(e) => setTopic(e.target.value)}
               className="border-[#E2DFD5] bg-white text-sm text-[#0F172A]"
               placeholder="Nhập chủ đề..."
             />
-          </div>
-          <div className="sm:col-span-3">
-            <label className="mb-1 block text-xs font-semibold text-[#475569]">
-              Ngôn ngữ
-            </label>
+          </Field>
+          <Field
+            label="Ngôn ngữ"
+            className="sm:col-span-3"
+            labelClassName="text-xs text-[#475569]"
+          >
             <Select
               value={lang}
               className="border-[#E2DFD5] bg-white text-sm text-[#0F172A]"
@@ -1760,11 +1762,12 @@ export function QuestStudioModal({
               <option value="cn">CN · Trung</option>
               <option value="ru">RU · Nga</option>
             </Select>
-          </div>
-          <div className="sm:col-span-2">
-            <label className="mb-1 block text-xs font-semibold text-[#475569]">
-              Mức độ
-            </label>
+          </Field>
+          <Field
+            label="Mức độ"
+            className="sm:col-span-2"
+            labelClassName="text-xs text-[#475569]"
+          >
             <Select
               value={difficulty}
               className="border-[#E2DFD5] bg-white text-sm text-[#0F172A]"
@@ -1778,7 +1781,7 @@ export function QuestStudioModal({
               <option value="Khó nhằn">Trung cấp</option>
               <option value="Ác mộng Văn hóa">Nâng cao</option>
             </Select>
-          </div>
+          </Field>
           <div className="sm:col-span-12 flex flex-wrap items-center justify-between gap-2 pt-1">
             <span className="font-mono text-[11px] font-semibold text-[#475569]">
               Nguồn kịch bản:{' '}
