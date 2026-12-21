@@ -148,6 +148,7 @@ const RUSH_EXTEND_SECONDS = 20;
 const RUSH_MAX_EXTENSIONS = 10;
 const RUSH_WARN_THRESHOLD_SEC = 20;
 const TOAST_DURATION_MS = 2800;
+const benchSounds = { playGameSfx, playNativeVoice, unlockAndStartBgm };
 const ATMO_CYCLE: readonly AtmosphereOverride[] = ['auto', 'morning', 'golden', 'lantern'];
 
 const PRESET_CARVES: readonly GrooveStroke[] = [
@@ -1650,6 +1651,7 @@ export function GameStallScreen({
             ))}
           </div>
           <GameBenchCanvas
+            sounds={benchSounds}
             phase={phase}
             dyeReady={dyeReady}
             dna={dna}

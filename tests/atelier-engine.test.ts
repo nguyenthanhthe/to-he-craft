@@ -4,6 +4,8 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import './craft-session.test';
+import './studio-entry.test';
 
 import {
   FOLK_ORDER_PRESETS,
@@ -2316,4 +2318,15 @@ test('test_a11y_strings_7lang_zero_vn_leak_and_optin_bgm', () => {
       }
     }
   }
+});
+
+test('clay sim preserves saved progress when re-seeded, but explicit reset still starts at zero', () => {
+  const sim = createClaySim(0.14);
+  assert.equal(sim.kneadProgress, 0.14, 'small saved mix must not be rounded away on bench mount');
+  sim.swirlVel = 2;
+  resetClaySim(sim, 0.64);
+  assert.equal(sim.kneadProgress, 0.64, 'restoring a nonzero generation keeps its saved mix');
+  assert.equal(sim.swirlVel, 0, 'transient gesture state still resets');
+  resetClaySim(sim);
+  assert.equal(sim.kneadProgress, 0, 'legacy zero reset remains the default');
 });
