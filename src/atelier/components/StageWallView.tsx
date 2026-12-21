@@ -62,6 +62,7 @@ import { GAME_LANG_PROFILES } from '@/game/data/lexicon';
 import { fireHeritageConfetti } from '@/game/engine/confettiBurst';
 import { mixPigments, PIGMENT_IDS } from '@/atelier/engine/pigmentRecipes';
 import {
+  STAGE_WALL_MAX_FIGURINES,
   clearLocalWall,
   computeStageCanvasDpr,
   computeStageFigurineSize,
@@ -220,7 +221,7 @@ export function StageWallView() {
     if (incoming.length === 0) return;
 
     const nowMs = performance.now();
-    const merged = mergeWallEntries(entriesRef.current, incoming, 60);
+    const merged = mergeWallEntries(entriesRef.current, incoming, STAGE_WALL_MAX_FIGURINES);
     if (!hasWallEntriesChanged(entriesRef.current, merged)) return;
     const nextPlaced: PlacedFigurine[] = [];
     const langCounters = [0, 0, 0, 0, 0, 0];

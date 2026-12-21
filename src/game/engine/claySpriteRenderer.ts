@@ -54,6 +54,7 @@ import {
   type FigurinePlacement,
   type MascotSculptStroke,
 } from './accessoryAnchors';
+import { STAGE_WALL_MAX_FIGURINES } from '@/atelier/lib/wallChannel';
 import type { FestivalTimeOfDay } from './craftLoopEngine';
 
 export type { FestivalTimeOfDay };
@@ -100,8 +101,15 @@ const imageCache = new Map<string, HTMLImageElement>();
 const tintedSpriteCache = new Map<string, HTMLCanvasElement>();
 const carvedFigureCache = new Map<string, HTMLCanvasElement>();
 const ushankaFrontCache = new WeakMap<HTMLImageElement, HTMLCanvasElement>();
-const MAX_TINT_CACHE = 40;
-const MAX_CARVED_CACHE = 24;
+let tintScratch: HTMLCanvasElement | null = null;
+
+/**
+ * Sprite & placement tween cache caps sized above `STAGE_WALL_MAX_FIGURINES` (60)
+ * so a full auditorium wall burst stays cache-resident across the 2.2s settle window.
+ */
+export const MAX_TINT_CACHE = Math.max(96, STAGE_WALL_MAX_FIGURINES + 36);
+export const MAX_CARVED_CACHE = Math.max(96, STAGE_WALL_MAX_FIGURINES + 36);
+export const MAX_PLACEMENT_TWEENS = Math.max(128, STAGE_WALL_MAX_FIGURINES * 2 + 8);
 
 /** Preload all WebP game sprites so canvas swaps happen in 0ms. */
 export function preloadGameSprites(onAnyLoaded?: () => void): void {
@@ -201,10 +209,43 @@ function createScratchCanvas(w: number, h: number): HTMLCanvasElement | null {
   return c;
 }
 
-function setCachedLru<V>(cache: Map<string, V>, key: string, value: V, max: number): void {
-  if (cache.size >= max) {
-    const oldest = cache.keys().next().value;
-    if (oldest !== undefined) cache.delete(oldest);
+function releaseCanvas(canvas: HTMLCanvasElement): void {
+  canvas.width = 0;
+  canvas.height = 0;
+}
+
+export function getCachedLru<V>(cache: Map<string, V>, key: string): V | undefined {
+  if (!cache.has(key)) return undefined;
+  const value = cache.get(key)!;
+  cache.delete(key);
+  cache.set(key, value);
+  return value;
+}
+
+export function setCachedLru<V>(
+  cache: Map<string, V>,
+  key: string,
+  value: V,
+  max: number,
+  onEvict?: (evicted: V, key: string) => void,
+): void {
+  if (max <= 0) return;
+  if (cache.has(key)) {
+    const prev = cache.get(key);
+    cache.delete(key);
+    if (prev !== undefined && prev !== value) {
+      onEvict?.(prev, key);
+    }
+  } else {
+    while (cache.size >= max) {
+      const oldest = cache.keys().next().value;
+      if (oldest === undefined) break;
+      const evicted = cache.get(oldest);
+      cache.delete(oldest);
+      if (evicted !== undefined) {
+        onEvict?.(evicted, oldest);
+      }
+    }
   }
   cache.set(key, value);
 }
@@ -443,7 +484,7 @@ function getTintedClaySprite(
   if (!srcImg) return null;
 
   const key = getTintKey(baseId, tintHex, isRawWhite);
-  const cached = tintedSpriteCache.get(key);
+  const cached = getCachedLru(tintedSpriteCache, key);
   if (cached) return cached;
 
   const size = 480;
@@ -454,9 +495,20 @@ function getTintedClaySprite(
   octx.drawImage(srcImg, 0, 0, size, size);
 
   if (!isRawWhite) {
-    const tint = createScratchCanvas(size, size);
+    if (!tintScratch) tintScratch = createScratchCanvas(size, size);
+    const tint = tintScratch;
     const tctx = tint?.getContext('2d');
     if (tint && tctx) {
+      if (tint.width !== size || tint.height !== size) {
+        tint.width = size;
+        tint.height = size;
+      }
+      if (typeof tctx.setTransform === 'function') {
+        tctx.setTransform(1, 0, 0, 1, 0, 0);
+      }
+      tctx.globalAlpha = 1;
+      tctx.globalCompositeOperation = 'source-over';
+      tctx.clearRect(0, 0, size, size);
       tctx.drawImage(srcImg, 0, 0, size, size);
       // Multiply pigment onto sculpted cream clay → keeps every scale, shadow & dimple
       tctx.globalCompositeOperation = 'multiply';
@@ -502,7 +554,7 @@ function getTintedClaySprite(
     }
   }
 
-  setCachedLru(tintedSpriteCache, key, off, MAX_TINT_CACHE);
+  setCachedLru(tintedSpriteCache, key, off, MAX_TINT_CACHE, releaseCanvas);
   return off;
 }
 
@@ -574,7 +626,7 @@ function getClaySurfaceHex(
 ): string {
   const fallback = isRawWhite ? '#F2E9D8' : interpolateHex(blend.hex, '#F4E8D4', 0.32);
   if (!tinted) return fallback;
-  const cached = claySurfaceCache.get(tintKey);
+  const cached = getCachedLru(claySurfaceCache, tintKey);
   if (cached) return cached;
   const probe = createScratchCanvas(24, 24);
   const pctx = probe?.getContext('2d', { willReadFrequently: true });
@@ -621,7 +673,7 @@ function getCarvedFigureCanvas(
   const S = Math.max(192, Math.min(768, Math.ceil(pxSize / 32) * 32));
   const grooveKey = dna.grooves.map((g) => g.join('.')).join('|');
   const key = `${tintKey}|${S}|${grooveKey}|${frontAccId ?? '-'}`;
-  const cached = carvedFigureCache.get(key);
+  const cached = getCachedLru(carvedFigureCache, key);
   if (cached) return cached;
 
   const off = createScratchCanvas(S, S);
@@ -706,7 +758,7 @@ function getCarvedFigureCanvas(
     }
   }
   octx.globalCompositeOperation = 'source-over';
-  setCachedLru(carvedFigureCache, key, off, MAX_CARVED_CACHE);
+  setCachedLru(carvedFigureCache, key, off, MAX_CARVED_CACHE, releaseCanvas);
   return off;
 }
 
@@ -964,11 +1016,10 @@ function resolvePlacement(
     map = new Map();
     placementTweens.set(canvasKey, map);
   }
-  if (map.size > 48) map.clear();
   const key = `${baseId}|${Math.round(rect.x / 8)}|${Math.round(rect.w)}x${Math.round(rect.h)}`;
-  const prev = map.get(key);
+  const prev = getCachedLru(map, key);
   if (!prev || Math.abs(timeSec - prev.t) > 1) {
-    map.set(key, { ...target, t: timeSec });
+    setCachedLru(map, key, { ...target, t: timeSec }, MAX_PLACEMENT_TWEENS);
     return placeFigureBounds(rect, target);
   }
   const dt = Math.max(0, Math.min(0.1, timeSec - prev.t));
@@ -980,7 +1031,7 @@ function resolvePlacement(
     maxY: prev.maxY + (target.maxY - prev.maxY) * k,
     t: timeSec,
   };
-  map.set(key, next);
+  setCachedLru(map, key, next, MAX_PLACEMENT_TWEENS);
   return placeFigureBounds(rect, next);
 }
 

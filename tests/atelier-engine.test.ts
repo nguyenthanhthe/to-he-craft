@@ -112,6 +112,7 @@ import {
 } from '@/atelier/data/guestOrders';
 import {
   STAGE_SETTLE_WINDOW_SEC,
+  STAGE_WALL_MAX_FIGURINES,
   computeStageCanvasDpr,
   computeStageFigurineSize,
   computeStageTraySlot,
@@ -120,6 +121,14 @@ import {
   mergeWallEntries,
   type WallEntry,
 } from '@/atelier/lib/wallChannel';
+import {
+  MAX_CARVED_CACHE,
+  MAX_PLACEMENT_TWEENS,
+  MAX_TINT_CACHE,
+  getCachedLru,
+  renderIllustratedFigurine,
+  setCachedLru,
+} from '@/game/engine/claySpriteRenderer';
 
 // Pure Cloudflare Pages Function validator & handlers (compiled to CJS by run-atelier-tests.mjs)
 // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -2276,4 +2285,291 @@ test('test_telemetry_server_ids_and_append_only_inserts', async () => {
     ),
   );
   assert.ok(executedSql.length > 0);
+});
+
+test('test_sprite_cache_caps_and_true_lru_eviction', () => {
+  // Cache capacities must exceed the 60-figurine stage wall cap with headroom
+  assert.equal(STAGE_WALL_MAX_FIGURINES, 60);
+  assert.ok(
+    MAX_TINT_CACHE >= STAGE_WALL_MAX_FIGURINES,
+    `MAX_TINT_CACHE (${MAX_TINT_CACHE}) must be >= ${STAGE_WALL_MAX_FIGURINES}`,
+  );
+  assert.ok(
+    MAX_CARVED_CACHE >= STAGE_WALL_MAX_FIGURINES,
+    `MAX_CARVED_CACHE (${MAX_CARVED_CACHE}) must be >= ${STAGE_WALL_MAX_FIGURINES}`,
+  );
+  assert.ok(
+    MAX_PLACEMENT_TWEENS >= STAGE_WALL_MAX_FIGURINES,
+    `MAX_PLACEMENT_TWEENS (${MAX_PLACEMENT_TWEENS}) must be >= ${STAGE_WALL_MAX_FIGURINES}`,
+  );
+  assert.equal(MAX_TINT_CACHE, 96);
+  assert.equal(MAX_CARVED_CACHE, 96);
+  assert.equal(MAX_PLACEMENT_TWEENS, 128);
+
+  // True LRU: hitting 'a' promotes it to MRU so 'b' (not 'a') is evicted on overflow
+  const evictedLog: Array<{ key: string; val: { width: number; height: number } }> = [];
+  const cache = new Map<string, { width: number; height: number }>();
+  const mk = () => ({ width: 480, height: 480 });
+  const onEvict = (val: { width: number; height: number }, key: string) => {
+    val.width = 0;
+    val.height = 0;
+    evictedLog.push({ key, val });
+  };
+
+  const a = mk();
+  const b = mk();
+  const c = mk();
+  const d = mk();
+  setCachedLru(cache, 'a', a, 3, onEvict);
+  setCachedLru(cache, 'b', b, 3, onEvict);
+  setCachedLru(cache, 'c', c, 3, onEvict);
+
+  // Promote 'a' via getCachedLru; order becomes b (LRU), c, a (MRU)
+  assert.equal(getCachedLru(cache, 'a'), a);
+  assert.equal(getCachedLru(cache, 'missing'), undefined);
+
+  setCachedLru(cache, 'd', d, 3, onEvict);
+  assert.equal(cache.size, 3);
+  assert.equal(cache.has('b'), false, 'LRU entry b should be evicted');
+  assert.equal(cache.has('a'), true, 'Promoted entry a must remain cached');
+  assert.equal(cache.has('c'), true);
+  assert.equal(cache.has('d'), true);
+  assert.equal(evictedLog.length, 1);
+  assert.equal(evictedLog[0].key, 'b');
+  assert.equal(b.width, 0);
+  assert.equal(b.height, 0);
+  assert.equal(a.width, 480);
+
+  // Replacing an existing key with a new object promotes it and evicts the old object
+  const a2 = mk();
+  setCachedLru(cache, 'a', a2, 3, onEvict);
+  assert.equal(cache.size, 3);
+  assert.equal(cache.get('a'), a2);
+  assert.equal(a.width, 0);
+  assert.equal(a.height, 0);
+  assert.equal(evictedLog.length, 2);
+  assert.equal(evictedLog[1].key, 'a');
+});
+
+test('test_stage_60_figurine_burst_zero_cache_thrash_and_placement_tweens', () => {
+  interface MockCanvas {
+    width: number;
+    height: number;
+    clearRectCount: number;
+    cleanStateBeforeClear: boolean;
+    getContext: (type: string, opts?: unknown) => Record<string, unknown>;
+  }
+
+  const createdCanvases: MockCanvas[] = [];
+  const mainCanvasDraws: Array<{ w: number; h: number }> = [];
+
+  const makeMockCtx = (owner: MockCanvas | null, trackMainDraws = false) => {
+    const state = {
+      globalAlpha: 1,
+      globalCompositeOperation: 'source-over',
+    };
+    const grad = { addColorStop() {} };
+    const ctx: Record<string, unknown> = {
+      canvas: owner ?? { id: 'stage-main-canvas' },
+      get globalAlpha() {
+        return state.globalAlpha;
+      },
+      set globalAlpha(v: number) {
+        state.globalAlpha = v;
+      },
+      get globalCompositeOperation() {
+        return state.globalCompositeOperation;
+      },
+      set globalCompositeOperation(v: string) {
+        state.globalCompositeOperation = v;
+      },
+      fillStyle: '#000',
+      strokeStyle: '#000',
+      lineWidth: 1,
+      lineCap: 'butt',
+      shadowColor: 'transparent',
+      shadowBlur: 0,
+      shadowOffsetX: 0,
+      shadowOffsetY: 0,
+      lineDashOffset: 0,
+      save() {},
+      restore() {},
+      translate() {},
+      rotate() {},
+      scale() {},
+      setTransform() {},
+      getTransform() {
+        return { a: 1, b: 0, c: 0, d: 1, e: 0, f: 0 };
+      },
+      clearRect() {
+        if (owner) {
+          owner.clearRectCount += 1;
+          if (state.globalAlpha !== 1 || state.globalCompositeOperation !== 'source-over') {
+            owner.cleanStateBeforeClear = false;
+          }
+        }
+      },
+      fillRect() {},
+      beginPath() {},
+      closePath() {},
+      moveTo() {},
+      lineTo() {},
+      arc() {},
+      ellipse() {},
+      quadraticCurveTo() {},
+      bezierCurveTo() {},
+      fill() {},
+      stroke() {},
+      setLineDash() {},
+      createRadialGradient() {
+        return grad;
+      },
+      createLinearGradient() {
+        return grad;
+      },
+      drawImage(_src: unknown, _x: number, _y: number, w?: number, h?: number) {
+        if (trackMainDraws && typeof w === 'number' && typeof h === 'number') {
+          mainCanvasDraws.push({ w, h });
+        }
+      },
+    };
+    return ctx;
+  };
+
+  class MockImage {
+    src = '';
+    decoding = 'async';
+    complete = true;
+    naturalWidth = 480;
+    naturalHeight = 480;
+    onload: (() => void) | null = null;
+    addEventListener() {}
+  }
+
+  const prevWindow = (globalThis as Record<string, unknown>).window;
+  const prevDocument = (globalThis as Record<string, unknown>).document;
+  const prevImage = (globalThis as Record<string, unknown>).Image;
+
+  (globalThis as Record<string, unknown>).window = {};
+  (globalThis as Record<string, unknown>).Image = MockImage;
+  (globalThis as Record<string, unknown>).document = {
+    createElement(tag: string) {
+      assert.equal(tag, 'canvas');
+      const canvas: MockCanvas = {
+        width: 0,
+        height: 0,
+        clearRectCount: 0,
+        cleanStateBeforeClear: true,
+        getContext() {
+          return ctx;
+        },
+      };
+      const ctx = makeMockCtx(canvas);
+      createdCanvases.push(canvas);
+      return canvas;
+    },
+  };
+
+  try {
+    const mainCtx = makeMockCtx(null, true) as unknown as CanvasRenderingContext2D;
+    const pigmentPairs: Array<[PigmentId, PigmentId]> = [
+      ['gac', 'hoe'],
+      ['gac', 'cham'],
+      ['hoe', 'cham'],
+      ['gac', 'nhonoi'],
+      ['hoe', 'nhonoi'],
+      ['cham', 'nhonoi'],
+    ];
+    const frontAccs: AccessoryId[] = ['nonla', 'hanbok', 'beret', 'lantern', 'ushanka'];
+
+    // Build 60 unique figurines (50 with front accessories/grooves, 10 plain)
+    const figurines = Array.from({ length: STAGE_WALL_MAX_FIGURINES }, (_, i) => {
+      const baseId = FOLK_BASE_IDS[i % FOLK_BASE_IDS.length];
+      const [p1, p2] = pigmentPairs[Math.floor(i / FOLK_BASE_IDS.length) % pigmentPairs.length];
+      const mix = 55 + ((i * 7) % 45);
+      const isCarved = i < 50;
+      const accId: AccessoryId = isCarved ? frontAccs[i % frontAccs.length] : 'none';
+      const grooves: GrooveStroke[] = isCarved ? [[20 + (i % 40), 40, 200, 180]] : [];
+      return {
+        dna: createDefaultDna({ baseId, p1, p2, mix, accId, grooves }),
+        rect: { x: 40 + i * 16, y: 120, w: 96, h: 96 },
+      };
+    });
+
+    // Frame 1: cold start warms all 60 figurines
+    for (const f of figurines) {
+      renderIllustratedFigurine(mainCtx, f.dna, f.rect, { timeSec: 1 / 60 });
+    }
+    const afterFrame1Count = createdCanvases.length;
+    const tintScratch = createdCanvases.find((c) => c.clearRectCount >= 2);
+    assert.ok(tintScratch, 'Expected reused 480x480 tint scratch canvas');
+    assert.equal(tintScratch.width, 480);
+    assert.equal(tintScratch.height, 480);
+    assert.equal(tintScratch.cleanStateBeforeClear, true);
+    assert.ok(
+      tintScratch.clearRectCount >= 50,
+      `Expected tintScratch to be cleared and reused across misses, got ${tintScratch.clearRectCount}`,
+    );
+
+    // Frames 2..132: zero additional offscreen canvas allocations (0% miss rate after warmup)
+    for (let frame = 2; frame <= 132; frame += 1) {
+      const t = frame / 60;
+      for (const f of figurines) {
+        renderIllustratedFigurine(mainCtx, f.dna, f.rect, { timeSec: t });
+      }
+    }
+    assert.equal(
+      createdCanvases.length,
+      afterFrame1Count,
+      `Expected 0 canvas allocations across frames 2..132, got ${createdCanvases.length - afterFrame1Count}`,
+    );
+
+    // Verify placementTweens did NOT wipe all entries at 60 figurines:
+    // Figurines[55] has accId='none'. Changing its accId to 'nonla' on the next frame (t = 133/60)
+    // must smoothly tween from the previous cached bounds instead of snapping to the un-tweened target.
+    const probe = figurines[55];
+    const probeWithHat = { ...probe.dna, accId: 'nonla' as AccessoryId };
+    mainCanvasDraws.length = 0;
+    renderIllustratedFigurine(mainCtx, probeWithHat, probe.rect, { timeSec: 0 }); // exact un-tweened target
+    const exactTargetSize = mainCanvasDraws[0].w;
+
+    mainCanvasDraws.length = 0;
+    renderIllustratedFigurine(mainCtx, probeWithHat, probe.rect, { timeSec: 133 / 60 }); // tweened from cached prev
+    const tweenedSize = mainCanvasDraws[0].w;
+    assert.notEqual(
+      tweenedSize,
+      exactTargetSize,
+      'placementTweens must retain entry across 60 figurines and smoothly interpolate instead of clearing and snapping',
+    );
+
+    // Steady-state rollover past MAX_TINT_CACHE (96): evicted canvases must zero width/height
+    for (let extra = 0; extra < 50; extra += 1) {
+      const extraDna = createDefaultDna({
+        baseId: FOLK_BASE_IDS[extra % FOLK_BASE_IDS.length],
+        p1: 'gac',
+        p2: 'rice',
+        mix: 10 + (extra % 89),
+        accId: 'nonla',
+        grooves: [[10 + extra, 30, 180, 170]],
+      });
+      renderIllustratedFigurine(
+        mainCtx,
+        extraDna,
+        { x: 20 + extra * 16, y: 240, w: 96, h: 96 },
+        { timeSec: 134 / 60 },
+      );
+    }
+    const zeroedCanvases = createdCanvases.filter((c) => c.width === 0 && c.height === 0);
+    assert.ok(
+      zeroedCanvases.length > 0,
+      'Evicted offscreen canvases must have width=0 and height=0 to release GPU backing textures',
+    );
+  } finally {
+    if (prevWindow === undefined) delete (globalThis as Record<string, unknown>).window;
+    else (globalThis as Record<string, unknown>).window = prevWindow;
+    if (prevDocument === undefined) delete (globalThis as Record<string, unknown>).document;
+    else (globalThis as Record<string, unknown>).document = prevDocument;
+    if (prevImage === undefined) delete (globalThis as Record<string, unknown>).Image;
+    else (globalThis as Record<string, unknown>).Image = prevImage;
+  }
 });

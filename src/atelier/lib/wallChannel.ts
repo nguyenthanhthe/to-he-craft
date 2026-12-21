@@ -19,7 +19,7 @@ export interface WallEntry {
   createdAt: number;
 }
 
-const WALL_CAP_DEFAULT = 60;
+export const STAGE_WALL_MAX_FIGURINES = 60;
 const WALL_CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 
 function localStorageKey(code: string): string {
@@ -168,7 +168,7 @@ export function generateWallCode(): string {
 export function mergeWallEntries(
   existing: readonly WallEntry[],
   incoming: readonly WallEntry[],
-  cap = WALL_CAP_DEFAULT,
+  cap = STAGE_WALL_MAX_FIGURINES,
 ): WallEntry[] {
   const byId = new Map<string, WallEntry>();
   for (const item of existing) {
@@ -218,7 +218,7 @@ function readLocalEntries(code: string): WallEntry[] {
 function writeLocalEntries(code: string, entries: WallEntry[]): boolean {
   if (typeof window === 'undefined') return false;
   try {
-    const capped = entries.slice(-WALL_CAP_DEFAULT);
+    const capped = entries.slice(-STAGE_WALL_MAX_FIGURINES);
     window.localStorage.setItem(localStorageKey(code), JSON.stringify(capped));
     return true;
   } catch {
