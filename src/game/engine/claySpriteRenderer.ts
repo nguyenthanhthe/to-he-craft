@@ -16,6 +16,7 @@
  */
 import type { ClaySimState } from '@/atelier/engine/clayPhysics';
 import {
+  getDnaModelCacheKey,
   mulberry32,
   type AccessoryId,
   type FaceId,
@@ -614,13 +615,15 @@ function getCarvedFigureCanvas(
   frontAccId: AnchoredAccessoryId | null,
   pxSize: number,
 ): HTMLCanvasElement {
-  const needsGrooves = dna.grooves.length > 0;
+  const sculptOps = dna.v === 2 ? dna.sculptOps : [];
+  const grooves3d = dna.v === 2 ? dna.grooves3d : [];
+  const needsGrooves = dna.grooves.length > 0 || grooves3d.length > 0;
+  const needsSculpt = sculptOps.length > 0;
   const needsAccLight = !!frontSpec && (frontSpec.shadow > 0 || frontSpec.glow > 0);
-  if (!needsGrooves && !needsAccLight) return tinted;
+  if (!needsGrooves && !needsSculpt && !needsAccLight) return tinted;
 
   const S = Math.max(192, Math.min(768, Math.ceil(pxSize / 32) * 32));
-  const grooveKey = dna.grooves.map((g) => g.join('.')).join('|');
-  const key = `${tintKey}|${S}|${grooveKey}|${frontAccId ?? '-'}`;
+  const key = `${tintKey}|${S}|${getDnaModelCacheKey(dna)}|${frontAccId ?? '-'}`;
   const cached = carvedFigureCache.get(key);
   if (cached) return cached;
 
@@ -631,16 +634,43 @@ function getCarvedFigureCanvas(
   octx.drawImage(tinted, 0, 0, S, S);
   octx.globalCompositeOperation = 'source-atop';
 
+  if (needsSculpt) {
+    // Project front-facing v2 sculptOps into tactile highlight/shadow contour accents on 2D fallback
+    const bodyCx = (GROOVE_BOX.x + GROOVE_BOX.size * 0.5 + 0.5) * S;
+    const bodyCy = (GROOVE_BOX.y + GROOVE_BOX.size * 0.5 + 0.5) * S;
+    const bodyR = GROOVE_BOX.size * 0.5 * S;
+    for (const [, azByte, elByte, radiusByte, strengthByte] of sculptOps) {
+      if (strengthByte === 0) continue;
+      const theta = ((azByte & 255) / 256) * Math.PI * 2;
+      const cosTheta = Math.cos(theta);
+      if (cosTheta < -0.15) continue;
+      const phi = (elByte / 255 - 0.5) * Math.PI;
+      const px = bodyCx + Math.cos(phi) * Math.sin(theta) * bodyR;
+      const py = bodyCy - Math.sin(phi) * bodyR;
+      const rad = Math.max(S * 0.03, (0.14 + (radiusByte / 255) * 0.42) * bodyR);
+      const vis = Math.max(0.25, Math.min(1, (cosTheta + 0.15) / 1.15));
+      const alpha = Math.min(0.45, Math.abs(strengthByte / 127) * 0.36 * vis);
+      const grad = octx.createRadialGradient(px, py, rad * 0.08, px, py, rad);
+      if (strengthByte > 0) {
+        grad.addColorStop(0, `rgba(255, 250, 236, ${alpha.toFixed(3)})`);
+        grad.addColorStop(1, 'rgba(255, 250, 236, 0)');
+      } else {
+        grad.addColorStop(0, `rgba(52, 24, 8, ${alpha.toFixed(3)})`);
+        grad.addColorStop(1, 'rgba(52, 24, 8, 0)');
+      }
+      octx.fillStyle = grad;
+      octx.beginPath();
+      octx.arc(px, py, rad, 0, Math.PI * 2);
+      octx.fill();
+    }
+  }
+
   if (needsGrooves) {
     const toPx = (v: number, origin: number) => (origin + (v / 255) * GROOVE_BOX.size + 0.5) * S;
     const lw = Math.max(1.4, S * 0.0072);
     const spacing = S * 0.0135;
     octx.lineCap = 'round';
-    for (const [x0, y0, x1, y1] of dna.grooves) {
-      const ax = toPx(x0, GROOVE_BOX.x);
-      const ay = toPx(y0, GROOVE_BOX.y);
-      const bx = toPx(x1, GROOVE_BOX.x);
-      const by = toPx(y1, GROOVE_BOX.y);
+    const drawCombSegment = (ax: number, ay: number, bx: number, by: number) => {
       const len = Math.hypot(bx - ax, by - ay) || 1;
       const nx = -(by - ay) / len;
       const ny = (bx - ax) / len;
@@ -668,6 +698,50 @@ function getCarvedFigureCanvas(
         octx.strokeStyle = 'rgba(40, 18, 6, 0.3)';
         octx.lineWidth = lw * 0.42;
         octx.stroke();
+      }
+    };
+
+    for (const [x0, y0, x1, y1] of dna.grooves) {
+      drawCombSegment(
+        toPx(x0, GROOVE_BOX.x),
+        toPx(y0, GROOVE_BOX.y),
+        toPx(x1, GROOVE_BOX.x),
+        toPx(y1, GROOVE_BOX.y),
+      );
+    }
+
+    if (grooves3d.length > 0) {
+      const bodyCx = (GROOVE_BOX.x + GROOVE_BOX.size * 0.5 + 0.5) * S;
+      const bodyCy = (GROOVE_BOX.y + GROOVE_BOX.size * 0.5 + 0.5) * S;
+      const bodyR = GROOVE_BOX.size * 0.5 * S;
+      for (const [az0Byte, el0Byte, az1Byte, el1Byte] of grooves3d) {
+        const t0 = ((az0Byte & 255) / 256) * Math.PI * 2;
+        const p0 = (el0Byte / 255 - 0.5) * Math.PI;
+        const t1 = ((az1Byte & 255) / 256) * Math.PI * 2;
+        const p1 = (el1Byte / 255 - 0.5) * Math.PI;
+        let dt = t1 - t0;
+        while (dt > Math.PI) dt -= Math.PI * 2;
+        while (dt < -Math.PI) dt += Math.PI * 2;
+        const dp = p1 - p0;
+        let prevX: number | null = null;
+        let prevY: number | null = null;
+        for (let s = 0; s <= 6; s += 1) {
+          const f = s / 6;
+          const th = t0 + dt * f;
+          const ph = p0 + dp * f;
+          if (Math.cos(th) >= -0.1) {
+            const px = bodyCx + Math.cos(ph) * Math.sin(th) * bodyR;
+            const py = bodyCy - Math.sin(ph) * bodyR;
+            if (prevX !== null && prevY !== null) {
+              drawCombSegment(prevX, prevY, px, py);
+            }
+            prevX = px;
+            prevY = py;
+          } else {
+            prevX = null;
+            prevY = null;
+          }
+        }
       }
     }
   }

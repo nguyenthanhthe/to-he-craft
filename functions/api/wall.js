@@ -15,7 +15,10 @@ const RATE_WINDOW_MS = 60 * 1000;
 const RATE_LIMIT_MAX = 30;
 const WALL_TTL_MS = 12 * 60 * 60 * 1000;
 const WALL_CAP = 60;
-const MAX_DNA_BYTES = 400;
+const MAX_DNA_V1_BYTES = 400;
+const MAX_DNA_V2_BYTES = 2048;
+const MAX_SCULPT_OPS = 32;
+const MAX_GROOVES_3D = 16;
 
 const VALID_BASES = new Set([
   'carp',
@@ -42,7 +45,7 @@ const VALID_ACCESSORIES = new Set([
 ]);
 const VALID_LANGS = new Set(['en', 'kr', 'jp', 'fr', 'cn', 'ru']);
 const VALID_TIERS = new Set(['blunt', 'friendly', 'respectful']);
-const ALLOWED_DNA_KEYS = new Set([
+const ALLOWED_DNA_V1_KEYS = new Set([
   'v',
   'baseId',
   'p1',
@@ -55,6 +58,11 @@ const ALLOWED_DNA_KEYS = new Set([
   'lang',
   'tier',
   'seed',
+]);
+const ALLOWED_DNA_V2_KEYS = new Set([
+  ...ALLOWED_DNA_V1_KEYS,
+  'sculptOps',
+  'grooves3d',
 ]);
 
 const ipBuckets = new Map();
@@ -120,7 +128,8 @@ function checkRateLimit(ip, now) {
 
 /**
  * Pure strict validator exported for direct unit testing & runtime enforcement.
- * Rejects any free-text field, unknown key, version !== 1, bad groove, or > 400B payload.
+ * Accepts valid v1 (<= 400B) and v2 (<= 2048B) FigurineDNA payloads.
+ * Rejects any free-text field, unknown key, unsupported version, out-of-range int, or oversized payload.
  */
 export function validateWallPostBody(body) {
   if (!body || typeof body !== 'object' || Array.isArray(body)) {
@@ -134,7 +143,7 @@ export function validateWallPostBody(body) {
 
   let dnaObj = body.dna;
   if (typeof dnaObj === 'string') {
-    if (utf8Bytes(dnaObj) > MAX_DNA_BYTES) {
+    if (utf8Bytes(dnaObj) > MAX_DNA_V2_BYTES) {
       return { ok: false, status: 400, error: 'dna_too_large' };
     }
     try {
@@ -148,17 +157,22 @@ export function validateWallPostBody(body) {
     return { ok: false, status: 400, error: 'dna_missing' };
   }
 
+  const version = dnaObj.v;
+  if (version !== 1 && version !== 2) {
+    return { ok: false, status: 400, error: 'dna_bad_version' };
+  }
+
+  const allowedKeys = version === 2 ? ALLOWED_DNA_V2_KEYS : ALLOWED_DNA_V1_KEYS;
   const keys = Object.keys(dnaObj);
-  if (keys.length !== ALLOWED_DNA_KEYS.size) {
+  if (keys.length !== allowedKeys.size) {
     return { ok: false, status: 400, error: 'dna_unexpected_keys' };
   }
   for (const k of keys) {
-    if (!ALLOWED_DNA_KEYS.has(k)) {
+    if (!allowedKeys.has(k)) {
       return { ok: false, status: 400, error: 'dna_unknown_key' };
     }
   }
 
-  if (dnaObj.v !== 1) return { ok: false, status: 400, error: 'dna_bad_version' };
   if (!VALID_BASES.has(dnaObj.baseId)) return { ok: false, status: 400, error: 'dna_bad_base' };
   if (!VALID_PIGMENTS.has(dnaObj.p1) || !VALID_PIGMENTS.has(dnaObj.p2)) {
     return { ok: false, status: 400, error: 'dna_bad_pigment' };
@@ -195,7 +209,7 @@ export function validateWallPostBody(body) {
   }
 
   const cleanDna = {
-    v: 1,
+    v: version,
     baseId: dnaObj.baseId,
     p1: dnaObj.p1,
     p2: dnaObj.p2,
@@ -209,8 +223,61 @@ export function validateWallPostBody(body) {
     seed: dnaObj.seed,
   };
 
+  if (version === 2) {
+    if (!Array.isArray(dnaObj.sculptOps) || dnaObj.sculptOps.length > MAX_SCULPT_OPS) {
+      return { ok: false, status: 400, error: 'dna_bad_sculpt_ops' };
+    }
+    const cleanSculptOps = [];
+    for (const op of dnaObj.sculptOps) {
+      if (!Array.isArray(op) || op.length !== 5) {
+        return { ok: false, status: 400, error: 'dna_bad_sculpt_op_tuple' };
+      }
+      const [tool, az, el, radius, strength] = op;
+      if (!Number.isInteger(tool) || tool < 0 || tool > 3) {
+        return { ok: false, status: 400, error: 'dna_bad_sculpt_tool' };
+      }
+      if (
+        !Number.isInteger(az) ||
+        az < 0 ||
+        az > 255 ||
+        !Number.isInteger(el) ||
+        el < 0 ||
+        el > 255 ||
+        !Number.isInteger(radius) ||
+        radius < 0 ||
+        radius > 255
+      ) {
+        return { ok: false, status: 400, error: 'dna_bad_sculpt_coord' };
+      }
+      if (!Number.isInteger(strength) || strength < -127 || strength > 127) {
+        return { ok: false, status: 400, error: 'dna_bad_sculpt_strength' };
+      }
+      cleanSculptOps.push([tool, az, el, radius, strength]);
+    }
+
+    if (!Array.isArray(dnaObj.grooves3d) || dnaObj.grooves3d.length > MAX_GROOVES_3D) {
+      return { ok: false, status: 400, error: 'dna_bad_grooves3d' };
+    }
+    const cleanGrooves3d = [];
+    for (const stroke of dnaObj.grooves3d) {
+      if (!Array.isArray(stroke) || stroke.length !== 4) {
+        return { ok: false, status: 400, error: 'dna_bad_groove3d_tuple' };
+      }
+      for (const c of stroke) {
+        if (!Number.isInteger(c) || c < 0 || c > 255) {
+          return { ok: false, status: 400, error: 'dna_bad_groove3d_coord' };
+        }
+      }
+      cleanGrooves3d.push([stroke[0], stroke[1], stroke[2], stroke[3]]);
+    }
+
+    cleanDna.sculptOps = cleanSculptOps;
+    cleanDna.grooves3d = cleanGrooves3d;
+  }
+
+  const maxBytes = version === 2 ? MAX_DNA_V2_BYTES : MAX_DNA_V1_BYTES;
   const dnaJson = JSON.stringify(cleanDna);
-  if (utf8Bytes(dnaJson) > MAX_DNA_BYTES) {
+  if (utf8Bytes(dnaJson) > maxBytes) {
     return { ok: false, status: 400, error: 'dna_too_large' };
   }
 

@@ -74,19 +74,43 @@ import {
 } from '@/atelier/lib/spotlightLayout';
 import { createSafeWebStorage } from '@/atelier/store/atelier-store';
 import { wrapTextByWidth } from '@/atelier/engine/postcardExporter';
+import * as THREE from 'three';
 import {
   ACCESSORY_IDS,
   FOLK_BASE_IDS,
   MAX_DNA_BYTES,
+  MAX_DNA_V2_BYTES,
+  MAX_GROOVES_3D,
+  MAX_SCULPT_OPS,
+  SCULPT_TOOL,
   createDefaultDna,
+  getDnaModelCacheKey,
+  isFigurineDnaV2,
   mulberry32,
   normalizeGrooveStroke,
+  normalizeGrooveStroke3D,
+  normalizeSculptOp,
   parseFigurineDna,
   serializeFigurineDna,
+  upgradeDnaToV2,
   validateStrictDnaPayload,
   type AccessoryId,
+  type FigurineDNAV2,
   type GrooveStroke,
+  type GrooveStroke3D,
+  type SculptOp,
 } from '@/atelier/engine/figurineDna';
+import { buildCarvedGrooves3D } from '@/game/engine/tohe3d/accessories3d';
+import { buildMascot3D } from '@/game/engine/tohe3d/mascots3d';
+import {
+  applySculptOpsToMascot3D,
+  evaluateSculptDisplacement,
+} from '@/game/engine/tohe3d/sculptReplay3d';
+import type { ClayMaterialSet } from '@/game/engine/tohe3d/clayMaterials';
+import {
+  STORE_STORAGE_KEY,
+  useToHeGameStore,
+} from '@/game/store/game-ui-store';
 import {
   CLAY_NODE_COUNT,
   PARTICLE_POOL_SIZE,
@@ -1739,3 +1763,430 @@ test('test_mascot_accessory_anchors_60_grid_and_hat_invariants', () => {
   }
   assert.equal(totalChecked, 60);
 });
+
+test('test_dna_v2_roundtrip_caps_strict_validation_and_cache_keys', () => {
+  const maxSculptOps: SculptOp[] = Array.from({ length: MAX_SCULPT_OPS }, (_, i) => [
+    (i % 4) as 0 | 1 | 2 | 3,
+    (i * 8) & 255,
+    (32 + i * 6) & 255,
+    180,
+    i % 2 === 0 ? 120 : -115,
+  ]);
+  const maxGrooves3d: GrooveStroke3D[] = Array.from({ length: MAX_GROOVES_3D }, (_, i) => [
+    (i * 16) & 255,
+    60 + i * 8,
+    (i * 16 + 24) & 255,
+    80 + i * 8,
+  ]);
+
+  const v2 = createDefaultDna({
+    v: 2,
+    baseId: 'dragon',
+    p1: 'gac',
+    p2: 'hoe',
+    mix: 85,
+    squash: 12,
+    faceId: 'proud',
+    accId: 'lantern',
+    grooves: [[20, 30, 210, 190]],
+    sculptOps: maxSculptOps,
+    grooves3d: maxGrooves3d,
+    lang: 'jp',
+    tier: 'respectful',
+    seed: 987654321,
+  });
+
+  assert.equal(isFigurineDnaV2(v2), true);
+  if (!isFigurineDnaV2(v2)) return;
+
+  const serialized = serializeFigurineDna(v2);
+  const byteLen = Buffer.byteLength(serialized, 'utf8');
+  assert.ok(
+    byteLen <= MAX_DNA_V2_BYTES,
+    `Max v2 DNA must fit within ${MAX_DNA_V2_BYTES}B, got ${byteLen}B`,
+  );
+
+  // Exact roundtrip
+  const parsed = parseFigurineDna(JSON.parse(serialized));
+  assert.deepEqual(parsed, v2);
+
+  // Strict validation accepts valid v2 and rejects free-text, unknown keys, out-of-range ints, excess ops, and >2048B
+  assert.equal(validateStrictDnaPayload(v2).ok, true);
+  assert.equal(validateStrictDnaPayload(serialized).ok, true);
+  assert.equal(validateStrictDnaPayload({ ...v2, note: 'hello wall' }).ok, false);
+  assert.equal(
+    validateStrictDnaPayload({ ...v2, sculptOps: [[4, 10, 10, 50, 20]] }).ok,
+    false,
+  );
+  assert.equal(
+    validateStrictDnaPayload({ ...v2, sculptOps: [[0, 256, 10, 50, 20]] }).ok,
+    false,
+  );
+  assert.equal(
+    validateStrictDnaPayload({ ...v2, sculptOps: [[0, 10, 10, 50, 128]] }).ok,
+    false,
+  );
+  assert.equal(
+    validateStrictDnaPayload({ ...v2, sculptOps: [[0, 10, 10, 50, -128]] }).ok,
+    false,
+  );
+  assert.equal(
+    validateStrictDnaPayload({ ...v2, sculptOps: [...maxSculptOps, [0, 1, 2, 3, 4]] }).ok,
+    false,
+  );
+  assert.equal(
+    validateStrictDnaPayload({ ...v2, grooves3d: [...maxGrooves3d, [1, 2, 3, 4]] }).ok,
+    false,
+  );
+  assert.equal(
+    validateStrictDnaPayload({ ...v2, grooves3d: [[0, 0, 256, 10]] }).ok,
+    false,
+  );
+  assert.equal(validateStrictDnaPayload('x'.repeat(MAX_DNA_V2_BYTES + 1)).ok, false);
+
+  // Excess strokes in local parseFigurineDna merge/cap cleanly without resetting to defaults
+  const excessOps: SculptOp[] = Array.from({ length: 45 }, (_, i) => [
+    SCULPT_TOOL.PUSH,
+    (i * 19) & 255,
+    (40 + i * 4) & 255,
+    100,
+    40,
+  ]);
+  const excessGrooves: GrooveStroke3D[] = Array.from({ length: 22 }, (_, i) => [
+    (i * 11) & 255,
+    120,
+    (i * 11 + 15) & 255,
+    140,
+  ]);
+  const localSafe = parseFigurineDna({
+    ...v2,
+    sculptOps: excessOps,
+    grooves3d: excessGrooves,
+  });
+  assert.equal(localSafe.v, 2);
+  if (localSafe.v === 2) {
+    assert.equal(localSafe.baseId, 'dragon');
+    assert.ok(localSafe.sculptOps.length <= MAX_SCULPT_OPS && localSafe.sculptOps.length > 0);
+    assert.equal(localSafe.grooves3d.length, MAX_GROOVES_3D);
+  }
+
+  // Quantization helpers clamp safely into integer bounds
+  const qOp = normalizeSculptOp(SCULPT_TOOL.PINCH, Math.PI, 0, 0.5, -0.5);
+  assert.deepEqual(qOp, [1, 128, 128, 128, -63]);
+  const qG3 = normalizeGrooveStroke3D(0, -Math.PI, Math.PI, Math.PI);
+  assert.deepEqual(qG3, [0, 0, 128, 255]);
+
+  // Cache keys distinguish v1 vs v2 and any sculptOps / grooves3d change
+  const v1 = createDefaultDna({ baseId: 'dragon', p1: 'gac', p2: 'hoe', mix: 85 });
+  const v2a = upgradeDnaToV2(v1, { sculptOps: [[0, 0, 128, 120, 80]], grooves3d: [] });
+  const v2b = upgradeDnaToV2(v1, { sculptOps: [[0, 64, 128, 120, 80]], grooves3d: [] });
+  const v2c = upgradeDnaToV2(v1, { sculptOps: [[0, 0, 128, 120, 80]], grooves3d: [[120, 128, 140, 128]] });
+  assert.notEqual(getDnaModelCacheKey(v1), getDnaModelCacheKey(v2a));
+  assert.notEqual(getDnaModelCacheKey(v2a), getDnaModelCacheKey(v2b));
+  assert.notEqual(getDnaModelCacheKey(v2a), getDnaModelCacheKey(v2c));
+});
+
+test('test_wall_api_accepts_v2_and_serves_mixed_v1_v2', async () => {
+  const v1Dna = createDefaultDna({ baseId: 'carp', lang: 'en', grooves: [[10, 20, 200, 210]] });
+  const v2Dna = createDefaultDna({
+    v: 2,
+    baseId: 'phoenix',
+    p1: 'gac',
+    p2: 'cham',
+    mix: 60,
+    accId: 'sensu',
+    lang: 'kr',
+    sculptOps: [
+      [SCULPT_TOOL.PUSH, 0, 128, 140, 90],
+      [SCULPT_TOOL.PINCH, 128, 140, 110, -80],
+    ],
+    grooves3d: [
+      [118, 120, 138, 136], // Back hemisphere
+      [250, 128, 6, 128], // Seam wraparound
+    ],
+  }) as FigurineDNAV2;
+
+  const checkV2 = validateWallPostBody({ code: 'ulis26', dna: v2Dna });
+  assert.equal(checkV2.ok, true);
+  if (checkV2.ok) {
+    assert.equal(checkV2.dna.v, 2);
+    assert.ok(Buffer.byteLength(checkV2.dnaJson, 'utf8') <= MAX_DNA_V2_BYTES);
+  }
+
+  // Rejects bad v2 keys, free-text fields, out-of-range integers, excess ops, and >2048B
+  assert.equal(
+    validateWallPostBody({ code: 'ULIS26', dna: { ...v2Dna, freeText: 'spam' } }).ok,
+    false,
+  );
+  assert.equal(
+    validateWallPostBody({ code: 'ULIS26', dna: { ...v2Dna, sculptOps: [[9, 0, 0, 50, 10]] } }).ok,
+    false,
+  );
+  assert.equal(
+    validateWallPostBody({ code: 'ULIS26', dna: { ...v2Dna, sculptOps: [[0, 0, 0, 50, 200]] } }).ok,
+    false,
+  );
+  assert.equal(
+    validateWallPostBody({ code: 'ULIS26', dna: { ...v2Dna, grooves3d: [[0, 0, 0, 999]] } }).ok,
+    false,
+  );
+  assert.equal(
+    validateWallPostBody({ code: 'ULIS26', dna: 'x'.repeat(MAX_DNA_V2_BYTES + 10) }).ok,
+    false,
+  );
+
+  // Roundtrip POST + GET with mixed v1 & v2 entries in mock D1
+  const rows: Array<{
+    id: string;
+    wall_code: string;
+    dna: string;
+    lang: string;
+    created_at: number;
+  }> = [];
+  const mockDb = {
+    prepare(sql: string) {
+      const upper = sql.trim().toUpperCase();
+      return {
+        args: [] as unknown[],
+        bind(...args: unknown[]) {
+          this.args = args;
+          return this;
+        },
+        async run() {
+          if (upper.startsWith('INSERT')) {
+            const [id, wall_code, dna, lang, created_at] = this.args as [
+              string,
+              string,
+              string,
+              string,
+              number,
+            ];
+            rows.push({ id, wall_code, dna, lang, created_at });
+          }
+          return { success: true };
+        },
+        async all() {
+          return { results: [...rows].reverse() };
+        },
+      };
+    },
+  };
+
+  const postV1 = await wallPost({
+    request: new Request('https://tohe-ulis.pages.dev/api/wall', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'CF-Connecting-IP': '10.0.0.101' },
+      body: JSON.stringify({ code: 'MIXED2', id: 'fig_v1_mix', dna: v1Dna }),
+    }),
+    env: { ROOMS: mockDb },
+  });
+  assert.equal(postV1.status, 200);
+
+  const postV2 = await wallPost({
+    request: new Request('https://tohe-ulis.pages.dev/api/wall', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'CF-Connecting-IP': '10.0.0.102' },
+      body: JSON.stringify({ code: 'MIXED2', id: 'fig_v2_mix', dna: v2Dna }),
+    }),
+    env: { ROOMS: mockDb },
+  });
+  assert.equal(postV2.status, 200);
+
+  const getRes = await wallGet({
+    request: new Request('https://tohe-ulis.pages.dev/api/wall?code=MIXED2&since=0'),
+    env: { ROOMS: mockDb },
+  });
+  assert.equal(getRes.status, 200);
+  const payload = (await getRes.json()) as {
+    ok: boolean;
+    entries: Array<{ id: string; dna: unknown }>;
+  };
+  assert.equal(payload.ok, true);
+  assert.equal(payload.entries.length, 2);
+  const parsedEntries = payload.entries.map((e) => parseFigurineDna(e.dna));
+  assert.equal(parsedEntries[0].v, 1);
+  assert.equal(parsedEntries[1].v, 2);
+  if (parsedEntries[1].v === 2) {
+    assert.deepEqual(parsedEntries[1].sculptOps, v2Dna.sculptOps);
+    assert.deepEqual(parsedEntries[1].grooves3d, v2Dna.grooves3d);
+  }
+});
+
+test('test_game_ui_store_preserves_v2_collection_on_save_and_reload', () => {
+  const v2Dna = createDefaultDna({
+    v: 2,
+    baseId: 'cat',
+    p1: 'hoe',
+    p2: 'gac',
+    mix: 75,
+    accId: 'beret',
+    lang: 'fr',
+    sculptOps: [
+      [SCULPT_TOOL.PUSH, 32, 130, 150, 95],
+      [SCULPT_TOOL.FLATTEN, 192, 118, 120, -60],
+    ],
+    grooves3d: [[124, 110, 140, 145]],
+  }) as FigurineDNAV2;
+
+  useToHeGameStore.setState({ collection: [], completedKeys: [] });
+  useToHeGameStore.getState().addCollectionItem({
+    dna: v2Dna,
+    lang: 'fr',
+    orderId: 'ord-v2-sculpt-test',
+    stars: 3,
+  });
+
+  const saved = useToHeGameStore.getState().collection[0];
+  assert.ok(saved);
+  assert.equal(saved.dna.v, 2);
+  if (saved.dna.v === 2) {
+    assert.deepEqual(saved.dna.sculptOps, v2Dna.sculptOps);
+    assert.deepEqual(saved.dna.grooves3d, v2Dna.grooves3d);
+  }
+
+  // Simulate full JSON persistence & reload rehydration through parseFigurineDna
+  const persistedJson = JSON.stringify({
+    state: {
+      ...useToHeGameStore.getState(),
+      collection: useToHeGameStore.getState().collection,
+    },
+    version: 0,
+  });
+  assert.ok(STORE_STORAGE_KEY === 'tohe-game-v4');
+  const reloadedRaw = JSON.parse(persistedJson) as {
+    state: { collection: Array<{ dna: unknown }> };
+  };
+  const reloadedDna = parseFigurineDna(reloadedRaw.state.collection[0].dna);
+  assert.deepEqual(reloadedDna, v2Dna);
+});
+
+test('test_3d_sculpt_replay_determinism_and_360_grooves3d', () => {
+  const dna = createDefaultDna({
+    v: 2,
+    baseId: 'carp',
+    p1: 'gac',
+    p2: 'hoe',
+    mix: 50,
+    sculptOps: [
+      [SCULPT_TOOL.PUSH, 0, 128, 180, 110],
+      [SCULPT_TOOL.PINCH, 64, 140, 140, 90],
+      [SCULPT_TOOL.FLATTEN, 128, 128, 160, -80],
+      [SCULPT_TOOL.SMOOTH, 192, 120, 150, 70],
+    ],
+    grooves3d: [
+      [120, 118, 136, 142], // Back hemisphere (theta ~ PI -> negative Z)
+      [250, 128, 6, 128], // Front seam wraparound across 0/256
+    ],
+  }) as FigurineDNAV2;
+
+  const makeHeadlessMats = (): ClayMaterialSet => {
+    const phys = (color: string) => new THREE.MeshPhysicalMaterial({ color });
+    const std = (color: string) => new THREE.MeshStandardMaterial({ color });
+    const mats: ClayMaterialSet = {
+      primary: phys('#E11D48'),
+      accent: phys('#F97316'),
+      cream: phys('#FAF3E6'),
+      blush: phys('#FDA4AF'),
+      gold: std('#EAB308'),
+      crimson: phys('#C93B2B'),
+      jade: phys('#15803D'),
+      navy: phys('#1D4ED8'),
+      charcoal: phys('#292524'),
+      eye: phys('#111111'),
+      bamboo: std('#D4A76A'),
+      straw: std('#E5C58A'),
+      wood: std('#8B5A2B'),
+      fur: std('#F1EFEA'),
+      paper: std('#FFFBF2'),
+      dispose: () => {
+        mats.primary.dispose();
+        mats.accent.dispose();
+        mats.cream.dispose();
+        mats.blush.dispose();
+        mats.gold.dispose();
+        mats.crimson.dispose();
+        mats.jade.dispose();
+        mats.navy.dispose();
+        mats.charcoal.dispose();
+        mats.eye.dispose();
+        mats.bamboo.dispose();
+        mats.straw.dispose();
+        mats.wood.dispose();
+        mats.fur.dispose();
+        mats.paper.dispose();
+      },
+    };
+    return mats;
+  };
+
+  const matsA = makeHeadlessMats();
+  const matsB = makeHeadlessMats();
+  const matsBase = makeHeadlessMats();
+
+  const mascotBase = buildMascot3D('carp', 'smile', matsBase);
+  const mascotA = buildMascot3D('carp', 'smile', matsA);
+  const mascotB = buildMascot3D('carp', 'smile', matsB);
+
+  applySculptOpsToMascot3D(mascotA.group, mascotA.sockets, dna.sculptOps);
+  applySculptOpsToMascot3D(mascotB.group, mascotB.sockets, dna.sculptOps);
+
+  const collectPositions = (group: THREE.Group): number[] => {
+    const out: number[] = [];
+    group.traverse((child) => {
+      const m = child as THREE.Mesh;
+      if (m.isMesh && m.geometry && !(m.material instanceof THREE.MeshBasicMaterial)) {
+        const pos = m.geometry.attributes.position as THREE.BufferAttribute;
+        for (let i = 0; i < pos.count; i += 1) {
+          out.push(pos.getX(i), pos.getY(i), pos.getZ(i));
+        }
+      }
+    });
+    return out;
+  };
+
+  const posBase = collectPositions(mascotBase.group);
+  const posA = collectPositions(mascotA.group);
+  const posB = collectPositions(mascotB.group);
+
+  // Bit-identical deterministic replay
+  assert.deepEqual(posA, posB);
+  // Actually displaced vertices relative to undeformed baseline
+  let movedCoords = 0;
+  for (let i = 0; i < posBase.length; i += 1) {
+    if (Math.abs(posA[i] - posBase[i]) > 1e-4) movedCoords += 1;
+  }
+  assert.ok(movedCoords > 50, `Expected >50 displaced coordinates, got ${movedCoords}`);
+
+  // 360-degree grooves3d produces back-hemisphere vertices (z < bodyCenter[2] - 0.1)
+  const carved = buildCarvedGrooves3D([], mascotA.sockets, matsA, dna.grooves3d, dna.sculptOps);
+  // 2 grooves3d * 3 teeth * 2 meshes (recess + lip) = 12 meshes
+  assert.equal(carved.children.length, 12);
+  let minZ = Infinity;
+  let maxZ = -Infinity;
+  carved.traverse((child) => {
+    const m = child as THREE.Mesh;
+    if (m.isMesh && m.geometry) {
+      const pos = m.geometry.attributes.position as THREE.BufferAttribute;
+      for (let i = 0; i < pos.count; i += 1) {
+        const z = pos.getZ(i);
+        if (z < minZ) minZ = z;
+        if (z > maxZ) maxZ = z;
+      }
+    }
+  });
+  assert.ok(minZ < -0.15, `Expected back-hemisphere groove vertices (minZ=${minZ})`);
+  assert.ok(maxZ > 0.15, `Expected front-hemisphere groove vertices (maxZ=${maxZ})`);
+
+  // Point displacement helper is finite and bounded
+  const samplePt = new THREE.Vector3(0, 0.15, 0.45);
+  const displaced = evaluateSculptDisplacement(samplePt, mascotA.sockets, dna.sculptOps);
+  assert.ok(
+    Number.isFinite(displaced.x) && Number.isFinite(displaced.y) && Number.isFinite(displaced.z),
+  );
+  assert.ok(displaced.distanceTo(samplePt) > 0.01);
+
+  matsA.dispose();
+  matsB.dispose();
+  matsBase.dispose();
+});
+

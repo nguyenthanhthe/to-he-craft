@@ -47,7 +47,9 @@ import {
   createDefaultDna,
   FACE_IDS,
   FOLK_BASE_IDS,
+  getDnaModelCacheKey,
   type AtelierLangId,
+  type FigurineDNA,
 } from '@/atelier/engine/figurineDna';
 import {
   drawStaticBackdrop,
@@ -56,6 +58,7 @@ import {
   preloadGameSprites,
   renderIllustratedFigurine,
 } from '@/game/engine/claySpriteRenderer';
+import { renderToHe3DSnapshot } from '@/game/engine/tohe3d/ToHe3DScene';
 import { playStageArrival } from '@/atelier/engine/folkAudio';
 import { playNativeVoice } from '@/game/audio/soundEngine';
 import { GAME_LANG_PROFILES } from '@/game/data/lexicon';
@@ -83,6 +86,32 @@ import { buildWallJoinUrl, ROUTES } from '@/lib/routes';
 import { cn } from '@/lib/utils';
 
 const STAGE_CODE_STORAGE_KEY = 'tohe_stage_wall_code';
+const MAX_STAGE_V2_SNAP_CACHE = 64;
+const stageV2SnapCache = new Map<string, HTMLCanvasElement | null>();
+
+function getStageV2Snapshot(dna: FigurineDNA): HTMLCanvasElement | null {
+  if (dna.v !== 2 || (dna.sculptOps.length === 0 && dna.grooves3d.length === 0)) {
+    return null;
+  }
+  const key = getDnaModelCacheKey(dna, 'stage224');
+  if (stageV2SnapCache.has(key)) {
+    const hit = stageV2SnapCache.get(key) ?? null;
+    stageV2SnapCache.delete(key);
+    stageV2SnapCache.set(key, hit);
+    return hit;
+  }
+  const snap = renderToHe3DSnapshot(dna, {
+    size: 224,
+    transparentBg: true,
+    yaw: 0.14,
+  });
+  if (stageV2SnapCache.size >= MAX_STAGE_V2_SNAP_CACHE) {
+    const oldest = stageV2SnapCache.keys().next().value;
+    if (oldest !== undefined) stageV2SnapCache.delete(oldest);
+  }
+  stageV2SnapCache.set(key, snap);
+  return snap;
+}
 const emptySubscribe = () => () => {};
 // Module-level cache guarantees referentially stable snapshots for useSyncExternalStore
 // even in strict private browsing where sessionStorage throws or drops writes.
@@ -689,16 +718,48 @@ export function StageWallView() {
           const scale = 0.72 + landT * 0.28;
           const w = figSize * scale;
           const h = figSize * 1.15 * scale;
-          renderIllustratedFigurine(
-            ctx,
-            p.entry.dna,
-            { x: x - w * 0.5, y: y - h * 0.64, w, h },
-            {
-              timeSec: figTimeSec,
-              bounce: settleBounce * 0.85,
-              whistlePulse: settleBounce,
-            },
-          );
+          const v2Snap = getStageV2Snapshot(p.entry.dna);
+          if (v2Snap) {
+            const sway = Math.sin(figTimeSec * 2.1) * 0.02;
+            const bounce = settleBounce * 0.85;
+            const sx = 1 + bounce * 0.14;
+            const sy = 1 - bounce * 0.1;
+            const liftY = -Math.abs(Math.sin(bounce * Math.PI)) * h * 0.07;
+            ctx.save();
+            // Ground contact shadow matching v1 figurines
+            const sh = ctx.createRadialGradient(
+              x,
+              y + h * 0.26,
+              w * 0.03,
+              x,
+              y + h * 0.26,
+              w * 0.28,
+            );
+            sh.addColorStop(0, 'rgba(38, 20, 8, 0.32)');
+            sh.addColorStop(1, 'rgba(38, 20, 8, 0)');
+            ctx.fillStyle = sh;
+            ctx.beginPath();
+            ctx.ellipse(x, y + h * 0.26, w * 0.28, w * 0.075, 0, 0, Math.PI * 2);
+            ctx.fill();
+
+            ctx.translate(x, y - h * 0.06 + liftY);
+            ctx.rotate(sway);
+            ctx.scale(sx, sy);
+            const snapDim = Math.max(w, h) * 1.06;
+            ctx.drawImage(v2Snap, -snapDim * 0.5, -snapDim * 0.54, snapDim, snapDim);
+            ctx.restore();
+          } else {
+            renderIllustratedFigurine(
+              ctx,
+              p.entry.dna,
+              { x: x - w * 0.5, y: y - h * 0.64, w, h },
+              {
+                timeSec: figTimeSec,
+                bounce: settleBounce * 0.85,
+                whistlePulse: settleBounce,
+              },
+            );
+          }
         }
       }
 

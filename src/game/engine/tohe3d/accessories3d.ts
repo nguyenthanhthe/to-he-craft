@@ -9,8 +9,18 @@
  *  - Continuous authentic bamboo skewer with node rings + crimson clay whistle + wooden stand.
  */
 import * as THREE from 'three';
-import type { AccessoryId, GrooveStroke } from '@/atelier/engine/figurineDna';
+import type {
+  AccessoryId,
+  GrooveStroke,
+  GrooveStroke3D,
+  SculptOp,
+} from '@/atelier/engine/figurineDna';
 import type { ClayMaterialSet } from './clayMaterials';
+import {
+  decodeSphericalBytes,
+  evaluateSculptDisplacement,
+  projectSphericalToEllipsoid,
+} from './sculptReplay3d';
 
 export interface MascotSockets {
   /** Top-center of the mascot's skull where headwear rests snugly. */
@@ -485,17 +495,20 @@ export function buildAccessory3D(
 }
 
 /**
- * Project quantized bamboo-comb strokes (`[x0, y0, x1, y1]` in 0..255) directly onto
- * the 3D figurine's curved ellipsoidal clay torso as 3 parallel carved grooves!
+ * Project quantized bamboo-comb strokes onto the 3D figurine's clay torso as 3 parallel carved grooves.
+ * Supports both legacy v1 front-hemisphere 2D `grooves` (`[x0, y0, x1, y1]`) and v2 full 360-degree
+ * spherical `grooves3d` (`[az0, el0, az1, el1]`), conforming smoothly to any `sculptOps` deformations.
  */
 export function buildCarvedGrooves3D(
   grooves: readonly GrooveStroke[],
   sockets: MascotSockets,
   mats: ClayMaterialSet,
+  grooves3d: readonly GrooveStroke3D[] = [],
+  sculptOps: readonly SculptOp[] = [],
 ): THREE.Group {
   const group = new THREE.Group();
   group.name = 'carved-grooves-3d';
-  if (grooves.length === 0) return group;
+  if (grooves.length === 0 && grooves3d.length === 0) return group;
 
   const [cx, cy, cz] = sockets.bodyCenter;
   const [rx, ry, rz] = sockets.bodyRadius;
@@ -520,7 +533,8 @@ export function buildCarvedGrooves3D(
     const ex = nx * clampScale;
     const ey = ny * clampScale;
     const ez = Math.sqrt(Math.max(0.08, 1 - ex * ex - ey * ey));
-    return new THREE.Vector3(cx + ex * rx, cy + ey * ry, cz + ez * rz + 0.008);
+    const pt = new THREE.Vector3(cx + ex * rx, cy + ey * ry, cz + ez * rz + 0.008);
+    return sculptOps.length > 0 ? evaluateSculptDisplacement(pt, sockets, sculptOps) : pt;
   };
 
   for (const [qx0, qy0, qx1, qy1] of grooves) {
@@ -549,6 +563,52 @@ export function buildCarvedGrooves3D(
       const lipPts = pts.map((p) => new THREE.Vector3(p.x, p.y + 0.011, p.z + 0.004));
       const lipCurve = new THREE.CatmullRomCurve3(lipPts);
       const lip = new THREE.Mesh(new THREE.TubeGeometry(lipCurve, 10, 0.006, 5, false), lipMat);
+      group.add(lip);
+    }
+  }
+
+  // Full 360-degree spherical surface grooves (v2) across front, sides, and back
+  for (const [az0Byte, el0Byte, az1Byte, el1Byte] of grooves3d) {
+    const start = decodeSphericalBytes(az0Byte, el0Byte);
+    const end = decodeSphericalBytes(az1Byte, el1Byte);
+    // Shortest angular arc across the 0 / 2*PI azimuth seam
+    let dTheta = end.theta - start.theta;
+    while (dTheta > Math.PI) dTheta -= Math.PI * 2;
+    while (dTheta < -Math.PI) dTheta += Math.PI * 2;
+    const dPhi = end.phi - start.phi;
+    const arcLen = Math.hypot(dTheta, dPhi) || 1;
+    const perpTheta = -dPhi / arcLen;
+    const perpPhi = dTheta / arcLen;
+
+    for (const toothRad of [-0.068, 0, 0.068]) {
+      const pts: THREE.Vector3[] = [];
+      const lipPts: THREE.Vector3[] = [];
+      for (let s = 0; s <= 9; s += 1) {
+        const f = s / 9;
+        const theta = start.theta + dTheta * f + perpTheta * toothRad;
+        const phi = Math.max(
+          -Math.PI * 0.46,
+          Math.min(Math.PI * 0.46, start.phi + dPhi * f + perpPhi * toothRad),
+        );
+        const sample = projectSphericalToEllipsoid(theta, phi, sockets, 0.008);
+        const pt =
+          sculptOps.length > 0
+            ? evaluateSculptDisplacement(sample.point, sockets, sculptOps)
+            : sample.point;
+        pts.push(pt);
+        lipPts.push(
+          pt
+            .clone()
+            .addScaledVector(sample.normal, 0.004)
+            .add(new THREE.Vector3(0, 0.01, 0)),
+        );
+      }
+      const curve = new THREE.CatmullRomCurve3(pts);
+      const recess = new THREE.Mesh(new THREE.TubeGeometry(curve, 14, 0.011, 6, false), darkMat);
+      group.add(recess);
+
+      const lipCurve = new THREE.CatmullRomCurve3(lipPts);
+      const lip = new THREE.Mesh(new THREE.TubeGeometry(lipCurve, 12, 0.006, 5, false), lipMat);
       group.add(lip);
     }
   }

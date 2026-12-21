@@ -10,7 +10,11 @@
  *    physically attached 3D accessories + 3D carved comb grooves + interactive 360° turntable!
  */
 import * as THREE from 'three';
-import type { AccessoryId, FigurineDNA } from '@/atelier/engine/figurineDna';
+import {
+  getDnaModelCacheKey,
+  type AccessoryId,
+  type FigurineDNA,
+} from '@/atelier/engine/figurineDna';
 import { getPigmentMeta, mixPigments } from '@/atelier/engine/pigmentRecipes';
 import type { CraftPhase, FestivalTimeOfDay } from '@/game/engine/craftLoopEngine';
 import {
@@ -30,6 +34,7 @@ import {
   type SkewerAssembly,
 } from './accessories3d';
 import { buildMascot3D } from './mascots3d';
+import { applySculptOpsToMascot3D } from './sculptReplay3d';
 
 export interface DragPreview3D {
   accId: Exclude<AccessoryId, 'none'>;
@@ -567,8 +572,10 @@ export class ToHe3DStudio {
   }
 
   private syncFigurineModel(dna: FigurineDNA, glaze: boolean): void {
-    const groovesKey = dna.grooves.map((g) => g.join(',')).join(';');
-    const key = `${dna.baseId}|${dna.p1}|${dna.p2}|${Math.round(dna.mix / 5)}|${dna.faceId}|${dna.accId}|${glaze ? 1 : 0}|${groovesKey}`;
+    const key = getDnaModelCacheKey(
+      { ...dna, mix: Math.round(dna.mix / 5) * 5 },
+      glaze ? 'g1' : 'g0',
+    );
     if (key === this.lastModelKey) return;
     this.lastModelKey = key;
 
@@ -588,13 +595,22 @@ export class ToHe3DStudio {
     this.figurinePivot.add(skewer.group);
 
     const mascot = buildMascot3D(dna.baseId, dna.faceId, mats);
+    if (dna.v === 2 && dna.sculptOps.length > 0) {
+      applySculptOpsToMascot3D(mascot.group, mascot.sockets, dna.sculptOps);
+    }
     this.activeSockets = mascot.sockets;
     this.figurinePivot.add(mascot.group);
 
     const acc = buildAccessory3D(dna.accId, mascot.sockets, mats);
     if (acc) this.figurinePivot.add(acc);
 
-    const carved = buildCarvedGrooves3D(dna.grooves, mascot.sockets, mats);
+    const carved = buildCarvedGrooves3D(
+      dna.grooves,
+      mascot.sockets,
+      mats,
+      dna.v === 2 ? dna.grooves3d : [],
+      dna.v === 2 ? dna.sculptOps : [],
+    );
     this.figurinePivot.add(carved);
   }
 
