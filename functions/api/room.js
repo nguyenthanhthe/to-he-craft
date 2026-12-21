@@ -1,13 +1,17 @@
 /**
  * Tò He — Pages Function relay cho phòng học liên thiết bị (/api/room).
  *
- * GET  /api/room?pin=123456[&pingId=...&pingName=...&pingFaculty=...]
- *      -> trạng thái phòng (members được prune, countdown tự chuyển live).
+ * GET  /api/room?pin=123456
+ *      -> trạng thái phòng (strictly read-only: ZERO D1 writes / DDL;
+ *         lọc active members và tính chuyển pha countdown -> live trong bộ nhớ).
  * POST /api/room  body JSON: { pin, action, ...payload }
  *      action: create | reclaim | configure | join | ping | leave | score | start | end | reset
  *
- * Lưu trữ 1 dòng JSON trong D1 (`env.ROOMS`). Không thu thập dữ liệu cá nhân,
- * tự dọn phòng quá hạn TTL 12 giờ và giới hạn 50 thành viên mỗi phòng.
+ * Lưu trữ chuẩn hóa trên 3 bảng trong D1 (`env.ROOMS`):
+ *  - `rooms_meta`   (metadata phòng + index `updated_at` cho TTL 12h)
+ *  - `room_members` (hiện diện từng thành viên + index `(pin, last_seen)`)
+ *  - `room_scores`  (điểm & lỗi từng thành viên, ghi nguyên tử theo từng dòng)
+ * Tự dọn phòng quá hạn TTL 12 giờ bất đồng bộ qua `context.waitUntil` và giới hạn 50 thành viên mỗi phòng.
  */
 
 const DEFAULT_TOPIC = 'Thang từ CEFR A2→C2';
@@ -26,6 +30,18 @@ const SCORE_MISTAKES_CAP = 10;
 const VALID_FACULTIES = new Set(['en', 'kr', 'jp', 'fr', 'cn', 'ru']);
 const VALID_MODES = new Set(['ladder', 'grid', 'tricontext']);
 const VALID_PHASES = new Set(['lobby', 'countdown', 'live', 'ended']);
+const VALID_ACTIONS = new Set([
+  'create',
+  'reclaim',
+  'configure',
+  'join',
+  'ping',
+  'leave',
+  'score',
+  'start',
+  'end',
+  'reset',
+]);
 
 const initializedDbs = new WeakSet();
 
@@ -94,29 +110,6 @@ function aggregateMistakes(memberMistakes) {
     .slice(0, MISTAKES_CAP);
 }
 
-function normalizeLegacyMistakes(rawList) {
-  if (!Array.isArray(rawList)) return [];
-  const byKey = new Map();
-  for (const item of rawList) {
-    if (!item || typeof item !== 'object') continue;
-    const itemKey = clampStr(item.itemKey, 80);
-    if (!itemKey) continue;
-    const label = clampStr(item.label, 120) || itemKey;
-    const count = Math.round(clampNum(item.count, 0, 10000, 0));
-    if (count <= 0) continue;
-    const prev = byKey.get(itemKey);
-    if (prev) {
-      prev.count += count;
-      if (label) prev.label = label;
-    } else {
-      byKey.set(itemKey, { itemKey, label, count });
-    }
-  }
-  return Array.from(byKey.values())
-    .sort((a, b) => b.count - a.count || a.itemKey.localeCompare(b.itemKey))
-    .slice(0, MISTAKES_CAP);
-}
-
 function normalizeScoreEntry(s) {
   const entry = {
     id: clampStr(s.id, 64),
@@ -135,78 +128,92 @@ function normalizeScoreEntry(s) {
   return entry;
 }
 
-function normalizeState(raw, now) {
-  const state = emptyState();
-  let transitionedToLive = false;
-
-  if (raw && typeof raw === 'object') {
-    if (VALID_PHASES.has(raw.phase)) {
-      state.phase = raw.phase;
+function normalizeMetaRow(metaRow, now) {
+  const meta = emptyState();
+  if (metaRow && typeof metaRow === 'object') {
+    if (VALID_PHASES.has(metaRow.phase)) {
+      meta.phase = metaRow.phase;
     }
-    state.topic = clampStr(raw.topic, 80) || DEFAULT_TOPIC;
-    const faculty = clampStr(raw.faculty, 16).toLowerCase();
-    state.faculty = VALID_FACULTIES.has(faculty) ? faculty : DEFAULT_FACULTY;
-    const mode = clampStr(raw.mode, 24).toLowerCase();
-    state.mode = VALID_MODES.has(mode) ? mode : DEFAULT_MODE;
-    state.puzzleId = clampStr(raw.puzzleId, 80);
-    state.durationSec = Math.round(
-      clampNum(raw.durationSec, MIN_DURATION_SEC, MAX_DURATION_SEC, DEFAULT_DURATION_SEC),
+    meta.topic = clampStr(metaRow.topic, 80) || DEFAULT_TOPIC;
+    const faculty = clampStr(metaRow.faculty, 16).toLowerCase();
+    meta.faculty = VALID_FACULTIES.has(faculty) ? faculty : DEFAULT_FACULTY;
+    const mode = clampStr(metaRow.mode, 24).toLowerCase();
+    meta.mode = VALID_MODES.has(mode) ? mode : DEFAULT_MODE;
+    meta.puzzleId = clampStr(metaRow.puzzle_id, 80);
+    meta.durationSec = Math.round(
+      clampNum(Number(metaRow.duration_sec), MIN_DURATION_SEC, MAX_DURATION_SEC, DEFAULT_DURATION_SEC),
     );
-    state.startedAt = Math.round(clampNum(raw.startedAt, 0, Number.MAX_SAFE_INTEGER, 0));
-    state.countdownEndsAt = Math.round(
-      clampNum(raw.countdownEndsAt, 0, Number.MAX_SAFE_INTEGER, 0),
+    meta.startedAt = Math.round(clampNum(Number(metaRow.started_at), 0, Number.MAX_SAFE_INTEGER, 0));
+    meta.countdownEndsAt = Math.round(
+      clampNum(Number(metaRow.countdown_ends_at), 0, Number.MAX_SAFE_INTEGER, 0),
     );
+  }
 
-    if (Array.isArray(raw.members)) {
-      state.members = raw.members
-        .filter((m) => m && typeof m.id === 'string' && clampStr(m.id, 64))
-        .slice(0, MEMBER_CAP)
-        .map((m) => ({
-          id: clampStr(m.id, 64),
-          name: clampStr(m.name, 40) || 'Khách',
-          faculty: clampStr(m.faculty, 40),
-          isHost: m.isHost === true,
-          lastSeen: Math.round(clampNum(m.lastSeen, 0, Number.MAX_SAFE_INTEGER, 0)),
-        }));
-    }
+  if (meta.phase === 'countdown' && meta.countdownEndsAt > 0 && now >= meta.countdownEndsAt) {
+    meta.phase = 'live';
+    meta.startedAt = meta.startedAt || meta.countdownEndsAt;
+    meta.countdownEndsAt = 0;
+  }
 
-    if (Array.isArray(raw.scores)) {
-      state.scores = raw.scores
-        .filter((s) => s && typeof s.id === 'string' && clampStr(s.id, 64))
-        .slice(0, MEMBER_CAP)
-        .map(normalizeScoreEntry);
-    }
+  return meta;
+}
 
-    if (raw.memberMistakes && typeof raw.memberMistakes === 'object' && !Array.isArray(raw.memberMistakes)) {
-      const normalizedMap = {};
-      for (const [memberId, list] of Object.entries(raw.memberMistakes).slice(0, MEMBER_CAP)) {
-        const cleanId = clampStr(memberId, 64);
-        if (!cleanId) continue;
-        const cleanList = normalizeMistakesList(list, SCORE_MISTAKES_CAP);
-        if (cleanList.length > 0) {
-          normalizedMap[cleanId] = cleanList;
+function assembleRoomState(metaRow, memberRows, scoreRows, now) {
+  const state = normalizeMetaRow(metaRow, now);
+
+  if (Array.isArray(memberRows)) {
+    state.members = memberRows
+      .filter((m) => m && typeof m.member_id === 'string' && clampStr(m.member_id, 64))
+      .map((m) => ({
+        id: clampStr(m.member_id, 64),
+        name: clampStr(m.name, 40) || 'Khách',
+        faculty: clampStr(m.faculty, 40),
+        isHost: Number(m.is_host) === 1 || m.is_host === true,
+        lastSeen: Math.round(clampNum(Number(m.last_seen), 0, Number.MAX_SAFE_INTEGER, 0)),
+      }))
+      .filter((m) => m.isHost || now - m.lastSeen < MEMBER_STALE_MS)
+      .slice(0, MEMBER_CAP);
+  }
+
+  if (Array.isArray(scoreRows)) {
+    const memberMistakes = {};
+    const scores = [];
+    for (const row of scoreRows.slice(0, MEMBER_CAP)) {
+      if (!row || typeof row.member_id !== 'string') continue;
+      const memberId = clampStr(row.member_id, 64);
+      if (!memberId) continue;
+
+      scores.push(
+        normalizeScoreEntry({
+          id: memberId,
+          name: row.name,
+          faculty: row.faculty,
+          score: Number(row.score),
+          solved: Number(row.solved),
+          accuracy: row.accuracy !== null && row.accuracy !== undefined ? Number(row.accuracy) : undefined,
+          elapsedMs: row.elapsed_ms !== null && row.elapsed_ms !== undefined ? Number(row.elapsed_ms) : undefined,
+          updatedAt: Number(row.updated_at),
+        }),
+      );
+
+      if (typeof row.mistakes_json === 'string' && row.mistakes_json.trim()) {
+        try {
+          const parsed = JSON.parse(row.mistakes_json);
+          const cleanList = normalizeMistakesList(parsed, SCORE_MISTAKES_CAP);
+          if (cleanList.length > 0) {
+            memberMistakes[memberId] = cleanList;
+          }
+        } catch {
+          // Ignore malformed mistakes_json
         }
       }
-      state.memberMistakes = normalizedMap;
     }
-
-    if (Object.keys(state.memberMistakes).length > 0) {
-      state.mistakes = aggregateMistakes(state.memberMistakes);
-    } else if (Array.isArray(raw.mistakes)) {
-      state.mistakes = normalizeLegacyMistakes(raw.mistakes);
-    }
+    state.scores = scores;
+    state.memberMistakes = memberMistakes;
+    state.mistakes = aggregateMistakes(memberMistakes);
   }
 
-  state.members = state.members.filter((m) => m.isHost || now - m.lastSeen < MEMBER_STALE_MS);
-
-  if (state.phase === 'countdown' && state.countdownEndsAt > 0 && now >= state.countdownEndsAt) {
-    state.phase = 'live';
-    state.startedAt = now;
-    state.countdownEndsAt = 0;
-    transitionedToLive = true;
-  }
-
-  return { state, transitionedToLive };
+  return state;
 }
 
 function toPublicState(state) {
@@ -268,38 +275,164 @@ async function ensureSchema(db) {
   if (initializedDbs.has(db)) return;
   await db
     .prepare(
-      'CREATE TABLE IF NOT EXISTS rooms (pin TEXT PRIMARY KEY, state TEXT NOT NULL, updated_at INTEGER NOT NULL)',
+      'CREATE TABLE IF NOT EXISTS rooms_meta (pin TEXT PRIMARY KEY, phase TEXT NOT NULL, topic TEXT NOT NULL, faculty TEXT NOT NULL, mode TEXT NOT NULL, puzzle_id TEXT NOT NULL, duration_sec INTEGER NOT NULL, started_at INTEGER NOT NULL, countdown_ends_at INTEGER NOT NULL, updated_at INTEGER NOT NULL)',
+    )
+    .run();
+  await db
+    .prepare('CREATE INDEX IF NOT EXISTS idx_rooms_meta_updated_at ON rooms_meta(updated_at)')
+    .run();
+  await db
+    .prepare(
+      'CREATE TABLE IF NOT EXISTS room_members (pin TEXT NOT NULL, member_id TEXT NOT NULL, name TEXT NOT NULL, faculty TEXT NOT NULL, is_host INTEGER NOT NULL DEFAULT 0, last_seen INTEGER NOT NULL, PRIMARY KEY (pin, member_id))',
+    )
+    .run();
+  await db
+    .prepare(
+      'CREATE INDEX IF NOT EXISTS idx_room_members_pin_last_seen ON room_members(pin, last_seen)',
+    )
+    .run();
+  await db
+    .prepare(
+      "CREATE TABLE IF NOT EXISTS room_scores (pin TEXT NOT NULL, member_id TEXT NOT NULL, name TEXT NOT NULL, faculty TEXT NOT NULL, score INTEGER NOT NULL, solved INTEGER NOT NULL, accuracy REAL, elapsed_ms INTEGER, mistakes_json TEXT NOT NULL DEFAULT '[]', updated_at INTEGER NOT NULL, PRIMARY KEY (pin, member_id))",
     )
     .run();
   initializedDbs.add(db);
 }
 
-async function readRoom(db, pin, now) {
-  await ensureSchema(db);
-  const row = await db
-    .prepare('SELECT state, updated_at FROM rooms WHERE pin = ?1')
-    .bind(pin)
-    .first();
-  let parsed = null;
-  if (row && typeof row.state === 'string') {
-    try {
-      parsed = JSON.parse(row.state);
-    } catch {
-      parsed = null;
-    }
-  }
-  const { state, transitionedToLive } = normalizeState(parsed, now);
-  return { state, persistedAt: row ? row.updated_at : 0, transitionedToLive };
+async function readRoomState(db, pin, now) {
+  const staleCutoff = now - MEMBER_STALE_MS;
+  const results = await db.batch([
+    db
+      .prepare(
+        'SELECT pin, phase, topic, faculty, mode, puzzle_id, duration_sec, started_at, countdown_ends_at, updated_at FROM rooms_meta WHERE pin = ?1',
+      )
+      .bind(pin),
+    db
+      .prepare(
+        'SELECT member_id, name, faculty, is_host, last_seen FROM room_members WHERE pin = ?1 AND (is_host = 1 OR last_seen > ?2) ORDER BY is_host DESC, last_seen DESC LIMIT ?3',
+      )
+      .bind(pin, staleCutoff, MEMBER_CAP),
+    db
+      .prepare(
+        'SELECT member_id, name, faculty, score, solved, accuracy, elapsed_ms, mistakes_json, updated_at FROM room_scores WHERE pin = ?1 LIMIT ?2',
+      )
+      .bind(pin, MEMBER_CAP),
+  ]);
+
+  const metaRow = Array.isArray(results?.[0]?.results) ? results[0].results[0] || null : null;
+  const memberRows = Array.isArray(results?.[1]?.results) ? results[1].results : [];
+  const scoreRows = Array.isArray(results?.[2]?.results) ? results[2].results : [];
+
+  return assembleRoomState(metaRow, memberRows, scoreRows, now);
 }
 
-async function writeRoom(db, pin, state, now) {
-  await ensureSchema(db);
+async function readMetaRow(db, pin) {
+  return db
+    .prepare(
+      'SELECT pin, phase, topic, faculty, mode, puzzle_id, duration_sec, started_at, countdown_ends_at, updated_at FROM rooms_meta WHERE pin = ?1',
+    )
+    .bind(pin)
+    .first();
+}
+
+async function upsertRoomMeta(db, pin, meta, now) {
   await db
     .prepare(
-      'INSERT INTO rooms (pin, state, updated_at) VALUES (?1, ?2, ?3) ON CONFLICT(pin) DO UPDATE SET state = ?2, updated_at = ?3',
+      'INSERT INTO rooms_meta (pin, phase, topic, faculty, mode, puzzle_id, duration_sec, started_at, countdown_ends_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10) ON CONFLICT(pin) DO UPDATE SET phase = excluded.phase, topic = excluded.topic, faculty = excluded.faculty, mode = excluded.mode, puzzle_id = excluded.puzzle_id, duration_sec = excluded.duration_sec, started_at = excluded.started_at, countdown_ends_at = excluded.countdown_ends_at, updated_at = excluded.updated_at',
     )
-    .bind(pin, JSON.stringify(state), now)
+    .bind(
+      pin,
+      meta.phase,
+      meta.topic,
+      meta.faculty,
+      meta.mode,
+      meta.puzzleId,
+      meta.durationSec,
+      meta.startedAt,
+      meta.countdownEndsAt,
+      now,
+    )
     .run();
+}
+
+async function touchRoomMeta(db, pin, now) {
+  const def = emptyState();
+  await db
+    .prepare(
+      'INSERT INTO rooms_meta (pin, phase, topic, faculty, mode, puzzle_id, duration_sec, started_at, countdown_ends_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10) ON CONFLICT(pin) DO UPDATE SET updated_at = excluded.updated_at',
+    )
+    .bind(
+      pin,
+      def.phase,
+      def.topic,
+      def.faculty,
+      def.mode,
+      def.puzzleId,
+      def.durationSec,
+      def.startedAt,
+      def.countdownEndsAt,
+      now,
+    )
+    .run();
+}
+
+async function upsertMemberRow(db, pin, member, isHost, now, pingOnly = false) {
+  const staleCutoff = now - MEMBER_STALE_MS;
+  const sql = pingOnly
+    ? 'INSERT INTO room_members (pin, member_id, name, faculty, is_host, last_seen) SELECT ?1, ?2, ?3, ?4, ?5, ?6 WHERE EXISTS (SELECT 1 FROM room_members WHERE pin = ?1 AND member_id = ?2) OR (SELECT COUNT(*) FROM room_members WHERE pin = ?1 AND (is_host = 1 OR last_seen > ?7)) < ?8 ON CONFLICT(pin, member_id) DO UPDATE SET last_seen = excluded.last_seen'
+    : 'INSERT INTO room_members (pin, member_id, name, faculty, is_host, last_seen) SELECT ?1, ?2, ?3, ?4, ?5, ?6 WHERE EXISTS (SELECT 1 FROM room_members WHERE pin = ?1 AND member_id = ?2) OR (SELECT COUNT(*) FROM room_members WHERE pin = ?1 AND (is_host = 1 OR last_seen > ?7)) < ?8 ON CONFLICT(pin, member_id) DO UPDATE SET name = excluded.name, faculty = excluded.faculty, is_host = CASE WHEN excluded.is_host = 1 THEN 1 ELSE room_members.is_host END, last_seen = excluded.last_seen';
+
+  await db
+    .prepare(sql)
+    .bind(pin, member.id, member.name, member.faculty, isHost ? 1 : 0, now, staleCutoff, MEMBER_CAP)
+    .run();
+}
+
+async function upsertScoreRow(db, pin, normalized, mistakesJsonOrNull) {
+  const hasMistakes = mistakesJsonOrNull !== null;
+  const sql = hasMistakes
+    ? 'INSERT INTO room_scores (pin, member_id, name, faculty, score, solved, accuracy, elapsed_ms, mistakes_json, updated_at) SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10 WHERE EXISTS (SELECT 1 FROM room_scores WHERE pin = ?1 AND member_id = ?2) OR (SELECT COUNT(*) FROM room_scores WHERE pin = ?1) < ?11 ON CONFLICT(pin, member_id) DO UPDATE SET name = excluded.name, faculty = excluded.faculty, score = excluded.score, solved = excluded.solved, accuracy = excluded.accuracy, elapsed_ms = excluded.elapsed_ms, mistakes_json = excluded.mistakes_json, updated_at = excluded.updated_at'
+    : 'INSERT INTO room_scores (pin, member_id, name, faculty, score, solved, accuracy, elapsed_ms, mistakes_json, updated_at) SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10 WHERE EXISTS (SELECT 1 FROM room_scores WHERE pin = ?1 AND member_id = ?2) OR (SELECT COUNT(*) FROM room_scores WHERE pin = ?1) < ?11 ON CONFLICT(pin, member_id) DO UPDATE SET name = excluded.name, faculty = excluded.faculty, score = excluded.score, solved = excluded.solved, accuracy = excluded.accuracy, elapsed_ms = excluded.elapsed_ms, updated_at = excluded.updated_at';
+
+  await db
+    .prepare(sql)
+    .bind(
+      pin,
+      normalized.id,
+      normalized.name,
+      normalized.faculty,
+      normalized.score,
+      normalized.solved,
+      normalized.accuracy !== undefined ? normalized.accuracy : null,
+      normalized.elapsedMs !== undefined ? normalized.elapsedMs : null,
+      hasMistakes ? mistakesJsonOrNull : '[]',
+      normalized.updatedAt,
+      MEMBER_CAP,
+    )
+    .run();
+}
+
+function scheduleTtlCleanup(context, db, now) {
+  const cutoff = now - ROOM_TTL_MS;
+  const prunePromise = db
+    .batch([
+      db
+        .prepare(
+          'DELETE FROM room_members WHERE last_seen < ?1 OR pin IN (SELECT pin FROM rooms_meta WHERE updated_at < ?1)',
+        )
+        .bind(cutoff),
+      db
+        .prepare(
+          'DELETE FROM room_scores WHERE updated_at < ?1 OR pin IN (SELECT pin FROM rooms_meta WHERE updated_at < ?1)',
+        )
+        .bind(cutoff),
+      db.prepare('DELETE FROM rooms_meta WHERE updated_at < ?1').bind(cutoff),
+    ])
+    .catch((err) => console.error('[api/room] TTL prune error:', err));
+
+  if (typeof context.waitUntil === 'function') {
+    context.waitUntil(prunePromise);
+  }
 }
 
 function json(data, status = 200) {
@@ -312,25 +445,10 @@ function json(data, status = 200) {
   });
 }
 
-function upsertMember(state, member, isHost, now) {
-  const existing = state.members.find((m) => m.id === member.id);
-  if (existing) {
-    existing.name = member.name;
-    existing.faculty = member.faculty;
-    existing.lastSeen = now;
-    if (isHost) existing.isHost = true;
-    return;
-  }
-  if (state.members.length >= MEMBER_CAP) return;
-  state.members.push({
-    id: member.id,
-    name: member.name,
-    faculty: member.faculty,
-    isHost: isHost === true,
-    lastSeen: now,
-  });
-}
-
+/**
+ * GET /api/room?pin=123456
+ * Strictly read-only (ZERO D1 writes — not even DDL on cold start).
+ */
 export async function onRequestGet(context) {
   const { request, env } = context;
   const url = new URL(request.url);
@@ -340,34 +458,13 @@ export async function onRequestGet(context) {
   if (pin.length !== 6) return json({ ok: false, error: 'invalid-pin' }, 400);
 
   try {
-    const { state, persistedAt, transitionedToLive } = await readRoom(env.ROOMS, pin, now);
-    const pingId = clampStr(url.searchParams.get('pingId'), 64);
-    let dirty = transitionedToLive && persistedAt > 0;
-
-    if (pingId) {
-      const member = state.members.find((m) => m.id === pingId);
-      if (member) {
-        member.lastSeen = now;
-      } else {
-        upsertMember(
-          state,
-          {
-            id: pingId,
-            name: clampStr(url.searchParams.get('pingName'), 40) || 'Khách',
-            faculty: clampStr(url.searchParams.get('pingFaculty'), 40),
-          },
-          false,
-          now,
-        );
-      }
-      dirty = true;
-    }
-
-    if (dirty) {
-      await writeRoom(env.ROOMS, pin, state, now);
-    }
+    const state = await readRoomState(env.ROOMS, pin, now);
     return json({ ok: true, state: toPublicState(state), serverNow: now });
-  } catch {
+  } catch (err) {
+    const msg = String(err?.message || err || '');
+    if (/no such table/i.test(msg)) {
+      return json({ ok: true, state: toPublicState(emptyState()), serverNow: now });
+    }
     return json({ ok: false, error: 'relay-error' }, 500);
   }
 }
@@ -387,6 +484,7 @@ export async function onRequestPost(context) {
   const pin = (clampStr(body?.pin, 6) || '').replace(/\D/g, '').slice(0, 6);
   const action = clampStr(body?.action, 16);
   if (pin.length !== 6) return json({ ok: false, error: 'invalid-pin' }, 400);
+  if (!VALID_ACTIONS.has(action)) return json({ ok: false, error: 'unknown-action' }, 400);
 
   const self = body?.self || {};
   const selfMember = {
@@ -396,62 +494,79 @@ export async function onRequestPost(context) {
   };
 
   try {
-    const { state } = await readRoom(env.ROOMS, pin, now);
+    await ensureSchema(env.ROOMS);
 
     switch (action) {
       case 'create': {
+        const meta = normalizeMetaRow(await readMetaRow(env.ROOMS, pin), now);
+        applyConfig(meta, body);
+        await upsertRoomMeta(env.ROOMS, pin, meta, now);
         if (selfMember.id) {
-          upsertMember(state, selfMember, true, now);
+          await upsertMemberRow(env.ROOMS, pin, selfMember, true, now, false);
         }
-        applyConfig(state, body);
         break;
       }
       case 'reclaim': {
+        await touchRoomMeta(env.ROOMS, pin, now);
         if (selfMember.id) {
-          upsertMember(state, selfMember, true, now);
+          await upsertMemberRow(env.ROOMS, pin, selfMember, true, now, false);
         }
         break;
       }
       case 'configure': {
         if (selfMember.id) {
-          const caller = state.members.find((m) => m.id === selfMember.id);
-          if (caller && !caller.isHost) {
+          const caller = await env.ROOMS.prepare(
+            'SELECT is_host, last_seen FROM room_members WHERE pin = ?1 AND member_id = ?2',
+          )
+            .bind(pin, selfMember.id)
+            .first();
+          const callerActive =
+            caller &&
+            (Number(caller.is_host) === 1 ||
+              caller.is_host === true ||
+              now - Number(caller.last_seen) < MEMBER_STALE_MS);
+          if (callerActive && Number(caller.is_host) !== 1 && caller.is_host !== true) {
             return json({ ok: false, error: 'host-only' }, 403);
           }
         }
-        if (state.phase !== 'lobby' && state.phase !== 'ended') {
+        const meta = normalizeMetaRow(await readMetaRow(env.ROOMS, pin), now);
+        if (meta.phase !== 'lobby' && meta.phase !== 'ended') {
           return json({ ok: false, error: 'cannot-configure-active-round' }, 409);
         }
-        const puzzleChanged = applyConfig(state, body);
+        const puzzleChanged = applyConfig(meta, body);
+        await upsertRoomMeta(env.ROOMS, pin, meta, now);
         if (puzzleChanged) {
-          state.mistakes = [];
-          state.memberMistakes = {};
+          await env.ROOMS.prepare("UPDATE room_scores SET mistakes_json = '[]' WHERE pin = ?1")
+            .bind(pin)
+            .run();
         }
         break;
       }
       case 'join': {
         if (!selfMember.id) return json({ ok: false, error: 'missing-self' }, 400);
-        upsertMember(state, selfMember, false, now);
+        await touchRoomMeta(env.ROOMS, pin, now);
+        await upsertMemberRow(env.ROOMS, pin, selfMember, false, now, false);
         break;
       }
       case 'ping': {
-        const member = state.members.find((m) => m.id === selfMember.id);
-        if (member) {
-          member.lastSeen = now;
-        } else if (selfMember.id && state.members.length < MEMBER_CAP) {
-          state.members.push({ ...selfMember, isHost: false, lastSeen: now });
+        if (selfMember.id) {
+          await upsertMemberRow(env.ROOMS, pin, selfMember, false, now, true);
         }
         break;
       }
       case 'leave': {
         const id = clampStr(body?.id, 64);
         if (id) {
-          state.members = state.members.filter((m) => m.id !== id);
-          state.scores = state.scores.filter((s) => s.id !== id);
-          if (Object.prototype.hasOwnProperty.call(state.memberMistakes, id)) {
-            delete state.memberMistakes[id];
-            state.mistakes = aggregateMistakes(state.memberMistakes);
-          }
+          await env.ROOMS.batch([
+            env.ROOMS.prepare('DELETE FROM room_members WHERE pin = ?1 AND member_id = ?2').bind(
+              pin,
+              id,
+            ),
+            env.ROOMS.prepare('DELETE FROM room_scores WHERE pin = ?1 AND member_id = ?2').bind(
+              pin,
+              id,
+            ),
+          ]);
         }
         break;
       }
@@ -468,65 +583,71 @@ export async function onRequestPost(context) {
           faculty: entry.faculty,
           score: Number(entry.score),
           solved: Number(entry.solved),
-          accuracy: rawAccuracy !== undefined && rawAccuracy !== null ? Number(rawAccuracy) : undefined,
-          elapsedMs: rawElapsed !== undefined && rawElapsed !== null ? Number(rawElapsed) : undefined,
+          accuracy:
+            rawAccuracy !== undefined && rawAccuracy !== null ? Number(rawAccuracy) : undefined,
+          elapsedMs:
+            rawElapsed !== undefined && rawElapsed !== null ? Number(rawElapsed) : undefined,
           updatedAt: now,
         });
-
-        const existing = state.scores.findIndex((s) => s.id === normalized.id);
-        if (existing === -1) {
-          if (state.scores.length < MEMBER_CAP) state.scores.push(normalized);
-        } else {
-          state.scores[existing] = normalized;
-        }
 
         const rawMistakes = Array.isArray(body?.mistakes)
           ? body.mistakes
           : Array.isArray(entry.mistakes)
             ? entry.mistakes
             : null;
-        if (rawMistakes !== null) {
-          const cleanMistakes = normalizeMistakesList(rawMistakes, SCORE_MISTAKES_CAP);
-          if (cleanMistakes.length > 0) {
-            state.memberMistakes[normalized.id] = cleanMistakes;
-          } else {
-            delete state.memberMistakes[normalized.id];
-          }
-          state.mistakes = aggregateMistakes(state.memberMistakes);
-        }
+        const mistakesJsonOrNull =
+          rawMistakes !== null
+            ? JSON.stringify(normalizeMistakesList(rawMistakes, SCORE_MISTAKES_CAP))
+            : null;
+
+        await upsertScoreRow(env.ROOMS, pin, normalized, mistakesJsonOrNull);
         break;
       }
       case 'start': {
-        applyConfig(state, body);
-        state.phase = 'countdown';
-        state.countdownEndsAt = now + COUNTDOWN_MS;
-        state.startedAt = 0;
+        const meta = normalizeMetaRow(await readMetaRow(env.ROOMS, pin), now);
+        applyConfig(meta, body);
+        meta.phase = 'countdown';
+        meta.countdownEndsAt = now + COUNTDOWN_MS;
+        meta.startedAt = 0;
+        await upsertRoomMeta(env.ROOMS, pin, meta, now);
         break;
       }
       case 'end': {
-        state.phase = 'ended';
-        state.countdownEndsAt = 0;
+        const meta = normalizeMetaRow(await readMetaRow(env.ROOMS, pin), now);
+        meta.phase = 'ended';
+        meta.countdownEndsAt = 0;
+        await upsertRoomMeta(env.ROOMS, pin, meta, now);
         break;
       }
       case 'reset': {
-        state.phase = 'lobby';
-        state.scores = [];
-        state.mistakes = [];
-        state.memberMistakes = {};
-        state.startedAt = 0;
-        state.countdownEndsAt = 0;
+        const meta = normalizeMetaRow(await readMetaRow(env.ROOMS, pin), now);
+        meta.phase = 'lobby';
+        meta.startedAt = 0;
+        meta.countdownEndsAt = 0;
+        await env.ROOMS.batch([
+          env.ROOMS.prepare(
+            'INSERT INTO rooms_meta (pin, phase, topic, faculty, mode, puzzle_id, duration_sec, started_at, countdown_ends_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10) ON CONFLICT(pin) DO UPDATE SET phase = excluded.phase, topic = excluded.topic, faculty = excluded.faculty, mode = excluded.mode, puzzle_id = excluded.puzzle_id, duration_sec = excluded.duration_sec, started_at = excluded.started_at, countdown_ends_at = excluded.countdown_ends_at, updated_at = excluded.updated_at',
+          ).bind(
+            pin,
+            meta.phase,
+            meta.topic,
+            meta.faculty,
+            meta.mode,
+            meta.puzzleId,
+            meta.durationSec,
+            meta.startedAt,
+            meta.countdownEndsAt,
+            now,
+          ),
+          env.ROOMS.prepare('DELETE FROM room_scores WHERE pin = ?1').bind(pin),
+        ]);
         break;
       }
-      default:
-        return json({ ok: false, error: 'unknown-action' }, 400);
     }
 
-    await writeRoom(env.ROOMS, pin, state, now);
-    if (now % 20 < 2) {
-      await env.ROOMS.prepare('DELETE FROM rooms WHERE updated_at < ?1')
-        .bind(now - ROOM_TTL_MS)
-        .run();
-    }
+    scheduleTtlCleanup(context, env.ROOMS, now);
+
+    const state = await readRoomState(env.ROOMS, pin, now);
     return json({ ok: true, state: toPublicState(state), serverNow: now });
   } catch {
     return json({ ok: false, error: 'relay-error' }, 500);

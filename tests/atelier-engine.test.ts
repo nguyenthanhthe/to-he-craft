@@ -137,6 +137,20 @@ const wallApi = require('../functions/api/wall.js') as {
 };
 const { validateWallPostBody, onRequestGet: wallGet, onRequestPost: wallPost } = wallApi;
 
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+const roomApi = require('../functions/api/room.js') as {
+  onRequestGet: (ctx: {
+    request: Request;
+    env: { ROOMS?: unknown };
+  }) => Promise<Response>;
+  onRequestPost: (ctx: {
+    request: Request;
+    env: { ROOMS?: unknown };
+    waitUntil?: (p: Promise<unknown>) => void;
+  }) => Promise<Response>;
+};
+const { onRequestGet: roomGet, onRequestPost: roomPost } = roomApi;
+
 const HEX_RE = /^#[0-9A-Fa-f]{6}$/;
 
 test('test_pigment_mixing_recipes', () => {
@@ -582,6 +596,585 @@ test('test_wall_http_handlers_atomic_and_readonly_get', async () => {
     lastStatus = r.status;
   }
   assert.equal(lastStatus, 429);
+});
+
+test('test_room_http_handlers_normalized_atomic_and_readonly_get', async () => {
+  // 0. Missing D1 binding -> 503; invalid PIN -> 400; unknown action -> 400
+  const missingDbRes = await roomGet({
+    request: new Request('https://tohe-ulis.pages.dev/api/room?pin=123456'),
+    env: {},
+  });
+  assert.equal(missingDbRes.status, 503);
+
+  const badPinRes = await roomGet({
+    request: new Request('https://tohe-ulis.pages.dev/api/room?pin=12'),
+    env: { ROOMS: {} },
+  });
+  assert.equal(badPinRes.status, 400);
+
+  // Mock D1 implementing normalized rooms_meta, room_members, and room_scores tables
+  interface MetaRow {
+    pin: string;
+    phase: string;
+    topic: string;
+    faculty: string;
+    mode: string;
+    puzzle_id: string;
+    duration_sec: number;
+    started_at: number;
+    countdown_ends_at: number;
+    updated_at: number;
+  }
+  interface MemberRow {
+    pin: string;
+    member_id: string;
+    name: string;
+    faculty: string;
+    is_host: number;
+    last_seen: number;
+  }
+  interface ScoreRow {
+    pin: string;
+    member_id: string;
+    name: string;
+    faculty: string;
+    score: number;
+    solved: number;
+    accuracy: number | null;
+    elapsed_ms: number | null;
+    mistakes_json: string;
+    updated_at: number;
+  }
+
+  const createdTables = new Set<string>();
+  const createdIndexes = new Set<string>();
+  const metaTable = new Map<string, MetaRow>();
+  const membersTable = new Map<string, MemberRow>(); // key: `${pin}:${member_id}`
+  const scoresTable = new Map<string, ScoreRow>(); // key: `${pin}:${member_id}`
+
+  let inGet = false;
+  let writesOrDdlDuringGet = 0;
+  let batchCallsDuringGet = 0;
+  const waitUntilPromises: Promise<unknown>[] = [];
+
+  function execStatement(sql: string, args: unknown[]) {
+    const upper = sql.trim().toUpperCase();
+
+    if (upper.startsWith('CREATE TABLE')) {
+      if (inGet) writesOrDdlDuringGet += 1;
+      const m = /CREATE TABLE IF NOT EXISTS\s+(\w+)/i.exec(sql);
+      if (m) createdTables.add(m[1].toLowerCase());
+      return { success: true, results: [] };
+    }
+    if (upper.startsWith('CREATE INDEX')) {
+      if (inGet) writesOrDdlDuringGet += 1;
+      const m = /CREATE INDEX IF NOT EXISTS\s+(\w+)/i.exec(sql);
+      if (m) createdIndexes.add(m[1].toLowerCase());
+      return { success: true, results: [] };
+    }
+
+    // SELECT queries
+    if (upper.startsWith('SELECT')) {
+      if (upper.includes('FROM ROOMS_META')) {
+        if (!createdTables.has('rooms_meta')) {
+          throw new Error('D1_ERROR: no such table: rooms_meta');
+        }
+        const pin = String(args[0]);
+        const row = metaTable.get(pin);
+        return { success: true, results: row ? [row] : [] };
+      }
+      if (upper.includes('FROM ROOM_MEMBERS')) {
+        if (!createdTables.has('room_members')) {
+          throw new Error('D1_ERROR: no such table: room_members');
+        }
+        if (upper.includes('MEMBER_ID = ?2')) {
+          const pin = String(args[0]);
+          const memberId = String(args[1]);
+          const row = membersTable.get(`${pin}:${memberId}`);
+          return { success: true, results: row ? [row] : [] };
+        }
+        const pin = String(args[0]);
+        const staleCutoff = Number(args[1]);
+        const limit = Number(args[2]);
+        const filtered = Array.from(membersTable.values())
+          .filter((r) => r.pin === pin && (r.is_host === 1 || r.last_seen > staleCutoff))
+          .sort((a, b) => b.is_host - a.is_host || b.last_seen - a.last_seen)
+          .slice(0, limit);
+        return { success: true, results: filtered };
+      }
+      if (upper.includes('FROM ROOM_SCORES')) {
+        if (!createdTables.has('room_scores')) {
+          throw new Error('D1_ERROR: no such table: room_scores');
+        }
+        const pin = String(args[0]);
+        const limit = Number(args[1]);
+        const filtered = Array.from(scoresTable.values())
+          .filter((r) => r.pin === pin)
+          .slice(0, limit);
+        return { success: true, results: filtered };
+      }
+    }
+
+    // Write statements
+    if (inGet) writesOrDdlDuringGet += 1;
+
+    if (upper.startsWith('INSERT INTO ROOMS_META')) {
+      const [pin, phase, topic, faculty, mode, puzzle_id, duration_sec, started_at, countdown_ends_at, updated_at] =
+        args as [string, string, string, string, string, string, number, number, number, number];
+      const existing = metaTable.get(pin);
+      if (existing && upper.includes('DO UPDATE SET UPDATED_AT = EXCLUDED.UPDATED_AT')) {
+        existing.updated_at = updated_at;
+      } else {
+        metaTable.set(pin, {
+          pin,
+          phase,
+          topic,
+          faculty,
+          mode,
+          puzzle_id,
+          duration_sec,
+          started_at,
+          countdown_ends_at,
+          updated_at,
+        });
+      }
+      return { success: true, results: [] };
+    }
+
+    if (upper.startsWith('INSERT INTO ROOM_MEMBERS')) {
+      const [pin, member_id, name, faculty, is_host, last_seen, staleCutoff, cap] = args as [
+        string,
+        string,
+        string,
+        string,
+        number,
+        number,
+        number,
+        number,
+      ];
+      const key = `${pin}:${member_id}`;
+      const existing = membersTable.get(key);
+      if (existing) {
+        if (upper.includes('DO UPDATE SET LAST_SEEN = EXCLUDED.LAST_SEEN')) {
+          existing.last_seen = last_seen;
+        } else {
+          existing.name = name;
+          existing.faculty = faculty;
+          existing.is_host = is_host === 1 ? 1 : existing.is_host;
+          existing.last_seen = last_seen;
+        }
+      } else {
+        const activeCount = Array.from(membersTable.values()).filter(
+          (r) => r.pin === pin && (r.is_host === 1 || r.last_seen > staleCutoff),
+        ).length;
+        if (activeCount < cap) {
+          membersTable.set(key, { pin, member_id, name, faculty, is_host, last_seen });
+        }
+      }
+      return { success: true, results: [] };
+    }
+
+    if (upper.startsWith('INSERT INTO ROOM_SCORES')) {
+      const [pin, member_id, name, faculty, score, solved, accuracy, elapsed_ms, mistakes_json, updated_at, cap] =
+        args as [string, string, string, string, number, number, number | null, number | null, string, number, number];
+      const key = `${pin}:${member_id}`;
+      const existing = scoresTable.get(key);
+      if (existing) {
+        existing.name = name;
+        existing.faculty = faculty;
+        existing.score = score;
+        existing.solved = solved;
+        existing.accuracy = accuracy;
+        existing.elapsed_ms = elapsed_ms;
+        if (upper.includes('MISTAKES_JSON = EXCLUDED.MISTAKES_JSON')) {
+          existing.mistakes_json = mistakes_json;
+        }
+        existing.updated_at = updated_at;
+      } else {
+        const count = Array.from(scoresTable.values()).filter((r) => r.pin === pin).length;
+        if (count < cap) {
+          scoresTable.set(key, {
+            pin,
+            member_id,
+            name,
+            faculty,
+            score,
+            solved,
+            accuracy,
+            elapsed_ms,
+            mistakes_json,
+            updated_at,
+          });
+        }
+      }
+      return { success: true, results: [] };
+    }
+
+    if (upper.startsWith('UPDATE ROOM_SCORES SET MISTAKES_JSON')) {
+      const pin = String(args[0]);
+      for (const row of scoresTable.values()) {
+        if (row.pin === pin) row.mistakes_json = '[]';
+      }
+      return { success: true, results: [] };
+    }
+
+    if (upper.startsWith('DELETE FROM ROOM_MEMBERS')) {
+      if (upper.includes('MEMBER_ID = ?2')) {
+        membersTable.delete(`${String(args[0])}:${String(args[1])}`);
+      } else {
+        const cutoff = Number(args[0]);
+        const expiredPins = new Set(
+          Array.from(metaTable.values())
+            .filter((m) => m.updated_at < cutoff)
+            .map((m) => m.pin),
+        );
+        for (const [k, row] of membersTable.entries()) {
+          if (row.last_seen < cutoff || expiredPins.has(row.pin)) membersTable.delete(k);
+        }
+      }
+      return { success: true, results: [] };
+    }
+
+    if (upper.startsWith('DELETE FROM ROOM_SCORES')) {
+      if (upper.includes('MEMBER_ID = ?2')) {
+        scoresTable.delete(`${String(args[0])}:${String(args[1])}`);
+      } else if (upper.includes('WHERE PIN = ?1')) {
+        const pin = String(args[0]);
+        for (const [k, row] of scoresTable.entries()) {
+          if (row.pin === pin) scoresTable.delete(k);
+        }
+      } else {
+        const cutoff = Number(args[0]);
+        const expiredPins = new Set(
+          Array.from(metaTable.values())
+            .filter((m) => m.updated_at < cutoff)
+            .map((m) => m.pin),
+        );
+        for (const [k, row] of scoresTable.entries()) {
+          if (row.updated_at < cutoff || expiredPins.has(row.pin)) scoresTable.delete(k);
+        }
+      }
+      return { success: true, results: [] };
+    }
+
+    if (upper.startsWith('DELETE FROM ROOMS_META')) {
+      const cutoff = Number(args[0]);
+      for (const [k, row] of metaTable.entries()) {
+        if (row.updated_at < cutoff) metaTable.delete(k);
+      }
+      return { success: true, results: [] };
+    }
+
+    throw new Error(`Unhandled SQL in mock D1: ${sql}`);
+  }
+
+  interface MockStmt {
+    sql: string;
+    args: unknown[];
+    bind: (...args: unknown[]) => MockStmt;
+    run: () => Promise<{ success: boolean; results: unknown[] }>;
+    first: () => Promise<unknown>;
+    all: () => Promise<{ results: unknown[] }>;
+  }
+
+  const mockDb = {
+    prepare(sql: string): MockStmt {
+      const stmt: MockStmt = {
+        sql,
+        args: [],
+        bind(...args: unknown[]) {
+          stmt.args = args;
+          return stmt;
+        },
+        async run() {
+          return execStatement(stmt.sql, stmt.args);
+        },
+        async first() {
+          const res = execStatement(stmt.sql, stmt.args);
+          return res.results[0] ?? null;
+        },
+        async all() {
+          const res = execStatement(stmt.sql, stmt.args);
+          return { results: res.results };
+        },
+      };
+      return stmt;
+    },
+    async batch(stmts: MockStmt[]) {
+      if (inGet) batchCallsDuringGet += 1;
+      return stmts.map((s) => execStatement(s.sql, s.args));
+    },
+  };
+
+  const postAction = (body: Record<string, unknown>) =>
+    roomPost({
+      request: new Request('https://tohe-ulis.pages.dev/api/room', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      }),
+      env: { ROOMS: mockDb },
+      waitUntil: (p: Promise<unknown>) => {
+        waitUntilPromises.push(p);
+      },
+    });
+
+  const PIN = '654321';
+
+  // 1. Cold-start GET before any POST must succeed with default empty state & ZERO writes/DDL
+  inGet = true;
+  const coldGet = await roomGet({
+    request: new Request(
+      `https://tohe-ulis.pages.dev/api/room?pin=${PIN}&pingId=legacy-1&pingName=Legacy&pingFaculty=jp`,
+    ),
+    env: { ROOMS: mockDb },
+  });
+  inGet = false;
+  assert.equal(coldGet.status, 200);
+  assert.equal(writesOrDdlDuringGet, 0);
+  assert.equal(createdTables.size, 0);
+  const coldJson = (await coldGet.json()) as {
+    ok: boolean;
+    state: { phase: string; members: unknown[]; scores: unknown[]; mistakes: unknown[] };
+    serverNow: number;
+  };
+  assert.equal(coldJson.ok, true);
+  assert.equal(coldJson.state.phase, 'lobby');
+  assert.equal(coldJson.state.members.length, 0);
+  assert.ok(coldJson.serverNow > 0);
+
+  // 2. POST create initializes normalized tables + indexes and schedules waitUntil TTL cleanup
+  const createRes = await postAction({
+    pin: PIN,
+    action: 'create',
+    self: { id: 'host-1', name: 'Teacher', faculty: 'jp' },
+    topic: 'Keigo Showdown',
+    faculty: 'jp',
+    mode: 'ladder',
+    puzzleId: 'ladder-01',
+    durationSec: 90,
+  });
+  assert.equal(createRes.status, 200);
+  assert.ok(createdTables.has('rooms_meta'));
+  assert.ok(createdTables.has('room_members'));
+  assert.ok(createdTables.has('room_scores'));
+  assert.ok(createdIndexes.has('idx_rooms_meta_updated_at'));
+  assert.ok(createdIndexes.has('idx_room_members_pin_last_seen'));
+  assert.equal(waitUntilPromises.length, 1);
+
+  // 3. Warm GET with legacy pingId executes 1 batch read and ZERO writes/DDL
+  batchCallsDuringGet = 0;
+  inGet = true;
+  const warmGet = await roomGet({
+    request: new Request(
+      `https://tohe-ulis.pages.dev/api/room?pin=${PIN}&pingId=legacy-1&pingName=Legacy&pingFaculty=jp`,
+    ),
+    env: { ROOMS: mockDb },
+  });
+  inGet = false;
+  assert.equal(warmGet.status, 200);
+  assert.equal(writesOrDdlDuringGet, 0);
+  assert.equal(batchCallsDuringGet, 1);
+  const warmJson = (await warmGet.json()) as {
+    ok: boolean;
+    state: { topic: string; durationSec: number; members: Array<{ id: string; isHost: boolean }> };
+  };
+  assert.equal(warmJson.state.topic, 'Keigo Showdown');
+  assert.equal(warmJson.state.durationSec, 90);
+  assert.equal(warmJson.state.members.length, 1);
+  assert.equal(warmJson.state.members[0].id, 'host-1');
+  assert.equal(warmJson.state.members[0].isHost, true);
+
+  // 4. Join 49 students (total 50 with host) + 51st student blocked by MEMBER_CAP = 50
+  await Promise.all(
+    Array.from({ length: 49 }, (_, i) =>
+      postAction({
+        pin: PIN,
+        action: 'join',
+        self: { id: `stu-${i + 1}`, name: `Student ${i + 1}`, faculty: 'jp' },
+      }),
+    ),
+  );
+  await postAction({
+    pin: PIN,
+    action: 'join',
+    self: { id: 'stu-51-overflow', name: 'Overflow', faculty: 'jp' },
+  });
+  assert.equal(membersTable.size, 50);
+  assert.equal(membersTable.has(`${PIN}:stu-51-overflow`), false);
+
+  // 5. Non-host configure rejected with 403; host configure succeeds
+  const nonHostCfg = await postAction({
+    pin: PIN,
+    action: 'configure',
+    self: { id: 'stu-1', name: 'Student 1', faculty: 'jp' },
+    topic: 'Hacked',
+  });
+  assert.equal(nonHostCfg.status, 403);
+
+  // 6. Start round -> countdown -> in-memory transition to live on read-only GET
+  const origNow = Date.now;
+  const t0 = 1700000000000;
+  Date.now = () => t0;
+  try {
+    const startRes = await postAction({ pin: PIN, action: 'start' });
+    assert.equal(startRes.status, 200);
+    const startJson = (await startRes.json()) as {
+      state: { phase: string; countdownEndsAt: number };
+    };
+    assert.equal(startJson.state.phase, 'countdown');
+    assert.equal(startJson.state.countdownEndsAt, t0 + 3200);
+
+    // Configure blocked during active round (409)
+    const activeCfg = await postAction({
+      pin: PIN,
+      action: 'configure',
+      self: { id: 'host-1', name: 'Teacher', faculty: 'jp' },
+      topic: 'Mid-round',
+    });
+    assert.equal(activeCfg.status, 409);
+
+    // Advance clock past countdownEndsAt -> GET computes phase='live' in memory with 0 writes
+    Date.now = () => t0 + 3500;
+    inGet = true;
+    const liveGet = await roomGet({
+      request: new Request(`https://tohe-ulis.pages.dev/api/room?pin=${PIN}`),
+      env: { ROOMS: mockDb },
+    });
+    inGet = false;
+    assert.equal(writesOrDdlDuringGet, 0);
+    const liveJson = (await liveGet.json()) as {
+      state: { phase: string; startedAt: number; countdownEndsAt: number };
+    };
+    assert.equal(liveJson.state.phase, 'live');
+    assert.equal(liveJson.state.startedAt, t0 + 3200);
+    assert.equal(liveJson.state.countdownEndsAt, 0);
+
+    // 7. 50 concurrent score + ping submissions preserve all 50 score rows & aggregate mistakes
+    const concurrentCalls = Array.from({ length: 50 }, (_, i) => {
+      const id = i === 0 ? 'host-1' : `stu-${i}`;
+      return [
+        postAction({
+          pin: PIN,
+          action: 'score',
+          entry: {
+            id,
+            name: `Player ${i}`,
+            faculty: 'jp',
+            score: 100 + i,
+            solved: 5,
+            accuracy: 92.5,
+            elapsedMs: 12000 + i * 10,
+          },
+          mistakes: [
+            { itemKey: 'trap-common', label: 'Common Trap' },
+            { itemKey: `trap-group-${i % 5}`, label: `Group ${i % 5}` },
+          ],
+        }),
+        postAction({
+          pin: PIN,
+          action: 'ping',
+          self: { id, name: `Player ${i}`, faculty: 'jp' },
+        }),
+      ];
+    }).flat();
+
+    const results = await Promise.all(concurrentCalls);
+    for (const r of results) assert.equal(r.status, 200);
+
+    inGet = true;
+    const afterScoresGet = await roomGet({
+      request: new Request(`https://tohe-ulis.pages.dev/api/room?pin=${PIN}`),
+      env: { ROOMS: mockDb },
+    });
+    inGet = false;
+    assert.equal(writesOrDdlDuringGet, 0);
+    const afterScoresJson = (await afterScoresGet.json()) as {
+      state: {
+        scores: Array<{ id: string; score: number }>;
+        mistakes: Array<{ itemKey: string; count: number }>;
+      };
+    };
+    assert.equal(afterScoresJson.state.scores.length, 50);
+    const commonTrap = afterScoresJson.state.mistakes.find((m) => m.itemKey === 'trap-common');
+    assert.equal(commonTrap?.count, 50);
+    const group0Trap = afterScoresJson.state.mistakes.find((m) => m.itemKey === 'trap-group-0');
+    assert.equal(group0Trap?.count, 10);
+
+    // Score update without mistakes preserves existing member mistakes
+    await postAction({
+      pin: PIN,
+      action: 'score',
+      entry: { id: 'stu-1', name: 'Player 1', faculty: 'jp', score: 999, solved: 10 },
+    });
+    const preservedGet = await roomGet({
+      request: new Request(`https://tohe-ulis.pages.dev/api/room?pin=${PIN}`),
+      env: { ROOMS: mockDb },
+    });
+    const preservedJson = (await preservedGet.json()) as {
+      state: { mistakes: Array<{ itemKey: string; count: number }> };
+    };
+    assert.equal(
+      preservedJson.state.mistakes.find((m) => m.itemKey === 'trap-common')?.count,
+      50,
+    );
+
+    // 8. Leave removes member + score; end + reset clears scores & returns to lobby
+    await postAction({ pin: PIN, action: 'leave', id: 'stu-1' });
+    assert.equal(membersTable.has(`${PIN}:stu-1`), false);
+    assert.equal(scoresTable.has(`${PIN}:stu-1`), false);
+
+    const endRes = await postAction({ pin: PIN, action: 'end' });
+    assert.equal(((await endRes.json()) as { state: { phase: string } }).state.phase, 'ended');
+
+    const resetRes = await postAction({ pin: PIN, action: 'reset' });
+    const resetJson = (await resetRes.json()) as {
+      state: { phase: string; scores: unknown[]; mistakes: unknown[] };
+    };
+    assert.equal(resetJson.state.phase, 'lobby');
+    assert.equal(resetJson.state.scores.length, 0);
+    assert.equal(resetJson.state.mistakes.length, 0);
+
+    // 9. Expired room TTL cleanup via waitUntil removes rooms older than 12h
+    metaTable.set('999999', {
+      pin: '999999',
+      phase: 'lobby',
+      topic: 'Old',
+      faculty: 'jp',
+      mode: 'ladder',
+      puzzle_id: '',
+      duration_sec: 60,
+      started_at: 0,
+      countdown_ends_at: 0,
+      updated_at: t0 - 13 * 60 * 60 * 1000,
+    });
+    await postAction({
+      pin: PIN,
+      action: 'reclaim',
+      self: { id: 'host-1', name: 'Teacher', faculty: 'jp' },
+    });
+    await Promise.all(waitUntilPromises);
+    assert.equal(metaTable.has('999999'), false);
+    assert.equal(metaTable.has(PIN), true);
+
+    // 10. Stale non-host members (>15s) are excluded on GET while host remains visible
+    Date.now = () => t0 + 30000;
+    inGet = true;
+    const staleGet = await roomGet({
+      request: new Request(`https://tohe-ulis.pages.dev/api/room?pin=${PIN}`),
+      env: { ROOMS: mockDb },
+    });
+    inGet = false;
+    assert.equal(writesOrDdlDuringGet, 0);
+    const staleJson = (await staleGet.json()) as {
+      state: { members: Array<{ id: string; isHost: boolean }> };
+    };
+    assert.equal(staleJson.state.members.length, 1);
+    assert.equal(staleJson.state.members[0].id, 'host-1');
+    assert.equal(staleJson.state.members[0].isHost, true);
+  } finally {
+    Date.now = origNow;
+  }
 });
 
 test('test_postcard_text_wrapping_cjk_and_layout_whistle', () => {
