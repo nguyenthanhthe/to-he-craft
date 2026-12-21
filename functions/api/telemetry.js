@@ -172,7 +172,7 @@ export function isAuthorizedAdmin(request, env) {
   const configured = typeof env?.TELEMETRY_ADMIN_TOKEN === 'string'
     ? env.TELEMETRY_ADMIN_TOKEN.trim()
     : '';
-  const authHeader = (request.headers.get('authorization') || '').trim();
+  const authHeader = (request?.headers?.get('authorization') || '').trim();
   if (!authHeader) {
     return { attempted: false, authorized: false };
   }
@@ -372,7 +372,9 @@ export async function onRequestGet(context) {
   const { request, env } = context;
   if (!env?.ROOMS) return json({ ok: false, error: 'db_not_configured' }, 503);
 
-  const url = new URL(request.url);
+  const url = request?.url
+    ? new URL(request.url)
+    : new URL('https://tohe-ulis.pages.dev/api/telemetry');
   const auth = isAuthorizedAdmin(request, env);
   const wantsAdminReport =
     url.searchParams.get('scope') === 'admin' || url.searchParams.get('report') === '1';
@@ -456,10 +458,10 @@ export async function onRequestGet(context) {
       errorSummaryRes,
     ] = await Promise.all([
       env.ROOMS.prepare(
-        'SELECT id, anon_code, faculty, learned_new, comment, created_at FROM student_feedback ORDER BY created_at DESC LIMIT 25',
+        'SELECT anon_code, faculty, learned_new, comment, created_at FROM student_feedback ORDER BY created_at DESC LIMIT 25',
       ).all(),
       env.ROOMS.prepare(
-        'SELECT id, anon_code, faculty, mode, campaign_id, score, first_try_accuracy, retry_accuracy, duration_sec, completed, confidence, failed_trap, created_at FROM telemetry_sessions ORDER BY created_at DESC LIMIT 30',
+        'SELECT anon_code, faculty, mode, campaign_id, score, first_try_accuracy, retry_accuracy, duration_sec, completed, confidence, failed_trap, created_at FROM telemetry_sessions ORDER BY created_at DESC LIMIT 30',
       ).all(),
       env.ROOMS.prepare(
         "SELECT COUNT(*) AS total_events, COUNT(DISTINCT session_id) AS unique_sessions, COALESCE(SUM(CASE WHEN event_name = 'page_view' THEN 1 ELSE 0 END), 0) AS page_views, COALESCE(SUM(CASE WHEN event_name = 'lang_change' THEN 1 ELSE 0 END), 0) AS lang_changes, COALESCE(SUM(CASE WHEN event_name = 'mode_start' THEN 1 ELSE 0 END), 0) AS mode_starts, COALESCE(SUM(CASE WHEN event_name = 'mode_complete' THEN 1 ELSE 0 END), 0) AS mode_completes, COALESCE(SUM(CASE WHEN event_name = 'share_action' THEN 1 ELSE 0 END), 0) AS share_actions, COALESCE(SUM(CASE WHEN event_name = 'client_error' THEN 1 ELSE 0 END), 0) AS client_errors FROM game_telemetry_events WHERE created_at >= ?1",
@@ -511,7 +513,6 @@ export async function onRequestGet(context) {
     const recentFeedback = (
       Array.isArray(feedbackRes?.results) ? feedbackRes.results : []
     ).map((row) => ({
-      id: row.id,
       anonCode: row.anon_code || 'SV-0000',
       faculty: row.faculty,
       learnedNew: Number(row.learned_new) === 1,
@@ -522,7 +523,6 @@ export async function onRequestGet(context) {
     const recentSessions = (
       Array.isArray(sessionsRes?.results) ? sessionsRes.results : []
     ).map((row) => ({
-      id: row.id,
       anonCode: row.anon_code || 'SV-0000',
       faculty: row.faculty,
       mode: row.mode,
@@ -747,7 +747,7 @@ export async function onRequestPost(context) {
         return json({ ok: false, error: 'missing_faculty_or_mode' }, 400);
       }
 
-      const id = clampStr(body.id, 64) || crypto.randomUUID();
+      const id = crypto.randomUUID();
       const anonCode = clampStr(body.anonCode, 24) || 'SV-0000';
       const campaignId = clampStr(body.campaignId, 80) || null;
       const score = Math.round(clampNum(body.score, 0, 1000000, 0));
@@ -778,7 +778,7 @@ export async function onRequestPost(context) {
       const failedTrap = clampStr(body.failedTrap, 120) || null;
 
       await env.ROOMS.prepare(
-        'INSERT INTO telemetry_sessions (id, anon_code, faculty, mode, campaign_id, score, first_try_accuracy, retry_accuracy, duration_sec, completed, confidence, failed_trap, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13) ON CONFLICT(id) DO UPDATE SET anon_code = ?2, faculty = ?3, mode = ?4, campaign_id = ?5, score = ?6, first_try_accuracy = COALESCE(?7, first_try_accuracy), retry_accuracy = COALESCE(?8, retry_accuracy), duration_sec = ?9, completed = ?10, confidence = COALESCE(?11, confidence), failed_trap = COALESCE(?12, failed_trap)',
+        'INSERT INTO telemetry_sessions (id, anon_code, faculty, mode, campaign_id, score, first_try_accuracy, retry_accuracy, duration_sec, completed, confidence, failed_trap, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)',
       )
         .bind(
           id,
@@ -806,13 +806,13 @@ export async function onRequestPost(context) {
         return json({ ok: false, error: 'missing_faculty' }, 400);
       }
 
-      const id = clampStr(body.id, 64) || crypto.randomUUID();
+      const id = crypto.randomUUID();
       const anonCode = clampStr(body.anonCode, 24) || 'SV-0000';
       const learnedNew = body.learnedNew === true || body.learnedNew === 1 ? 1 : 0;
       const comment = sanitizeComment(body.comment, 240);
 
       await env.ROOMS.prepare(
-        'INSERT INTO student_feedback (id, anon_code, faculty, learned_new, comment, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6) ON CONFLICT(id) DO UPDATE SET anon_code = ?2, faculty = ?3, learned_new = ?4, comment = ?5',
+        'INSERT INTO student_feedback (id, anon_code, faculty, learned_new, comment, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)',
       )
         .bind(id, anonCode, faculty, learnedNew, comment, now)
         .run();
