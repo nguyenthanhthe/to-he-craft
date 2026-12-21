@@ -105,6 +105,24 @@ import {
 } from '@/atelier/engine/clayPhysics';
 import { getSpeechLocale, inferSpeechLang } from '@/lib/speech';
 import {
+  GAME_LANG_TO_BCP47,
+  GAME_STORE_STORAGE_KEY,
+  detectBrowserGameLang,
+  normalizeGameLang,
+  parseLangQueryParam,
+  readStoredGameLang,
+  resolveInitialGameLang,
+  resolveStageLocale,
+  toAtelierLocale,
+  toBcp47Lang,
+} from '@/lib/locale';
+import {
+  LEGACY_V3_STORAGE_KEY,
+  STORE_STORAGE_KEY,
+  migrateLegacyV3,
+} from '@/game/store/game-ui-store';
+import manifest from '@/app/manifest';
+import {
   GUEST_ORDERS,
   evaluateOrderHandover,
 } from '@/atelier/data/guestOrders';
@@ -1738,4 +1756,203 @@ test('test_mascot_accessory_anchors_60_grid_and_hat_invariants', () => {
     }
   }
   assert.equal(totalChecked, 60);
+});
+
+test('test_unified_locale_resolution_bcp47_migration_and_stage_sync', () => {
+  // 1. Canonical GameLangId -> BCP 47 mapping (no conflicting zh vs zh-CN)
+  assert.deepEqual(GAME_LANG_TO_BCP47, {
+    en: 'en',
+    kr: 'ko',
+    jp: 'ja',
+    fr: 'fr',
+    cn: 'zh-CN',
+    ru: 'ru',
+    vi: 'vi',
+  });
+  for (const lang of GAME_LANG_ORDER) {
+    assert.equal(toBcp47Lang(lang), GAME_LANG_TO_BCP47[lang]);
+  }
+  assert.equal(toBcp47Lang('cn'), 'zh-CN');
+
+  // 2. Normalization supports both internal codes and standard BCP 47 tags
+  const validCases: Array<[string, string]> = [
+    ['en', 'en'],
+    ['en-US', 'en'],
+    ['EN_gb', 'en'],
+    ['kr', 'kr'],
+    ['ko', 'kr'],
+    ['ko-KR', 'kr'],
+    ['ko_KR', 'kr'],
+    ['jp', 'jp'],
+    ['ja', 'jp'],
+    ['ja-JP', 'jp'],
+    ['fr', 'fr'],
+    ['fr-FR', 'fr'],
+    ['fr-CA', 'fr'],
+    ['cn', 'cn'],
+    ['zh', 'cn'],
+    ['zh-CN', 'cn'],
+    ['zh-Hans-CN', 'cn'],
+    ['zh_TW', 'cn'],
+    ['ru', 'ru'],
+    ['ru-RU', 'ru'],
+    ['vi', 'vi'],
+    ['vi-VN', 'vi'],
+  ];
+  for (const [input, expected] of validCases) {
+    assert.equal(normalizeGameLang(input), expected, `normalizeGameLang(${input})`);
+  }
+  for (const bad of ['', '  ', 'xx', 'de', 'es-ES', 'en-', 'zh!@#', null, undefined, 42]) {
+    assert.equal(normalizeGameLang(bad), null, `expected null for ${String(bad)}`);
+  }
+
+  // 3. Query param parsing
+  assert.equal(parseLangQueryParam('?lang=ja'), 'jp');
+  assert.equal(parseLangQueryParam('?lang=jp&wall=ULIS26'), 'jp');
+  assert.equal(parseLangQueryParam('?lang=zh-CN'), 'cn');
+  assert.equal(parseLangQueryParam('?lang=cn'), 'cn');
+  assert.equal(parseLangQueryParam('?lang=xx'), null);
+  assert.equal(parseLangQueryParam('?wall=ULIS26'), null);
+
+  // 4. Browser language detection: first supported entry in navigator.languages, then navigator.language
+  assert.equal(detectBrowserGameLang({ languages: ['de-DE', 'ko-KR', 'en-US'], language: 'en-US' }), 'kr');
+  assert.equal(detectBrowserGameLang({ languages: [], language: 'ja-JP' }), 'jp');
+  assert.equal(detectBrowserGameLang({ languages: ['es-ES', 'de-DE'], language: 'pt-BR' }), null);
+
+  // 5. Strict priority order: ?lang= > localStorage (tohe-game-v4) > navigator.languages > navigator.language > 'en'
+  const createMemStorage = (seed: Record<string, string> = {}) => {
+    const map = new Map<string, string>(Object.entries(seed));
+    return {
+      getItem: (k: string) => map.get(k) ?? null,
+      setItem: (k: string, v: string) => {
+        map.set(k, v);
+      },
+      removeItem: (k: string) => {
+        map.delete(k);
+      },
+    };
+  };
+
+  const savedFrench = createMemStorage({
+    [GAME_STORE_STORAGE_KEY]: JSON.stringify({ state: { lang: 'fr' }, version: 0 }),
+  });
+  assert.equal(readStoredGameLang(savedFrench), 'fr');
+
+  // ?lang= overrides saved localStorage and navigator
+  assert.equal(
+    resolveInitialGameLang({
+      search: '?lang=ja',
+      storage: savedFrench,
+      navigatorLanguages: ['ko-KR', 'en-US'],
+    }),
+    'jp',
+  );
+  // Invalid ?lang= falls back to saved localStorage
+  assert.equal(
+    resolveInitialGameLang({
+      search: '?lang=xx',
+      storage: savedFrench,
+      navigatorLanguages: ['ko-KR', 'en-US'],
+    }),
+    'fr',
+  );
+  // Empty localStorage falls back to navigator.languages
+  assert.equal(
+    resolveInitialGameLang({
+      search: '',
+      storage: createMemStorage(),
+      navigatorLanguages: ['ko-KR', 'en-US'],
+    }),
+    'kr',
+  );
+  // Empty navigator.languages falls back to navigator.language
+  assert.equal(
+    resolveInitialGameLang({
+      search: '',
+      storage: createMemStorage(),
+      navigatorLanguages: [],
+      navigatorLanguage: 'vi-VN',
+    }),
+    'vi',
+  );
+  // Unsupported browser language falls back to 'en'
+  assert.equal(
+    resolveInitialGameLang({
+      search: '?lang=xx',
+      storage: createMemStorage(),
+      navigatorLanguages: ['de-DE', 'es-ES'],
+      navigatorLanguage: 'de-DE',
+    }),
+    'en',
+  );
+  // Throwing storage (Safari Private Mode) never throws and falls back to browser detection
+  const throwingStorage = {
+    getItem: () => {
+      throw new Error('SecurityError');
+    },
+  };
+  assert.equal(
+    resolveInitialGameLang({
+      search: '',
+      storage: throwingStorage,
+      navigatorLanguages: ['ru-RU'],
+    }),
+    'ru',
+  );
+
+  // 6. Legacy V3 migration resolves initial language from resolver instead of hardcoding 'en'
+  const v3Storage = createMemStorage({
+    [LEGACY_V3_STORAGE_KEY]: JSON.stringify({
+      state: {
+        bestRushScore: 42,
+        glazeEnabled: true,
+        dailyCompletedDates: ['2026-12-20'],
+        discoveredWordKeys: ['en:carp'],
+        collection: [],
+      },
+    }),
+  });
+  const migrated = migrateLegacyV3(v3Storage, {
+    search: '',
+    navigatorLanguages: ['ko-KR', 'en-US'],
+  });
+  assert.ok(migrated);
+  assert.equal(migrated.lang, 'kr');
+  assert.equal(migrated.bestRushScore, 42);
+  assert.equal(migrated.glazeEnabled, true);
+  assert.equal(migrated.glossLang, 'off');
+  const persistedV4 = JSON.parse(v3Storage.getItem(STORE_STORAGE_KEY) ?? '{}') as {
+    state?: { lang?: string };
+  };
+  assert.equal(persistedV4.state?.lang, 'kr');
+
+  // 7. /stage locale synchronization ('vi' -> 'vi', all other languages -> 'en')
+  assert.equal(toAtelierLocale('vi'), 'vi');
+  for (const lang of ['en', 'kr', 'jp', 'fr', 'cn', 'ru'] as const) {
+    assert.equal(toAtelierLocale(lang), 'en', `toAtelierLocale(${lang}) must be 'en'`);
+  }
+  assert.equal(
+    resolveStageLocale({ search: '', storage: savedFrench, navigatorLanguages: ['vi-VN'] }),
+    'en',
+  );
+  const savedVi = createMemStorage({
+    [GAME_STORE_STORAGE_KEY]: JSON.stringify({ state: { lang: 'vi' }, version: 0 }),
+  });
+  assert.equal(
+    resolveStageLocale({ search: '', storage: savedVi, navigatorLanguages: ['en-US'] }),
+    'vi',
+  );
+  assert.equal(
+    resolveStageLocale({ search: '?lang=vi', storage: savedFrench, navigatorLanguages: ['en-US'] }),
+    'vi',
+  );
+  assert.equal(
+    resolveStageLocale({ search: '?lang=fr', storage: savedVi, navigatorLanguages: ['vi-VN'] }),
+    'en',
+  );
+
+  // 8. Web app manifest aligns with RootLayout (lang: 'en', theme_color: '#1E1008')
+  const appManifest = manifest();
+  assert.equal(appManifest.lang, 'en');
+  assert.equal(appManifest.theme_color, '#1E1008');
 });

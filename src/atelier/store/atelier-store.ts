@@ -9,6 +9,7 @@ import { createJSONStorage, persist, type StateStorage } from 'zustand/middlewar
 import type { AtelierLangId, FigurineDNA } from '@/atelier/engine/figurineDna';
 import { parseFigurineDna } from '@/atelier/engine/figurineDna';
 import type { Locale } from '@/atelier/data/i18n';
+import { resolveStageLocale } from '@/lib/locale';
 
 export interface UnlockedPhraseEntry {
   orderId: string;
@@ -92,10 +93,12 @@ export function createSafeWebStorage(): StateStorage {
   };
 }
 
+const atelierSafeStorage = createSafeWebStorage();
+
 export const useAtelierStore = create<AtelierState>()(
   persist(
     (set) => ({
-      locale: 'vi',
+      locale: 'en',
       completedOrderIds: [],
       unlockedPhrases: [],
       savedCollection: [],
@@ -166,8 +169,9 @@ export const useAtelierStore = create<AtelierState>()(
     }),
     {
       name: 'tohe-atelier-v1',
-      storage: createJSONStorage(createSafeWebStorage),
+      storage: createJSONStorage(() => atelierSafeStorage),
       version: 1,
+      skipHydration: true,
       partialize: (state) => ({
         locale: state.locale,
         completedOrderIds: state.completedOrderIds,
@@ -178,12 +182,20 @@ export const useAtelierStore = create<AtelierState>()(
         totalSculpted: state.totalSculpted,
       }),
       onRehydrateStorage: () => (state) => {
+        const resolved = resolveStageLocale({ storage: atelierSafeStorage });
         if (state) {
+          if (state.locale !== resolved) {
+            state.setLocale(resolved);
+          }
           state.setHasHydrated(true);
         } else {
           // Ensure hydration gate unblocks even if localStorage is blocked or corrupted.
           queueMicrotask(() => {
-            useAtelierStore.getState().setHasHydrated(true);
+            const store = useAtelierStore.getState();
+            if (store.locale !== resolved) {
+              store.setLocale(resolved);
+            }
+            store.setHasHydrated(true);
           });
         }
       },

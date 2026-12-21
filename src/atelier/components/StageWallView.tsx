@@ -77,13 +77,24 @@ import {
   type WallEntry,
 } from '@/atelier/lib/wallChannel';
 import { useAtelierStore } from '@/atelier/store/atelier-store';
+import { useToHeGameStore } from '@/game/store/game-ui-store';
 import { ToHeStickIcon } from '@/components/icons/ToHeAnimatedIcons';
 import { playButtonPress } from '@/lib/audioFeedback';
+import { parseLangQueryParam, toAtelierLocale } from '@/lib/locale';
 import { buildWallJoinUrl, ROUTES } from '@/lib/routes';
 import { cn } from '@/lib/utils';
 
 const STAGE_CODE_STORAGE_KEY = 'tohe_stage_wall_code';
 const emptySubscribe = () => () => {};
+function subscribeUrlSearch(onStoreChange: () => void): () => void {
+  if (typeof window === 'undefined') return () => {};
+  window.addEventListener('popstate', onStoreChange);
+  return () => window.removeEventListener('popstate', onStoreChange);
+}
+function readUrlSearch(): string {
+  if (typeof window === 'undefined') return '';
+  return window.location.search;
+}
 // Module-level cache guarantees referentially stable snapshots for useSyncExternalStore
 // even in strict private browsing where sessionStorage throws or drops writes.
 let fallbackWallCode: string | null = null;
@@ -158,10 +169,38 @@ function StageQrSvg({ value }: { value: string }) {
 export function StageWallView() {
   const origin = useSyncExternalStore(emptySubscribe, readOrigin, () => 'https://tohe-ulis.pages.dev');
   const initialCode = useSyncExternalStore(emptySubscribe, readInitialWallCode, () => 'ULIS26');
+  const searchStr = useSyncExternalStore(subscribeUrlSearch, readUrlSearch, () => '');
+  const queryLang = useMemo(() => parseLangQueryParam(searchStr), [searchStr]);
 
   const locale = useAtelierStore((s) => s.locale);
+  const setLocale = useAtelierStore((s) => s.setLocale);
   const toggleLocale = useAtelierStore((s) => s.toggleLocale);
+  const atelierHydrated = useAtelierStore((s) => s.hasHydrated);
+  const gameLang = useToHeGameStore((s) => s.lang);
+  const gameHydrated = useToHeGameStore((s) => s.hasHydrated);
+  const setGameLang = useToHeGameStore((s) => s.setLang);
   const copy = getAtelierCopy(locale);
+
+  // Sync /stage locale with ?lang= (highest priority) or active game language once hydrated.
+  // Deliberately omits `locale` from deps so clicking the manual VI | EN toggle sticks.
+  useEffect(() => {
+    if (!atelierHydrated || !gameHydrated) return;
+    if (queryLang) {
+      if (queryLang !== gameLang) {
+        setGameLang(queryLang);
+      }
+      setLocale(toAtelierLocale(queryLang));
+      return;
+    }
+    setLocale(toAtelierLocale(gameLang));
+  }, [atelierHydrated, gameHydrated, queryLang, gameLang, setGameLang, setLocale]);
+
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    if (document.documentElement.lang !== locale) {
+      document.documentElement.lang = locale;
+    }
+  }, [locale]);
 
   const [customCode, setCustomCode] = useState<string | null>(null);
   const wallCode = customCode ?? initialCode;

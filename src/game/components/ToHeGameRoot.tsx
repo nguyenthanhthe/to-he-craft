@@ -20,7 +20,7 @@ import {
   setGameMuted,
   subscribeGameAudio,
 } from '@/game/audio/soundEngine';
-import { GAME_LANG_PROFILES, type GameLangId } from '@/game/data/lexicon';
+import { GAME_LANG_PROFILES } from '@/game/data/lexicon';
 import { getCulturalBridge } from '@/game/data/culturalBridges';
 import { getUiStrings } from '@/game/data/uiStrings';
 import { getUiStringsV6 } from '@/game/data/uiStringsV6';
@@ -29,6 +29,7 @@ import { CULTURAL_ACCESSORIES, FOLK_BASES } from '@/atelier/data/atelierCatalog'
 import { mixPigments } from '@/atelier/engine/pigmentRecipes';
 import type { PostcardPayload } from '@/atelier/engine/postcardExporter';
 import { PostcardModal } from '@/atelier/components/PostcardModal';
+import { parseLangQueryParam, toBcp47Lang } from '@/lib/locale';
 import { buildStudyPinUrl, normalizeWallCode } from '@/lib/routes';
 import { LandingScreen } from './LandingScreen';
 import { GameStallScreen, type PlayMode } from './GameStallScreen';
@@ -36,21 +37,15 @@ import { PhotoBoothModal } from './PhotoBoothModal';
 import { PhrasebookModal } from './PhrasebookModal';
 import { FeedbackModal } from './FeedbackModal';
 
-const emptySubscribe = () => () => {};
+function subscribeUrlSearch(onStoreChange: () => void): () => void {
+  if (typeof window === 'undefined') return () => {};
+  window.addEventListener('popstate', onStoreChange);
+  return () => window.removeEventListener('popstate', onStoreChange);
+}
 function readUrlSearch(): string {
   if (typeof window === 'undefined') return '';
   return window.location.search;
 }
-
-const HTML_LANG: Record<GameLangId, string> = {
-  en: 'en',
-  kr: 'ko',
-  jp: 'ja',
-  fr: 'fr',
-  cn: 'zh-CN',
-  ru: 'ru',
-  vi: 'vi',
-};
 
 const CLAY_THUMB: Record<string, string> = {
   carp: '/game-art/clay-carp.webp',
@@ -66,14 +61,15 @@ const CLAY_THUMB: Record<string, string> = {
 };
 
 export function ToHeGameRoot() {
-  const searchStr = useSyncExternalStore(emptySubscribe, readUrlSearch, () => '');
-  const { wallCode, legacyPin } = useMemo(() => {
+  const searchStr = useSyncExternalStore(subscribeUrlSearch, readUrlSearch, () => '');
+  const { wallCode, legacyPin, queryLang } = useMemo(() => {
     const params = new URLSearchParams(searchStr);
     const normWall = normalizeWallCode(params.get('wall') ?? '');
     const rawPin = (params.get('pin') ?? '').replace(/\D/g, '');
     return {
       wallCode: normWall.length === 6 ? normWall : '',
       legacyPin: rawPin.length === 6 ? rawPin : '',
+      queryLang: parseLangQueryParam(params),
     };
   }, [searchStr]);
 
@@ -146,6 +142,12 @@ export function ToHeGameRoot() {
     return unsub;
   }, [wallCode]);
 
+  // Apply valid ?lang= query parameter on mount/hydration and URL navigation
+  useEffect(() => {
+    if (!hasHydrated || !queryLang) return;
+    setLang(queryLang);
+  }, [hasHydrated, queryLang, setLang]);
+
   // Silent backward-compatibility forward for legacy classroom QR (`/?pin=XXXXXX`)
   useEffect(() => {
     if (!legacyPin || typeof window === 'undefined') return;
@@ -160,7 +162,7 @@ export function ToHeGameRoot() {
   // every language change, and if Next.js streaming metadata touches <title> post-mount.
   useEffect(() => {
     if (typeof document === 'undefined') return;
-    const expectedLang = HTML_LANG[lang] ?? 'en';
+    const expectedLang = toBcp47Lang(lang);
     const expectedTitle = getUiStringsV6(lang).docTitle;
     const apply = () => {
       if (document.documentElement.lang !== expectedLang) {

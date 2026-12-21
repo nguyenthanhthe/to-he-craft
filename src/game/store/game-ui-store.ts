@@ -22,6 +22,10 @@ import {
 } from '@/atelier/engine/figurineDna';
 import { GAME_LANG_ORDER, type GameLangId } from '@/game/data/lexicon';
 import {
+  resolveInitialGameLang,
+  type ResolveLocaleOptions,
+} from '@/lib/locale';
+import {
   STARTER_MASCOTS,
   getUnlockedMascotsForProgress,
   type FestivalTimeOfDay,
@@ -242,6 +246,7 @@ const safeStorage: StateStorage = {
 };
 
 export interface LegacyV3MigrationResult {
+  lang: GameLangId;
   collection: CollectedToHe[];
   bestRushScore: number;
   dailyCompletedDates: string[];
@@ -253,10 +258,12 @@ export interface LegacyV3MigrationResult {
 /**
  * Safe one-time migration helper from `'tohe-game-v3'` into `'tohe-game-v4'`.
  * Imports saved collection, Rush high score, daily stamps, discovered words, and
- * glaze preference while ALWAYS starting fresh with `lang: 'en'` and `glossLang: 'off'`.
+ * glaze preference while resolving initial `lang` via the unified locale resolver
+ * and starting with `glossLang: 'off'`.
  */
 export function migrateLegacyV3(
   storage: StateStorage = safeStorage,
+  localeOptions?: ResolveLocaleOptions,
 ): LegacyV3MigrationResult | null {
   try {
     const existingV4 = storage.getItem(STORE_STORAGE_KEY);
@@ -279,6 +286,10 @@ export function migrateLegacyV3(
 
     if (!legacyState) return null;
 
+    const resolvedLang = resolveInitialGameLang({
+      ...localeOptions,
+      storage: null,
+    });
     const collection = sanitizeCollection(legacyState.collection);
     const bestRushScore = clampNonNegInt(legacyState.bestRushScore, 0);
     const dailyCompletedDates = sanitizeStringArray(legacyState.dailyCompletedDates, 90);
@@ -287,7 +298,7 @@ export function migrateLegacyV3(
 
     const nextV4State: PersistedToHeGameState = {
       ...DEFAULT_PERSISTED_STATE,
-      lang: 'en',
+      lang: resolvedLang,
       glossLang: 'off',
       collection,
       bestRushScore,
@@ -303,6 +314,7 @@ export function migrateLegacyV3(
     );
 
     return {
+      lang: resolvedLang,
       collection,
       bestRushScore,
       dailyCompletedDates,
@@ -455,6 +467,7 @@ export const useToHeGameStore = create<ToHeGameStore>()(
     {
       name: STORE_STORAGE_KEY,
       storage: createJSONStorage(() => migratingV4Storage),
+      skipHydration: true,
       partialize: (s): PersistedToHeGameState => ({
         lang: s.lang,
         glossLang: s.glossLang,
@@ -518,7 +531,21 @@ export const useToHeGameStore = create<ToHeGameStore>()(
         };
       },
       onRehydrateStorage: () => (state) => {
-        state?.setHasHydrated(true);
+        const resolved = resolveInitialGameLang({ storage: safeStorage });
+        if (state) {
+          if (resolved !== state.lang) {
+            state.setLang(resolved);
+          }
+          state.setHasHydrated(true);
+        } else {
+          queueMicrotask(() => {
+            const store = useToHeGameStore.getState();
+            if (resolved !== store.lang) {
+              store.setLang(resolved);
+            }
+            store.setHasHydrated(true);
+          });
+        }
       },
     },
   ),
