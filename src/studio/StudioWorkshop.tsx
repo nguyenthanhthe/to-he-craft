@@ -1,8 +1,9 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { ArrowLeft } from 'lucide-react';
 import { GameBenchCanvas } from '@/game/components/GameBenchCanvas';
+import type { BenchRendererState } from '@/game/engine/benchRenderer';
 import { CLAY_FACES, CULTURAL_ACCESSORIES, FOLK_BASES } from '@/atelier/data/atelierCatalog';
 import { createDefaultDna, MAX_GROOVES, type FigurineDNA, type PolitenessTier } from '@/atelier/engine/figurineDna';
 import { FOLK_PIGMENTS } from '@/atelier/engine/pigmentRecipes';
@@ -48,17 +49,48 @@ export default function StudioWorkshop({ mode, onBack, lang, onLangChange }: Pro
   const [light, setLight] = useState<FestivalTimeOfDay>(order.timeOfDay);
   const [resetTick, setResetTick] = useState(0);
   const [retryGreeting, setRetryGreeting] = useState(false);
+  const [rendererState, setRendererState] = useState<BenchRendererState>('initializing');
+  const [rendererRetryTick, setRendererRetryTick] = useState(0);
+  const sessionRef = useRef(session);
+  sessionRef.current = session;
+  const rendererPausedRef = useRef(false);
   const running = session.mode === 'orders' && session.status === 'running';
+  const rendererReady = rendererState === 'active';
+  const rendererFailed = rendererState === 'unavailable' || rendererState === 'context-lost';
+  const clockRunning = running && rendererReady;
   const { dna } = session;
 
+  // A lost or unavailable 3D context pauses the Challenge clock (never silently
+  // expires or keeps counting) and resumes it once Three.js is live again.
+  const handleRendererState = useCallback((next: BenchRendererState) => {
+    setRendererState(next);
+    if (next === 'active') {
+      if (!rendererPausedRef.current) return;
+      rendererPausedRef.current = false;
+      const nowMs = performance.now();
+      setSession((s) => (s.mode === 'orders' && s.status === 'paused'
+        ? advanceCraftSession(s, { type: 'resume', nowMs })
+        : s));
+      return;
+    }
+    if (next !== 'context-lost' && next !== 'unavailable') return;
+    const current = sessionRef.current;
+    if (current.mode !== 'orders' || current.status !== 'running') return;
+    rendererPausedRef.current = true;
+    const nowMs = performance.now();
+    setSession((s) => (s.mode === 'orders' && s.status === 'running'
+      ? advanceCraftSession(s, { type: 'pause', nowMs })
+      : s));
+  }, []);
+
   useEffect(() => {
-    if (!running) return;
+    if (!clockRunning) return;
     const timer = window.setInterval(() => {
       const nowMs = performance.now();
       setSession((s) => advanceCraftSession(s, { type: 'tick', nowMs }));
     }, 200);
     return () => window.clearInterval(timer);
-  }, [running]);
+  }, [clockRunning]);
 
   const nameOfBase = (id: FigurineDNA['baseId']) => {
     const meta = FOLK_BASES.find((b) => b.id === id);
@@ -101,7 +133,11 @@ export default function StudioWorkshop({ mode, onBack, lang, onLangChange }: Pro
     </button>
   );
 
-  if (session.mode === 'orders' && !running) {
+  if (
+    session.mode === 'orders' &&
+    session.status !== 'running' &&
+    session.status !== 'paused'
+  ) {
     const { hint, result, status } = session;
     const parts = {
       first: lang === 'vi' ? hint.first.shortVi : hint.first.shortEn,
@@ -176,6 +212,23 @@ export default function StudioWorkshop({ mode, onBack, lang, onLangChange }: Pro
           {lang === 'vi' ? session.hint.second.shortVi : session.hint.second.shortEn}
         </p>
       )}
+      {rendererFailed && (
+        <div
+          className="stitch-renderer-state"
+          role={rendererState === 'unavailable' ? 'alert' : 'status'}
+          data-renderer-state={rendererState}
+        >
+          <strong>
+            {rendererState === 'unavailable' ? copy.webglUnavailableTitle : copy.webglLostTitle}
+          </strong>
+          <p>
+            {rendererState === 'unavailable' ? copy.webglUnavailableBody : copy.webglLostBody}
+          </p>
+          <button type="button" onClick={() => setRendererRetryTick((n) => n + 1)}>
+            {copy.webglRetry}
+          </button>
+        </div>
+      )}
       <div className="stitch-workspace">
         <div className="stitch-tray">
           <GameBenchCanvas
@@ -197,9 +250,12 @@ export default function StudioWorkshop({ mode, onBack, lang, onLangChange }: Pro
             resetSimTick={resetTick}
             onMixChange={(mix) => edit({ mix })}
             onAddGroove={(stroke) => edit({ grooves: [...dna.grooves, stroke].slice(0, MAX_GROOVES) })}
+            require3D
+            rendererRetryTick={rendererRetryTick}
+            onRendererStateChange={handleRendererState}
           />
         </div>
-        <div className="stitch-tools">
+        <fieldset className="stitch-tools" disabled={!rendererReady}>
           {(free || phase === 'dye') && (
             <>
               {!free && <p>{copy.pickPigments(KNEAD_READY_THRESHOLD)}</p>}
@@ -314,7 +370,7 @@ export default function StudioWorkshop({ mode, onBack, lang, onLangChange }: Pro
               ))}
             </>
           )}
-        </div>
+        </fieldset>
       </div>
     </section>
   );

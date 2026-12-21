@@ -13,7 +13,7 @@ const shots = [
 ];
 
 function src(index: number, portrait: boolean) {
-  return `/stitch/${shots[index].file}_${portrait ? '9x16' : '16x9'}.jpg`;
+  return `/stitch/${shots[index].file}_${portrait ? '9x16' : '16x9'}.avif`;
 }
 
 export function CraftFilm({
@@ -83,7 +83,7 @@ export function CraftFilm({
           >
             <picture>
               <source media="(orientation: portrait)" srcSet={src(i, true)} />
-              {/* Native picture selection for the static export, with the exact JPEGs. */}
+              {/* Native picture selection for the static export, with the exact AVIF derivatives. */}
               <img ref={playing ? null : staged} src={src(i, false)} alt="" draggable={false}
                 fetchPriority={i === 0 ? 'high' : 'auto'} onError={onFinish} />
             </picture>

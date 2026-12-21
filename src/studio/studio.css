@@ -240,7 +240,40 @@
   contain: size;
   height: clamp(22rem, 50dvh, 30rem);
 }
-.stitch-tools { display: grid; gap: 1rem; align-content: center; }
+.stitch-tools {
+  display: grid;
+  gap: 1rem;
+  align-content: center;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+.stitch-tools:disabled { opacity: .55; }
+.stitch-renderer-state {
+  display: grid;
+  justify-items: start;
+  gap: .5rem;
+  margin-top: 1rem;
+  padding: .9rem 1rem;
+  border-radius: .8rem;
+  border: 1px solid #c95b3b;
+  background: #fff1e4;
+  color: var(--ink);
+}
+.stitch-renderer-state strong { color: var(--red); font-size: 1rem; }
+.stitch-renderer-state p { margin: 0; font-size: .9rem; }
+.stitch-renderer-state button {
+  width: auto;
+  min-height: 40px;
+  padding: .5rem .9rem;
+  border-radius: .6rem;
+  border: 1px solid #75200e;
+  background: var(--red);
+  color: var(--cream);
+  font-weight: 700;
+  box-shadow: 0 3px #6d2110;
+}
 .stitch-tools label { display: grid; gap: .3rem; font-weight: 700; font-size: .9rem; }
 .stitch-tools input { width: 100%; accent-color: var(--red); }
 .stitch-tools button[aria-pressed="true"] { background: #efd5a4; border-color: #975220; }

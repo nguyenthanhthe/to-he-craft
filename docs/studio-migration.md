@@ -26,7 +26,7 @@ Reference ports: `ba855f13` (challenge/free session state) and `273250f` (Stitch
 
 - Existing packages only: Next 16.4.6 static export, React 19.3, framer-motion (film cuts), three (workshop), lucide-react, zustand, zod. No new dependency, no PR #30 merge, no #31 import.
 - Studio loads the Three.js workshop with `next/dynamic` only after Challenge/Free is chosen; the film path has no WebGL and no three.js import.
-- `CraftFilm`: 4 approved Stitch JPEGs (`public/stitch/`, exact bytes from `273250f`, 16:9 + 9:16). No text, buttons, controls, or audio visible; tap/click/Escape/Enter/Space skips; reduced motion removes camera drift.
+- `CraftFilm`: 4 approved Stitch arts as deterministic 16:9 + 9:16 AVIF delivery derivatives (`public/stitch/`, recipe and SHA-256 provenance in `assets/stitch/manifest.json`; originals preserved outside `public/` in `assets/stitch/`). No text, buttons, controls, or audio visible; tap/click/Escape/Enter/Space skips; reduced motion removes camera drift.
 
 ## 3. Storage contract
 

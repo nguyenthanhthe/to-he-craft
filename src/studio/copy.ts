@@ -56,6 +56,11 @@ export interface StudioCopy {
   handOver: string;
   greetingPrompt: string;
   greetingRetry: string;
+  webglUnavailableTitle: string;
+  webglUnavailableBody: string;
+  webglLostTitle: string;
+  webglLostBody: string;
+  webglRetry: string;
 }
 
 export const STUDIO_COPY: Record<StudioLang, StudioCopy> = {
@@ -110,6 +115,13 @@ export const STUDIO_COPY: Record<StudioLang, StudioCopy> = {
     handOver: 'Trao tặng',
     greetingPrompt: 'Bạn sẽ nói gì với người bạn?',
     greetingRetry: 'Hãy thử lời chào ấm áp hơn cho một người bạn.',
+    webglUnavailableTitle: 'Không thể mở xưởng 3D',
+    webglUnavailableBody:
+      'Studio cần WebGL/Three.js thật để nặn Tò He. Hãy bật tăng tốc phần cứng hoặc dùng trình duyệt hỗ trợ WebGL rồi thử lại.',
+    webglLostTitle: 'Mất kết nối đồ họa 3D',
+    webglLostBody:
+      'Xưởng 3D tạm dừng khi trình duyệt thu hồi ngữ cảnh WebGL. Đồng hồ đã dừng; xưởng sẽ tự tiếp tục khi khôi phục hoặc bạn có thể thử lại ngay.',
+    webglRetry: 'Thử lại 3D',
   },
   en: {
     title: 'Tò He',
@@ -162,5 +174,12 @@ export const STUDIO_COPY: Record<StudioLang, StudioCopy> = {
     handOver: 'Hand over',
     greetingPrompt: 'What will you say to your friend?',
     greetingRetry: 'Try a warmer greeting for a friend.',
+    webglUnavailableTitle: '3D workshop unavailable',
+    webglUnavailableBody:
+      'Studio needs real WebGL/Three.js to shape Tò He. Enable hardware acceleration or use a WebGL-capable browser, then try again.',
+    webglLostTitle: '3D graphics interrupted',
+    webglLostBody:
+      'The 3D workshop paused while the browser reclaimed its WebGL context. The clock is paused; it resumes automatically when restored, or retry now.',
+    webglRetry: 'Retry 3D',
   },
 };

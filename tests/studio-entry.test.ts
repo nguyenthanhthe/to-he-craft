@@ -1,13 +1,373 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
 import test from 'node:test';
+import sharp from 'sharp';
 import { resolveStudioEntry } from '@/studio/entry';
 import { STUDIO_COPY, STUDIO_LANGS, type StudioCopy } from '@/studio/copy';
+import {
+  createBenchRendererSession,
+  type BenchRendererState,
+} from '@/game/engine/benchRenderer';
 import { CLAY_FACES, CULTURAL_ACCESSORIES, FOLK_BASES } from '@/atelier/data/atelierCatalog';
 import { FOLK_PIGMENTS } from '@/atelier/engine/pigmentRecipes';
 import { FESTIVAL_ORDERS } from '@/game/engine/craftLoopEngine';
 import { GAME_LANG_PROFILES } from '@/game/data/lexicon';
 
 const ORIGIN = 'https://tohe.example';
+
+type StitchManifestAsset = {
+  shot: string;
+  orientation: '16x9' | '9x16';
+  source: { path: string; sha256: string; bytes: number; width: number; height: number };
+  derivative: {
+    path: string;
+    url: string;
+    sha256: string;
+    bytes: number;
+    width: number;
+    height: number;
+    format: string;
+    fidelity: { psnrDb: number; mae: number; maxChannelDiff: number };
+  };
+};
+
+type StitchManifest = {
+  schema: number;
+  recipe: {
+    encoder: string;
+    format: string;
+    options: { quality: number; effort: number };
+    resize: string;
+    crop: string;
+    color: string;
+  };
+  budgets: {
+    maxTotalDerivativeBytes: number;
+    maxOrientationDerivativeBytes: number;
+    minPsnrDb: number;
+    maxAvgMae: number;
+  };
+  totals: {
+    sourceBytes: Record<'16x9' | '9x16' | 'all', number>;
+    derivativeBytes: Record<'16x9' | '9x16' | 'all', number>;
+    reductionPercent: Record<'16x9' | '9x16' | 'all', number>;
+    minPsnrDb: number;
+    avgMae: number;
+  };
+  assets: StitchManifestAsset[];
+};
+
+const repoRoot = process.cwd();
+
+function readStitchManifest(): StitchManifest {
+  return JSON.parse(
+    fs.readFileSync(path.join(repoRoot, 'assets', 'stitch', 'manifest.json'), 'utf8'),
+  ) as StitchManifest;
+}
+
+function sha256(buffer: Buffer): string {
+  return createHash('sha256').update(buffer).digest('hex');
+}
+
+async function decodedRgb(buffer: Buffer) {
+  const { data, info } = await sharp(buffer).removeAlpha().raw().toBuffer({ resolveWithObject: true });
+  return { data, width: info.width, height: info.height, channels: info.channels };
+}
+
+test('stitch delivery: manifest pins provenance and only optimized AVIF derivatives ship in public', async () => {
+  const manifest = readStitchManifest();
+  assert.equal(manifest.schema, 1);
+  assert.equal(manifest.recipe.encoder, 'sharp');
+  assert.equal(manifest.recipe.format, 'avif');
+  assert.deepEqual(manifest.recipe.options, { quality: 70, effort: 6 });
+  assert.equal(manifest.recipe.resize, 'none');
+  assert.equal(manifest.recipe.crop, 'none');
+  assert.equal(manifest.recipe.color, 'unchanged');
+  assert.equal(manifest.assets.length, 8);
+
+  const publicDir = path.join(repoRoot, 'public', 'stitch');
+  const shipped = fs.readdirSync(publicDir).sort();
+  const expected = manifest.assets.map((asset) => path.basename(asset.derivative.path)).sort();
+  assert.deepEqual(shipped, expected);
+  assert.equal(shipped.some((name) => /\.(jpe?g|png)$/i.test(name)), false);
+
+  for (const asset of manifest.assets) {
+    assert.match(asset.source.path, /^assets\/stitch\/.+\.jpg$/);
+    assert.match(asset.derivative.path, /^public\/stitch\/.+\.avif$/);
+    assert.equal(asset.derivative.url, `/stitch/${path.basename(asset.derivative.path)}`);
+    assert.equal(asset.derivative.format, 'avif');
+
+    const source = fs.readFileSync(path.join(repoRoot, asset.source.path));
+    assert.equal(source.length, asset.source.bytes, `${asset.source.path} bytes`);
+    assert.equal(sha256(source), asset.source.sha256, `${asset.source.path} sha256`);
+    const sourceMeta = await sharp(source).metadata();
+    assert.equal(sourceMeta.width, asset.source.width);
+    assert.equal(sourceMeta.height, asset.source.height);
+
+    const derivative = fs.readFileSync(path.join(repoRoot, asset.derivative.path));
+    assert.equal(derivative.length, asset.derivative.bytes, `${asset.derivative.path} bytes`);
+    assert.equal(sha256(derivative), asset.derivative.sha256, `${asset.derivative.path} sha256`);
+    const derivativeMeta = await sharp(derivative).metadata();
+    assert.equal(derivativeMeta.mediaType, 'image/avif');
+    assert.equal(derivativeMeta.width, asset.derivative.width);
+    assert.equal(derivativeMeta.height, asset.derivative.height);
+    assert.equal(derivativeMeta.width, asset.source.width);
+    assert.equal(derivativeMeta.height, asset.source.height);
+  }
+});
+
+test('stitch delivery: offline decoded fidelity and byte budgets hold', async () => {
+  const manifest = readStitchManifest();
+  const { budgets } = manifest;
+  const derivativeBytes = { '16x9': 0, '9x16': 0, all: 0 };
+  const sourceBytes = { '16x9': 0, '9x16': 0, all: 0 };
+  const psnrs: number[] = [];
+  const maes: number[] = [];
+
+  for (const asset of manifest.assets) {
+    const sourceBuffer = fs.readFileSync(path.join(repoRoot, asset.source.path));
+    const derivativeBuffer = fs.readFileSync(path.join(repoRoot, asset.derivative.path));
+    const source = await decodedRgb(sourceBuffer);
+    const derivative = await decodedRgb(derivativeBuffer);
+    assert.equal(source.channels, 3);
+    assert.equal(derivative.channels, 3);
+    assert.equal(derivative.width, source.width);
+    assert.equal(derivative.height, source.height);
+
+    let squaredError = 0;
+    let absoluteError = 0;
+    let maxChannelDiff = 0;
+    for (let i = 0; i < source.data.length; i += 1) {
+      const diff = source.data[i] - derivative.data[i];
+      const abs = Math.abs(diff);
+      squaredError += diff * diff;
+      absoluteError += abs;
+      if (abs > maxChannelDiff) maxChannelDiff = abs;
+    }
+    const mse = squaredError / source.data.length;
+    const psnr = 10 * Math.log10((255 * 255) / mse);
+    const mae = absoluteError / source.data.length;
+    assert.ok(Math.abs(psnr - asset.derivative.fidelity.psnrDb) < 0.01, `${asset.shot} PSNR`);
+    assert.ok(Math.abs(mae - asset.derivative.fidelity.mae) < 0.001, `${asset.shot} MAE`);
+    assert.equal(maxChannelDiff, asset.derivative.fidelity.maxChannelDiff);
+    assert.ok(psnr >= budgets.minPsnrDb, `${asset.shot} ${asset.orientation} PSNR ${psnr}`);
+
+    psnrs.push(psnr);
+    maes.push(mae);
+    sourceBytes[asset.orientation] += sourceBuffer.length;
+    sourceBytes.all += sourceBuffer.length;
+    derivativeBytes[asset.orientation] += derivativeBuffer.length;
+    derivativeBytes.all += derivativeBuffer.length;
+  }
+
+  const avgMae = maes.reduce((sum, value) => sum + value, 0) / maes.length;
+  assert.ok(avgMae <= budgets.maxAvgMae);
+  assert.deepEqual(manifest.totals.sourceBytes, sourceBytes);
+  assert.deepEqual(manifest.totals.derivativeBytes, derivativeBytes);
+  assert.ok(manifest.totals.minPsnrDb >= budgets.minPsnrDb);
+  assert.ok(manifest.totals.avgMae <= budgets.maxAvgMae);
+  for (const orientation of ['16x9', '9x16'] as const) {
+    assert.ok(derivativeBytes[orientation] <= budgets.maxOrientationDerivativeBytes);
+    assert.ok(derivativeBytes[orientation] < sourceBytes[orientation]);
+  }
+  assert.ok(derivativeBytes.all <= budgets.maxTotalDerivativeBytes);
+  assert.ok(derivativeBytes.all < sourceBytes.all);
+});
+
+test('stitch delivery: CraftFilm requests only the optimized AVIF derivatives', () => {
+  const source = fs.readFileSync(path.join(repoRoot, 'src', 'studio', 'CraftFilm.tsx'), 'utf8');
+  assert.ok(source.includes("'9x16' : '16x9'}.avif`"));
+  assert.equal(/\/stitch\/.+\.jpe?g/i.test(source), false);
+  const manifest = readStitchManifest();
+  for (const asset of manifest.assets) {
+    assert.ok(
+      fs.existsSync(path.join(repoRoot, asset.derivative.path)),
+      `${asset.derivative.path} missing`,
+    );
+  }
+});
+
+function createFakeCanvas() {
+  const listeners: Record<
+    'webglcontextlost' | 'webglcontextrestored',
+    Set<(event: Event) => void>
+  > = {
+    webglcontextlost: new Set(),
+    webglcontextrestored: new Set(),
+  };
+  return {
+    addEventListener(
+      type: 'webglcontextlost' | 'webglcontextrestored',
+      listener: (event: Event) => void,
+    ) {
+      listeners[type].add(listener);
+    },
+    removeEventListener(
+      type: 'webglcontextlost' | 'webglcontextrestored',
+      listener: (event: Event) => void,
+    ) {
+      listeners[type].delete(listener);
+    },
+    listenerCount(type: 'webglcontextlost' | 'webglcontextrestored') {
+      return listeners[type].size;
+    },
+    fire(type: 'webglcontextlost' | 'webglcontextrestored', event: Event) {
+      for (const listener of [...listeners[type]]) listener(event);
+    },
+  };
+}
+
+test('bench renderer: real 3D session handles context loss/restore and disposes cleanly once', () => {
+  const canvas = createFakeCanvas();
+  const states: BenchRendererState[] = [];
+  let created = 0;
+  let disposed = 0;
+  let lost = 0;
+  let restored = 0;
+  let fallbacks = 0;
+  const session = createBenchRendererSession({
+    canvas,
+    require3D: true,
+    createStudio: () => {
+      created += 1;
+      return {
+        dispose: () => {
+          disposed += 1;
+        },
+      };
+    },
+    onState: (state) => states.push(state),
+    onContextLost: () => {
+      lost += 1;
+    },
+    onContextRestored: () => {
+      restored += 1;
+    },
+    onFallback: () => {
+      fallbacks += 1;
+    },
+  });
+
+  assert.equal(created, 1);
+  assert.deepEqual(states, ['active']);
+  assert.equal(session.getState(), 'active');
+  assert.ok(session.getStudio());
+  assert.equal(canvas.listenerCount('webglcontextlost'), 1);
+  assert.equal(canvas.listenerCount('webglcontextrestored'), 1);
+
+  let prevented = false;
+  canvas.fire('webglcontextlost', {
+    preventDefault: () => {
+      prevented = true;
+    },
+  } as unknown as Event);
+  assert.equal(prevented, true, 'context-lost must call preventDefault so restore is possible');
+  assert.deepEqual(states, ['active', 'context-lost']);
+  assert.equal(session.getState(), 'context-lost');
+  assert.equal(lost, 1);
+
+  canvas.fire('webglcontextrestored', { preventDefault() {} } as unknown as Event);
+  assert.deepEqual(states, ['active', 'context-lost', 'active']);
+  assert.equal(session.getState(), 'active');
+  assert.equal(restored, 1);
+  assert.equal(fallbacks, 0);
+
+  session.dispose();
+  assert.equal(disposed, 1);
+  assert.equal(session.getStudio(), null);
+  assert.equal(canvas.listenerCount('webglcontextlost'), 0);
+  assert.equal(canvas.listenerCount('webglcontextrestored'), 0);
+  session.dispose();
+  assert.equal(disposed, 1, 'dispose must be idempotent');
+});
+
+test('bench renderer: Studio require3D fails explicitly instead of reporting 2D fallback success', () => {
+  const canvas = createFakeCanvas();
+  const states: BenchRendererState[] = [];
+  let fallbacks = 0;
+  const session = createBenchRendererSession({
+    canvas,
+    require3D: true,
+    createStudio: () => {
+      throw new Error('WebGL unavailable');
+    },
+    onState: (state) => states.push(state),
+    onFallback: () => {
+      fallbacks += 1;
+    },
+  });
+
+  assert.deepEqual(states, ['unavailable']);
+  assert.equal(session.getState(), 'unavailable');
+  assert.equal(session.getStudio(), null);
+  assert.equal(fallbacks, 0, 'Studio must never enter the 2D fallback path');
+  session.dispose();
+  assert.equal(canvas.listenerCount('webglcontextlost'), 0);
+  assert.equal(canvas.listenerCount('webglcontextrestored'), 0);
+});
+
+test('bench renderer: legacy routes keep their illustrated 2D fallback callback', () => {
+  const canvas = createFakeCanvas();
+  const states: BenchRendererState[] = [];
+  let fallbacks = 0;
+  const session = createBenchRendererSession({
+    canvas,
+    require3D: false,
+    createStudio: () => {
+      throw new Error('WebGL unavailable');
+    },
+    onState: (state) => states.push(state),
+    onFallback: () => {
+      fallbacks += 1;
+    },
+  });
+
+  assert.deepEqual(states, ['unavailable']);
+  assert.equal(fallbacks, 1);
+  session.dispose();
+});
+
+test('studio 3D contract: both modes require Three.js, surface recovery outside the film, and pause the clock', () => {
+  const bench = fs.readFileSync(
+    path.join(repoRoot, 'src', 'game', 'components', 'GameBenchCanvas.tsx'),
+    'utf8',
+  );
+  assert.ok(bench.includes('createBenchRendererSession('));
+  assert.ok(bench.includes('require3D = false'));
+  assert.ok(bench.includes("!require3DRef.current && rendererStateRef.current === 'unavailable'"));
+  assert.equal(bench.includes('webglFailedRef'), false);
+  assert.ok(bench.includes('key={rendererRetryTick}'));
+  assert.ok(bench.includes("rendererStateRef.current === 'context-lost'"));
+  assert.ok(
+    bench.includes("if (require3DRef.current && rendererStateRef.current !== 'active') return;"),
+  );
+  assert.ok(bench.includes('stopLoopRef.current = stop'));
+  assert.ok(bench.includes('window.cancelAnimationFrame(rafId)'));
+
+  const workshop = fs.readFileSync(
+    path.join(repoRoot, 'src', 'studio', 'StudioWorkshop.tsx'),
+    'utf8',
+  );
+  assert.match(workshop, /\n\s+require3D\r?\n/);
+  assert.ok(workshop.includes('rendererRetryTick={rendererRetryTick}'));
+  assert.ok(workshop.includes('onRendererStateChange={handleRendererState}'));
+  assert.ok(workshop.includes('disabled={!rendererReady}'));
+  assert.ok(workshop.includes("role={rendererState === 'unavailable' ? 'alert' : 'status'}"));
+  assert.ok(workshop.includes('setRendererRetryTick((n) => n + 1)'));
+  assert.ok(workshop.includes("{ type: 'pause', nowMs }"));
+  assert.ok(workshop.includes("{ type: 'resume', nowMs }"));
+  assert.ok(workshop.includes("session.status !== 'paused'"));
+  assert.ok(workshop.includes('clockRunning = running && rendererReady'));
+  assert.equal(workshop.includes('stitch-film'), false);
+
+  const film = fs.readFileSync(path.join(repoRoot, 'src', 'studio', 'CraftFilm.tsx'), 'utf8');
+  assert.equal(film.includes('renderer'), false);
+  assert.equal(film.includes('webgl'), false);
+  assert.equal(film.includes('webglRetry'), false);
+  assert.equal(film.includes('stitch-renderer-state'), false);
+});
 
 test('studio entry: default and unknown queries open Studio', () => {
   assert.deepEqual(resolveStudioEntry('', ORIGIN), { kind: 'studio' });
@@ -66,6 +426,8 @@ function allCopyStrings(copy: StudioCopy): string[] {
     copy.plumpnessLabel, copy.carve, copy.rotate, copy.glaze,
     copy.carveHint(1, 6), copy.rotateHint, copy.undoCarve, copy.handOver,
     copy.greetingPrompt, copy.greetingRetry,
+    copy.webglUnavailableTitle, copy.webglUnavailableBody,
+    copy.webglLostTitle, copy.webglLostBody, copy.webglRetry,
   ];
 }
 
