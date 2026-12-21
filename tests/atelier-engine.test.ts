@@ -2573,3 +2573,62 @@ test('stage wall reuses one stable sprite-load wake callback across ingests', ()
   );
   assert.ok(stageWall.includes('preloadSpriteKeys(spriteKeys, wakeRenderOnSpriteLoad);'));
 });
+
+test('root layout stays store-free and each real entry point mounts StoreHydrator once', () => {
+  const rootDir = process.cwd();
+  const read = (relativePath: string) =>
+    fs.readFileSync(path.join(rootDir, ...relativePath.split('/')), 'utf8');
+
+  // 1. Hydration is scoped to the real entry points, never to the app shell:
+  //    the root layout must not import or reference the game/telemetry stores.
+  const rootLayout = read('src/app/layout.tsx');
+  assert.doesNotMatch(rootLayout, /from\s+['"]@\/store/);
+  for (const forbidden of [
+    'StoreHydrator',
+    'useGameStore',
+    'useTelemetryStore',
+    'game-store',
+    'telemetry-store',
+  ]) {
+    assert.equal(
+      rootLayout.includes(forbidden),
+      false,
+      `root layout must not reference ${forbidden}`,
+    );
+  }
+
+  // 2. Each real entry point mounts the hydrator exactly once: GameShell is the
+  //    /study entry and PlayCampaignClient is the /play/[campaignId] entry.
+  for (const entry of [
+    'src/components/GameShell.tsx',
+    'src/app/play/[campaignId]/PlayCampaignClient.tsx',
+  ]) {
+    const source = read(entry);
+    assert.match(
+      source,
+      /import\s+\{\s*StoreHydrator\s*\}\s+from\s+['"]@\/store\/StoreHydrator['"]/,
+      `${entry} must import StoreHydrator`,
+    );
+    const mounts = source.match(/<StoreHydrator\s*\/>/g) ?? [];
+    assert.equal(mounts.length, 1, `${entry} must mount StoreHydrator exactly once`);
+  }
+
+  // 3. /study actually renders GameShell, so it inherits that single mount.
+  const studyPage = read('src/app/study/page.tsx');
+  assert.match(
+    studyPage,
+    /import\s+\{\s*GameShell\s*\}\s+from\s+['"]@\/components\/GameShell['"]/,
+  );
+  assert.match(studyPage, /<GameShell\s*\/>/);
+
+  // 4. No route-level layout may add a second mount on top of the entry point.
+  for (const route of ['study', 'play']) {
+    const routeLayoutPath = path.join(rootDir, 'src', 'app', route, 'layout.tsx');
+    if (!fs.existsSync(routeLayoutPath)) continue;
+    assert.equal(
+      fs.readFileSync(routeLayoutPath, 'utf8').includes('StoreHydrator'),
+      false,
+      `src/app/${route}/layout.tsx must not add a second StoreHydrator mount`,
+    );
+  }
+});
