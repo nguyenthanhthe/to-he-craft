@@ -2632,3 +2632,48 @@ test('root layout stays store-free and each real entry point mounts StoreHydrato
     );
   }
 });
+
+test('sticky header scroll-padding token and shared ResizeObserver hook stay wired across shells', () => {
+  const rootDir = process.cwd();
+  const read = (relativePath: string) =>
+    fs.readFileSync(path.join(rootDir, ...relativePath.split('/')), 'utf8');
+
+  const globalsCss = read('src/app/globals.css');
+  assert.match(globalsCss, /--sticky-header-height:\s*4\.5rem;/);
+  assert.match(globalsCss, /--sticky-header-gap:\s*0\.75rem;/);
+  assert.match(
+    globalsCss,
+    /html\s*\{[^}]*scroll-padding-top:\s*calc\(var\(--sticky-header-height\)\s*\+\s*var\(--sticky-header-gap\)\);/,
+  );
+  assert.match(
+    globalsCss,
+    /\.atelier-viewport\s*\{[^}]*scroll-padding-top:\s*calc\(var\(--sticky-header-height\)\s*\+\s*var\(--sticky-header-gap\)\);/,
+  );
+  assert.match(
+    globalsCss,
+    /:where\(main,\s*\[id\],\s*a,\s*button,\s*input,\s*select,\s*textarea,\s*\[tabindex\]\)\s*\{\s*scroll-margin-top:\s*calc\(var\(--sticky-header-height\)\s*\+\s*var\(--sticky-header-gap\)\);/,
+  );
+
+  const hookSource = read('src/hooks/useStickyHeaderOffset.ts');
+  assert.match(hookSource, /ResizeObserver/);
+  assert.match(hookSource, /removeProperty\(/);
+
+  for (const shellPath of [
+    'src/components/GameShell.tsx',
+    'src/components/profile/ProfileFrame.tsx',
+    'src/atelier/components/AtelierApp.tsx',
+  ]) {
+    const source = read(shellPath);
+    assert.match(
+      source,
+      /import\s+\{\s*useStickyHeaderOffset\s*\}\s+from\s+['"]@\/hooks\/useStickyHeaderOffset['"]/,
+      `${shellPath} must import useStickyHeaderOffset`,
+    );
+    assert.match(
+      source,
+      /<header[^>]*ref=\{headerRef\}/,
+      `${shellPath} must attach headerRef to its sticky <header>`,
+    );
+  }
+});
+

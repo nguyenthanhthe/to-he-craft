@@ -20,6 +20,7 @@ import {
   subscribeRoom,
 } from '@/lib/roomChannel';
 import { ToHeStickIcon } from '@/components/icons/ToHeAnimatedIcons';
+import { useStickyHeaderOffset } from '@/hooks/useStickyHeaderOffset';
 import { cn } from '@/lib/utils';
 
 const HEADER_NAV = [
@@ -48,6 +49,7 @@ export function GameShell({
 }) {
   const screen = useGameStore((s) => s.screen);
   const goLobby = useGameStore((s) => s.goLobby);
+  const headerRef = useStickyHeaderOffset();
 
   useProfileHydrate();
 
@@ -110,7 +112,7 @@ export function GameShell({
   return (
     <div className="min-h-[100dvh] overflow-x-clip bg-[#F7F5EE] pb-[max(1rem,env(safe-area-inset-bottom))] text-[#0F172A]">
       <StoreHydrator />
-      <header className="sticky top-0 z-30 border-b border-[#E2DFD5] bg-white/95 backdrop-blur-sm">
+      <header ref={headerRef} className="sticky top-0 z-30 border-b border-[#E2DFD5] bg-white/95 backdrop-blur-sm">
         <div
           className={cn(
             'mx-auto flex w-full items-center justify-between gap-2 px-4 py-2 sm:px-6',

@@ -100,6 +100,7 @@ import {
 } from '@/atelier/store/atelier-store';
 import { SoundControl } from '@/components/SoundControl';
 import { ToHeStickIcon } from '@/components/icons/ToHeAnimatedIcons';
+import { useStickyHeaderOffset } from '@/hooks/useStickyHeaderOffset';
 import {
   playButtonPress,
   playSoftWarning,
@@ -180,6 +181,7 @@ function createStarterDnaForOrder(order: GuestOrder, seed: number): FigurineDNA 
 }
 
 export function AtelierApp() {
+  const headerRef = useStickyHeaderOffset();
   // Static-export-safe URL query reading via useSyncExternalStore
   const searchStr = useSyncExternalStore(emptySubscribe, readUrlSearch, () => '');
   const { wallCode, legacyPin } = useMemo(() => {
@@ -654,6 +656,7 @@ export function AtelierApp() {
     <div className="atelier-viewport flex flex-col">
       {/* Pinned Floating Top HUD — airy & readable on 360px+ phones and desktop */}
       <header
+        ref={headerRef}
         data-tour="top-tools"
         className="sticky top-0 z-30 flex h-13 shrink-0 items-center justify-between gap-1.5 border-b border-[#E2DFD5] bg-white/95 px-2.5 backdrop-blur-xs sm:h-12 sm:gap-2 sm:px-4"
       >

@@ -45,3 +45,12 @@ jobs:
       # and `scripts/harden-out.mjs` obfuscates chunks and fails on leaked secrets in out/.
       - name: Production build and bundle secret scan
         run: npm run build
+
+      - name: Install Playwright Chromium for keyboard focus regression test
+        run: |
+          python3 -m pip install --user playwright
+          python3 -m playwright install --with-deps chromium
+
+      - name: Sticky header keyboard focus regression test (WCAG 2.2 SC 2.4.11)
+        run: python3 scripts/verify-sticky-header-focus.py --serve-out out --negative-check
+

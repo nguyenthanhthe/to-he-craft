@@ -5,6 +5,7 @@ import { usePathname } from 'next/navigation';
 import type { ReactNode } from 'react';
 import { ROUTES } from '@/lib/routes';
 import { SITE_CONFIG } from '@/lib/siteConfig';
+import { useStickyHeaderOffset } from '@/hooks/useStickyHeaderOffset';
 import { cn } from '@/lib/utils';
 
 const NAV_ITEMS = [
@@ -24,10 +25,11 @@ export function ProfileFrame({
   children: ReactNode;
 }) {
   const pathname = usePathname();
+  const headerRef = useStickyHeaderOffset();
 
   return (
     <div className="min-h-[100dvh] bg-[#F7F5EE] pb-[max(1.5rem,env(safe-area-inset-bottom))] text-[#0F172A]">
-      <header className="sticky top-0 z-30 border-b border-[#E2DFD5] bg-white/95 backdrop-blur-sm">
+      <header ref={headerRef} className="sticky top-0 z-30 border-b border-[#E2DFD5] bg-white/95 backdrop-blur-sm">
         <div className="mx-auto flex w-full max-w-5xl items-center justify-between gap-2 px-4 py-2 sm:px-6">
           <Link
             href="/"

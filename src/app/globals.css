@@ -37,6 +37,8 @@
   --lacquer: #C93B2B;
   --lacquer-deep: #8F2217;
   --focus-ring: #1D4ED8;
+  --sticky-header-height: 4.5rem;
+  --sticky-header-gap: 0.75rem;
   color-scheme: light;
 }
 
@@ -44,6 +46,7 @@ html {
   /* Khóa kép chống iOS Safari áp dark appearance cho trang. */
   color-scheme: light;
   background-color: #F7F5EE;
+  scroll-padding-top: calc(var(--sticky-header-height) + var(--sticky-header-gap));
 }
 
 html,
@@ -57,6 +60,10 @@ body {
   color: var(--text-primary);
   line-height: 1.5;
   font-family: var(--font-sans), ui-sans-serif, system-ui, sans-serif;
+}
+
+:where(main, [id], a, button, input, select, textarea, [tabindex]) {
+  scroll-margin-top: calc(var(--sticky-header-height) + var(--sticky-header-gap));
 }
 
 h1,
@@ -124,6 +131,7 @@ p {
     width: 100%;
     overflow-x: clip;
     overflow-y: auto;
+    scroll-padding-top: calc(var(--sticky-header-height) + var(--sticky-header-gap));
     -webkit-overflow-scrolling: touch;
     background-color: #F7F5EE;
     color: #0F172A;
