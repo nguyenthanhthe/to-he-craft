@@ -10,7 +10,14 @@
  * - ONE authoritative `lang` (store v4) drives 100% of UI, guest dialogue, `<html lang>`,
  *   `document.title` and audio. `glossLang` (off | vi | en) is the only extra meaning layer.
  */
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import {
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react';
 import { BookOpen, Camera, Download, Mic, Sparkles, Star, X } from 'lucide-react';
 import {
   getGameAudioState,
@@ -65,7 +72,14 @@ const CLAY_THUMB: Record<string, string> = {
   monkey: '/game-art/clay-monkey.webp',
 };
 
-export function ToHeGameRoot() {
+const useIsomorphicLayoutEffect =
+  typeof window !== 'undefined' ? useLayoutEffect : useEffect;
+
+export interface ToHeGameRootProps {
+  initialLang?: GameLangId;
+}
+
+export function ToHeGameRoot({ initialLang }: ToHeGameRootProps = {}) {
   const searchStr = useSyncExternalStore(emptySubscribe, readUrlSearch, () => '');
   const { wallCode, legacyPin } = useMemo(() => {
     const params = new URLSearchParams(searchStr);
@@ -77,7 +91,7 @@ export function ToHeGameRoot() {
     };
   }, [searchStr]);
 
-  const lang = useToHeGameStore((s) => s.lang);
+  const storeLang = useToHeGameStore((s) => s.lang);
   const glossLang = useToHeGameStore((s) => s.glossLang);
   const atmosphereOverride = useToHeGameStore((s) => s.atmosphereOverride);
   const coins = useToHeGameStore((s) => s.coins);
@@ -93,6 +107,21 @@ export function ToHeGameRoot() {
   const discoveredWordKeys = useToHeGameStore((s) => s.discoveredWordKeys);
   const glazeEnabled = useToHeGameStore((s) => s.glazeEnabled);
   const setLang = useToHeGameStore((s) => s.setLang);
+
+  // Localized routes (/ko/, /ja/, ...) render in `initialLang` immediately during SSR
+  // and pre-hydration, then sync `setLang(initialLang)` once after `tohe-game-v4`
+  // hydration completes so saved progress (coins, collection, scores) is never overwritten.
+  const appliedInitialLangRef = useRef<GameLangId | null>(null);
+  useIsomorphicLayoutEffect(() => {
+    if (!initialLang || !hasHydrated) return;
+    if (appliedInitialLangRef.current === initialLang) return;
+    appliedInitialLangRef.current = initialLang;
+    if (useToHeGameStore.getState().lang !== initialLang) {
+      setLang(initialLang);
+    }
+  }, [initialLang, hasHydrated, setLang]);
+
+  const lang: GameLangId = !hasHydrated && initialLang ? initialLang : storeLang;
   const cycleGlossLang = useToHeGameStore((s) => s.cycleGlossLang);
   const setAtmosphereOverride = useToHeGameStore((s) => s.setAtmosphereOverride);
   const applyCraftReward = useToHeGameStore((s) => s.applyCraftReward);

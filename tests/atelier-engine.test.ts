@@ -8,6 +8,17 @@ import './craft-session.test';
 import './studio-entry.test';
 
 import {
+  ALL_IN_LANGUAGE_CODES,
+  ALL_LOCALE_CONFIGS,
+  DEFAULT_OG_IMAGE,
+  LOCALE_SLUGS,
+  RUSH_OG_IMAGE,
+  buildDefaultHomeMetadata,
+  buildGameJsonLd,
+  buildHreflangLanguages,
+  buildLocalizedMetadata,
+} from '@/lib/seo';
+import {
   FOLK_ORDER_PRESETS,
   GAME_LANG_ORDER,
   GAME_LANG_PROFILES,
@@ -2580,28 +2591,33 @@ test('root layout stays store-free and each real entry point mounts StoreHydrato
     fs.readFileSync(path.join(rootDir, ...relativePath.split('/')), 'utf8');
 
   // 1. Hydration is scoped to the real entry points, never to the app shell:
-  //    the root layout must not import or reference the game/telemetry stores.
-  const rootLayout = read('src/app/layout.tsx');
-  assert.doesNotMatch(rootLayout, /from\s+['"]@\/store/);
-  for (const forbidden of [
-    'StoreHydrator',
-    'useGameStore',
-    'useTelemetryStore',
-    'game-store',
-    'telemetry-store',
+  //    both route-group root layouts must not import or reference the game/telemetry stores.
+  for (const layoutPath of [
+    'src/app/(default)/layout.tsx',
+    'src/app/(localized)/[lang]/layout.tsx',
   ]) {
-    assert.equal(
-      rootLayout.includes(forbidden),
-      false,
-      `root layout must not reference ${forbidden}`,
-    );
+    const rootLayout = read(layoutPath);
+    assert.doesNotMatch(rootLayout, /from\s+['"]@\/store/);
+    for (const forbidden of [
+      'StoreHydrator',
+      'useGameStore',
+      'useTelemetryStore',
+      'game-store',
+      'telemetry-store',
+    ]) {
+      assert.equal(
+        rootLayout.includes(forbidden),
+        false,
+        `${layoutPath} must not reference ${forbidden}`,
+      );
+    }
   }
 
   // 2. Each real entry point mounts the hydrator exactly once: GameShell is the
   //    /study entry and PlayCampaignClient is the /play/[campaignId] entry.
   for (const entry of [
     'src/components/GameShell.tsx',
-    'src/app/play/[campaignId]/PlayCampaignClient.tsx',
+    'src/app/(default)/play/[campaignId]/PlayCampaignClient.tsx',
   ]) {
     const source = read(entry);
     assert.match(
@@ -2614,7 +2630,7 @@ test('root layout stays store-free and each real entry point mounts StoreHydrato
   }
 
   // 3. /study actually renders GameShell, so it inherits that single mount.
-  const studyPage = read('src/app/study/page.tsx');
+  const studyPage = read('src/app/(default)/study/page.tsx');
   assert.match(
     studyPage,
     /import\s+\{\s*GameShell\s*\}\s+from\s+['"]@\/components\/GameShell['"]/,
@@ -2623,12 +2639,59 @@ test('root layout stays store-free and each real entry point mounts StoreHydrato
 
   // 4. No route-level layout may add a second mount on top of the entry point.
   for (const route of ['study', 'play']) {
-    const routeLayoutPath = path.join(rootDir, 'src', 'app', route, 'layout.tsx');
+    const routeLayoutPath = path.join(rootDir, 'src', 'app', '(default)', route, 'layout.tsx');
     if (!fs.existsSync(routeLayoutPath)) continue;
     assert.equal(
       fs.readFileSync(routeLayoutPath, 'utf8').includes('StoreHydrator'),
       false,
-      `src/app/${route}/layout.tsx must not add a second StoreHydrator mount`,
+      `src/app/(default)/${route}/layout.tsx must not add a second StoreHydrator mount`,
     );
   }
+});
+
+test('localized SEO dictionary, reciprocal hreflang, JSON-LD, and 1200x630 OG assets', () => {
+  const rootDir = process.cwd();
+  assert.deepEqual([...LOCALE_SLUGS], ['en', 'ko', 'ja', 'fr', 'zh', 'ru', 'vi']);
+  assert.deepEqual(
+    [...ALL_IN_LANGUAGE_CODES],
+    ['en', 'ko', 'ja', 'fr', 'zh-CN', 'ru', 'vi'],
+  );
+
+  const hreflang = buildHreflangLanguages(false);
+  assert.equal(hreflang['x-default'], '/');
+  for (const locale of ALL_LOCALE_CONFIGS) {
+    assert.equal(hreflang[locale.hreflang], `/${locale.slug}/`);
+    const meta = buildLocalizedMetadata(locale.slug);
+    assert.equal(meta.title, locale.title);
+    assert.equal(meta.description, locale.description);
+    assert.equal(meta.alternates?.canonical, `/${locale.slug}/`);
+    assert.equal((meta.twitter as { card?: string } | undefined)?.card, 'summary_large_image');
+
+    const jsonLd = buildGameJsonLd(locale.slug);
+    assert.deepEqual(jsonLd['@type'], ['VideoGame', 'WebApplication']);
+    assert.equal(jsonLd.isAccessibleForFree, true);
+    assert.equal(jsonLd.inLanguage.length, 7);
+
+    const ogFile = path.join(rootDir, 'public', locale.ogImage.replace(/^\//, ''));
+    assert.equal(fs.existsSync(ogFile), true, `Missing OG asset ${locale.ogImage}`);
+    const stat = fs.statSync(ogFile);
+    assert.ok(
+      stat.size > 10_000 && stat.size < 300 * 1024,
+      `${locale.ogImage} must be < 300 KB (got ${stat.size} bytes)`,
+    );
+  }
+
+  for (const extraOg of [DEFAULT_OG_IMAGE, RUSH_OG_IMAGE]) {
+    const ogFile = path.join(rootDir, 'public', extraOg.replace(/^\//, ''));
+    assert.equal(fs.existsSync(ogFile), true, `Missing OG asset ${extraOg}`);
+    const stat = fs.statSync(ogFile);
+    assert.ok(
+      stat.size > 10_000 && stat.size < 300 * 1024,
+      `${extraOg} must be < 300 KB (got ${stat.size} bytes)`,
+    );
+  }
+
+  const homeMeta = buildDefaultHomeMetadata();
+  assert.equal(homeMeta.alternates?.canonical, '/');
+  assert.equal((homeMeta.twitter as { card?: string } | undefined)?.card, 'summary_large_image');
 });
