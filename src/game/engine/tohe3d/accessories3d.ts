@@ -9,7 +9,12 @@
  *  - Continuous authentic bamboo skewer with node rings + crimson clay whistle + wooden stand.
  */
 import * as THREE from 'three';
-import type { AccessoryId, GrooveStroke } from '@/atelier/engine/figurineDna';
+import {
+  decodeGroovePitch,
+  decodeGrooveYaw,
+  type AccessoryId,
+  type GrooveStroke,
+} from '@/atelier/engine/figurineDna';
 import type { ClayMaterialSet } from './clayMaterials';
 import { attachClayThickness, ensureClayThicknessOnGroup } from './clayThickness';
 
@@ -563,74 +568,472 @@ export function buildAccessory3D(
   return root;
 }
 
+export interface CarveGroovesOptions {
+  /** Optional figurine squash factor (-30..30) matching ToHe3DScene pivot scaling. */
+  squash?: number;
+}
+
+export interface CarveGroovesResult {
+  modifiedMeshes: number;
+  carvedVertices: number;
+  totalHits: number;
+  maxAppliedDepth: number;
+}
+
+const CANONICAL_CAM_FOV = 34;
+const CANONICAL_CAM_POS: readonly [number, number, number] = [0, 1.15, 5.75];
+const CANONICAL_CAM_LOOK: readonly [number, number, number] = [0, 0.05, 0];
+const CANONICAL_PIVOT_POS: readonly [number, number, number] = [0, 0.34, 0.15];
+
+const TOOTH_OFFSETS_UV: readonly number[] = [-0.017, 0, 0.017];
+const GROOVE_HALF_WIDTH = 0.027;
+const BASE_INDENT_DEPTH = 0.030;
+const MAX_THICKNESS_RATIO = 0.35;
+const MAX_CUMULATIVE_THICKNESS_RATIO = 0.45;
+const MAX_SEGMENT_BRIDGE_DIST = 0.22;
+
+interface HitSegment {
+  ax: number;
+  ay: number;
+  az: number;
+  bx: number;
+  by: number;
+  bz: number;
+  nx: number;
+  ny: number;
+  nz: number;
+}
+
 /**
- * Project quantized bamboo-comb strokes (`[x0, y0, x1, y1]` in 0..255) directly onto
- * the 3D figurine's curved ellipsoidal clay torso as 3 parallel carved grooves!
+ * Collect all carveable clay meshes under a mascot group, excluding glossy eyes,
+ * facial details (`userData.nonCarveable`), and unlit basic materials.
+ */
+export function getCarveableClayMeshes(root: THREE.Object3D): THREE.Mesh[] {
+  const meshes: THREE.Mesh[] = [];
+  const visit = (obj: THREE.Object3D) => {
+    if (obj.userData?.nonCarveable) return;
+    const mesh = obj as THREE.Mesh;
+    if (mesh.isMesh && mesh.geometry?.attributes?.position) {
+      const mat = mesh.material;
+      if (!Array.isArray(mat) && !(mat instanceof THREE.MeshBasicMaterial)) {
+        meshes.push(mesh);
+      }
+    }
+    for (const child of obj.children) {
+      visit(child);
+    }
+  };
+  visit(root);
+  return meshes;
+}
+
+function pointToSegmentDistSq(
+  px: number,
+  py: number,
+  pz: number,
+  seg: HitSegment,
+): number {
+  const abx = seg.bx - seg.ax;
+  const aby = seg.by - seg.ay;
+  const abz = seg.bz - seg.az;
+  const apx = px - seg.ax;
+  const apy = py - seg.ay;
+  const apz = pz - seg.az;
+  const abLenSq = abx * abx + aby * aby + abz * abz;
+  let t = 0;
+  if (abLenSq > 1e-10) {
+    t = Math.max(0, Math.min(1, (apx * abx + apy * aby + apz * abz) / abLenSq));
+  }
+  const cx = seg.ax + abx * t - px;
+  const cy = seg.ay + aby * t - py;
+  const cz = seg.az + abz * t - pz;
+  return cx * cx + cy * cy + cz * cz;
+}
+
+function ensureVertexColorSupport(mesh: THREE.Mesh): THREE.BufferAttribute {
+  const geo = mesh.geometry;
+  let colorAttr = geo.attributes.color as THREE.BufferAttribute | undefined;
+  if (!colorAttr) {
+    const count = (geo.attributes.position as THREE.BufferAttribute).count;
+    const colors = new Float32Array(count * 3);
+    colors.fill(1);
+    colorAttr = new THREE.BufferAttribute(colors, 3);
+    geo.setAttribute('color', colorAttr);
+  }
+  if (!mesh.userData.hasClonedCarveMat && mesh.material && !Array.isArray(mesh.material)) {
+    const cloned = mesh.material.clone();
+    cloned.vertexColors = true;
+    cloned.needsUpdate = true;
+    mesh.material = cloned;
+    mesh.userData.hasClonedCarveMat = true;
+  }
+  return colorAttr;
+}
+
+/**
+ * Raycast quantized bamboo-comb strokes (legacy 4-tuple or turntable-aware 6-tuple)
+ * onto carveable clay meshes in `mascotGroup`, displacing nearby vertices inward along
+ * their surface normal with thickness clamping, subtle trough darkening, and recomputed normals.
  */
 export function buildCarvedGrooves3D(
   grooves: readonly GrooveStroke[],
-  sockets: MascotSockets,
-  mats: ClayMaterialSet,
-): THREE.Group {
-  const group = new THREE.Group();
-  group.name = 'carved-grooves-3d';
-  if (grooves.length === 0) return group;
-
-  const [cx, cy, cz] = sockets.bodyCenter;
-  const [rx, ry, rz] = sockets.bodyRadius;
-
-  const darkMat = new THREE.MeshStandardMaterial({
-    color: mats.primaryColor.clone().multiplyScalar(0.55),
-    roughness: 0.72,
-    metalness: 0.0,
-  });
-  const lipMat = new THREE.MeshStandardMaterial({
-    color: mats.primaryColor.clone().lerp(new THREE.Color('#FFF8EC'), 0.38),
-    roughness: 0.36,
-    metalness: 0.0,
-  });
-
-  const projectToBody = (u: number, v: number): THREE.Vector3 => {
-    // Map normalized [0..1] into [-0.72..0.72] across the front of the body ellipsoid
-    const nx = (u - 0.5) * 1.44;
-    const ny = (0.5 - v) * 1.44;
-    const r2 = nx * nx + ny * ny;
-    const clampScale = r2 > 0.88 ? Math.sqrt(0.88 / r2) : 1;
-    const ex = nx * clampScale;
-    const ey = ny * clampScale;
-    const ez = Math.sqrt(Math.max(0.08, 1 - ex * ex - ey * ey));
-    return new THREE.Vector3(cx + ex * rx, cy + ey * ry, cz + ez * rz + 0.008);
+  mascotGroup: THREE.Group,
+  options: CarveGroovesOptions = {},
+): CarveGroovesResult {
+  const result: CarveGroovesResult = {
+    modifiedMeshes: 0,
+    carvedVertices: 0,
+    totalHits: 0,
+    maxAppliedDepth: 0,
   };
+  if (grooves.length === 0) return result;
 
-  for (const [qx0, qy0, qx1, qy1] of grooves) {
-    const u0 = qx0 / 255;
-    const v0 = qy0 / 255;
-    const u1 = qx1 / 255;
-    const v1 = qy1 / 255;
-    const du = u1 - u0;
-    const dv = v1 - v0;
-    const len = Math.hypot(du, dv) || 1;
-    const pu = -dv / len;
-    const pv = du / len;
+  const carveableMeshes = getCarveableClayMeshes(mascotGroup);
+  if (carveableMeshes.length === 0) return result;
 
-    // 3 parallel bamboo-comb teeth
-    for (const toothOffset of [-0.042, 0, 0.042]) {
-      const pts: THREE.Vector3[] = [];
-      for (let s = 0; s <= 7; s += 1) {
-        const f = s / 7;
-        pts.push(projectToBody(u0 + du * f + pu * toothOffset, v0 + dv * f + pv * toothOffset));
-      }
-      const curve = new THREE.CatmullRomCurve3(pts);
-      const recess = new THREE.Mesh(new THREE.TubeGeometry(curve, 12, 0.011, 6, false), darkMat);
-      group.add(recess);
+  const savedPos = mascotGroup.position.clone();
+  const savedRot = mascotGroup.rotation.clone();
+  const savedScale = mascotGroup.scale.clone();
 
-      // Subtle sunlit upper catchlight ridge beside the tooth channel
-      const lipPts = pts.map((p) => new THREE.Vector3(p.x, p.y + 0.011, p.z + 0.004));
-      const lipCurve = new THREE.CatmullRomCurve3(lipPts);
-      const lip = new THREE.Mesh(new THREE.TubeGeometry(lipCurve, 10, 0.006, 5, false), lipMat);
-      group.add(lip);
+  const squash = options.squash ?? 0;
+  const squashFactor = 1 + (squash / 100) * 0.36;
+  const squashY = 1 / Math.sqrt(Math.max(0.25, squashFactor));
+
+  // Precompute each clay part's world-space minimum half-thickness (at neutral orientation)
+  // so thin parts like dragonfly wings and lotus petals clamp depth safely without self-intersection.
+  mascotGroup.position.set(0, 0, 0);
+  mascotGroup.rotation.set(0, 0, 0);
+  mascotGroup.scale.set(squashFactor, squashY, squashFactor);
+  mascotGroup.updateMatrixWorld(true);
+
+  const meshHalfThickness = new Map<THREE.Mesh, number>();
+  const meshCumulativeDepth = new Map<THREE.Mesh, Float32Array>();
+  const touchedMeshes = new Set<THREE.Mesh>();
+  const tmpScale = new THREE.Vector3();
+
+  for (const mesh of carveableMeshes) {
+    const geo = mesh.geometry;
+    if (!geo.boundingBox) geo.computeBoundingBox();
+    const bb = geo.boundingBox;
+    mesh.getWorldScale(tmpScale);
+    if (bb) {
+      const hx = Math.abs((bb.max.x - bb.min.x) * 0.5 * tmpScale.x);
+      const hy = Math.abs((bb.max.y - bb.min.y) * 0.5 * tmpScale.y);
+      const hz = Math.abs((bb.max.z - bb.min.z) * 0.5 * tmpScale.z);
+      meshHalfThickness.set(mesh, Math.max(0.004, Math.min(hx, hy, hz)));
+    } else {
+      meshHalfThickness.set(mesh, 0.25);
     }
   }
 
-  return group;
+  const camera = new THREE.PerspectiveCamera(CANONICAL_CAM_FOV, 1, 0.1, 40);
+  camera.position.set(CANONICAL_CAM_POS[0], CANONICAL_CAM_POS[1], CANONICAL_CAM_POS[2]);
+  camera.lookAt(CANONICAL_CAM_LOOK[0], CANONICAL_CAM_LOOK[1], CANONICAL_CAM_LOOK[2]);
+  camera.updateMatrixWorld(true);
+  camera.updateProjectionMatrix();
+
+  const raycaster = new THREE.Raycaster();
+  const ndc = new THREE.Vector2();
+  const invMatrixWorld = new THREE.Matrix4();
+  const normalMatrix = new THREE.Matrix3();
+  const vLocal = new THREE.Vector3();
+  const vWorld = new THREE.Vector3();
+  const nLocal = new THREE.Vector3();
+  const nWorld = new THREE.Vector3();
+  const hitNormalWorld = new THREE.Vector3();
+  const hitNormalMatrix = new THREE.Matrix3();
+
+  try {
+    for (const stroke of grooves) {
+      let u0: number;
+      let v0: number;
+      let u1: number;
+      let v1: number;
+      let yaw = 0;
+      let pitch = 0;
+
+      if (stroke.length === 6) {
+        u0 = stroke[0] / 255;
+        v0 = stroke[1] / 255;
+        u1 = stroke[2] / 255;
+        v1 = stroke[3] / 255;
+        yaw = decodeGrooveYaw(stroke[4]);
+        pitch = decodeGroovePitch(stroke[5]);
+      } else {
+        // Legacy 4-integer strokes were normalized to the front figurine box (25%..75% x, 22%..74% y)
+        u0 = 0.25 + (stroke[0] / 255) * 0.5;
+        v0 = 0.22 + (stroke[1] / 255) * 0.52;
+        u1 = 0.25 + (stroke[2] / 255) * 0.5;
+        v1 = 0.22 + (stroke[3] / 255) * 0.52;
+      }
+
+      const du = u1 - u0;
+      const dv = v1 - v0;
+      const len = Math.hypot(du, dv);
+      if (len < 1e-4) continue;
+      const pu = -dv / len;
+      const pv = du / len;
+
+      mascotGroup.position.set(
+        CANONICAL_PIVOT_POS[0],
+        CANONICAL_PIVOT_POS[1],
+        CANONICAL_PIVOT_POS[2],
+      );
+      mascotGroup.rotation.set(pitch, yaw, 0, 'XYZ');
+      mascotGroup.scale.set(squashFactor, squashY, squashFactor);
+      mascotGroup.updateMatrixWorld(true);
+
+      const segmentsByMesh = new Map<THREE.Mesh, HitSegment[]>();
+      const steps = Math.max(8, Math.min(24, Math.ceil(len * 45)));
+
+      for (const toothOffset of TOOTH_OFFSETS_UV) {
+        let prevMesh: THREE.Mesh | null = null;
+        let prevPt: THREE.Vector3 | null = null;
+        let prevNorm: THREE.Vector3 | null = null;
+        let prevLinked = false;
+
+        for (let s = 0; s <= steps; s += 1) {
+          const f = s / steps;
+          const su = u0 + du * f + pu * toothOffset;
+          const sv = v0 + dv * f + pv * toothOffset;
+          ndc.set(su * 2 - 1, 1 - sv * 2);
+          raycaster.setFromCamera(ndc, camera);
+          const hits = raycaster.intersectObjects(carveableMeshes, false);
+          if (hits.length === 0) {
+            if (prevMesh && prevPt && prevNorm && !prevLinked) {
+              const list = segmentsByMesh.get(prevMesh) ?? [];
+              list.push({
+                ax: prevPt.x,
+                ay: prevPt.y,
+                az: prevPt.z,
+                bx: prevPt.x,
+                by: prevPt.y,
+                bz: prevPt.z,
+                nx: prevNorm.x,
+                ny: prevNorm.y,
+                nz: prevNorm.z,
+              });
+              segmentsByMesh.set(prevMesh, list);
+            }
+            prevMesh = null;
+            prevPt = null;
+            prevNorm = null;
+            prevLinked = false;
+            continue;
+          }
+
+          const hit = hits[0];
+          const hitMesh = hit.object as THREE.Mesh;
+          result.totalHits += 1;
+
+          if (hit.face) {
+            hitNormalMatrix.getNormalMatrix(hitMesh.matrixWorld);
+            hitNormalWorld.copy(hit.face.normal).applyMatrix3(hitNormalMatrix).normalize();
+          } else {
+            hitNormalWorld.copy(raycaster.ray.direction).negate().normalize();
+          }
+          const curPt = hit.point.clone();
+          const curNorm = hitNormalWorld.clone();
+
+          if (
+            prevMesh === hitMesh &&
+            prevPt &&
+            prevNorm &&
+            prevPt.distanceTo(curPt) <= MAX_SEGMENT_BRIDGE_DIST
+          ) {
+            const list = segmentsByMesh.get(hitMesh) ?? [];
+            const avgN = prevNorm.clone().add(curNorm).normalize();
+            list.push({
+              ax: prevPt.x,
+              ay: prevPt.y,
+              az: prevPt.z,
+              bx: curPt.x,
+              by: curPt.y,
+              bz: curPt.z,
+              nx: avgN.x,
+              ny: avgN.y,
+              nz: avgN.z,
+            });
+            segmentsByMesh.set(hitMesh, list);
+            prevLinked = true;
+          } else {
+            if (prevMesh && prevPt && prevNorm && !prevLinked) {
+              const list = segmentsByMesh.get(prevMesh) ?? [];
+              list.push({
+                ax: prevPt.x,
+                ay: prevPt.y,
+                az: prevPt.z,
+                bx: prevPt.x,
+                by: prevPt.y,
+                bz: prevPt.z,
+                nx: prevNorm.x,
+                ny: prevNorm.y,
+                nz: prevNorm.z,
+              });
+              segmentsByMesh.set(prevMesh, list);
+            }
+            prevLinked = false;
+          }
+
+          prevMesh = hitMesh;
+          prevPt = curPt;
+          prevNorm = curNorm;
+        }
+
+        if (prevMesh && prevPt && prevNorm && !prevLinked) {
+          const list = segmentsByMesh.get(prevMesh) ?? [];
+          list.push({
+            ax: prevPt.x,
+            ay: prevPt.y,
+            az: prevPt.z,
+            bx: prevPt.x,
+            by: prevPt.y,
+            bz: prevPt.z,
+            nx: prevNorm.x,
+            ny: prevNorm.y,
+            nz: prevNorm.z,
+          });
+          segmentsByMesh.set(prevMesh, list);
+        }
+      }
+
+      // Displace vertices inward on each hit clay mesh
+      const radiusSq = GROOVE_HALF_WIDTH * GROOVE_HALF_WIDTH;
+      for (const [mesh, segs] of segmentsByMesh.entries()) {
+        if (segs.length === 0) continue;
+
+        const geo = mesh.geometry;
+        const posAttr = geo.attributes.position as THREE.BufferAttribute;
+        if (!geo.attributes.normal) {
+          geo.computeVertexNormals();
+        }
+        const normAttr = geo.attributes.normal as THREE.BufferAttribute;
+        const colorAttr = ensureVertexColorSupport(mesh);
+
+        const halfThickness = meshHalfThickness.get(mesh) ?? 0.25;
+        const maxSingleDepth = Math.min(BASE_INDENT_DEPTH, halfThickness * MAX_THICKNESS_RATIO);
+        const maxCumulativeDepth = Math.min(
+          BASE_INDENT_DEPTH * 1.35,
+          halfThickness * MAX_CUMULATIVE_THICKNESS_RATIO,
+        );
+
+        let cumDepth = meshCumulativeDepth.get(mesh);
+        if (!cumDepth) {
+          cumDepth = new Float32Array(posAttr.count);
+          meshCumulativeDepth.set(mesh, cumDepth);
+        }
+
+        // World-space AABB around all tooth segments for fast vertex rejection
+        let minX = Infinity;
+        let minY = Infinity;
+        let minZ = Infinity;
+        let maxX = -Infinity;
+        let maxY = -Infinity;
+        let maxZ = -Infinity;
+        for (const seg of segs) {
+          if (seg.ax < minX) minX = seg.ax;
+          if (seg.bx < minX) minX = seg.bx;
+          if (seg.ay < minY) minY = seg.ay;
+          if (seg.by < minY) minY = seg.by;
+          if (seg.az < minZ) minZ = seg.az;
+          if (seg.bz < minZ) minZ = seg.bz;
+          if (seg.ax > maxX) maxX = seg.ax;
+          if (seg.bx > maxX) maxX = seg.bx;
+          if (seg.ay > maxY) maxY = seg.ay;
+          if (seg.by > maxY) maxY = seg.by;
+          if (seg.az > maxZ) maxZ = seg.az;
+          if (seg.bz > maxZ) maxZ = seg.bz;
+        }
+        const pad = GROOVE_HALF_WIDTH * 1.1;
+        minX -= pad;
+        minY -= pad;
+        minZ -= pad;
+        maxX += pad;
+        maxY += pad;
+        maxZ += pad;
+
+        invMatrixWorld.copy(mesh.matrixWorld).invert();
+        normalMatrix.getNormalMatrix(mesh.matrixWorld);
+
+        let meshModified = false;
+        for (let i = 0; i < posAttr.count; i += 1) {
+          vLocal.fromBufferAttribute(posAttr, i);
+          vWorld.copy(vLocal).applyMatrix4(mesh.matrixWorld);
+
+          if (
+            vWorld.x < minX ||
+            vWorld.x > maxX ||
+            vWorld.y < minY ||
+            vWorld.y > maxY ||
+            vWorld.z < minZ ||
+            vWorld.z > maxZ
+          ) {
+            continue;
+          }
+
+          nLocal.fromBufferAttribute(normAttr, i);
+          nWorld.copy(nLocal).applyMatrix3(normalMatrix).normalize();
+
+          let bestDistSq = radiusSq;
+          for (let j = 0; j < segs.length; j += 1) {
+            const seg = segs[j];
+            // Prevent front-side carving from pulling opposite back-face vertices on thin meshes
+            if (nWorld.x * seg.nx + nWorld.y * seg.ny + nWorld.z * seg.nz < 0.25) {
+              continue;
+            }
+            const d2 = pointToSegmentDistSq(vWorld.x, vWorld.y, vWorld.z, seg);
+            if (d2 < bestDistSq) {
+              bestDistSq = d2;
+            }
+          }
+
+          if (bestDistSq < radiusSq) {
+            const dist = Math.sqrt(bestDistSq);
+            const t = 1 - dist / GROOVE_HALF_WIDTH;
+            const weight = t * t * (3 - 2 * t);
+            const desiredDisp = weight * maxSingleDepth;
+            const remaining = Math.max(0, maxCumulativeDepth - cumDepth[i]);
+            const appliedDisp = Math.min(desiredDisp, remaining);
+
+            if (appliedDisp > 1e-6) {
+              vWorld.addScaledVector(nWorld, -appliedDisp);
+              vLocal.copy(vWorld).applyMatrix4(invMatrixWorld);
+              posAttr.setXYZ(i, vLocal.x, vLocal.y, vLocal.z);
+
+              cumDepth[i] += appliedDisp;
+              if (cumDepth[i] > result.maxAppliedDepth) {
+                result.maxAppliedDepth = cumDepth[i];
+              }
+              const shadeT = Math.min(1, cumDepth[i] / Math.max(1e-4, maxSingleDepth));
+              colorAttr.setXYZ(
+                i,
+                1 - shadeT * 0.30,
+                1 - shadeT * 0.35,
+                1 - shadeT * 0.40,
+              );
+              result.carvedVertices += 1;
+              meshModified = true;
+            }
+          }
+        }
+
+        if (meshModified) {
+          posAttr.needsUpdate = true;
+          colorAttr.needsUpdate = true;
+          geo.computeVertexNormals();
+          geo.computeBoundingBox();
+          geo.computeBoundingSphere();
+          touchedMeshes.add(mesh);
+        }
+      }
+    }
+  } finally {
+    mascotGroup.position.copy(savedPos);
+    mascotGroup.rotation.copy(savedRot);
+    mascotGroup.scale.copy(savedScale);
+    mascotGroup.updateMatrixWorld(true);
+  }
+
+  result.modifiedMeshes = touchedMeshes.size;
+  return result;
 }
