@@ -14,6 +14,7 @@
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   Camera,
   Check,
   Download,
@@ -63,6 +64,32 @@ interface HandLandmarkerLike {
 
 const SNAP_W = 1080;
 const SNAP_H = 1350;
+const MEDIAPIPE_VERSION = '1.5.0';
+const MEDIAPIPE_WASM_ROOT = `/api/mediapipe/${MEDIAPIPE_VERSION}/wasm`;
+const MEDIAPIPE_HAND_MODEL_URL = '/api/mediapipe/models/hand_landmarker-v1.task';
+const MEDIAPIPE_LOAD_TIMEOUT_MS = 15_000;
+
+function withAbortSignal<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
+  if (signal.aborted) {
+    return Promise.reject(signal.reason ?? new DOMException('Aborted', 'AbortError'));
+  }
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => {
+      reject(signal.reason ?? new DOMException('Aborted', 'AbortError'));
+    };
+    signal.addEventListener('abort', onAbort, { once: true });
+    promise.then(
+      (value) => {
+        signal.removeEventListener('abort', onAbort);
+        resolve(value);
+      },
+      (err) => {
+        signal.removeEventListener('abort', onAbort);
+        reject(err);
+      },
+    );
+  });
+}
 
 export function PhotoBoothModal({
   open,
@@ -86,6 +113,7 @@ export function PhotoBoothModal({
   const [cameraState, setCameraState] = useState<'starting' | 'live' | 'fallback'>('starting');
   const [arEnabled, setArEnabled] = useState(false);
   const [arStatus, setArStatus] = useState<'idle' | 'loading' | 'tracking' | 'searching' | 'error'>('idle');
+  const [arErrorVisible, setArErrorVisible] = useState(false);
   const [scale, setScale] = useState(0.95);
   const [tiltDeg, setTiltDeg] = useState(-6);
   const [snapshotUrl, setSnapshotUrl] = useState<string>('');
@@ -143,6 +171,7 @@ export function PhotoBoothModal({
         setSnapshotUrl('');
         setSnapshotBlob(null);
         setShareStatus('idle');
+        setArErrorVisible(false);
       }
     });
 
@@ -181,6 +210,17 @@ export function PhotoBoothModal({
     };
   }, [open, facingMode, stopCamera]);
 
+  // Auto-dismiss AR load error toast after a short period
+  useEffect(() => {
+    if (!arErrorVisible) return;
+    const timer = window.setTimeout(() => {
+      setArErrorVisible(false);
+    }, 6500);
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [arErrorVisible]);
+
   // Lazy-load Google MediaPipe HandLandmarker ONLY when user activates AR Hand Tracking
   useEffect(() => {
     if (!open || !arEnabled || cameraState !== 'live') {
@@ -191,39 +231,97 @@ export function PhotoBoothModal({
     }
     let cancelled = false;
     if (landmarkerRef.current) {
-      queueMicrotask(() => setArStatus('searching'));
+      queueMicrotask(() => {
+        setArErrorVisible(false);
+        setArStatus('searching');
+      });
       return;
     }
 
-    queueMicrotask(() => setArStatus('loading'));
+    const controller = new AbortController();
+    const timeoutId = window.setTimeout(() => {
+      controller.abort(new Error(`MediaPipe AR load timed out after ${MEDIAPIPE_LOAD_TIMEOUT_MS}ms`));
+    }, MEDIAPIPE_LOAD_TIMEOUT_MS);
+
+    queueMicrotask(() => {
+      setArErrorVisible(false);
+      setArStatus('loading');
+    });
+
     void (async () => {
       try {
-        const vision = await import('@mediapipe/tasks-vision');
-        const fileset = await vision.FilesetResolver.forVisionTasks(
-          'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.22/wasm',
+        const [vision, modelResponse] = await Promise.all([
+          withAbortSignal(import('@mediapipe/tasks-vision'), controller.signal),
+          fetch(MEDIAPIPE_HAND_MODEL_URL, { signal: controller.signal }),
+        ]);
+        if (!modelResponse.ok) {
+          throw new Error(`MediaPipe model request failed with status ${modelResponse.status}`);
+        }
+        const modelBytes = new Uint8Array(
+          await withAbortSignal(modelResponse.arrayBuffer(), controller.signal),
         );
-        const detector = await vision.HandLandmarker.createFromOptions(fileset, {
-          baseOptions: {
-            modelAssetPath:
-              'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task',
-            delegate: 'GPU',
-          },
-          runningMode: 'VIDEO',
-          numHands: 1,
-        });
-        if (cancelled) {
+        const fileset = await withAbortSignal(
+          vision.FilesetResolver.forVisionTasks(MEDIAPIPE_WASM_ROOT),
+          controller.signal,
+        );
+
+        let detector: HandLandmarkerLike;
+        try {
+          detector = (await withAbortSignal(
+            vision.HandLandmarker.createFromOptions(fileset, {
+              baseOptions: {
+                modelAssetBuffer: modelBytes.slice(),
+                delegate: 'GPU',
+              },
+              runningMode: 'VIDEO',
+              numHands: 1,
+            }),
+            controller.signal,
+          )) as unknown as HandLandmarkerLike;
+        } catch (gpuErr) {
+          if (cancelled || controller.signal.aborted) {
+            throw gpuErr;
+          }
+          console.warn(
+            '[PhotoBoothModal] MediaPipe GPU delegate failed; retrying with CPU delegate:',
+            gpuErr,
+          );
+          detector = (await withAbortSignal(
+            vision.HandLandmarker.createFromOptions(fileset, {
+              baseOptions: {
+                modelAssetBuffer: modelBytes,
+                delegate: 'CPU',
+              },
+              runningMode: 'VIDEO',
+              numHands: 1,
+            }),
+            controller.signal,
+          )) as unknown as HandLandmarkerLike;
+        }
+
+        if (cancelled || controller.signal.aborted) {
           detector.close?.();
           return;
         }
-        landmarkerRef.current = detector as unknown as HandLandmarkerLike;
+        landmarkerRef.current = detector;
+        setArErrorVisible(false);
         setArStatus('searching');
-      } catch {
-        if (!cancelled) setArStatus('error');
+      } catch (err) {
+        if (!cancelled) {
+          console.warn('[PhotoBoothModal] Failed to initialize MediaPipe HandLandmarker:', err);
+          setArStatus('error');
+          setArEnabled(false);
+          setArErrorVisible(true);
+        }
+      } finally {
+        window.clearTimeout(timeoutId);
       }
     })();
 
     return () => {
       cancelled = true;
+      window.clearTimeout(timeoutId);
+      controller.abort();
     };
   }, [open, arEnabled, cameraState]);
 
@@ -629,6 +727,25 @@ export function PhotoBoothModal({
                     </span>
                   )}
                 </div>
+
+                {/* Localized AR Load Error Toast */}
+                {arErrorVisible && (
+                  <div
+                    role="alert"
+                    className="absolute inset-x-2.5 bottom-2.5 z-10 flex items-center gap-2 rounded-xl border border-[#EFA79C] bg-[#FFF5F2]/95 px-3 py-2 text-[11px] font-semibold text-[#8F2217] shadow-[0_2px_0_#EFA79C,0_8px_18px_-10px_rgba(143,34,23,0.45)]"
+                  >
+                    <AlertTriangle className="size-4 shrink-0 text-[#C93B2B]" aria-hidden="true" />
+                    <span className="min-w-0 flex-1 leading-snug">{ui.arLoadError}</span>
+                    <button
+                      type="button"
+                      onClick={() => setArErrorVisible(false)}
+                      aria-label={ui.arCloseAria}
+                      className="inline-flex size-6 shrink-0 items-center justify-center rounded-full text-[#8F2217] hover:bg-[#FBE0DB]"
+                    >
+                      <X className="size-3.5" aria-hidden="true" />
+                    </button>
+                  </div>
+                )}
               </>
             )}
           </div>
@@ -676,7 +793,10 @@ export function PhotoBoothModal({
                     </button>
                     <button
                       type="button"
-                      onClick={() => setArEnabled((v) => !v)}
+                      onClick={() => {
+                        setArErrorVisible(false);
+                        setArEnabled((v) => !v);
+                      }}
                       aria-pressed={arEnabled}
                       className={cn(
                         'bamboo-chip min-h-11 rounded-xl px-3 text-xs',

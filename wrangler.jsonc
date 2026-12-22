@@ -18,5 +18,12 @@
   // Cloudflare Workers AI binding cho AI Pragmatic Judge & Quest Studio.
   "ai": {
     "binding": "AI"
-  }
+  },
+  // Cloudflare R2 bucket serving version-matched MediaPipe WASM & hand_landmarker model assets.
+  "r2_buckets": [
+    {
+      "binding": "MEDIAPIPE_ASSETS",
+      "bucket_name": "tohe-mediapipe-assets"
+    }
+  ]
 }

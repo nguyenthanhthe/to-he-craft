@@ -116,6 +116,7 @@ export interface GameUiStrings {
   arLoadingMediaPipe: string;
   arHandTracked: string;
   arManualDrag: string;
+  arLoadError: string;
   arShowHand: string;
   arSizeLabel: string;
   arTiltLabel: string;
@@ -236,6 +237,7 @@ export const UI_STRINGS: Record<GameLangId, GameUiStrings> = {
     arLoadingMediaPipe: 'Loading AR...',
     arHandTracked: 'Hand Tracked',
     arManualDrag: 'Manual Drag',
+    arLoadError: 'AR hand tracking could not load — drag your figurine manually.',
     arShowHand: 'Show your hand',
     arSizeLabel: 'Size',
     arTiltLabel: 'Tilt',
@@ -354,6 +356,7 @@ export const UI_STRINGS: Record<GameLangId, GameUiStrings> = {
     arLoadingMediaPipe: 'AR 불러오는 중...',
     arHandTracked: '손 추적 중',
     arManualDrag: '직접 드래그',
+    arLoadError: 'AR 손 추적을 불러오지 못했어요 — 인형을 직접 드래그해 보세요.',
     arShowHand: '손을 비춰보세요',
     arSizeLabel: '크기',
     arTiltLabel: '기울기',
@@ -472,6 +475,7 @@ export const UI_STRINGS: Record<GameLangId, GameUiStrings> = {
     arLoadingMediaPipe: 'AR読み込み中...',
     arHandTracked: '手を追尾中',
     arManualDrag: '手動ドラッグ',
+    arLoadError: 'AR手追尾を読み込めませんでした — 指で動かして配置できます。',
     arShowHand: '手をかざしてね',
     arSizeLabel: '大きさ',
     arTiltLabel: '傾き',
@@ -590,6 +594,7 @@ export const UI_STRINGS: Record<GameLangId, GameUiStrings> = {
     arLoadingMediaPipe: 'Chargement AR...',
     arHandTracked: 'Main suivie',
     arManualDrag: 'Glisser à la main',
+    arLoadError: 'Impossible de charger le suivi AR — déplacez la figurine à la main.',
     arShowHand: 'Montrez votre main',
     arSizeLabel: 'Taille',
     arTiltLabel: 'Angle',
@@ -708,6 +713,7 @@ export const UI_STRINGS: Record<GameLangId, GameUiStrings> = {
     arLoadingMediaPipe: '加载 AR 手势中...',
     arHandTracked: '已追踪手掌',
     arManualDrag: '手动拖动',
+    arLoadError: 'AR 手势追踪加载失败 — 请直接拖动面人摆放位置。',
     arShowHand: '请向镜头伸出手',
     arSizeLabel: '大小',
     arTiltLabel: '倾斜',
@@ -826,6 +832,7 @@ export const UI_STRINGS: Record<GameLangId, GameUiStrings> = {
     arLoadingMediaPipe: 'Загрузка AR...',
     arHandTracked: 'Рука найдена',
     arManualDrag: 'Вручную',
+    arLoadError: 'Не удалось загрузить AR-отслеживание — перетащите фигурку вручную.',
     arShowHand: 'Покажите ладонь',
     arSizeLabel: 'Размер',
     arTiltLabel: 'Наклон',
@@ -944,6 +951,7 @@ export const UI_STRINGS: Record<GameLangId, GameUiStrings> = {
     arLoadingMediaPipe: 'Tải MediaPipe...',
     arHandTracked: 'Đang bám bàn tay',
     arManualDrag: 'Kéo bằng tay',
+    arLoadError: 'Không tải được bám tay AR — bạn hãy kéo Tò He bằng tay nhé.',
     arShowHand: 'Giơ tay trước cam',
     arSizeLabel: 'Cỡ Tò He',
     arTiltLabel: 'Độ nghiêng',

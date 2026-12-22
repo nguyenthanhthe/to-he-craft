@@ -159,6 +159,25 @@ const telemetryApi = require('../functions/api/telemetry.js') as {
 };
 const { onRequestGet: telemetryGet, onRequestPost: telemetryPost } = telemetryApi;
 
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+const mediapipeApi = require('../functions/api/mediapipe/[[path]].js') as {
+  resolveMediaPipeAssetKey: (
+    paramsPath: string[] | string | undefined,
+    requestUrl?: string,
+  ) => { ok: true; key: string; contentType: string } | { ok: false; error: string };
+  onRequestGet: (ctx: {
+    request: Request;
+    env: { MEDIAPIPE_ASSETS?: unknown };
+    params?: { path?: string[] | string };
+  }) => Promise<Response>;
+  onRequestHead: (ctx: {
+    request: Request;
+    env: { MEDIAPIPE_ASSETS?: unknown };
+    params?: { path?: string[] | string };
+  }) => Promise<Response>;
+};
+const { onRequestGet: mediapipeGet, onRequestHead: mediapipeHead } = mediapipeApi;
+
 const HEX_RE = /^#[0-9A-Fa-f]{6}$/;
 
 test('test_pigment_mixing_recipes', () => {
@@ -2631,4 +2650,169 @@ test('root layout stays store-free and each real entry point mounts StoreHydrato
       `src/app/${route}/layout.tsx must not add a second StoreHydrator mount`,
     );
   }
+});
+
+test('mediapipe R2 proxy serves strict MIME types, immutable caching, 404/503, and rejects traversal', async () => {
+  const store = new Map<string, { body: Uint8Array; httpEtag: string; size: number }>([
+    [
+      '1.5.0/wasm/vision_wasm_internal.wasm',
+      { body: new Uint8Array([0x00, 0x61, 0x73, 0x6d]), httpEtag: '"wasm-etag"', size: 4 },
+    ],
+    [
+      '1.5.0/wasm/vision_wasm_internal.js',
+      { body: new TextEncoder().encode('export default 1;'), httpEtag: '"js-etag"', size: 17 },
+    ],
+    [
+      'models/hand_landmarker-v1.task',
+      { body: new Uint8Array([0x50, 0x4b, 0x03, 0x04]), httpEtag: '"task-etag"', size: 4 },
+    ],
+  ]);
+
+  let r2GetCalls = 0;
+  const mockBucket = {
+    async get(key: string) {
+      r2GetCalls += 1;
+      const item = store.get(key);
+      if (!item) return null;
+      return {
+        body: item.body,
+        httpEtag: item.httpEtag,
+        size: item.size,
+      };
+    },
+    async head(key: string) {
+      const item = store.get(key);
+      if (!item) return null;
+      return {
+        httpEtag: item.httpEtag,
+        size: item.size,
+      };
+    },
+  };
+
+  // 1. Valid WASM, JS, and .task assets return strict MIME types & immutable Cache-Control
+  const wasmRes = await mediapipeGet({
+    request: new Request('https://tohe-ulis.pages.dev/api/mediapipe/1.5.0/wasm/vision_wasm_internal.wasm'),
+    env: { MEDIAPIPE_ASSETS: mockBucket },
+    params: { path: ['1.5.0', 'wasm', 'vision_wasm_internal.wasm'] },
+  });
+  assert.equal(wasmRes.status, 200);
+  assert.equal(wasmRes.headers.get('Content-Type'), 'application/wasm');
+  assert.equal(wasmRes.headers.get('Cache-Control'), 'public, max-age=31536000, immutable');
+  assert.equal(wasmRes.headers.get('X-Content-Type-Options'), 'nosniff');
+  assert.equal(wasmRes.headers.get('ETag'), '"wasm-etag"');
+  assert.deepEqual(new Uint8Array(await wasmRes.arrayBuffer()), new Uint8Array([0x00, 0x61, 0x73, 0x6d]));
+
+  const jsRes = await mediapipeGet({
+    request: new Request('https://tohe-ulis.pages.dev/api/mediapipe/1.5.0/wasm/vision_wasm_internal.js'),
+    env: { MEDIAPIPE_ASSETS: mockBucket },
+    params: { path: ['1.5.0', 'wasm', 'vision_wasm_internal.js'] },
+  });
+  assert.equal(jsRes.status, 200);
+  assert.equal(jsRes.headers.get('Content-Type'), 'application/javascript');
+  assert.equal(jsRes.headers.get('Cache-Control'), 'public, max-age=31536000, immutable');
+  assert.equal(await jsRes.text(), 'export default 1;');
+
+  const taskRes = await mediapipeGet({
+    request: new Request('https://tohe-ulis.pages.dev/api/mediapipe/models/hand_landmarker-v1.task'),
+    env: { MEDIAPIPE_ASSETS: mockBucket },
+    params: { path: ['models', 'hand_landmarker-v1.task'] },
+  });
+  assert.equal(taskRes.status, 200);
+  assert.equal(taskRes.headers.get('Content-Type'), 'application/octet-stream');
+  assert.equal(taskRes.headers.get('Cache-Control'), 'public, max-age=31536000, immutable');
+
+  // HEAD request returns headers with empty body
+  const headRes = await mediapipeHead({
+    request: new Request('https://tohe-ulis.pages.dev/api/mediapipe/models/hand_landmarker-v1.task', {
+      method: 'HEAD',
+    }),
+    env: { MEDIAPIPE_ASSETS: mockBucket },
+    params: { path: ['models', 'hand_landmarker-v1.task'] },
+  });
+  assert.equal(headRes.status, 200);
+  assert.equal(headRes.headers.get('Content-Type'), 'application/octet-stream');
+  assert.equal(headRes.headers.get('Cache-Control'), 'public, max-age=31536000, immutable');
+  assert.equal(await headRes.text(), '');
+
+  // 2. Missing key in R2 returns 404 with no-store
+  const notFoundRes = await mediapipeGet({
+    request: new Request('https://tohe-ulis.pages.dev/api/mediapipe/1.5.0/wasm/missing.wasm'),
+    env: { MEDIAPIPE_ASSETS: mockBucket },
+    params: { path: ['1.5.0', 'wasm', 'missing.wasm'] },
+  });
+  assert.equal(notFoundRes.status, 404);
+  assert.equal(notFoundRes.headers.get('Cache-Control'), 'no-store');
+
+  // 3. Missing R2 binding degrades cleanly to 503
+  const missingBucketRes = await mediapipeGet({
+    request: new Request('https://tohe-ulis.pages.dev/api/mediapipe/models/hand_landmarker-v1.task'),
+    env: {},
+    params: { path: ['models', 'hand_landmarker-v1.task'] },
+  });
+  assert.equal(missingBucketRes.status, 503);
+  assert.equal(missingBucketRes.headers.get('Cache-Control'), 'no-store');
+
+  // 4. Path traversal, encoded traversal, disallowed prefixes, and unknown extensions are rejected with 400 before touching R2
+  const callsBeforeBadRequests = r2GetCalls;
+  const badCases: Array<{ url: string; path?: string[] }> = [
+    { url: 'https://tohe-ulis.pages.dev/api/mediapipe/..%2Fsecret.wasm', path: ['..', 'secret.wasm'] },
+    {
+      url: 'https://tohe-ulis.pages.dev/api/mediapipe/1.5.0/wasm/..%2F..%2Fsecret.wasm',
+      path: ['1.5.0', 'wasm', '..', '..', 'secret.wasm'],
+    },
+    {
+      url: 'https://tohe-ulis.pages.dev/api/mediapipe/1.5.0/wasm/%2e%2e/secret.wasm',
+      path: ['1.5.0', 'wasm', '%2e%2e', 'secret.wasm'],
+    },
+    {
+      url: 'https://tohe-ulis.pages.dev/api/mediapipe/models/..%5csecret.task',
+      path: ['models', '..\\secret.task'],
+    },
+    {
+      url: 'https://tohe-ulis.pages.dev/api/mediapipe/1.5.0/wasm/index.html',
+      path: ['1.5.0', 'wasm', 'index.html'],
+    },
+    {
+      url: 'https://tohe-ulis.pages.dev/api/mediapipe/models/hand_landmarker.json',
+      path: ['models', 'hand_landmarker.json'],
+    },
+    {
+      url: 'https://tohe-ulis.pages.dev/api/mediapipe/private/vision.wasm',
+      path: ['private', 'vision.wasm'],
+    },
+  ];
+
+  for (const bad of badCases) {
+    const res = await mediapipeGet({
+      request: new Request(bad.url),
+      env: { MEDIAPIPE_ASSETS: mockBucket },
+      params: { path: bad.path },
+    });
+    assert.equal(res.status, 400, `expected 400 for ${bad.url}`);
+    assert.equal(res.headers.get('Cache-Control'), 'no-store');
+  }
+  assert.equal(r2GetCalls, callsBeforeBadRequests, 'invalid requests must never invoke R2.get');
+});
+
+test('arLoadError exists across all 7 locales and PhotoBoothModal uses same-origin version-matched MediaPipe assets', () => {
+  for (const lang of GAME_LANG_ORDER) {
+    const ui = getUiStrings(lang);
+    assert.equal(typeof ui.arLoadError, 'string', `missing arLoadError for ${lang}`);
+    assert.ok(ui.arLoadError.trim().length >= 12, `arLoadError too short for ${lang}`);
+  }
+
+  const photoBoothSource = fs.readFileSync(
+    path.join(process.cwd(), 'src', 'game', 'components', 'PhotoBoothModal.tsx'),
+    'utf8',
+  );
+  assert.equal(photoBoothSource.includes('cdn.jsdelivr.net'), false, 'must not reference jsDelivr');
+  assert.equal(photoBoothSource.includes('storage.googleapis.com'), false, 'must not reference Google Storage');
+  assert.equal(photoBoothSource.includes('0.10.22'), false, 'must not pin mismatched 0.10.22 WASM');
+  assert.ok(photoBoothSource.includes("MEDIAPIPE_VERSION = '1.5.0'"));
+  assert.ok(photoBoothSource.includes('/api/mediapipe/models/hand_landmarker-v1.task'));
+  assert.ok(photoBoothSource.includes('new AbortController()'));
+  assert.ok(photoBoothSource.includes('modelAssetBuffer'));
+  assert.ok(photoBoothSource.includes("delegate: 'CPU'"));
+  assert.ok(photoBoothSource.includes('ui.arLoadError'));
 });
