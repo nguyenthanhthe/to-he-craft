@@ -128,18 +128,21 @@ export function StudioApp() {
     unlockAndStartBgm();
     setActiveSnapshot(null);
     setScene(nextMode);
+    if (typeof window !== 'undefined') window.scrollTo(0, 0);
   }, []);
 
   const openSavedKeepsake = useCallback((item: StudioKeepsake) => {
     unlockAndStartBgm();
     setActiveSnapshot(snapshotFromKeepsake(item));
     setScene('free');
+    if (typeof window !== 'undefined') window.scrollTo(0, 0);
   }, []);
 
   const remixSharedSnapshot = useCallback((snapshot: StudioKeepsakeSnapshot) => {
     clearShareParamFromUrl();
     setActiveSnapshot(snapshot);
     setScene('free');
+    if (typeof window !== 'undefined') window.scrollTo(0, 0);
   }, []);
 
   const copy = STUDIO_COPY[lang];
@@ -158,7 +161,7 @@ export function StudioApp() {
             <StudioAudioToggle lang={lang} />
             <button
               type="button"
-              className="stitch-shop-trigger"
+              className="stitch-shop-trigger stitch-codex-trigger"
               onClick={() => setCodexOpen(true)}
             >
               <BookOpen size={15} aria-hidden="true" />

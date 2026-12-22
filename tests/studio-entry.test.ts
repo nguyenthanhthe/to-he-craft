@@ -183,10 +183,18 @@ test('stitch delivery: offline decoded fidelity and byte budgets hold', async ()
   assert.ok(derivativeBytes.all < sourceBytes.all);
 });
 
-test('stitch delivery: CraftFilm requests only the optimized AVIF derivatives', () => {
+test('stitch delivery: CraftFilm renders illustrated 4-act folkloric Breath-of-Life intro without WebGL or photos', () => {
   const source = fs.readFileSync(path.join(repoRoot, 'src', 'studio', 'CraftFilm.tsx'), 'utf8');
-  assert.ok(source.includes("'9x16' : '16x9'}.avif`"));
-  assert.equal(/\/stitch\/.+\.jpe?g/i.test(source), false);
+  assert.ok(source.includes("'village-clay'"));
+  assert.ok(source.includes("'artisan-sculpt'"));
+  assert.ok(source.includes("'spirit-stream'"));
+  assert.ok(source.includes("'breath-of-life'"));
+  assert.ok(source.includes('toheSpiritGrad'), 'CraftFilm must render the swirling golden light stream');
+  assert.ok(source.includes('toheLifeHalo'), 'CraftFilm must render the breath-of-life bloom halo');
+  assert.ok(source.includes('unlockAndStartBgm'), 'CraftFilm skip gesture must unlock mobile Web Audio');
+  assert.equal(/from ['"]three['"]|ToHe3DScene|WebGLRenderer/i.test(source), false, 'CraftFilm must remain WebGL-free');
+  assert.equal(/\/stitch\/.+\.(jpe?g|avif|png)/i.test(source), false, 'CraftFilm must not load photo stock frames');
+  assert.equal(/image-rendering:\s*pixelated/i.test(source), false, 'CraftFilm must not use pixel-art');
   const manifest = readStitchManifest();
   for (const asset of manifest.assets) {
     assert.ok(
