@@ -3,15 +3,18 @@
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import type { ReactNode } from 'react';
+import { LegacyRouteLangNotice } from '@/components/LegacyRouteLangNotice';
+import { useToHeGameStore } from '@/game/store/game-ui-store';
+import { getLegacyRouteCopy } from '@/lib/legacyRouteI18n';
 import { ROUTES } from '@/lib/routes';
 import { SITE_CONFIG } from '@/lib/siteConfig';
 import { cn } from '@/lib/utils';
 
 const NAV_ITEMS = [
-  { href: ROUTES.HOME, label: 'Tiệm Tò He' },
-  { href: ROUTES.STUDY, label: 'Học thuật' },
-  { href: ROUTES.ACCOUNT, label: 'Tài khoản' },
-  { href: ROUTES.PROFILES, label: 'Hồ sơ' },
+  { href: ROUTES.HOME, key: 'navHome' },
+  { href: ROUTES.STUDY, key: 'navStudy' },
+  { href: ROUTES.ACCOUNT, key: 'navAccount' },
+  { href: ROUTES.PROFILES, key: 'navProfiles' },
 ] as const;
 
 export function ProfileFrame({
@@ -24,6 +27,8 @@ export function ProfileFrame({
   children: ReactNode;
 }) {
   const pathname = usePathname();
+  const lang = useToHeGameStore((s) => s.lang);
+  const navCopy = getLegacyRouteCopy(lang);
 
   return (
     <div className="min-h-[100dvh] bg-[#F7F5EE] pb-[max(1.5rem,env(safe-area-inset-bottom))] text-[#0F172A]">
@@ -39,8 +44,8 @@ export function ProfileFrame({
             <span className="size-1.5 rounded-full bg-[#E11D48]" aria-hidden="true" />
           </Link>
 
-          <nav aria-label="Điều hướng chính" className="flex items-center gap-1">
-            {NAV_ITEMS.map(({ href, label }) => {
+          <nav aria-label={navCopy.navAria} className="flex items-center gap-1">
+            {NAV_ITEMS.map(({ href, key }) => {
               const active = pathname === href || pathname === `${href}/`;
               return (
                 <Link
@@ -54,13 +59,15 @@ export function ProfileFrame({
                       : 'text-[#475569] hover:bg-[#F7F5EE] hover:text-[#1D4ED8]',
                   )}
                 >
-                  {label}
+                  {navCopy[key]}
                 </Link>
               );
             })}
           </nav>
         </div>
       </header>
+
+      <LegacyRouteLangNotice containerClassName="max-w-5xl" />
 
       <main className="mx-auto w-full max-w-5xl space-y-4 px-4 py-5 sm:px-6">
         <div>

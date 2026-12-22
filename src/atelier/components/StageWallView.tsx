@@ -59,7 +59,9 @@ import {
 } from '@/game/engine/claySpriteRenderer';
 import { playStageArrival } from '@/atelier/engine/folkAudio';
 import { playNativeVoice } from '@/game/audio/soundEngine';
-import { GAME_LANG_PROFILES } from '@/game/data/lexicon';
+import { GAME_LANG_ORDER, GAME_LANG_PROFILES, type GameLangId } from '@/game/data/lexicon';
+import { useToHeGameStore } from '@/game/store/game-ui-store';
+import { HTML_LANG_MAP } from '@/lib/legacyRouteI18n';
 import { fireHeritageConfetti } from '@/game/engine/confettiBurst';
 import { mixPigments, PIGMENT_IDS } from '@/atelier/engine/pigmentRecipes';
 import {
@@ -77,7 +79,6 @@ import {
   subscribeLocalWall,
   type WallEntry,
 } from '@/atelier/lib/wallChannel';
-import { useAtelierStore } from '@/atelier/store/atelier-store';
 import { ToHeStickIcon } from '@/components/icons/ToHeAnimatedIcons';
 import { playButtonPress } from '@/lib/audioFeedback';
 import { buildWallJoinUrl, ROUTES } from '@/lib/routes';
@@ -160,9 +161,33 @@ export function StageWallView() {
   const origin = useSyncExternalStore(emptySubscribe, readOrigin, () => 'https://tohe-ulis.pages.dev');
   const initialCode = useSyncExternalStore(emptySubscribe, readInitialWallCode, () => 'ULIS26');
 
-  const locale = useAtelierStore((s) => s.locale);
-  const toggleLocale = useAtelierStore((s) => s.toggleLocale);
-  const copy = getAtelierCopy(locale);
+  const lang = useToHeGameStore((s) => s.lang);
+  const setLang = useToHeGameStore((s) => s.setLang);
+  const hasHydrated = useToHeGameStore((s) => s.hasHydrated);
+  const copy = getAtelierCopy(lang);
+  const activeLangProfile = GAME_LANG_PROFILES[lang] ?? GAME_LANG_PROFILES.en;
+
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    const expectedLang = HTML_LANG_MAP[lang] ?? 'en';
+    const expectedTitle = copy.stageDocumentTitle;
+    const apply = () => {
+      if (document.documentElement.lang !== expectedLang) {
+        document.documentElement.lang = expectedLang;
+      }
+      if (document.title !== expectedTitle) {
+        document.title = expectedTitle;
+      }
+    };
+    apply();
+    const rafId = window.requestAnimationFrame(apply);
+    const observer = new MutationObserver(apply);
+    observer.observe(document.head, { childList: true, subtree: true, characterData: true });
+    return () => {
+      window.cancelAnimationFrame(rafId);
+      observer.disconnect();
+    };
+  }, [lang, hasHydrated, copy.stageDocumentTitle]);
 
   const [customCode, setCustomCode] = useState<string | null>(null);
   const wallCode = customCode ?? initialCode;
@@ -1019,12 +1044,18 @@ export function StageWallView() {
           </div>
         </header>
 
-        {/* Live Arrival Voice Spotlight Pill (Warm Dó Parchment) */}
+        {/* Live Arrival Voice Spotlight Pill (Warm Do Parchment) */}
         {spotlightEntry && (() => {
           const spotLang = getUlisLangMeta(spotlightEntry.lang);
           const spotBase = getFolkBaseMeta(spotlightEntry.dna.baseId);
           const spotAcc = getAccessoryMeta(spotlightEntry.dna.accId);
           const spotBlend = mixPigments(spotlightEntry.dna.p1, spotlightEntry.dna.p2, 1);
+          const spotBaseLabel =
+            activeLangProfile.bases[spotlightEntry.dna.baseId]?.native ?? spotBase.nameEn;
+          const spotAccLabel =
+            spotlightEntry.dna.accId !== 'none'
+              ? (activeLangProfile.accessories[spotlightEntry.dna.accId]?.native ?? spotAcc.nameEn)
+              : '';
           return (
             <div
               key={spotlightEntry.id}
@@ -1060,10 +1091,8 @@ export function StageWallView() {
                   style={{ backgroundColor: spotBlend.hex }}
                 />
                 <span className="truncate">
-                  {locale === 'vi' ? spotBase.nameVi : spotBase.nameEn}
-                  {spotlightEntry.dna.accId !== 'none'
-                    ? ` · ${locale === 'vi' ? spotAcc.nameVi : spotAcc.nameEn}`
-                    : ''}
+                  {spotBaseLabel}
+                  {spotAccLabel ? ` · ${spotAccLabel}` : ''}
                 </span>
               </span>
               <span
@@ -1074,13 +1103,7 @@ export function StageWallView() {
                     : 'bg-[#F1F5F9] text-[#475569]',
                 )}
               >
-                {spotlightFresh
-                  ? locale === 'vi'
-                    ? 'Vừa cắm mẹt!'
-                    : 'Just Planted!'
-                  : locale === 'vi'
-                    ? 'Mới nhất'
-                    : 'Latest'}
+                {spotlightFresh ? copy.stageJustPlanted : copy.stageLatest}
               </span>
             </div>
           );
@@ -1148,9 +1171,7 @@ export function StageWallView() {
             >
               <span>
                 {filledSectors >= 6
-                  ? locale === 'vi'
-                    ? 'Đủ 6 sắc màu!'
-                    : 'All 6 Colors!'
+                  ? copy.stageAllSixColors
                   : `00:${String(challengeSecs).padStart(2, '0')}`}
               </span>
               <span>{filledSectors}/6 Festival</span>
@@ -1202,9 +1223,7 @@ export function StageWallView() {
           <span>
             {challengeRunning
               ? `${challengeSecs}s (${filledSectors}/6)`
-              : locale === 'vi'
-                ? 'Thử thách 60s'
-                : '60s Challenge'}
+              : copy.stageChallenge60s}
           </span>
         </button>
 
@@ -1243,20 +1262,37 @@ export function StageWallView() {
           <span>{copy.stageClearTray}</span>
         </button>
 
-        <button
-          type="button"
-          onClick={toggleLocale}
-          aria-label={locale === 'vi' ? 'Switch to English' : 'Chuyển sang Tiếng Việt'}
-          className="teak-btn inline-flex min-h-10 items-center justify-center gap-1 rounded-xl px-2.5 font-mono text-xs font-bold text-[#FDBA49]"
-        >
-          <Globe className="size-3.5" aria-hidden="true" />
-          <span>{locale === 'vi' ? 'VI | EN' : 'EN | VI'}</span>
-        </button>
+        <label className="teak-btn relative inline-flex min-h-10 cursor-pointer items-center justify-center gap-1 rounded-xl px-2.5 font-mono text-xs font-bold text-[#FDBA49]">
+          <Globe className="size-3.5 shrink-0" aria-hidden="true" />
+          <select
+            data-testid="stage-lang-select"
+            aria-label={copy.stageLangSelectorAria}
+            value={lang}
+            onChange={(e) => {
+              playButtonPress();
+              setLang(e.target.value as GameLangId);
+            }}
+            className="cursor-pointer appearance-none bg-transparent pr-1 font-mono text-xs font-bold text-[#FDBA49] focus:outline-none"
+          >
+            {GAME_LANG_ORDER.map((langId) => {
+              const prof = GAME_LANG_PROFILES[langId];
+              return (
+                <option
+                  key={langId}
+                  value={langId}
+                  className="bg-[#2A1810] text-[#FFDDAF]"
+                >
+                  {prof.code} · {prof.nameNative}
+                </option>
+              );
+            })}
+          </select>
+        </label>
 
         <button
           type="button"
           onClick={handleToggleFullscreen}
-          aria-label={locale === 'vi' ? 'Toàn màn hình' : 'Toggle Fullscreen'}
+          aria-label={copy.stageFullscreenAria}
           className="teak-btn inline-flex min-h-10 min-w-10 items-center justify-center rounded-xl text-[#FFDDAF]"
         >
           {fullscreen ? (

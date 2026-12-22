@@ -7,6 +7,7 @@ import type { CraftSession } from '@/game/engine/craftSession';
 import { CraftFilm } from './CraftFilm';
 import { STUDIO_COPY, type StudioLang } from './copy';
 import { StudioLangToggle } from './StudioLangToggle';
+import { useToHeGameStore } from '@/game/store/game-ui-store';
 
 const StudioLanguageContext = createContext<StudioLang>('vi');
 
@@ -24,7 +25,11 @@ function StudioLoading() {
 type Scene = 'film' | 'modes' | CraftSession['mode'];
 
 export function StudioApp() {
-  const [lang, setLang] = useState<StudioLang>('vi');
+  const [lang, setLangState] = useState<StudioLang>('vi');
+  const setLang = useCallback((next: StudioLang) => {
+    setLangState(next);
+    useToHeGameStore.getState().setLang(next);
+  }, []);
   const [scene, setScene] = useState<Scene>('film');
   const finish = useCallback(() => setScene('modes'), []);
 

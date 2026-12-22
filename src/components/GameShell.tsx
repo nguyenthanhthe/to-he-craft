@@ -11,6 +11,9 @@ import { BattleScreen } from '@/components/battle/BattleScreen';
 import { ResultScreen } from '@/components/result/ResultScreen';
 import { MultiplayerRoomModal } from '@/components/report/MultiplayerRoomModal';
 import { SoundControl } from '@/components/SoundControl';
+import { LegacyRouteLangNotice } from '@/components/LegacyRouteLangNotice';
+import { useToHeGameStore } from '@/game/store/game-ui-store';
+import { getLegacyRouteCopy } from '@/lib/legacyRouteI18n';
 import { SITE_CONFIG } from '@/lib/siteConfig';
 import { ROUTES } from '@/lib/routes';
 import { playButtonPress } from '@/lib/audioFeedback';
@@ -22,11 +25,11 @@ import {
 import { ToHeStickIcon } from '@/components/icons/ToHeAnimatedIcons';
 import { cn } from '@/lib/utils';
 
-const HEADER_NAV = [
-  { href: ROUTES.HOME, label: 'Tiệm Tò He' },
-  { href: ROUTES.STAGE, label: 'Mẹt Hội Trường' },
-  { href: ROUTES.ACCOUNT, label: 'Tài khoản' },
-  { href: ROUTES.PROFILES, label: 'Hồ sơ' },
+const HEADER_NAV_ITEMS = [
+  { href: ROUTES.HOME, key: 'navHome' },
+  { href: ROUTES.STAGE, key: 'navStage' },
+  { href: ROUTES.ACCOUNT, key: 'navAccount' },
+  { href: ROUTES.PROFILES, key: 'navProfiles' },
 ] as const;
 
 /** Đọc mã PIN từ URL (?pin=...) — do link mời QR tạo ra. */
@@ -48,6 +51,8 @@ export function GameShell({
 }) {
   const screen = useGameStore((s) => s.screen);
   const goLobby = useGameStore((s) => s.goLobby);
+  const lang = useToHeGameStore((s) => s.lang);
+  const navCopy = getLegacyRouteCopy(lang);
 
   useProfileHydrate();
 
@@ -134,7 +139,7 @@ export function GameShell({
             </span>
           </div>
 
-          <nav aria-label="Điều hướng chính" className="flex shrink-0 items-center gap-1.5">
+          <nav aria-label={navCopy.navAria} className="flex shrink-0 items-center gap-1.5">
             {shouldShowBack ? (
               <button
                 type="button"
@@ -142,16 +147,16 @@ export function GameShell({
                 className="inline-flex min-h-10 cursor-pointer items-center gap-1.5 rounded-full border border-[#E2DFD5] bg-white px-3 py-1.5 text-xs font-semibold text-[#0F172A] transition-colors hover:border-[#1D4ED8] hover:text-[#1D4ED8]"
               >
                 <ArrowLeft className="size-3.5 shrink-0" aria-hidden="true" />
-                <span>Về sảnh</span>
+                <span>{navCopy.navBackToLobby}</span>
               </button>
             ) : (
-              HEADER_NAV.map(({ href, label }) => (
+              HEADER_NAV_ITEMS.map(({ href, key }) => (
                 <Link
                   key={href}
                   href={href}
                   className="hidden min-h-10 items-center rounded-full px-2.5 text-xs font-semibold text-[#475569] transition-colors hover:bg-[#F7F5EE] hover:text-[#1D4ED8] sm:inline-flex sm:px-3"
                 >
-                  {label}
+                  {navCopy[key]}
                 </Link>
               ))
             )}
@@ -183,6 +188,8 @@ export function GameShell({
           </nav>
         </div>
       </header>
+
+      <LegacyRouteLangNotice containerClassName={resolvedContainerClass} />
 
       <main>
         {isHome && <LobbyScreen onOpenRoom={handleOpenRoom} />}

@@ -95,7 +95,7 @@ export function createSafeWebStorage(): StateStorage {
 export const useAtelierStore = create<AtelierState>()(
   persist(
     (set) => ({
-      locale: 'vi',
+      locale: 'en',
       completedOrderIds: [],
       unlockedPhrases: [],
       savedCollection: [],

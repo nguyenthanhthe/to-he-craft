@@ -583,7 +583,9 @@ export function GuestOrderHeader({
                     )
                   }
                   aria-expanded={mobileExpanded}
-                  aria-label={mobileExpanded ? 'Thu gọn lời khách' : 'Xem lời khách'}
+                  aria-label={
+                    mobileExpanded ? copy.collapseGuestQuoteAria : copy.expandGuestQuoteAria
+                  }
                   className="inline-flex size-9 cursor-pointer items-center justify-center rounded-xl border border-[#E2DFD5] bg-white text-[#475569]"
                 >
                   {mobileExpanded ? (

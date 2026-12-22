@@ -20,7 +20,7 @@ export function SoundControl({
   locale = 'vi',
 }: {
   compactOnMobile?: boolean;
-  locale?: 'vi' | 'en';
+  locale?: 'en' | 'kr' | 'jp' | 'fr' | 'cn' | 'ru' | 'vi';
 } = {}) {
   // Khởi tạo giá trị mặc định để SSR/hydration khớp; đồng bộ giá trị đã lưu sau mount.
   const [muted, setMuted] = useState(false);
@@ -114,7 +114,7 @@ export function SoundControl({
   };
 
   const volumePercent = Math.round(volume * 100);
-  const isEn = locale === 'en';
+  const isEn = locale !== 'vi';
   const labels = isEn
     ? {
         eqAriaMuted: 'Sound is muted — open volume controls',

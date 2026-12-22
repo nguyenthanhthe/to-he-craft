@@ -29,6 +29,7 @@ import { CULTURAL_ACCESSORIES, FOLK_BASES } from '@/atelier/data/atelierCatalog'
 import { mixPigments } from '@/atelier/engine/pigmentRecipes';
 import type { PostcardPayload } from '@/atelier/engine/postcardExporter';
 import { PostcardModal } from '@/atelier/components/PostcardModal';
+import { LegacyPinGate } from '@/components/LegacyPinGate';
 import { buildStudyPinUrl, normalizeWallCode } from '@/lib/routes';
 import { LandingScreen } from './LandingScreen';
 import { GameStallScreen, type PlayMode } from './GameStallScreen';
@@ -146,11 +147,12 @@ export function ToHeGameRoot() {
     return unsub;
   }, [wallCode]);
 
-  // Silent backward-compatibility forward for legacy classroom QR (`/?pin=XXXXXX`)
+  // Forward legacy classroom QR (`/?pin=XXXXXX`) automatically for Vietnamese sessions;
+  // non-Vietnamese visitors see localized context before entering `/study?pin=`.
   useEffect(() => {
-    if (!legacyPin || typeof window === 'undefined') return;
+    if (!legacyPin || !hasHydrated || lang !== 'vi' || typeof window === 'undefined') return;
     window.location.replace(buildStudyPinUrl(window.location.origin, legacyPin));
-  }, [legacyPin]);
+  }, [legacyPin, hasHydrated, lang]);
 
   const activeView = wallCode ? 'play' : view;
   const activeMode: PlayMode = wallCode ? 'stage-express' : playMode;
@@ -214,6 +216,14 @@ export function ToHeGameRoot() {
   };
 
   const viewProfile = GAME_LANG_PROFILES[lang] ?? GAME_LANG_PROFILES.en;
+
+  if (legacyPin && hasHydrated && lang !== 'vi') {
+    const studyUrl =
+      typeof window !== 'undefined'
+        ? buildStudyPinUrl(window.location.origin, legacyPin)
+        : `/study?pin=${encodeURIComponent(legacyPin)}`;
+    return <LegacyPinGate pin={legacyPin} studyUrl={studyUrl} />;
+  }
 
   return (
     <>

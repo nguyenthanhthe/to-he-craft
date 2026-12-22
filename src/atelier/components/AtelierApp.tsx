@@ -138,14 +138,13 @@ const PRESET_CARVE_PATTERNS: readonly GrooveStroke[] = [
 const SIGNATURE_FOLK_BLENDS: ReadonlyArray<{
   p1: PigmentId;
   p2: PigmentId;
-  shortVi: string;
-  shortEn: string;
+  key: 'orange' | 'pink' | 'bamboo' | 'purple' | 'jade';
 }> = [
-  { p1: 'gac', p2: 'hoe', shortVi: 'Cam', shortEn: 'Orange' },
-  { p1: 'gac', p2: 'rice', shortVi: 'Hồng', shortEn: 'Pink' },
-  { p1: 'cham', p2: 'hoe', shortVi: 'Đọt Tre', shortEn: 'Bamboo' },
-  { p1: 'gac', p2: 'cham', shortVi: 'Tím', shortEn: 'Purple' },
-  { p1: 'cham', p2: 'rice', shortVi: 'Ngọc', shortEn: 'Jade' },
+  { p1: 'gac', p2: 'hoe', key: 'orange' },
+  { p1: 'gac', p2: 'rice', key: 'pink' },
+  { p1: 'cham', p2: 'hoe', key: 'bamboo' },
+  { p1: 'gac', p2: 'cham', key: 'purple' },
+  { p1: 'cham', p2: 'rice', key: 'jade' },
 ];
 
 const STARTER_PIGMENT_PAIRS: ReadonlyArray<readonly [PigmentId, PigmentId]> = [
@@ -553,7 +552,8 @@ export function AtelierApp() {
           matchedOpt?.romanization ?? savedLangPhrase?.romanization ?? langMeta.greetingRom,
         glossVi: matchedOpt?.glossVi ?? savedLangPhrase?.glossVi ?? langMeta.greetingVi,
         glossEn: matchedOpt?.glossEn ?? savedLangPhrase?.glossEn ?? langMeta.greetingEn,
-        locale,
+        locale: locale === 'vi' ? 'vi' : 'en',
+        lang: locale,
       };
     },
     [currentOrder, locale, mode, unlockedPhrases],
@@ -700,7 +700,7 @@ export function AtelierApp() {
             )}
           >
             <Store className="size-3.5 shrink-0" aria-hidden="true" />
-            <span className="sm:hidden">{locale === 'vi' ? 'Tiệm' : 'Shop'}</span>
+            <span className="sm:hidden">{copy.modeOrdersShort}</span>
             <span className="hidden sm:inline">{copy.modeOrders}</span>
           </button>
 
@@ -716,7 +716,7 @@ export function AtelierApp() {
             )}
           >
             <Palette className="size-3.5 shrink-0" aria-hidden="true" />
-            <span className="sm:hidden">{locale === 'vi' ? 'Tự do' : 'Free'}</span>
+            <span className="sm:hidden">{copy.modeFreeShort}</span>
             <span className="hidden sm:inline">{copy.modeFree}</span>
           </button>
         </div>
@@ -730,12 +730,12 @@ export function AtelierApp() {
               playTabSwitch();
               toggleLocale();
             }}
-            aria-label={locale === 'vi' ? 'Switch to English' : 'Chuyển sang Tiếng Việt'}
+            aria-label={copy.langSwitchAria}
             className="hidden h-9 cursor-pointer items-center gap-1 rounded-full border border-[#1D4ED8]/35 bg-[#EFF6FF] px-2 font-mono text-[11px] font-bold text-[#1D4ED8] hover:bg-[#DBEAFE] sm:inline-flex md:px-2.5"
           >
             <Globe className="size-3.5 shrink-0" aria-hidden="true" />
-            <span className="hidden md:inline">{locale === 'vi' ? 'VI | EN' : 'EN | VI'}</span>
-            <span className="md:hidden">{locale === 'vi' ? 'VI' : 'EN'}</span>
+            <span className="hidden md:inline">{locale.toUpperCase()}</span>
+            <span className="md:hidden">{locale.toUpperCase()}</span>
           </button>
 
           {/* Passport button (sm+; accessible inside Menu on <sm phones to avoid header crowding) */}
@@ -754,7 +754,7 @@ export function AtelierApp() {
             </span>
           </button>
 
-          {/* Folk Đàn Tranh Music Toggle — 1-tap accessible on all screen sizes */}
+          {/* Folk Dan Tranh Music Toggle — 1-tap accessible on all screen sizes */}
           <button
             type="button"
             onClick={handleToggleMusic}
@@ -816,10 +816,10 @@ export function AtelierApp() {
                 >
                   <span className="inline-flex items-center gap-2">
                     <Globe className="size-4 shrink-0" aria-hidden="true" />
-                    <span>{locale === 'vi' ? 'Ngôn ngữ giao diện' : 'Interface Language'}</span>
+                    <span>{copy.langSwitchLabel}</span>
                   </span>
                   <span className="rounded-md bg-white px-1.5 py-0.5 font-mono text-[10px]">
-                    {locale === 'vi' ? 'VI → EN' : 'EN → VI'}
+                    {locale.toUpperCase()}
                   </span>
                 </button>
                 <button
@@ -916,7 +916,7 @@ export function AtelierApp() {
                     playTileTap();
                     handleLoadOrder(orderIndex - 1);
                   }}
-                  aria-label={locale === 'vi' ? 'Khách trước' : 'Previous guest'}
+                  aria-label={copy.prevGuestAria}
                   className="inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-[#E2DFD5] bg-[#FAF8F2] text-[#334155] active:bg-[#EFECE3]"
                 >
                   <ChevronLeft className="size-4" aria-hidden="true" />
@@ -935,7 +935,7 @@ export function AtelierApp() {
                     playTileTap();
                     handleLoadOrder(orderIndex + 1);
                   }}
-                  aria-label={locale === 'vi' ? 'Khách tiếp theo' : 'Next guest'}
+                  aria-label={copy.nextGuestAria}
                   className="inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-[#E2DFD5] bg-[#FAF8F2] text-[#334155] active:bg-[#EFECE3]"
                 >
                   <ChevronRight className="size-4" aria-hidden="true" />
@@ -1058,7 +1058,7 @@ export function AtelierApp() {
               <div className="bento-card flex shrink-0 flex-col gap-1.5 px-3 py-2">
                 <div className="flex items-baseline justify-between gap-2">
                   <span className="shrink-0 font-mono text-[11px] font-bold text-[#0F172A]">
-                    {locale === 'vi' ? 'Khách ghé tiệm' : 'Stall Queue'} ({orderIndex + 1}/
+                    {copy.stallQueueLabel} ({orderIndex + 1}/
                     {GUEST_ORDERS.length})
                   </span>
                   <span className="min-w-0 truncate text-[10px] font-medium text-[#64748B]">
@@ -1098,16 +1098,14 @@ export function AtelierApp() {
 
             {/* Warm Bilingual Folk Cultural Lore & Botanical Pigment Guide Card (zero hollow voids) */}
             <section
-              aria-label={locale === 'vi' ? 'Cẩm nang nghề nặn Tò He' : 'Folk Tò He Craft Guide'}
+              aria-label={copy.craftGuideAria}
               className="flex min-h-0 flex-1 flex-col gap-2 rounded-2xl border border-[#DFD8C8] bg-[#FAF7F0] p-3 shadow-2xs"
             >
               <div className="flex items-center justify-between gap-2">
                 <div className="flex min-w-0 items-center gap-1.5">
                   <span className="inline-block size-2 shrink-0 rounded-full bg-[#E11D48]" aria-hidden="true" />
                   <h3 className="truncate font-mono text-[10px] font-bold uppercase tracking-wider text-[#9F1239]">
-                    {locale === 'vi'
-                      ? 'Sổ Tay Nghề Nặn Tò He Dân Gian'
-                      : 'Vietnamese Folk Tò He Craft Notebook'}
+                    {copy.craftNotebookTitle}
                   </h3>
                 </div>
                 <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-[#DFD8C8] bg-white px-2 py-0.5 text-[10px] font-bold text-[#334155]">
@@ -1141,9 +1139,7 @@ export function AtelierApp() {
                           />
                           <span className="truncate text-xs font-bold text-[#0F172A]">
                             {isBaseNote
-                              ? locale === 'vi'
-                                ? 'Cốt Bột Nếp Sạch'
-                                : 'Steamed Rice Base'
+                              ? copy.steamedRiceBase
                               : locale === 'vi'
                                 ? pig.nameVi
                                 : pig.nameEn}
@@ -1169,7 +1165,7 @@ export function AtelierApp() {
                       {locale === 'vi' ? loreBase.nameVi : loreBase.nameEn}
                     </span>
                     <span className="shrink-0 font-mono text-[9px] font-semibold text-[#9A6327]">
-                      {locale === 'vi' ? '300+ năm' : '300+ yrs'}
+                      {copy.heritageAgeBadge}
                     </span>
                   </div>
                   <p className="mt-0.5 text-[11px] leading-snug text-[#475569]">
@@ -1181,9 +1177,7 @@ export function AtelierApp() {
                   <div className="flex items-baseline justify-between gap-1">
                     <span className="truncate font-serif text-xs font-bold text-[#0F172A]">
                       {loreAcc.id === 'none'
-                        ? locale === 'vi'
-                          ? 'Còi Đất Son “Tò Te”'
-                          : 'Crimson “Tò Te” Whistle'
+                        ? copy.whistleTitle
                         : locale === 'vi'
                           ? loreAcc.nameVi
                           : loreAcc.nameEn}
@@ -1194,12 +1188,10 @@ export function AtelierApp() {
                   </div>
                   <p className="mt-0.5 text-[11px] leading-snug text-[#475569]">
                     {loreAcc.id === 'none'
-                      ? locale === 'vi'
-                        ? 'Còi tre gắn bột gấc đỏ thổi kêu “tò te” — nguồn gốc tên gọi Tò He dân gian Việt Nam.'
-                        : 'Signature red clay reed below each skewer whose “tò te” note named Tò He.'
-                      : locale === 'vi'
-                        ? `Giao lưu văn hóa ${loreAcc.cultureVi} × nghề nặn Tò He trên từng que bột nếp.`
-                        : `Cross-cultural ${loreAcc.cultureEn} × Vietnamese folk Tò He keepsake on a bamboo skewer.`}
+                      ? copy.whistleDesc
+                      : copy.crossCulturalDesc(
+                          locale === 'vi' ? loreAcc.cultureVi : loreAcc.cultureEn,
+                        )}
                   </p>
                 </div>
               </div>
@@ -1208,23 +1200,18 @@ export function AtelierApp() {
               <div className="rounded-xl border border-[#E7E1D3] bg-white/85 px-2.5 py-2">
                 <div className="flex items-center justify-between gap-2">
                   <span className="font-mono text-[9px] font-bold uppercase tracking-wider text-[#64748B]">
-                    {mode === 'orders'
-                      ? locale === 'vi'
-                        ? 'Bảng Công Thức 5 Sắc Màu Thảo Mộc'
-                        : '5 Traditional Botanical Blend Formulas'
-                      : locale === 'vi'
-                        ? 'Chạm chọn nhanh 5 sắc bột thảo mộc'
-                        : '1-Tap Botanical Rice-Dough Recipes'}
+                    {mode === 'orders' ? copy.dyeFormulasTitle : copy.dyeRecipesTitle}
                   </span>
                   <span className="text-[9px] font-semibold text-[#9A6327]">
-                    {locale === 'vi' ? '100% ăn được' : '100% edible'}
+                    {copy.edibleBadge}
                   </span>
                 </div>
                 <div className="mt-1.5 grid grid-cols-5 gap-1">
-                  {SIGNATURE_FOLK_BLENDS.map(({ p1: p1Id, p2: p2Id, shortVi, shortEn }) => {
+                  {SIGNATURE_FOLK_BLENDS.map(({ p1: p1Id, p2: p2Id, key }) => {
                     const b = mixPigments(p1Id, p2Id, 1);
                     const isActive = loreBlend.recipeKey === b.recipeKey;
                     const interactive = mode !== 'orders';
+                    const shortLabel = copy.signatureBlends[key];
                     return interactive ? (
                       <button
                         key={b.recipeKey}
@@ -1243,7 +1230,7 @@ export function AtelierApp() {
                           style={{ backgroundColor: b.hex }}
                         />
                         <span className="w-full truncate text-[9px] font-bold text-[#334155]">
-                          {locale === 'vi' ? shortVi : shortEn}
+                          {shortLabel}
                         </span>
                       </button>
                     ) : (
@@ -1261,7 +1248,7 @@ export function AtelierApp() {
                           style={{ backgroundColor: b.hex }}
                         />
                         <span className="w-full truncate text-[9px] font-bold text-[#334155]">
-                          {locale === 'vi' ? shortVi : shortEn}
+                          {shortLabel}
                         </span>
                       </div>
                     );

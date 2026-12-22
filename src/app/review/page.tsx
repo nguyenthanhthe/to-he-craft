@@ -21,6 +21,7 @@ import {
   type FacultyTrackId,
 } from '@/data/ulisMultilangData';
 import { ToHeSealStamp } from '@/components/ToHeArtifact';
+import { LegacyRouteLangNotice } from '@/components/LegacyRouteLangNotice';
 import { Badge, Button, Field, Input } from '@/components/ui';
 import { cn } from '@/lib/utils';
 
@@ -534,7 +535,9 @@ export default function ReviewPage() {
   };
 
   return (
-    <div className="min-h-screen bg-[#F7F5EE] px-4 py-5 text-[#0F172A] sm:px-6 sm:py-8">
+    <div className="min-h-screen bg-[#F7F5EE] text-[#0F172A]">
+      <LegacyRouteLangNotice containerClassName="max-w-5xl" />
+      <div className="px-4 py-5 sm:px-6 sm:py-8">
       <div className="mx-auto max-w-5xl space-y-5">
         <header className="bento-card p-5">
           <div className="flex flex-wrap items-start justify-between gap-3">
@@ -890,6 +893,7 @@ export default function ReviewPage() {
             </section>
           </div>
         )}
+      </div>
       </div>
     </div>
   );

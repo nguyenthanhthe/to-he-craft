@@ -50,6 +50,8 @@ import { scoreSpokenMatch } from '@/game/audio/voiceCoach';
 import { getCulturalBridge } from '@/game/data/culturalBridges';
 import { getUiStrings, UI_STRINGS } from '@/game/data/uiStrings';
 import { getUiStringsV6, UI_STRINGS_V6 } from '@/game/data/uiStringsV6';
+import { ATELIER_COPY, getAtelierCopy } from '@/atelier/data/i18n';
+import { getLegacyRouteCopy, HTML_LANG_MAP } from '@/lib/legacyRouteI18n';
 
 import {
   FOLK_PIGMENTS,
@@ -2630,5 +2632,114 @@ test('root layout stays store-free and each real entry point mounts StoreHydrato
       false,
       `src/app/${route}/layout.tsx must not add a second StoreHydrator mount`,
     );
+  }
+});
+
+test('stage wall 7-language i18n and legacy route gating have zero Vietnamese leaks', () => {
+  const vnExclusiveRe = /[ăđơưĂĐƠƯảãạấầẩẫậắằẳẵặẻẽẹếềểễệỉĩịỏõọốồổỗộớờởỡợủũụứừửữựỳỷỹỵ]/;
+  const stripBrand = (s: string) =>
+    s
+      .replace(/Tò\s*He/gi, 'To He')
+      .replace(/TÒ\s*HE/g, 'TO HE')
+      .replace(/Tò\s*Te/gi, 'To Te');
+
+  // 1. All 7 languages in atelier i18n dictionary are complete and leak-free
+  for (const lang of GAME_LANG_ORDER) {
+    const copy = getAtelierCopy(lang);
+    assert.equal(copy, ATELIER_COPY[lang]);
+    assert.ok(HTML_LANG_MAP[lang].length > 0);
+    for (const [key, val] of Object.entries(copy)) {
+      const texts: string[] = [];
+      if (typeof val === 'string') texts.push(val);
+      else if (typeof val === 'function') texts.push((val as (s: string) => string)('Japan'));
+      else if (Array.isArray(val)) texts.push(...val.map(String));
+      else if (val && typeof val === 'object') {
+        texts.push(...Object.values(val as Record<string, string>));
+      }
+      for (const text of texts) {
+        assert.ok(text.trim().length > 0, `Empty atelier copy ${lang}.${key}`);
+        if (lang !== 'vi') {
+          assert.equal(
+            vnExclusiveRe.test(stripBrand(text)),
+            false,
+            `Vietnamese leak in ATELIER_COPY.${lang}.${key}: "${text}"`,
+          );
+        }
+      }
+    }
+  }
+
+  // 2. All 7 languages in legacy route i18n dictionary are complete and leak-free
+  for (const lang of GAME_LANG_ORDER) {
+    const copy = getLegacyRouteCopy(lang);
+    for (const [key, val] of Object.entries(copy)) {
+      const text = typeof val === 'function' ? (val as (pin: string) => string)('123456') : val;
+      assert.ok(text.trim().length > 0, `Empty legacy route copy ${lang}.${key}`);
+      if (lang !== 'vi') {
+        assert.equal(
+          vnExclusiveRe.test(stripBrand(text)),
+          false,
+          `Vietnamese leak in LEGACY_ROUTE_COPY.${lang}.${key}: "${text}"`,
+        );
+      }
+    }
+  }
+
+  // 3. Zero non-comment, non-brand Vietnamese lines in src/atelier/components/ and src/app/stage/page.tsx
+  const viAnyRe =
+    /[àáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđÀÁẠẢÃÂẦẤẬẨẪĂẰẮẶẲẴÈÉẸẺẼÊỀẾỆỂỄÌÍỊỈĨÒÓỌỎÕÔỒỐỘỔỖƠỜỚỢỞỠÙÚỤỦŨƯỪỨỰỬỮỲÝỴỶỸĐ]/;
+  const rootDir = process.cwd();
+  const auditFiles = [
+    ...fs
+      .readdirSync(path.join(rootDir, 'src', 'atelier', 'components'))
+      .filter((f) => f.endsWith('.ts') || f.endsWith('.tsx'))
+      .map((f) => path.join(rootDir, 'src', 'atelier', 'components', f)),
+    path.join(rootDir, 'src', 'app', 'stage', 'page.tsx'),
+  ];
+  const offenders: string[] = [];
+  for (const filePath of auditFiles) {
+    const rel = path.relative(rootDir, filePath).replace(/\\/g, '/');
+    const lines = fs.readFileSync(filePath, 'utf8').split(/\r?\n/);
+    lines.forEach((line, idx) => {
+      const trimmed = line.trim();
+      if (
+        trimmed.startsWith('//') ||
+        trimmed.startsWith('*') ||
+        trimmed.startsWith('/*') ||
+        trimmed.startsWith('{/*')
+      ) {
+        return;
+      }
+      if (viAnyRe.test(stripBrand(trimmed))) {
+        offenders.push(`${rel}:${idx + 1}: ${trimmed}`);
+      }
+    });
+  }
+  assert.deepEqual(offenders, [], `Hardcoded Vietnamese lines found:\n  ${offenders.join('\n  ')}`);
+
+  // 4. StageWallView connects to useToHeGameStore (not useAtelierStore) and syncs html lang & title
+  const stageWall = fs.readFileSync(
+    path.join(rootDir, 'src', 'atelier', 'components', 'StageWallView.tsx'),
+    'utf8',
+  );
+  assert.ok(stageWall.includes('useToHeGameStore'));
+  assert.equal(stageWall.includes('useAtelierStore'), false);
+  assert.ok(stageWall.includes('document.documentElement.lang'));
+  assert.ok(stageWall.includes('document.title'));
+  assert.ok(stageWall.includes('stage-lang-select'));
+
+  // 5. All legacy routes mount LegacyRouteLangNotice and pin flows use LegacyPinGate
+  for (const rel of [
+    'src/components/GameShell.tsx',
+    'src/components/profile/ProfileFrame.tsx',
+    'src/app/play/[campaignId]/PlayCampaignClient.tsx',
+    'src/app/review/page.tsx',
+  ]) {
+    const src = fs.readFileSync(path.join(rootDir, ...rel.split('/')), 'utf8');
+    assert.ok(src.includes('LegacyRouteLangNotice'), `${rel} must mount LegacyRouteLangNotice`);
+  }
+  for (const rel of ['src/game/components/ToHeGameRoot.tsx', 'src/studio/StudioEntry.tsx']) {
+    const src = fs.readFileSync(path.join(rootDir, ...rel.split('/')), 'utf8');
+    assert.ok(src.includes('LegacyPinGate'), `${rel} must gate /?pin= with LegacyPinGate`);
   }
 });

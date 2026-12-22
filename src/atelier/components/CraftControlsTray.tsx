@@ -193,7 +193,7 @@ export function CraftControlsTray({
             <div className="flex items-center justify-between gap-2">
               <div>
                 <p className="text-[11px] font-bold uppercase tracking-wider text-[#64748B]">
-                  {locale === 'vi' ? 'Từ vựng nghề nặn Tò He' : 'Vietnamese Craft Vocabulary'}
+                  {copy.craftVocabHeading}
                 </p>
                 <p className="mt-0.5 font-serif text-base font-bold text-[#0F172A]">
                   {order.viCraftWord}
@@ -355,7 +355,7 @@ export function CraftControlsTray({
             {/* Cultural insight card */}
             <div className="rounded-xl border border-[#E2DFD5] bg-[#FAF8F2] p-2.5 text-xs text-[#334155]">
               <p className="font-bold text-[#1D4ED8]">
-                {locale === 'vi' ? 'Góc Văn Hóa Festival' : 'Festival Cultural Note'}
+                {copy.culturalNoteHeading}
               </p>
               <p className="mt-0.5 leading-relaxed">
                 {locale === 'vi' ? order.culturalTipVi : order.culturalTipEn}
@@ -463,7 +463,7 @@ export function CraftControlsTray({
           { id: 'comb', label: copy.step3TabComb, icon: Scissors },
         ]
       : [
-          { id: 'color', label: locale === 'vi' ? 'Màu' : 'Dye', icon: Palette },
+          { id: 'color', label: copy.step3TabColor, icon: Palette },
           { id: 'shape', label: copy.step3TabShape, icon: Shapes },
           { id: 'face', label: copy.step3TabFace, icon: Smile },
           { id: 'acc', label: copy.step3TabAcc, icon: Crown },

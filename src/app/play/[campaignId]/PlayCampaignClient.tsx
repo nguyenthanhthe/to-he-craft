@@ -6,6 +6,7 @@ import { useRouter } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
 import type { ScenarioCampaign } from '@/types/game';
 import { BattleScreen } from '@/components/battle/BattleScreen';
+import { LegacyRouteLangNotice } from '@/components/LegacyRouteLangNotice';
 import { ResultScreen } from '@/components/result/ResultScreen';
 import { Button } from '@/components/ui';
 import {
@@ -319,6 +320,7 @@ export function PlayCampaignClient({ campaignId }: { campaignId: string }) {
   return (
     <>
       <StoreHydrator />
+      <LegacyRouteLangNotice containerClassName="max-w-4xl" />
       <PlayCampaignContent campaignId={campaignId} />
     </>
   );

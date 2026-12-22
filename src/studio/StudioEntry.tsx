@@ -2,6 +2,8 @@
 
 import { useEffect, useSyncExternalStore } from 'react';
 import dynamic from 'next/dynamic';
+import { LegacyPinGate } from '@/components/LegacyPinGate';
+import { useToHeGameStore } from '@/game/store/game-ui-store';
 import { resolveStudioEntry } from './entry';
 import { StudioApp } from './StudioApp';
 
@@ -24,13 +26,28 @@ export function StudioEntry() {
   const location = url ? new URL(url) : null;
   const target = location ? resolveStudioEntry(location.search, location.origin) : null;
   const pinHref = target?.kind === 'pin' ? target.href : null;
+  const pinCode =
+    target?.kind === 'pin' && location
+      ? (new URLSearchParams(location.search).get('pin') ?? '').replace(/\D/g, '')
+      : '';
+
+  const lang = useToHeGameStore((s) => s.lang);
+  const hasHydrated = useToHeGameStore((s) => s.hasHydrated);
 
   useEffect(() => {
-    if (pinHref) window.location.replace(pinHref);
-  }, [pinHref]);
+    if (pinHref && hasHydrated && lang === 'vi') {
+      window.location.replace(pinHref);
+    }
+  }, [pinHref, hasHydrated, lang]);
 
-  if (!target || target.kind === 'pin') {
+  if (!target) {
     return <div style={{ position: 'fixed', inset: 0, background: '#301c11' }} aria-hidden="true" />;
+  }
+  if (target.kind === 'pin') {
+    if (!hasHydrated || lang === 'vi') {
+      return <div style={{ position: 'fixed', inset: 0, background: '#301c11' }} aria-hidden="true" />;
+    }
+    return <LegacyPinGate pin={pinCode} studyUrl={target.href} />;
   }
   if (target.kind === 'wall') return <LegacyWallJoin />;
   return <StudioApp />;

@@ -17,7 +17,7 @@ import {
   Sparkles,
   X,
 } from 'lucide-react';
-import type { Locale } from '@/atelier/data/i18n';
+import { getAtelierCopy, type Locale } from '@/atelier/data/i18n';
 import { playSpotlightStep } from '@/atelier/engine/folkAudio';
 import {
   clampSpotlightStepIndex,
@@ -237,6 +237,7 @@ function SpotlightTutorialOverlay({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [handleBack, handleNext, onSkip]);
 
+  const copy = getAtelierCopy(locale);
   const isFirst = safeIdx === 0;
   const isLast = safeIdx >= steps.length - 1;
   const Icon = STEP_ICONS[currentStep.id] ?? Sparkles;
@@ -248,7 +249,7 @@ function SpotlightTutorialOverlay({
     <div
       role="dialog"
       aria-modal="true"
-      aria-label={locale === 'vi' ? 'Hướng dẫn Tiệm Tò He' : 'Tò He Atelier Walkthrough'}
+      aria-label={copy.tutorialDialogAria}
       className="fixed inset-0 z-50"
     >
       {/* Full-viewport interactive click blocker behind SVG spotlight mask */}
@@ -351,10 +352,10 @@ function SpotlightTutorialOverlay({
             <button
               type="button"
               onClick={onSkip}
-              aria-label={locale === 'vi' ? 'Bỏ qua hướng dẫn' : 'Skip walkthrough'}
+              aria-label={copy.tutorialSkipAria}
               className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-full border border-[#E2DFD5] bg-white px-2 text-[11px] font-bold text-[#64748B] hover:border-[#94A3B8] hover:text-[#0F172A]"
             >
-              <span>{locale === 'vi' ? 'Bỏ qua' : 'Skip'}</span>
+              <span>{copy.tutorialSkipBtn}</span>
               <X className="size-3" aria-hidden="true" />
             </button>
           </div>
@@ -394,7 +395,7 @@ function SpotlightTutorialOverlay({
                 className="tactile-btn min-h-10 gap-1 rounded-xl border-[#E2DFD5] border-b-[#CBD5E1] bg-white px-3 text-xs font-bold text-[#334155] hover:border-[#94A3B8] hover:text-[#0F172A]"
               >
                 <ArrowLeft className="size-3.5 shrink-0" aria-hidden="true" />
-                <span>{locale === 'vi' ? 'Lùi lại' : 'Back'}</span>
+                <span>{copy.tutorialBackBtn}</span>
               </button>
             )}
 
@@ -407,11 +408,11 @@ function SpotlightTutorialOverlay({
               {isLast ? (
                 <>
                   <Sparkles className="size-3.5 shrink-0" aria-hidden="true" />
-                  <span>{locale === 'vi' ? 'Bắt đầu nặn!' : 'Start Sculpting'}</span>
+                  <span>{copy.tutorialStartBtn}</span>
                 </>
               ) : (
                 <>
-                  <span>{locale === 'vi' ? 'Tiếp theo' : 'Next'}</span>
+                  <span>{copy.tutorialNextBtn}</span>
                   <ArrowRight className="size-3.5 shrink-0" aria-hidden="true" />
                 </>
               )}
