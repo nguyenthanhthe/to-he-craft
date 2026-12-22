@@ -12,6 +12,9 @@ import ts from 'typescript';
 const root = process.cwd();
 const testEntry = resolve(root, 'tests', 'atelier-engine.test.ts');
 const wallApiFile = resolve(root, 'functions', 'api', 'wall.js');
+const plazaApiFile = resolve(root, 'functions', 'api', 'plaza.js');
+const dailyApiFile = resolve(root, 'functions', 'api', 'daily.js');
+const rushApiFile = resolve(root, 'functions', 'api', 'rush.js');
 const ttsApiFile = resolve(root, 'functions', 'api', 'tts.js');
 const telemetryApiFile = resolve(root, 'functions', 'api', 'telemetry.js');
 
@@ -59,7 +62,7 @@ const workDir = await mkdtemp(join(tmpdir(), 'tohe-atelier-tests-'));
 
 try {
   const rootFiles = [testEntry];
-  for (const apiFile of [wallApiFile, ttsApiFile, telemetryApiFile]) {
+  for (const apiFile of [wallApiFile, plazaApiFile, dailyApiFile, rushApiFile, ttsApiFile, telemetryApiFile]) {
     try {
       await readFile(apiFile, 'utf8');
       rootFiles.push(apiFile);

@@ -20,6 +20,8 @@ export interface StudioCopy {
   challengeDesc: string;
   free: string;
   freeDesc: string;
+  plaza: string;
+  plazaDesc: (todayCount: number | null) => string;
   skipFilm: string;
   loadingWorkshop: string;
   backToModes: string;
@@ -73,6 +75,11 @@ export const STUDIO_COPY: Record<StudioLang, StudioCopy> = {
     challengeDesc: 'Hoàn thành một đơn hàng trong 60 giây.',
     free: 'Tự do',
     freeDesc: 'Sáng tạo theo nhịp của riêng bạn.',
+    plaza: 'Quảng trường Toàn cầu',
+    plazaDesc: (todayCount) =>
+      todayCount !== null && todayCount > 0
+        ? `${todayCount} lượt Thử thách Ngày hôm nay · Tác phẩm & Bảng xếp hạng 60s.`
+        : 'Xem Tò He cộng đồng, đếm Thử thách Ngày & bảng xếp hạng 60s.',
     skipFilm: 'Bỏ qua đoạn mở đầu',
     loadingWorkshop: 'Đang mở xưởng…',
     backToModes: 'Chế độ',
@@ -132,6 +139,11 @@ export const STUDIO_COPY: Record<StudioLang, StudioCopy> = {
     challengeDesc: 'Fill an order in 60 seconds.',
     free: 'Free',
     freeDesc: 'Create at your own pace.',
+    plaza: 'Global Plaza',
+    plazaDesc: (todayCount) =>
+      todayCount !== null && todayCount > 0
+        ? `${todayCount} Daily Crafts today · Community gallery & 60s Rush ranks.`
+        : 'Browse community figurines, Daily Craft count & 60s Rush ranks.',
     skipFilm: 'Skip opening',
     loadingWorkshop: 'Opening the workshop…',
     backToModes: 'Modes',

@@ -2,8 +2,10 @@
 
 import { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import dynamic from 'next/dynamic';
-import { ArrowRight, Hand, Timer } from 'lucide-react';
+import { ArrowRight, Globe, Hand, Timer } from 'lucide-react';
 import type { CraftSession } from '@/game/engine/craftSession';
+import { GlobalPlazaModal } from '@/game/components/GlobalPlazaModal';
+import { fetchDailyCounter } from '@/lib/globalPlaza';
 import { CraftFilm } from './CraftFilm';
 import { STUDIO_COPY, type StudioLang } from './copy';
 import { StudioLangToggle } from './StudioLangToggle';
@@ -26,11 +28,25 @@ type Scene = 'film' | 'modes' | CraftSession['mode'];
 export function StudioApp() {
   const [lang, setLang] = useState<StudioLang>('vi');
   const [scene, setScene] = useState<Scene>('film');
+  const [plazaOpen, setPlazaOpen] = useState(false);
+  const [dailyGlobalCount, setDailyGlobalCount] = useState<number | null>(null);
   const finish = useCallback(() => setScene('modes'), []);
 
   useEffect(() => {
     document.documentElement.lang = lang;
   }, [lang]);
+
+  useEffect(() => {
+    let cancelled = false;
+    void fetchDailyCounter().then((res) => {
+      if (!cancelled && (res.ok || res.todayCount > 0)) {
+        setDailyGlobalCount(res.todayCount);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const copy = STUDIO_COPY[lang];
 
@@ -61,6 +77,12 @@ export function StudioApp() {
               <span>{copy.free}<small id="free-description">{copy.freeDesc}</small></span>
               <ArrowRight aria-hidden="true" />
             </button>
+            <button type="button" data-testid="studio-plaza-btn" aria-label={copy.plaza} aria-describedby="plaza-description"
+              onClick={() => setPlazaOpen(true)}>
+              <Globe aria-hidden="true" />
+              <span>{copy.plaza}<small id="plaza-description">{copy.plazaDesc(dailyGlobalCount)}</small></span>
+              <ArrowRight aria-hidden="true" />
+            </button>
           </div>
         </section>
       ) : (
@@ -68,6 +90,12 @@ export function StudioApp() {
           <StudioWorkshop mode={scene} onBack={finish} lang={lang} onLangChange={setLang} />
         </StudioLanguageContext.Provider>
       )}
+      <GlobalPlazaModal
+        open={plazaOpen}
+        lang={lang}
+        onDailyCountLoaded={(count) => setDailyGlobalCount(count)}
+        onClose={() => setPlazaOpen(false)}
+      />
     </main>
   );
 }

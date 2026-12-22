@@ -32,6 +32,7 @@ import {
 } from '@/game/data/lexicon';
 import { getUiStrings } from '@/game/data/uiStrings';
 import { getUiStringsV6 } from '@/game/data/uiStringsV6';
+import { getPlazaStrings } from '@/game/data/plazaStrings';
 import type { GlossLang } from '@/game/store/game-ui-store';
 import { getArtisanRank } from '@/game/engine/craftLoopEngine';
 import {
@@ -48,6 +49,7 @@ export interface LandingScreenProps {
   collectionCount: number;
   bestRushScore: number;
   dailyCompletedToday: boolean;
+  dailyGlobalCount?: number | null;
   coins: number;
   onSelectLang: (lang: GameLangId) => void;
   onCycleGloss: () => void;
@@ -56,6 +58,7 @@ export interface LandingScreenProps {
   onStartRush: () => void;
   onStartDaily: () => void;
   onStartFree: () => void;
+  onOpenPlaza?: () => void;
   onOpenPhrasebook: () => void;
   onOpenFeedback: () => void;
 }
@@ -77,6 +80,7 @@ export function LandingScreen({
   collectionCount,
   bestRushScore,
   dailyCompletedToday,
+  dailyGlobalCount = null,
   coins,
   onSelectLang,
   onCycleGloss,
@@ -85,12 +89,14 @@ export function LandingScreen({
   onStartRush,
   onStartDaily,
   onStartFree,
+  onOpenPlaza,
   onOpenPhrasebook,
   onOpenFeedback,
 }: LandingScreenProps) {
   const prefersReduced = useReducedMotion();
   const ui = getUiStrings(lang);
   const ui6 = getUiStringsV6(lang);
+  const plazaUi = getPlazaStrings(lang);
   const rank = getArtisanRank(coins);
   const activeProfile = GAME_LANG_PROFILES[lang];
   const todayKey = new Date().toISOString().slice(5, 10);
@@ -192,6 +198,18 @@ export function LandingScreen({
           </div>
 
           <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+            {onOpenPlaza && (
+              <button
+                type="button"
+                data-testid="landing-plaza-btn"
+                onClick={tapUtility(onOpenPlaza)}
+                aria-label={plazaUi.buttonAria}
+                className="bamboo-chip min-h-10 px-3 text-xs sm:min-h-11"
+              >
+                <Globe className="size-4 text-[#C93B2B]" aria-hidden="true" />
+                <span className="hidden sm:inline">{plazaUi.buttonLabel}</span>
+              </button>
+            )}
             <button
               type="button"
               data-testid="landing-gloss-btn"
@@ -372,7 +390,15 @@ export function LandingScreen({
                     : 'bg-[#E2E9FB] text-[#1D4ED8] ring-[#A9BDF0]'
                 }
                 title={ui6.dailyCta}
-                sub={dailyCompletedToday ? ui6.dailyDoneBadge : ui6.dailyTitle(todayKey)}
+                sub={
+                  dailyGlobalCount !== null && dailyGlobalCount > 0
+                    ? dailyCompletedToday
+                      ? `${ui6.dailyDoneBadge} · ${plazaUi.dailyGlobalBadge(dailyGlobalCount)}`
+                      : plazaUi.dailyGlobalBadge(dailyGlobalCount)
+                    : dailyCompletedToday
+                      ? ui6.dailyDoneBadge
+                      : ui6.dailyTitle(todayKey)
+                }
                 done={dailyCompletedToday}
                 onClick={() => {
                   unlockAndStartBgm();

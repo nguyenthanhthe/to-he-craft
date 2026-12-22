@@ -50,6 +50,7 @@ import { scoreSpokenMatch } from '@/game/audio/voiceCoach';
 import { getCulturalBridge } from '@/game/data/culturalBridges';
 import { getUiStrings, UI_STRINGS } from '@/game/data/uiStrings';
 import { getUiStringsV6, UI_STRINGS_V6 } from '@/game/data/uiStringsV6';
+import { getPlazaStrings, PLAZA_STRINGS } from '@/game/data/plazaStrings';
 
 import {
   FOLK_PIGMENTS,
@@ -85,6 +86,7 @@ import { createSafeWebStorage } from '@/atelier/store/atelier-store';
 import { wrapTextByWidth } from '@/atelier/engine/postcardExporter';
 import {
   ACCESSORY_IDS,
+  ATELIER_LANG_IDS,
   FOLK_BASE_IDS,
   MAX_DNA_BYTES,
   createDefaultDna,
@@ -145,6 +147,71 @@ const wallApi = require('../functions/api/wall.js') as {
   }) => Promise<Response>;
 };
 const { validateWallPostBody, onRequestGet: wallGet, onRequestPost: wallPost } = wallApi;
+
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+const plazaApi = require('../functions/api/plaza.js') as {
+  validatePlazaPostBody: (body: unknown) =>
+    | { ok: true; dna: ReturnType<typeof createDefaultDna>; dnaJson: string; id: string }
+    | { ok: false; status: number; error: string };
+  extractCountryCode: (request: unknown) => string | null;
+  onRequestGet: (ctx: {
+    request: Request;
+    env: { ROOMS?: unknown };
+  }) => Promise<Response>;
+  onRequestPost: (ctx: {
+    request: Request & { cf?: { country?: string } };
+    env: { ROOMS?: unknown };
+  }) => Promise<Response>;
+};
+const {
+  validatePlazaPostBody,
+  extractCountryCode,
+  onRequestGet: plazaGet,
+  onRequestPost: plazaPost,
+} = plazaApi;
+
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+const dailyApi = require('../functions/api/daily.js') as {
+  validateDailyPostBody: (body: unknown, nowMs?: number) =>
+    | { ok: true; dateKey: string; deviceId: string; lang: string; mode: string }
+    | { ok: false; status: number; error: string };
+  onRequestGet: (ctx: {
+    request: Request;
+    env: { ROOMS?: unknown };
+  }) => Promise<Response>;
+  onRequestPost: (ctx: {
+    request: Request & { cf?: { country?: string } };
+    env: { ROOMS?: unknown };
+  }) => Promise<Response>;
+};
+const {
+  validateDailyPostBody,
+  onRequestGet: dailyGet,
+  onRequestPost: dailyPost,
+} = dailyApi;
+
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+const rushApi = require('../functions/api/rush.js') as {
+  MAX_RUSH_SCORE: number;
+  MAX_RUSH_ORDERS: number;
+  validateRushPostBody: (body: unknown, nowMs?: number) =>
+    | { ok: true; id: string; score: number; ordersServed: number; lang: string; dateKey: string }
+    | { ok: false; status: number; error: string };
+  onRequestGet: (ctx: {
+    request: Request;
+    env: { ROOMS?: unknown };
+  }) => Promise<Response>;
+  onRequestPost: (ctx: {
+    request: Request & { cf?: { country?: string } };
+    env: { ROOMS?: unknown };
+  }) => Promise<Response>;
+};
+const {
+  MAX_RUSH_SCORE,
+  validateRushPostBody,
+  onRequestGet: rushGet,
+  onRequestPost: rushPost,
+} = rushApi;
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const telemetryApi = require('../functions/api/telemetry.js') as {
@@ -2630,5 +2697,503 @@ test('root layout stays store-free and each real entry point mounts StoreHydrato
       false,
       `src/app/${route}/layout.tsx must not add a second StoreHydrator mount`,
     );
+  }
+});
+
+test('test_vietnamese_lang_preserved_in_dna_wall_and_plaza', () => {
+  assert.ok(ATELIER_LANG_IDS.includes('vi'), 'ATELIER_LANG_IDS must include vi');
+
+  const viDna = createDefaultDna({
+    baseId: 'lotus',
+    p1: 'gac',
+    p2: 'hoe',
+    mix: 100,
+    accId: 'nonla',
+    lang: 'vi',
+  });
+  assert.equal(viDna.lang, 'vi');
+
+  const strictRes = validateStrictDnaPayload(viDna);
+  assert.equal(strictRes.ok, true);
+  if (strictRes.ok) {
+    assert.equal(strictRes.dna.lang, 'vi');
+  }
+
+  const wallRes = validateWallPostBody({ code: 'ULIS26', dna: viDna });
+  assert.equal(wallRes.ok, true);
+  if (wallRes.ok) {
+    assert.equal(wallRes.dna.lang, 'vi');
+  }
+
+  const plazaRes = validatePlazaPostBody({ dna: viDna });
+  assert.equal(plazaRes.ok, true);
+  if (plazaRes.ok) {
+    assert.equal(plazaRes.dna.lang, 'vi');
+  }
+
+  // Ensure GameStallScreen does not coerce 'vi' to 'en'
+  const stallSrc = fs.readFileSync(
+    path.join(process.cwd(), 'src', 'game', 'components', 'GameStallScreen.tsx'),
+    'utf8',
+  );
+  assert.equal(stallSrc.includes("lang === 'vi' ? 'en' : lang"), false);
+});
+
+test('test_global_plaza_api_readonly_get_validation_country_and_append_only', async () => {
+  assert.equal(extractCountryCode({ cf: { country: 'vn' } }), 'VN');
+  assert.equal(extractCountryCode({ cf: { country: 'XX' } }), null);
+  assert.equal(extractCountryCode({ cf: { country: 'T1' } }), null);
+  assert.equal(extractCountryCode({ headers: new Headers({ 'CF-IPCountry': 'JP' }) }), 'JP');
+
+  let tableExists = false;
+  let writesDuringGet = 0;
+  let inGet = false;
+  const rows: Array<{
+    id: string;
+    dna: string;
+    lang: string;
+    country: string | null;
+    created_at: number;
+  }> = [];
+
+  const mockDb = {
+    prepare(sql: string) {
+      const upper = sql.trim().toUpperCase();
+      return {
+        args: [] as unknown[],
+        bind(...args: unknown[]) {
+          this.args = args;
+          return this;
+        },
+        async run() {
+          if (inGet) writesDuringGet += 1;
+          if (upper.startsWith('CREATE TABLE')) {
+            tableExists = true;
+            return { success: true, meta: { changes: 0 } };
+          }
+          if (upper.startsWith('INSERT OR IGNORE')) {
+            const [id, dna, lang, country, created_at] = this.args as [
+              string,
+              string,
+              string,
+              string | null,
+              number,
+            ];
+            if (rows.some((r) => r.id === id)) {
+              return { success: true, meta: { changes: 0 } };
+            }
+            rows.push({ id, dna, lang, country, created_at });
+            return { success: true, meta: { changes: 1 } };
+          }
+          return { success: true, meta: { changes: 0 } };
+        },
+        async all() {
+          if (!tableExists) throw new Error('D1_ERROR: no such table: plaza_figurines');
+          if (upper.includes('GROUP BY LANG')) {
+            const map = new Map<string, number>();
+            for (const r of rows) map.set(r.lang, (map.get(r.lang) ?? 0) + 1);
+            return {
+              results: Array.from(map.entries()).map(([lang, cnt]) => ({ lang, cnt })),
+            };
+          }
+          if (upper.includes('WHERE LANG = ?')) {
+            const [lang, limit] = this.args as [string, number];
+            return {
+              results: rows
+                .filter((r) => r.lang === lang)
+                .sort((a, b) => b.created_at - a.created_at)
+                .slice(0, limit),
+            };
+          }
+          const [limit] = this.args as [number];
+          return {
+            results: [...rows].sort((a, b) => b.created_at - a.created_at).slice(0, limit),
+          };
+        },
+      };
+    },
+  };
+
+  // Cold-start GET returns empty with ZERO D1 writes
+  inGet = true;
+  const coldRes = await plazaGet({
+    request: new Request('https://tohe-ulis.pages.dev/api/plaza'),
+    env: { ROOMS: mockDb },
+  });
+  inGet = false;
+  assert.equal(coldRes.status, 200);
+  assert.equal(writesDuringGet, 0);
+  const coldJson = (await coldRes.json()) as { ok: boolean; entries: unknown[]; totalCount: number };
+  assert.equal(coldJson.ok, true);
+  assert.equal(coldJson.entries.length, 0);
+  assert.equal(coldJson.totalCount, 0);
+
+  const viDna = createDefaultDna({ baseId: 'dragon', p1: 'gac', p2: 'hoe', mix: 100, lang: 'vi' });
+
+  // Rejects free-text body field, unknown DNA field, and oversized payload with HTTP 400
+  const badBodyRes = await plazaPost({
+    request: new Request('https://tohe-ulis.pages.dev/api/plaza', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'CF-Connecting-IP': '10.10.1.1' },
+      body: JSON.stringify({ dna: viDna, nickname: 'vandal' }),
+    }),
+    env: { ROOMS: mockDb },
+  });
+  assert.equal(badBodyRes.status, 400);
+
+  const badDnaRes = await plazaPost({
+    request: new Request('https://tohe-ulis.pages.dev/api/plaza', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'CF-Connecting-IP': '10.10.1.1' },
+      body: JSON.stringify({ dna: { ...viDna, caption: 'hello' } }),
+    }),
+    env: { ROOMS: mockDb },
+  });
+  assert.equal(badDnaRes.status, 400);
+
+  const hugeRes = await plazaPost({
+    request: new Request('https://tohe-ulis.pages.dev/api/plaza', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'CF-Connecting-IP': '10.10.1.1' },
+      body: JSON.stringify({ dna: 'x'.repeat(MAX_DNA_BYTES + 10) }),
+    }),
+    env: { ROOMS: mockDb },
+  });
+  assert.equal(hugeRes.status, 400);
+
+  // Accepts valid Vietnamese figurine and attaches server-derived country from request.cf
+  const reqWithCf = Object.assign(
+    new Request('https://tohe-ulis.pages.dev/api/plaza', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'CF-Connecting-IP': '10.10.1.2' },
+      body: JSON.stringify({ id: 'gp_vi_001', dna: viDna }),
+    }),
+    { cf: { country: 'VN' } },
+  );
+  const okPost = await plazaPost({ request: reqWithCf, env: { ROOMS: mockDb } });
+  assert.equal(okPost.status, 200);
+  const okPostJson = (await okPost.json()) as { ok: boolean; id: string; lang: string; country: string };
+  assert.equal(okPostJson.ok, true);
+  assert.equal(okPostJson.lang, 'vi');
+  assert.equal(okPostJson.country, 'VN');
+
+  // Duplicate ID returns 409 conflict
+  const dupRes = await plazaPost({
+    request: new Request('https://tohe-ulis.pages.dev/api/plaza', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'CF-Connecting-IP': '10.10.1.3' },
+      body: JSON.stringify({ id: 'gp_vi_001', dna: viDna }),
+    }),
+    env: { ROOMS: mockDb },
+  });
+  assert.equal(dupRes.status, 409);
+
+  // GET returns persisted Vietnamese figurine + country badge with zero writes
+  inGet = true;
+  const listRes = await plazaGet({
+    request: new Request('https://tohe-ulis.pages.dev/api/plaza?lang=vi'),
+    env: { ROOMS: mockDb },
+  });
+  inGet = false;
+  assert.equal(listRes.status, 200);
+  assert.equal(writesDuringGet, 0);
+  const listJson = (await listRes.json()) as {
+    ok: boolean;
+    entries: Array<{ id: string; lang: string; country: string | null }>;
+    totalCount: number;
+    langCounts: Record<string, number>;
+  };
+  assert.equal(listJson.entries.length, 1);
+  assert.equal(listJson.entries[0].lang, 'vi');
+  assert.equal(listJson.entries[0].country, 'VN');
+  assert.equal(listJson.langCounts.vi, 1);
+});
+
+test('test_daily_counter_api_readonly_get_and_device_dedup', async () => {
+  const today = new Date().toISOString().slice(0, 10);
+  assert.equal(validateDailyPostBody({ dateKey: '1999-01-01', deviceId: 'dev_12345678', lang: 'en' }).ok, false);
+  assert.equal(validateDailyPostBody({ dateKey: today, deviceId: 'dev_12345678', lang: 'en', name: 'x' }).ok, false);
+  assert.equal(validateDailyPostBody({ dateKey: today, deviceId: 'dev_12345678', lang: 'vi', mode: 'craft' }).ok, true);
+
+  let tableExists = false;
+  let writesDuringGet = 0;
+  let inGet = false;
+  const rows: Array<{
+    date_key: string;
+    device_hash: string;
+    mode: string;
+    lang: string;
+    country: string | null;
+    created_at: number;
+  }> = [];
+
+  const mockDb = {
+    prepare(sql: string) {
+      const upper = sql.trim().toUpperCase();
+      return {
+        args: [] as unknown[],
+        bind(...args: unknown[]) {
+          this.args = args;
+          return this;
+        },
+        async run() {
+          if (inGet) writesDuringGet += 1;
+          if (upper.startsWith('CREATE TABLE')) {
+            tableExists = true;
+            return { success: true, meta: { changes: 0 } };
+          }
+          if (upper.startsWith('INSERT OR IGNORE')) {
+            const [date_key, device_hash, mode, lang, country, created_at] = this.args as [
+              string,
+              string,
+              string,
+              string,
+              string | null,
+              number,
+            ];
+            if (rows.some((r) => r.date_key === date_key && r.device_hash === device_hash && r.mode === mode)) {
+              return { success: true, meta: { changes: 0 } };
+            }
+            rows.push({ date_key, device_hash, mode, lang, country, created_at });
+            return { success: true, meta: { changes: 1 } };
+          }
+          return { success: true, meta: { changes: 0 } };
+        },
+        async first() {
+          if (!tableExists) throw new Error('D1_ERROR: no such table: daily_completions');
+          if (upper.includes('WHERE DATE_KEY = ?')) {
+            const [dateKey] = this.args as [string];
+            return { cnt: rows.filter((r) => r.date_key === dateKey).length };
+          }
+          return { cnt: rows.length };
+        },
+        async all() {
+          if (!tableExists) throw new Error('D1_ERROR: no such table: daily_completions');
+          const [dateKey] = this.args as [string];
+          const dayRows = rows.filter((r) => r.date_key === dateKey);
+          if (upper.includes('GROUP BY LANG')) {
+            const map = new Map<string, number>();
+            for (const r of dayRows) map.set(r.lang, (map.get(r.lang) ?? 0) + 1);
+            return { results: Array.from(map.entries()).map(([lang, cnt]) => ({ lang, cnt })) };
+          }
+          const map = new Map<string, number>();
+          for (const r of dayRows) {
+            if (r.country) map.set(r.country, (map.get(r.country) ?? 0) + 1);
+          }
+          return { results: Array.from(map.entries()).map(([country, cnt]) => ({ country, cnt })) };
+        },
+      };
+    },
+  };
+
+  inGet = true;
+  const cold = await dailyGet({
+    request: new Request(`https://tohe-ulis.pages.dev/api/daily?date=${today}`),
+    env: { ROOMS: mockDb },
+  });
+  inGet = false;
+  assert.equal(cold.status, 200);
+  assert.equal(writesDuringGet, 0);
+
+  const post1 = await dailyPost({
+    request: Object.assign(
+      new Request('https://tohe-ulis.pages.dev/api/daily', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'CF-Connecting-IP': '10.20.1.1' },
+        body: JSON.stringify({ dateKey: today, deviceId: 'dev_unique_alpha_1', lang: 'vi', mode: 'craft' }),
+      }),
+      { cf: { country: 'VN' } },
+    ),
+    env: { ROOMS: mockDb },
+  });
+  assert.equal(post1.status, 200);
+  const p1Json = (await post1.json()) as { ok: boolean; counted: boolean; todayCount: number };
+  assert.equal(p1Json.counted, true);
+  assert.equal(p1Json.todayCount, 1);
+  // Raw deviceId is never stored directly in D1
+  assert.notEqual(rows[0].device_hash, 'dev_unique_alpha_1');
+
+  // Same device posting again for same day & mode is deduplicated
+  const postDup = await dailyPost({
+    request: new Request('https://tohe-ulis.pages.dev/api/daily', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'CF-Connecting-IP': '10.20.1.1' },
+      body: JSON.stringify({ dateKey: today, deviceId: 'dev_unique_alpha_1', lang: 'vi', mode: 'craft' }),
+    }),
+    env: { ROOMS: mockDb },
+  });
+  assert.equal(postDup.status, 200);
+  const pDupJson = (await postDup.json()) as { counted: boolean; todayCount: number };
+  assert.equal(pDupJson.counted, false);
+  assert.equal(pDupJson.todayCount, 1);
+});
+
+test('test_rush_leaderboard_api_sanity_bounds_and_rankings', async () => {
+  const today = new Date().toISOString().slice(0, 10);
+
+  // Score sanity checks
+  assert.equal(validateRushPostBody({ score: 0, lang: 'en' }).ok, false);
+  assert.equal(validateRushPostBody({ score: -50, lang: 'en' }).ok, false);
+  assert.equal(validateRushPostBody({ score: MAX_RUSH_SCORE + 1, lang: 'en' }).ok, false);
+  assert.equal(validateRushPostBody({ score: 9000, ordersServed: 2, lang: 'en' }).ok, false);
+  assert.equal(validateRushPostBody({ score: 1200, ordersServed: 3, lang: 'en', playerName: 'hack' }).ok, false);
+  assert.equal(validateRushPostBody({ score: 1200, ordersServed: 3, lang: 'jp', dateKey: today }).ok, true);
+
+  let tableExists = false;
+  let writesDuringGet = 0;
+  let inGet = false;
+  const rows: Array<{
+    id: string;
+    date_key: string;
+    score: number;
+    orders_served: number;
+    lang: string;
+    country: string | null;
+    created_at: number;
+  }> = [];
+
+  const mockDb = {
+    prepare(sql: string) {
+      const upper = sql.trim().toUpperCase();
+      return {
+        args: [] as unknown[],
+        bind(...args: unknown[]) {
+          this.args = args;
+          return this;
+        },
+        async run() {
+          if (inGet) writesDuringGet += 1;
+          if (upper.startsWith('CREATE TABLE')) {
+            tableExists = true;
+            return { success: true, meta: { changes: 0 } };
+          }
+          if (upper.startsWith('INSERT OR IGNORE')) {
+            const [id, date_key, score, orders_served, lang, country, created_at] = this.args as [
+              string,
+              string,
+              number,
+              number,
+              string,
+              string | null,
+              number,
+            ];
+            if (rows.some((r) => r.id === id)) {
+              return { success: true, meta: { changes: 0 } };
+            }
+            rows.push({ id, date_key, score, orders_served, lang, country, created_at });
+            return { success: true, meta: { changes: 1 } };
+          }
+          return { success: true, meta: { changes: 0 } };
+        },
+        async all() {
+          if (!tableExists) throw new Error('D1_ERROR: no such table: rush_scores');
+          let filtered = [...rows];
+          let limit = 20;
+          if (upper.includes('WHERE DATE_KEY = ? AND LANG = ?')) {
+            const [d, l, lim] = this.args as [string, string, number];
+            filtered = filtered.filter((r) => r.date_key === d && r.lang === l);
+            limit = lim;
+          } else if (upper.includes('WHERE DATE_KEY = ?')) {
+            const [d, lim] = this.args as [string, number];
+            filtered = filtered.filter((r) => r.date_key === d);
+            limit = lim;
+          } else if (upper.includes('WHERE LANG = ?')) {
+            const [l, lim] = this.args as [string, number];
+            filtered = filtered.filter((r) => r.lang === l);
+            limit = lim;
+          } else {
+            const [lim] = this.args as [number];
+            limit = lim;
+          }
+          filtered.sort((a, b) => b.score - a.score || a.created_at - b.created_at);
+          return { results: filtered.slice(0, limit) };
+        },
+      };
+    },
+  };
+
+  inGet = true;
+  const cold = await rushGet({
+    request: new Request(`https://tohe-ulis.pages.dev/api/rush?date=${today}`),
+    env: { ROOMS: mockDb },
+  });
+  inGet = false;
+  assert.equal(cold.status, 200);
+  assert.equal(writesDuringGet, 0);
+
+  const p1 = await rushPost({
+    request: Object.assign(
+      new Request('https://tohe-ulis.pages.dev/api/rush', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'CF-Connecting-IP': '10.30.1.1' },
+        body: JSON.stringify({ id: 'rs_score_1', score: 960, ordersServed: 3, lang: 'en', dateKey: today }),
+      }),
+      { cf: { country: 'US' } },
+    ),
+    env: { ROOMS: mockDb },
+  });
+  assert.equal(p1.status, 200);
+
+  const p2 = await rushPost({
+    request: Object.assign(
+      new Request('https://tohe-ulis.pages.dev/api/rush', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'CF-Connecting-IP': '10.30.1.2' },
+        body: JSON.stringify({ id: 'rs_score_2', score: 1840, ordersServed: 5, lang: 'vi', dateKey: today }),
+      }),
+      { cf: { country: 'VN' } },
+    ),
+    env: { ROOMS: mockDb },
+  });
+  assert.equal(p2.status, 200);
+
+  inGet = true;
+  const board = await rushGet({
+    request: new Request(`https://tohe-ulis.pages.dev/api/rush?date=${today}`),
+    env: { ROOMS: mockDb },
+  });
+  inGet = false;
+  assert.equal(board.status, 200);
+  assert.equal(writesDuringGet, 0);
+  const boardJson = (await board.json()) as {
+    ok: boolean;
+    daily: Array<{ id: string; score: number; lang: string; country: string | null }>;
+    allTime: Array<{ id: string; score: number }>;
+  };
+  assert.equal(boardJson.daily.length, 2);
+  assert.equal(boardJson.daily[0].id, 'rs_score_2');
+  assert.equal(boardJson.daily[0].country, 'VN');
+  assert.equal(boardJson.daily[1].id, 'rs_score_1');
+  assert.equal(boardJson.allTime.length, 2);
+});
+
+test('test_plaza_strings_7_languages_zero_vn_leak', () => {
+  const vnDiacritics = /[ăâđêôơưĂÂĐÊÔƠƯáàảãạấầẩẫậắằẳẵặéèẻẽẹếềểễệíìỉĩịóòỏõọốồổỗộớờởỡợúùủũụứừửữựýỳỷỹỵ]/;
+  for (const lang of GAME_LANG_ORDER) {
+    const s = getPlazaStrings(lang);
+    assert.ok(PLAZA_STRINGS[lang]);
+    const sample = [
+      s.buttonLabel,
+      s.title,
+      s.subtitle,
+      s.tabGallery,
+      s.tabDaily,
+      s.tabRush,
+      s.filterAll,
+      s.shareToPlazaBtn,
+      s.dailyGlobalBadge(12),
+      s.rushOrdersUnit(5),
+      s.minutesAgo(3),
+    ];
+    for (const txt of sample) {
+      assert.ok(txt.trim().length > 0, `empty plaza string for ${lang}`);
+      if (lang !== 'vi' && lang !== 'fr') {
+        assert.equal(
+          vnDiacritics.test(txt),
+          false,
+          `unexpected Vietnamese diacritic in ${lang} plaza string: ${txt}`,
+        );
+      }
+    }
   }
 });

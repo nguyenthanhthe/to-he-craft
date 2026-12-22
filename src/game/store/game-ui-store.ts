@@ -21,6 +21,7 @@ import {
   type FolkBaseId,
 } from '@/atelier/engine/figurineDna';
 import { GAME_LANG_ORDER, type GameLangId } from '@/game/data/lexicon';
+import { submitDailyCompletion } from '@/lib/globalPlaza';
 import {
   STARTER_MASCOTS,
   getUnlockedMascotsForProgress,
@@ -413,11 +414,11 @@ export const useToHeGameStore = create<ToHeGameStore>()(
         })),
 
       markDailyCompleted: (dateKey) =>
-        set((s) =>
-          !dateKey || s.dailyCompletedDates.includes(dateKey)
-            ? s
-            : { dailyCompletedDates: [dateKey, ...s.dailyCompletedDates].slice(0, 90) },
-        ),
+        set((s) => {
+          if (!dateKey || s.dailyCompletedDates.includes(dateKey)) return s;
+          void submitDailyCompletion({ dateKey, lang: s.lang, mode: 'craft' });
+          return { dailyCompletedDates: [dateKey, ...s.dailyCompletedDates].slice(0, 90) };
+        }),
 
       markWordDiscovered: (lang, audioKey) =>
         set((s) => {

@@ -1,4 +1,5 @@
 import { ULIS_FACULTY_TRACKS, type FacultyTrackId } from '@/data/ulisMultilangData';
+import { submitDailyCompletion } from '@/lib/globalPlaza';
 import { SITE_CONFIG } from '@/lib/siteConfig';
 
 /**
@@ -267,6 +268,11 @@ export function recordDailyCompletion(
     cachedParsedProgress = nextState;
   }
   dailyListeners.forEach((listener) => listener());
+  void submitDailyCompletion({
+    dateKey: spec.dateKey,
+    lang: spec.trackId,
+    mode: 'nuance',
+  });
   return nextState;
 }
 

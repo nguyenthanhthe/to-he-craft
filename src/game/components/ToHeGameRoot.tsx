@@ -32,9 +32,11 @@ import { PostcardModal } from '@/atelier/components/PostcardModal';
 import { buildStudyPinUrl, normalizeWallCode } from '@/lib/routes';
 import { LandingScreen } from './LandingScreen';
 import { GameStallScreen, type PlayMode } from './GameStallScreen';
+import { GlobalPlazaModal, type PlazaTab } from './GlobalPlazaModal';
 import { PhotoBoothModal } from './PhotoBoothModal';
 import { PhrasebookModal } from './PhrasebookModal';
 import { FeedbackModal } from './FeedbackModal';
+import { fetchDailyCounter } from '@/lib/globalPlaza';
 
 const emptySubscribe = () => () => {};
 function readUrlSearch(): string {
@@ -108,6 +110,9 @@ export function ToHeGameRoot() {
     wallCode ? 'stage-express' : 'orders',
   );
   const [albumOpen, setAlbumOpen] = useState(false);
+  const [plazaOpen, setPlazaOpen] = useState(false);
+  const [plazaInitialTab, setPlazaInitialTab] = useState<PlazaTab>('gallery');
+  const [dailyGlobalCount, setDailyGlobalCount] = useState<number | null>(null);
   const [phrasebookOpen, setPhrasebookOpen] = useState(false);
   const [feedbackOpen, setFeedbackOpen] = useState(false);
   const [feedbackInitialStar, setFeedbackInitialStar] = useState(0);
@@ -129,6 +134,23 @@ export function ToHeGameRoot() {
   }, [albumOpen]);
   const todayKey = new Date().toISOString().slice(0, 10);
   const dailyCompletedToday = dailyCompletedDates.includes(todayKey);
+
+  useEffect(() => {
+    let cancelled = false;
+    void fetchDailyCounter(todayKey).then((res) => {
+      if (!cancelled && (res.ok || res.todayCount > 0)) {
+        setDailyGlobalCount(res.todayCount);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [todayKey]);
+
+  const openPlaza = (tab: PlazaTab = 'gallery') => {
+    setPlazaInitialTab(tab);
+    setPlazaOpen(true);
+  };
   const [audioState, setAudioState] = useState<{ muted: boolean; bgm: boolean }>({
     muted: false,
     bgm: true,
@@ -225,6 +247,7 @@ export function ToHeGameRoot() {
           collectionCount={collection.length}
           bestRushScore={bestRushScore}
           dailyCompletedToday={dailyCompletedToday}
+          dailyGlobalCount={dailyGlobalCount}
           coins={coins}
           onSelectLang={setLang}
           onCycleGloss={cycleGlossLang}
@@ -233,6 +256,7 @@ export function ToHeGameRoot() {
           onStartRush={() => startMode('rush')}
           onStartDaily={() => startMode('daily')}
           onStartFree={() => startMode('free')}
+          onOpenPlaza={() => openPlaza('gallery')}
           onOpenPhrasebook={() => setPhrasebookOpen(true)}
           onOpenFeedback={() => {
             setFeedbackInitialStar(0);
@@ -257,6 +281,7 @@ export function ToHeGameRoot() {
           glazeEnabled={glazeEnabled}
           bestRushScore={bestRushScore}
           dailyStreak={dailyCompletedDates.length}
+          dailyGlobalCount={dailyGlobalCount}
           showInitialCoach={hasHydrated && !coachSeen}
           collectionCount={collection.length}
           onGoHome={() => setView('landing')}
@@ -269,6 +294,7 @@ export function ToHeGameRoot() {
           onToggleGlaze={toggleGlaze}
           onDismissCoach={markCoachSeen}
           onOpenAlbum={() => setAlbumOpen(true)}
+          onOpenPlaza={(tab = 'gallery') => openPlaza(tab)}
           onOpenPhrasebook={() => setPhrasebookOpen(true)}
           onOpenFeedback={(initialStar = 0) => {
             setFeedbackInitialStar(initialStar);
@@ -276,7 +302,13 @@ export function ToHeGameRoot() {
           }}
           onDiscoverWord={markWordDiscovered}
           onRecordRushScore={recordRushScore}
-          onCompleteDaily={markDailyCompleted}
+          onCompleteDaily={(dateKey) => {
+            const alreadyDone = dailyCompletedDates.includes(dateKey);
+            markDailyCompleted(dateKey);
+            if (!alreadyDone) {
+              setDailyGlobalCount((prev) => (prev !== null ? prev + 1 : 1));
+            }
+          }}
           onSaveResult={(item) => addCollectionItem(item)}
           onApplyReward={applyCraftReward}
         />
@@ -483,6 +515,18 @@ export function ToHeGameRoot() {
         discoveredWordKeys={discoveredWordKeys}
         onDiscoverWord={markWordDiscovered}
         onClose={() => setPhrasebookOpen(false)}
+      />
+
+      {/* Global Plaza Gallery, Daily Craft Counter & 60s Rush Leaderboard */}
+      <GlobalPlazaModal
+        open={plazaOpen}
+        lang={lang}
+        initialTab={plazaInitialTab}
+        bestRushScore={bestRushScore}
+        dailyCompletedToday={dailyCompletedToday}
+        onStartDaily={() => startMode('daily')}
+        onDailyCountLoaded={(count) => setDailyGlobalCount(count)}
+        onClose={() => setPlazaOpen(false)}
       />
 
       {/* 5-Star Community Review & Feedback -> GitHub Issues */}

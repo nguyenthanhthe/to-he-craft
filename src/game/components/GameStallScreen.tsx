@@ -28,6 +28,7 @@ import {
   Eye,
   EyeOff,
   Flame,
+  Globe,
   Hand,
   HelpCircle,
   Home,
@@ -49,6 +50,7 @@ import {
   Sun,
   Sunset,
   Timer,
+  Trophy,
   Undo2,
   Volume2,
   VolumeX,
@@ -91,6 +93,9 @@ import {
 } from '@/game/data/lexicon';
 import { getUiStrings } from '@/game/data/uiStrings';
 import { getUiStringsV6 } from '@/game/data/uiStringsV6';
+import { getPlazaStrings } from '@/game/data/plazaStrings';
+import { submitRushScore, submitToGlobalPlaza } from '@/lib/globalPlaza';
+import type { PlazaTab } from './GlobalPlazaModal';
 import { playGameSfx, playNativeVoice, unlockAndStartBgm } from '@/game/audio/soundEngine';
 import {
   isVoiceRecognitionSupported,
@@ -216,6 +221,7 @@ interface GameStallScreenProps {
   glazeEnabled: boolean;
   bestRushScore: number;
   dailyStreak: number;
+  dailyGlobalCount?: number | null;
   showInitialCoach: boolean;
   collectionCount: number;
   onGoHome: () => void;
@@ -228,6 +234,7 @@ interface GameStallScreenProps {
   onToggleGlaze: () => void;
   onDismissCoach: () => void;
   onOpenAlbum: () => void;
+  onOpenPlaza?: (tab?: PlazaTab) => void;
   onOpenPhrasebook: () => void;
   onOpenFeedback: (initialStar?: number) => void;
   onDiscoverWord: (lang: GameLangId, audioKey: string) => void;
@@ -245,7 +252,7 @@ type MicFeedbackEvent =
   | { kind: 'no-speech' };
 
 function toStageLang(lang: GameLangId): AtelierLangId {
-  return lang === 'vi' ? 'en' : lang;
+  return lang;
 }
 
 /** Strip a leading step number ("1. Mix" -> "Mix") from stepper labels for compact reuse. */
@@ -308,6 +315,7 @@ export function GameStallScreen({
   glazeEnabled,
   bestRushScore,
   dailyStreak,
+  dailyGlobalCount = null,
   showInitialCoach,
   collectionCount,
   onGoHome,
@@ -320,6 +328,7 @@ export function GameStallScreen({
   onToggleGlaze,
   onDismissCoach,
   onOpenAlbum,
+  onOpenPlaza,
   onOpenPhrasebook,
   onOpenFeedback,
   onDiscoverWord,
@@ -330,6 +339,7 @@ export function GameStallScreen({
 }: GameStallScreenProps) {
   const ui = getUiStrings(lang);
   const ui6 = getUiStringsV6(lang);
+  const plazaUi = getPlazaStrings(lang);
   const langProfile = GAME_LANG_PROFILES[lang];
   const isRush = playMode === 'rush';
   const isScored = playMode === 'orders' || playMode === 'daily';
@@ -411,6 +421,8 @@ export function GameStallScreen({
   const [photoBoothOpen, setPhotoBoothOpen] = useState(false);
   const [stagePlanted, setStagePlanted] = useState(false);
   const [stageSubmitting, setStageSubmitting] = useState(false);
+  const [plazaShared, setPlazaShared] = useState(false);
+  const [plazaSubmitting, setPlazaSubmitting] = useState(false);
   const [undoStack, setUndoStack] = useState<CraftSnapshot[]>([]);
   const [dragAcc, setDragAcc] = useState<AccDragState | null>(null);
   const [ghostOverBench, setGhostOverBench] = useState(false);
@@ -453,11 +465,17 @@ export function GameStallScreen({
   const [rushServed, setRushServed] = useState<number>(0);
   const [rushFinished, setRushFinished] = useState<boolean>(false);
   const [rushNewRecord, setRushNewRecord] = useState<boolean>(false);
+  const [rushSubmitted, setRushSubmitted] = useState<boolean>(false);
   const rushScoreRef = useRef<number>(0);
+  const rushServedRef = useRef<number>(0);
 
   useEffect(() => {
     rushScoreRef.current = rushScore;
   }, [rushScore]);
+
+  useEffect(() => {
+    rushServedRef.current = rushServed;
+  }, [rushServed]);
 
   const rushSecs = isRush ? Math.max(0, Math.ceil((rushDeadline - rushNow) / 1000)) : 0;
   const patiencePct = isRush
@@ -508,6 +526,7 @@ export function GameStallScreen({
       setMicEvent(null);
       setUndoStack([]);
       setClueRevealed(false);
+      setPlazaShared(false);
       setDragAcc(null);
       setDna(createOrderDna(lang, (Date.now() ^ (nextIdx * 9973)) >>> 0));
       setResetSimTick((t) => t + 1);
@@ -526,14 +545,24 @@ export function GameStallScreen({
         window.clearInterval(id);
         setRushFinished(true);
         const finalScore = rushScoreRef.current;
+        const finalServed = rushServedRef.current;
         if (finalScore > bestRushScore && finalScore > 0) setRushNewRecord(true);
         onRecordRushScore(finalScore);
+        if (finalScore > 0) {
+          void submitRushScore({
+            score: finalScore,
+            ordersServed: finalServed,
+            lang,
+          }).then((res) => {
+            if (res.ok) setRushSubmitted(true);
+          });
+        }
         playGameSfx('sfx-celebrate', 0.72);
         fireHeritageConfetti(finalScore >= 600 ? 'grand' : 'normal');
       }
     }, 250);
     return () => window.clearInterval(id);
-  }, [bestRushScore, isRush, onRecordRushScore, rushDeadline, rushFinished]);
+  }, [bestRushScore, isRush, lang, onRecordRushScore, rushDeadline, rushFinished]);
 
   // Guest walks away when patience runs out (combo breaks, next guest arrives)
   const patienceExpired = isRush && !rushFinished && patiencePct <= 0;
@@ -1007,6 +1036,7 @@ export function GameStallScreen({
     setRushServed(0);
     setRushFinished(false);
     setRushNewRecord(false);
+    setRushSubmitted(false);
     const now = Date.now();
     setRushNow(now);
     setGuestStartAt(now);
@@ -1030,6 +1060,7 @@ export function GameStallScreen({
     setDyeB(p2);
     setMascotPicked(true);
     setSculpt(null);
+    setPlazaShared(false);
     setDna(
       createDefaultDna({
         baseId,
@@ -1101,6 +1132,26 @@ export function GameStallScreen({
       });
     }
   }, [culturalStory.titleEn, culturalStory.titleVi, dna, lang, langProfile.handoverCards, onSaveResult, stagePlanted, stageSubmitting, wallCode]);
+
+  const handleShareToPlaza = useCallback(async () => {
+    if (plazaSubmitting || plazaShared) return;
+    setPlazaSubmitting(true);
+    playGameSfx('sfx-whistle-tote', 0.7);
+    const res = await submitToGlobalPlaza({
+      ...dna,
+      mix: Math.max(dna.mix, 100),
+      lang: toStageLang(lang),
+    });
+    setPlazaSubmitting(false);
+    if (res.ok) {
+      setPlazaShared(true);
+      setCelebrationTick((t) => t + 1);
+      fireHeritageConfetti('normal');
+      pushToast(plazaUi.sharedToast, 'green');
+    } else {
+      pushToast(plazaUi.shareFailedToast, 'gold');
+    }
+  }, [dna, lang, plazaShared, plazaSubmitting, plazaUi.shareFailedToast, plazaUi.sharedToast, pushToast]);
 
   const shuffledCards = useMemo(() => {
     const shift = orderIdx % 3;
@@ -1308,6 +1359,21 @@ export function GameStallScreen({
               <Volume2 className="size-4.5" aria-hidden="true" />
             )}
           </button>
+          {onOpenPlaza && (
+            <button
+              type="button"
+              data-testid="stall-plaza-btn"
+              onClick={() => {
+                playGameSfx('sfx-bamboo-tap', 0.5);
+                onOpenPlaza('gallery');
+              }}
+              aria-label={plazaUi.buttonAria}
+              title={plazaUi.buttonLabel}
+              className="teak-btn inline-flex size-9 items-center justify-center rounded-xl sm:size-10"
+            >
+              <Globe className="size-4 text-[#C93B2B]" aria-hidden="true" />
+            </button>
+          )}
           <button
             type="button"
             data-testid="stall-phrasebook-btn"
@@ -1710,23 +1776,40 @@ export function GameStallScreen({
                       <span className="rounded-full bg-[#C93B2B] px-2 py-0.5 text-[10px] text-white">{ui6.rushNewRecordBadge}</span>
                     )}
                   </div>
+                  {rushSubmitted && (
+                    <p className="text-[11px] font-bold text-[#15803D]">{plazaUi.rushSubmittedNote}</p>
+                  )}
                 </div>
                 <InlineStarRatingBar lang={lang} onPickStar={(s) => onOpenFeedback(s)} />
-                <div className="grid grid-cols-2 gap-2">
+                <div className={cn('grid gap-2', onOpenPlaza ? 'grid-cols-3' : 'grid-cols-2')}>
                   <button
                     type="button"
                     onClick={() => onSwitchPlayMode('orders')}
-                    className="teak-btn inline-flex min-h-11 items-center justify-center gap-1.5 rounded-xl px-3 text-xs font-bold"
+                    className="teak-btn inline-flex min-h-11 items-center justify-center gap-1.5 rounded-xl px-2.5 text-xs font-bold"
                   >
-                    <span>{ui6.rushBackOrdersBtn}</span>
+                    <span className="truncate">{ui6.rushBackOrdersBtn}</span>
                   </button>
+                  {onOpenPlaza && (
+                    <button
+                      type="button"
+                      data-testid="rush-open-plaza-btn"
+                      onClick={() => {
+                        playGameSfx('sfx-bamboo-tap', 0.5);
+                        onOpenPlaza('rush');
+                      }}
+                      className="teak-btn inline-flex min-h-11 items-center justify-center gap-1.5 rounded-xl px-2.5 text-xs font-bold"
+                    >
+                      <Trophy className="size-4 text-[#916033]" aria-hidden="true" />
+                      <span className="truncate">{plazaUi.rushViewLeaderboardBtn}</span>
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={handleRestartRush}
-                    className="lacquer-btn inline-flex min-h-11 items-center justify-center gap-1.5 rounded-xl px-3 text-xs font-extrabold"
+                    className="lacquer-btn inline-flex min-h-11 items-center justify-center gap-1.5 rounded-xl px-2.5 text-xs font-extrabold"
                   >
                     <Flame className="size-4" aria-hidden="true" />
-                    <span>{ui6.rushPlayAgainBtn}</span>
+                    <span className="truncate">{ui6.rushPlayAgainBtn}</span>
                   </button>
                 </div>
               </div>
@@ -2225,6 +2308,22 @@ export function GameStallScreen({
                         <span>{ui.savePostcardFullBtn}</span>
                       </button>
                     </div>
+                    <button
+                      type="button"
+                      data-testid="share-plaza-btn"
+                      disabled={plazaSubmitting || plazaShared}
+                      onClick={() => void handleShareToPlaza()}
+                      className="teak-btn inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-xl px-4 text-xs font-bold disabled:opacity-65"
+                    >
+                      <Globe className="size-4 text-[#C93B2B]" aria-hidden="true" />
+                      <span>
+                        {plazaSubmitting
+                          ? plazaUi.sharingToPlazaBtn
+                          : plazaShared
+                            ? plazaUi.sharedToPlazaBtn
+                            : plazaUi.shareToPlazaBtn}
+                      </span>
+                    </button>
                     {wallCode && (
                       <button
                         type="button"
@@ -2246,7 +2345,12 @@ export function GameStallScreen({
                           {playMode === 'daily' && (
                             <span className="inline-flex items-center gap-1 rounded-full bg-[#E3F6E8] px-2 py-0.5 font-mono text-[9px] font-extrabold text-[#14532D]">
                               <CalendarCheck className="size-2.5" aria-hidden="true" />
-                              <span>{ui6.dailyClearedBadge}</span>
+                              <span>
+                                {ui6.dailyClearedBadge}
+                                {dailyGlobalCount !== null && dailyGlobalCount > 0
+                                  ? ` · ${plazaUi.dailyGlobalBadge(dailyGlobalCount)}`
+                                  : ''}
+                              </span>
                             </span>
                           )}
                           {earnedVoiceBadge && (
@@ -2322,6 +2426,23 @@ export function GameStallScreen({
 
                     <InlineStarRatingBar lang={lang} onPickStar={(s) => onOpenFeedback(s)} />
                     </div>
+
+                    <button
+                      type="button"
+                      data-testid="share-plaza-btn"
+                      disabled={plazaSubmitting || plazaShared}
+                      onClick={() => void handleShareToPlaza()}
+                      className="teak-btn inline-flex min-h-10 w-full shrink-0 items-center justify-center gap-1.5 rounded-xl px-3 text-xs font-bold disabled:opacity-65"
+                    >
+                      <Globe className="size-4 text-[#C93B2B]" aria-hidden="true" />
+                      <span>
+                        {plazaSubmitting
+                          ? plazaUi.sharingToPlazaBtn
+                          : plazaShared
+                            ? plazaUi.sharedToPlazaBtn
+                            : plazaUi.shareToPlazaBtn}
+                      </span>
+                    </button>
 
                     <div className="mt-auto grid shrink-0 grid-cols-3 gap-1.5">
                       <button
