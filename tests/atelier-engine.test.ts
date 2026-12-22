@@ -6,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import './craft-session.test';
 import './studio-entry.test';
+import './pwa.test';
 
 import {
   FOLK_ORDER_PRESETS,
@@ -1937,7 +1938,10 @@ test('test_harden_out_secret_scan_and_no_obfuscation', () => {
 
   assert.equal(pkg.dependencies?.['javascript-obfuscator'], undefined);
   assert.equal(pkg.devDependencies?.['javascript-obfuscator'], undefined);
-  assert.equal(pkg.scripts?.build, 'next build && node scripts/harden-out.mjs');
+  assert.equal(
+    pkg.scripts?.build,
+    'next build && node scripts/build-sw.mjs && node scripts/harden-out.mjs',
+  );
   assert.equal(pkg.scripts?.['build:plain'], 'next build');
 
   const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'tohe-harden-test-'));
