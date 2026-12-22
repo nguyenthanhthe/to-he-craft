@@ -506,13 +506,14 @@ p {
     color: var(--ink);
   }
 
-  /* Honey bamboo secondary button (paper face, bamboo press edge). */
+  /* Honey bamboo secondary button (warm parchment face, carved bamboo press edge). */
   .teak-btn {
     cursor: pointer;
-    background: linear-gradient(180deg, #FFFDF8 0%, #F6ECDA 100%);
-    border: 1px solid var(--paper-border);
+    background: linear-gradient(180deg, #FAF0D8 0%, #ECD7AE 100%);
+    border: 1.5px solid #C6A063;
     box-shadow:
-      0 3px 0 var(--paper-edge),
+      inset 0 1px 0 #FEF6E4,
+      0 3px 0 #B88F52,
       0 6px 14px -10px rgba(74, 48, 20, 0.45);
     color: var(--ink);
     transition:
@@ -523,13 +524,13 @@ p {
   }
 
   .teak-btn:hover:not(:disabled) {
-    border-color: var(--bamboo);
-    background: linear-gradient(180deg, #FFFFFF 0%, #FAF1E0 100%);
+    border-color: #A87B3E;
+    background: linear-gradient(180deg, #FBF2DD 0%, #F1DFBA 100%);
   }
 
   .teak-btn:active:not(:disabled) {
     transform: translateY(2px);
-    box-shadow: 0 1px 0 var(--paper-edge);
+    box-shadow: 0 1px 0 #B88F52;
   }
 
   /* Vermilion lacquer primary CTA with real press depth. */
