@@ -1,4 +1,5 @@
 import type { MetadataRoute } from 'next';
+import { DEFAULT_SEO_LOCALE } from '@/lib/seoLocales';
 import { SITE_CONFIG } from '@/lib/siteConfig';
 
 export const dynamic = 'force-static';
@@ -14,7 +15,7 @@ export default function manifest(): MetadataRoute.Manifest {
     background_color: '#F7F5EE',
     theme_color: '#1D4ED8',
     categories: ['education'],
-    lang: 'vi',
+    lang: DEFAULT_SEO_LOCALE.htmlLang,
     icons: [
       {
         src: '/icon.svg',

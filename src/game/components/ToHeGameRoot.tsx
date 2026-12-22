@@ -30,6 +30,7 @@ import { mixPigments } from '@/atelier/engine/pigmentRecipes';
 import type { PostcardPayload } from '@/atelier/engine/postcardExporter';
 import { PostcardModal } from '@/atelier/components/PostcardModal';
 import { buildStudyPinUrl, normalizeWallCode } from '@/lib/routes';
+import { detectUrlGameLang, type SeoGameLangId } from '@/lib/seoLocales';
 import { LandingScreen } from './LandingScreen';
 import { GameStallScreen, type PlayMode } from './GameStallScreen';
 import { PhotoBoothModal } from './PhotoBoothModal';
@@ -40,6 +41,15 @@ const emptySubscribe = () => () => {};
 function readUrlSearch(): string {
   if (typeof window === 'undefined') return '';
   return window.location.search;
+}
+function readUrlPathname(): string {
+  if (typeof window === 'undefined') return '/';
+  return window.location.pathname;
+}
+function readInjectedInitialLang(): SeoGameLangId | null {
+  if (typeof window === 'undefined') return null;
+  const candidate = window.__TOHE_INITIAL_LANG__?.gameLang;
+  return candidate ?? null;
 }
 
 const HTML_LANG: Record<GameLangId, string> = {
@@ -67,15 +77,18 @@ const CLAY_THUMB: Record<string, string> = {
 
 export function ToHeGameRoot() {
   const searchStr = useSyncExternalStore(emptySubscribe, readUrlSearch, () => '');
-  const { wallCode, legacyPin } = useMemo(() => {
+  const pathnameStr = useSyncExternalStore(emptySubscribe, readUrlPathname, () => '/');
+  const { wallCode, legacyPin, initialUrlLang } = useMemo(() => {
     const params = new URLSearchParams(searchStr);
     const normWall = normalizeWallCode(params.get('wall') ?? '');
     const rawPin = (params.get('pin') ?? '').replace(/\D/g, '');
+    const detectedLang = detectUrlGameLang(pathnameStr, searchStr) ?? readInjectedInitialLang();
     return {
       wallCode: normWall.length === 6 ? normWall : '',
       legacyPin: rawPin.length === 6 ? rawPin : '',
+      initialUrlLang: detectedLang as GameLangId | null,
     };
-  }, [searchStr]);
+  }, [pathnameStr, searchStr]);
 
   const lang = useToHeGameStore((s) => s.lang);
   const glossLang = useToHeGameStore((s) => s.glossLang);
@@ -145,6 +158,18 @@ export function ToHeGameRoot() {
     }
     return unsub;
   }, [wallCode]);
+
+  const appliedUrlLangRef = useRef(false);
+
+  // Apply explicit URL path (/ko/, /ja/, ...) or ?lang= language once on hydration
+  // while preserving ?wall= and ?pin= flows and allowing manual switches afterward.
+  useEffect(() => {
+    if (!initialUrlLang || appliedUrlLangRef.current) return;
+    setLang(initialUrlLang);
+    if (hasHydrated) {
+      appliedUrlLangRef.current = true;
+    }
+  }, [initialUrlLang, hasHydrated, setLang]);
 
   // Silent backward-compatibility forward for legacy classroom QR (`/?pin=XXXXXX`)
   useEffect(() => {

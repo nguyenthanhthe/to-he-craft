@@ -7,6 +7,27 @@ import type { CraftSession } from '@/game/engine/craftSession';
 import { CraftFilm } from './CraftFilm';
 import { STUDIO_COPY, type StudioLang } from './copy';
 import { StudioLangToggle } from './StudioLangToggle';
+import { detectUrlGameLang, type SeoGameLangId } from '@/lib/seoLocales';
+
+declare global {
+  interface Window {
+    __TOHE_INITIAL_LANG__?: {
+      gameLang?: SeoGameLangId;
+      htmlLang?: string;
+      urlSlug?: string;
+      source?: 'path' | 'query';
+    };
+  }
+}
+
+function readInitialStudioLang(): StudioLang {
+  if (typeof window === 'undefined') return 'vi';
+  const explicit =
+    window.__TOHE_INITIAL_LANG__?.gameLang ??
+    detectUrlGameLang(window.location.pathname, window.location.search);
+  if (!explicit) return 'vi';
+  return explicit === 'vi' ? 'vi' : 'en';
+}
 
 const StudioLanguageContext = createContext<StudioLang>('vi');
 
@@ -24,7 +45,7 @@ function StudioLoading() {
 type Scene = 'film' | 'modes' | CraftSession['mode'];
 
 export function StudioApp() {
-  const [lang, setLang] = useState<StudioLang>('vi');
+  const [lang, setLang] = useState<StudioLang>(readInitialStudioLang);
   const [scene, setScene] = useState<Scene>('film');
   const finish = useCallback(() => setScene('modes'), []);
 

@@ -2,6 +2,16 @@ import type { Metadata, Viewport } from "next";
 import { Fraunces, JetBrains_Mono, Plus_Jakarta_Sans } from "next/font/google";
 import "./globals.css";
 import { SITE_CONFIG } from "@/lib/siteConfig";
+import {
+  DEFAULT_SEO_LOCALE,
+  SEO_OG_IMAGE_HEIGHT,
+  SEO_OG_IMAGE_WIDTH,
+  SEO_SITE_URL,
+  buildCanonicalUrl,
+  buildHreflangAlternates,
+  buildVideoGameJsonLd,
+  serializeJsonLdScript,
+} from "@/lib/seoLocales";
 
 const jakarta = Plus_Jakarta_Sans({
   variable: "--font-sans",
@@ -27,33 +37,58 @@ export const viewport: Viewport = {
   colorScheme: "light",
 };
 
-const pageTitle = "Tò He Studio — Nặn Tò He bột gạo Việt Nam";
-const pageDescription =
-  "Tò He Studio: nặn Tò He bột gạo Việt Nam trong xưởng 3D trực tiếp — trộn màu tự nhiên, tạo hình 10 mẫu Tò He, chạm khắc, phủ men và trao tặng.";
+const defaultCanonicalUrl = buildCanonicalUrl(DEFAULT_SEO_LOCALE, "default", SEO_SITE_URL);
+const defaultJsonLd = serializeJsonLdScript(
+  buildVideoGameJsonLd(DEFAULT_SEO_LOCALE, defaultCanonicalUrl, SEO_SITE_URL),
+);
 
 export const metadata: Metadata = {
   metadataBase: new URL(SITE_CONFIG.url),
-  title: pageTitle,
-  description: pageDescription,
+  title: DEFAULT_SEO_LOCALE.title,
+  description: DEFAULT_SEO_LOCALE.description,
   authors: SITE_CONFIG.authors.map((author) => ({
     name: `${author.name} (${author.role})`,
   })),
+  alternates: {
+    canonical: "/",
+    languages: buildHreflangAlternates(SEO_SITE_URL),
+  },
   openGraph: {
     type: "website",
-    locale: "vi_VN",
-    url: SITE_CONFIG.url,
-    siteName: "Tò He Studio",
-    title: pageTitle,
-    description: pageDescription,
+    locale: DEFAULT_SEO_LOCALE.ogLocale,
+    url: defaultCanonicalUrl,
+    siteName: DEFAULT_SEO_LOCALE.siteName,
+    title: DEFAULT_SEO_LOCALE.title,
+    description: DEFAULT_SEO_LOCALE.description,
+    images: [
+      {
+        url: DEFAULT_SEO_LOCALE.ogImagePath,
+        width: SEO_OG_IMAGE_WIDTH,
+        height: SEO_OG_IMAGE_HEIGHT,
+        alt: DEFAULT_SEO_LOCALE.ogImageAlt,
+      },
+    ],
+  },
+  twitter: {
+    card: "summary_large_image",
+    title: DEFAULT_SEO_LOCALE.title,
+    description: DEFAULT_SEO_LOCALE.description,
+    images: [DEFAULT_SEO_LOCALE.ogImagePath],
   },
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
     <html
-      lang="vi"
+      lang={DEFAULT_SEO_LOCALE.htmlLang}
       className={`${jakarta.variable} ${fraunces.variable} ${jetbrainsMono.variable} h-full antialiased`}
     >
+      <head>
+        <script
+          type="application/ld+json"
+          dangerouslySetInnerHTML={{ __html: defaultJsonLd }}
+        />
+      </head>
       <body className="min-h-full flex flex-col">{children}</body>
     </html>
   );
