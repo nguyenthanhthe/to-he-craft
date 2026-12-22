@@ -1459,7 +1459,7 @@ export function GameBenchCanvas({
   const sculptActive = phase === 'sculpt' && mascotPicked && sculptChallenge && !sculptChallenge.completed;
 
   const pill =
-    'pointer-events-none inline-flex min-w-0 items-center gap-1.5 rounded-full border border-[#DFD2B8] bg-[#FFFDF8]/95 px-3 py-1.5 text-[11px] font-bold text-[#1C140D] shadow-[0_2px_0_#CBB896]';
+    'pointer-events-none inline-flex min-w-0 items-center gap-1.5 rounded-full border-[1.5px] border-[#C6A063] bg-[#F7E7C6]/95 px-3 py-1.5 text-[11px] font-bold text-[#2B170B] shadow-[inset_0_1px_0_#FEF6E4,0_2px_0_#B88F52]';
 
   return (
     <div
