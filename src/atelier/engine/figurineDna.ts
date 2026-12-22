@@ -5,6 +5,13 @@
  */
 import { z } from 'zod';
 import { PIGMENT_IDS, type PigmentId } from './pigmentRecipes';
+import {
+  MAX_SCULPT_OPS,
+  sanitizeClaySculptOps,
+  type ClaySculptOp,
+} from '@/game/engine/tohe3d/clayBrushEngine';
+
+export { MAX_SCULPT_OPS, type ClaySculptOp };
 
 export const FOLK_BASE_IDS = [
   'carp',
@@ -64,7 +71,7 @@ export type GrooveStroke =
 export const MAX_GROOVE_PITCH = 0.5;
 
 export interface FigurineDNA {
-  v: 1;
+  v: 1 | 2;
   baseId: FolkBaseId;
   p1: PigmentId;
   p2: PigmentId;
@@ -73,13 +80,17 @@ export interface FigurineDNA {
   faceId: FaceId;
   accId: AccessoryId;
   grooves: GrooveStroke[];
+  /** Optional quantized 3D clay brush sculpting ops (DNA v2). */
+  ops?: ClaySculptOp[];
   lang: AtelierLangId;
   tier: PolitenessTier;
   seed: number;
 }
 
 export const MAX_DNA_BYTES = 400;
+export const MAX_DNA_V2_BYTES = 2048;
 export const MAX_GROOVES = 6;
+export const MAX_GROOVES_V2 = 24;
 
 const grooveCoordSchema = z.number().int().min(0).max(255);
 const grooveStroke4Schema = z.tuple([
@@ -98,7 +109,17 @@ const grooveStroke6Schema = z.tuple([
 ]);
 const grooveStrokeSchema = z.union([grooveStroke4Schema, grooveStroke6Schema]);
 
-export const FigurineDnaSchema = z
+const sculptOpSchema = z.tuple([
+  z.number().int().min(0).max(3),
+  z.number().int().min(0).max(255),
+  z.number().int().min(0).max(255),
+  z.number().int().min(0).max(255),
+  z.number().int().min(1).max(255),
+  z.number().int().min(1).max(255),
+  z.number().int().min(0).max(1),
+]);
+
+const FigurineDnaV1Schema = z
   .object({
     v: z.literal(1),
     baseId: z.enum(FOLK_BASE_IDS),
@@ -114,6 +135,29 @@ export const FigurineDnaSchema = z
     seed: z.number().int().min(0).max(4294967295),
   })
   .strict();
+
+const FigurineDnaV2Schema = z
+  .object({
+    v: z.literal(2),
+    baseId: z.enum(FOLK_BASE_IDS),
+    p1: z.enum(PIGMENT_IDS),
+    p2: z.enum(PIGMENT_IDS),
+    mix: z.number().int().min(0).max(100),
+    squash: z.number().int().min(-30).max(30),
+    faceId: z.enum(FACE_IDS),
+    accId: z.enum(ACCESSORY_IDS),
+    grooves: z.array(grooveStrokeSchema).max(MAX_GROOVES_V2),
+    ops: z.array(sculptOpSchema).max(MAX_SCULPT_OPS).optional(),
+    lang: z.enum(ATELIER_LANG_IDS),
+    tier: z.enum(POLITENESS_TIERS),
+    seed: z.number().int().min(0).max(4294967295),
+  })
+  .strict();
+
+export const FigurineDnaSchema = z.discriminatedUnion('v', [
+  FigurineDnaV1Schema,
+  FigurineDnaV2Schema,
+]);
 
 export function utf8ByteLength(text: string): number {
   return new TextEncoder().encode(text).length;
@@ -217,7 +261,7 @@ export function normalizeGrooveStroke(
 export function parseFigurineDna(raw: unknown): FigurineDNA {
   let obj: Record<string, unknown> | null = null;
   if (typeof raw === 'string') {
-    if (utf8ByteLength(raw) > MAX_DNA_BYTES * 2) return createDefaultDna();
+    if (utf8ByteLength(raw) > MAX_DNA_V2_BYTES * 2) return createDefaultDna();
     try {
       const parsed = JSON.parse(raw);
       if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
@@ -233,14 +277,17 @@ export function parseFigurineDna(raw: unknown): FigurineDNA {
   if (!obj) return createDefaultDna();
 
   // Unknown future versions fall back cleanly to valid defaults.
-  if (obj.v !== undefined && obj.v !== 1) {
+  if (obj.v !== undefined && obj.v !== 1 && obj.v !== 2) {
     return createDefaultDna();
   }
+
+  const isV2 = obj.v === 2 || (Array.isArray(obj.ops) && obj.ops.length > 0);
+  const grooveCap = isV2 ? MAX_GROOVES_V2 : MAX_GROOVES;
 
   const rawGrooves = Array.isArray(obj.grooves) ? obj.grooves : [];
   const cleanGrooves: GrooveStroke[] = [];
   for (const stroke of rawGrooves) {
-    if (cleanGrooves.length >= MAX_GROOVES) break;
+    if (cleanGrooves.length >= grooveCap) break;
     if (Array.isArray(stroke) && (stroke.length === 4 || stroke.length === 6)) {
       const nums = stroke.map((v) =>
         typeof v === 'number' && Number.isFinite(v)
@@ -253,8 +300,10 @@ export function parseFigurineDna(raw: unknown): FigurineDNA {
     }
   }
 
-  return {
-    v: 1,
+  const cleanOps = isV2 ? sanitizeClaySculptOps(obj.ops, MAX_SCULPT_OPS) : [];
+
+  const result: FigurineDNA = {
+    v: isV2 ? 2 : 1,
     baseId: pickEnum(obj.baseId, FOLK_BASE_IDS, 'carp'),
     p1: pickEnum(obj.p1, PIGMENT_IDS, 'gac'),
     p2: pickEnum(obj.p2, PIGMENT_IDS, 'hoe'),
@@ -263,32 +312,53 @@ export function parseFigurineDna(raw: unknown): FigurineDNA {
     faceId: pickEnum(obj.faceId, FACE_IDS, 'smile'),
     accId: pickEnum(obj.accId, ACCESSORY_IDS, 'none'),
     grooves: cleanGrooves,
+    ...(isV2 && cleanOps.length > 0 ? { ops: cleanOps } : {}),
     lang: pickEnum(obj.lang, ATELIER_LANG_IDS, 'en'),
     tier: pickEnum(obj.tier, POLITENESS_TIERS, 'friendly'),
     seed: clampInt(obj.seed, 0, 4294967295, 20260831),
   };
+
+  return result;
 }
 
-/** Serialize DNA to compact canonical JSON guaranteed <= 400 UTF-8 bytes. */
+/** Serialize DNA to compact canonical JSON guaranteed <= MAX_DNA_BYTES (v1) or <= MAX_DNA_V2_BYTES (v2). */
 export function serializeFigurineDna(dna: FigurineDNA): string {
   const safe = parseFigurineDna(dna);
+  const byteCap = safe.v === 2 ? MAX_DNA_V2_BYTES : MAX_DNA_BYTES;
   const compact = JSON.stringify(safe);
-  if (utf8ByteLength(compact) <= MAX_DNA_BYTES) return compact;
+  if (utf8ByteLength(compact) <= byteCap) return compact;
+  if (safe.v === 2) {
+    let ops = safe.ops ? [...safe.ops] : [];
+    let grooves = [...safe.grooves];
+    while (ops.length > 0 || grooves.length > 3) {
+      if (ops.length > 0) ops = ops.slice(0, Math.max(0, ops.length - 4));
+      else grooves = grooves.slice(0, Math.max(3, grooves.length - 2));
+      const candidate: FigurineDNA = {
+        ...safe,
+        grooves,
+        ...(ops.length > 0 ? { ops } : {}),
+      };
+      if (ops.length === 0) delete candidate.ops;
+      const out = JSON.stringify(candidate);
+      if (utf8ByteLength(out) <= byteCap) return out;
+    }
+  }
   // Drop trailing grooves if an unexpected encoding exceeded cap.
   const trimmed: FigurineDNA = { ...safe, grooves: safe.grooves.slice(0, 3) };
+  delete trimmed.ops;
   return JSON.stringify(trimmed);
 }
 
 /**
  * Strict validation gate for `/api/wall` and external payloads.
- * Rejects unknown keys, free-text injection, unsupported versions, bad grooves, and >400B strings.
+ * Rejects unknown keys, free-text injection, unsupported versions, bad grooves/ops, and oversized strings.
  */
 export function validateStrictDnaPayload(
   raw: unknown,
 ): { ok: true; dna: FigurineDNA; json: string } | { ok: false; error: string } {
   let candidate: unknown = raw;
   if (typeof raw === 'string') {
-    if (utf8ByteLength(raw) > MAX_DNA_BYTES) {
+    if (utf8ByteLength(raw) > MAX_DNA_V2_BYTES) {
       return { ok: false, error: 'dna_too_large' };
     }
     try {
@@ -303,30 +373,59 @@ export function validateStrictDnaPayload(
     return { ok: false, error: 'dna_schema_invalid' };
   }
 
+  const byteCap = parsed.data.v === 2 ? MAX_DNA_V2_BYTES : MAX_DNA_BYTES;
   const json = JSON.stringify(parsed.data);
-  if (utf8ByteLength(json) > MAX_DNA_BYTES) {
+  if (utf8ByteLength(json) > byteCap) {
+    return { ok: false, error: 'dna_too_large' };
+  }
+  if (typeof raw === 'string' && utf8ByteLength(raw) > byteCap) {
     return { ok: false, error: 'dna_too_large' };
   }
 
-  const dna: FigurineDNA = {
-    v: 1,
-    baseId: parsed.data.baseId,
-    p1: parsed.data.p1,
-    p2: parsed.data.p2,
-    mix: parsed.data.mix,
-    squash: parsed.data.squash,
-    faceId: parsed.data.faceId,
-    accId: parsed.data.accId,
-    grooves: parsed.data.grooves.map(
-      (g): GrooveStroke =>
-        g.length === 6
-          ? [g[0], g[1], g[2], g[3], g[4], g[5]]
-          : [g[0], g[1], g[2], g[3]],
-    ),
-    lang: parsed.data.lang,
-    tier: parsed.data.tier,
-    seed: parsed.data.seed,
-  };
+  const grooves = parsed.data.grooves.map(
+    (g): GrooveStroke =>
+      g.length === 6
+        ? [g[0], g[1], g[2], g[3], g[4], g[5]]
+        : [g[0], g[1], g[2], g[3]],
+  );
+
+  const dna: FigurineDNA =
+    parsed.data.v === 2
+      ? {
+          v: 2,
+          baseId: parsed.data.baseId,
+          p1: parsed.data.p1,
+          p2: parsed.data.p2,
+          mix: parsed.data.mix,
+          squash: parsed.data.squash,
+          faceId: parsed.data.faceId,
+          accId: parsed.data.accId,
+          grooves,
+          ...(parsed.data.ops && parsed.data.ops.length > 0
+            ? {
+                ops: parsed.data.ops.map(
+                  (op): ClaySculptOp => [op[0], op[1], op[2], op[3], op[4], op[5], op[6]],
+                ),
+              }
+            : {}),
+          lang: parsed.data.lang,
+          tier: parsed.data.tier,
+          seed: parsed.data.seed,
+        }
+      : {
+          v: 1,
+          baseId: parsed.data.baseId,
+          p1: parsed.data.p1,
+          p2: parsed.data.p2,
+          mix: parsed.data.mix,
+          squash: parsed.data.squash,
+          faceId: parsed.data.faceId,
+          accId: parsed.data.accId,
+          grooves,
+          lang: parsed.data.lang,
+          tier: parsed.data.tier,
+          seed: parsed.data.seed,
+        };
 
   return { ok: true, dna, json };
 }

@@ -25,10 +25,11 @@ export function shouldPerformSurfaceRaycast(
   pointerOver: boolean,
   isOrbiting: boolean,
   paintActive = false,
+  brushActive = false,
 ): boolean {
   if (!pointerOver || isOrbiting) return false;
   if (phase === 'serve') return false;
-  if (phase === 'style' && !combActive && !paintActive) return false;
+  if (phase === 'style' && !combActive && !paintActive && !brushActive) return false;
   return true;
 }
 
@@ -41,9 +42,10 @@ export function resolveBenchCursorClass(
   combActive: boolean,
   overClay3D: boolean,
   paintActive = false,
+  brushActive = false,
 ): string {
   if (!interactive) return 'pointer-events-none cursor-default';
-  if (phase === 'serve' || (phase === 'style' && !combActive && !paintActive)) {
+  if (phase === 'serve' || (phase === 'style' && !combActive && !paintActive && !brushActive)) {
     return 'cursor-grab active:cursor-grabbing';
   }
   return overClay3D ? 'cursor-none' : 'cursor-crosshair';

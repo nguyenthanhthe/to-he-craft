@@ -11,6 +11,12 @@ import {
   type ClayPartChannel,
   type ClayPartColors,
 } from '@/game/engine/tohe3d/clayMaterials';
+import {
+  isValidClaySculptOp,
+  MAX_SCULPT_OPS,
+  sanitizeClaySculptOps,
+  type ClaySculptOp,
+} from '@/game/engine/tohe3d/clayBrushEngine';
 import { STUDIO_FINISH_IDS, type StudioFinishId } from './studioEconomy';
 import {
   STUDIO_ACCESSORIES,
@@ -28,6 +34,8 @@ export interface StudioKeepsakeSnapshot {
   glaze: boolean;
   light: FestivalTimeOfDay;
   activeFinish: StudioFinishId | null;
+  /** Optional quantized 3D clay brush sculpt ops (replayed deterministically on reopen/share/export). */
+  sculptOps?: ClaySculptOp[];
 }
 
 export interface StudioKeepsake {
@@ -50,7 +58,7 @@ export interface SaveKeepsakeResult {
 export const STUDIO_KEEPSAKES_KEY = 'tohe_studio_keepsakes_v1';
 export const MAX_STUDIO_KEEPSAKES = 8;
 export const STUDIO_SHARE_PARAM = 'keepsake';
-export const MAX_SHARE_TOKEN_LENGTH = 1024;
+export const MAX_SHARE_TOKEN_LENGTH = 1900;
 
 const VALID_BASE_IDS = new Set<string>(STUDIO_FIGURINES.map((f) => f.id));
 const VALID_ACC_IDS = new Set<string>(STUDIO_ACCESSORIES.map((a) => a.id));
@@ -106,6 +114,8 @@ export function sanitizeKeepsakeSnapshot(raw: unknown): StudioKeepsakeSnapshot |
       ? (obj.activeFinish as StudioFinishId)
       : null;
 
+  const sculptOps = sanitizeClaySculptOps(obj.sculptOps ?? dna.ops, MAX_SCULPT_OPS);
+
   return {
     v: 1,
     dna,
@@ -115,6 +125,7 @@ export function sanitizeKeepsakeSnapshot(raw: unknown): StudioKeepsakeSnapshot |
     glaze: Boolean(obj.glaze),
     light,
     activeFinish,
+    ...(sculptOps.length > 0 ? { sculptOps } : {}),
   };
 }
 
@@ -288,6 +299,7 @@ interface CompactShareWire {
   g?: 1;
   l?: FestivalTimeOfDay;
   f?: StudioFinishId;
+  o?: ClaySculptOp[];
 }
 
 /**
@@ -309,10 +321,23 @@ export function encodeStudioSharePayload(snapshot: StudioKeepsakeSnapshot): stri
   if (clean.glaze) wire.g = 1;
   if (clean.light !== 'morning') wire.l = clean.light;
   if (clean.activeFinish) wire.f = clean.activeFinish;
-  return toBase64Url(JSON.stringify(wire));
+  if (clean.sculptOps && clean.sculptOps.length > 0) wire.o = clean.sculptOps;
+
+  let encoded = toBase64Url(JSON.stringify(wire));
+  if (encoded.length > MAX_SHARE_TOKEN_LENGTH && wire.o && wire.o.length > 0) {
+    // Trim trailing brush ops gracefully if a dense sculpt approaches URL cap
+    let ops = [...wire.o];
+    while (ops.length > 0 && encoded.length > MAX_SHARE_TOKEN_LENGTH) {
+      ops = ops.slice(0, Math.max(0, ops.length - 4));
+      if (ops.length > 0) wire.o = ops;
+      else delete wire.o;
+      encoded = toBase64Url(JSON.stringify(wire));
+    }
+  }
+  return encoded;
 }
 
-const ALLOWED_WIRE_KEYS = new Set(['v', 'd', 'b', 'a', 'c', 'g', 'l', 'f']);
+const ALLOWED_WIRE_KEYS = new Set(['v', 'd', 'b', 'a', 'c', 'g', 'l', 'f', 'o']);
 
 /**
  * Strictly decode and validate a shared figurine token.
@@ -374,6 +399,19 @@ export function decodeStudioSharePayload(token: string): StudioKeepsakeSnapshot 
     activeFinish = obj.f as StudioFinishId;
   }
 
+  let sculptOps: ClaySculptOp[] | undefined;
+  if (obj.o !== undefined) {
+    if (!Array.isArray(obj.o) || obj.o.length > MAX_SCULPT_OPS) return null;
+    const validated: ClaySculptOp[] = [];
+    for (const item of obj.o) {
+      if (!isValidClaySculptOp(item)) return null;
+      validated.push([item[0], item[1], item[2], item[3], item[4], item[5], item[6]]);
+    }
+    if (validated.length > 0) sculptOps = validated;
+  } else if (dnaCheck.dna.ops && dnaCheck.dna.ops.length > 0) {
+    sculptOps = dnaCheck.dna.ops;
+  }
+
   return {
     v: 1,
     dna: dnaCheck.dna,
@@ -383,6 +421,7 @@ export function decodeStudioSharePayload(token: string): StudioKeepsakeSnapshot 
     glaze,
     light,
     activeFinish,
+    ...(sculptOps ? { sculptOps } : {}),
   };
 }
 
