@@ -35,6 +35,12 @@ import { GameStallScreen, type PlayMode } from './GameStallScreen';
 import { PhotoBoothModal } from './PhotoBoothModal';
 import { PhrasebookModal } from './PhrasebookModal';
 import { FeedbackModal } from './FeedbackModal';
+import { GlobalGalleryModal } from './GlobalGalleryModal';
+import {
+  fetchCommunitySnapshot,
+  reportDailyCraftCompletion,
+  type CommunityGalleryEntry,
+} from '@/game/lib/communityGallery';
 
 const emptySubscribe = () => () => {};
 function readUrlSearch(): string {
@@ -108,6 +114,11 @@ export function ToHeGameRoot() {
     wallCode ? 'stage-express' : 'orders',
   );
   const [albumOpen, setAlbumOpen] = useState(false);
+  const [galleryOpen, setGalleryOpen] = useState(false);
+  const [dailyGlobalCount, setDailyGlobalCount] = useState<number | null>(null);
+  const [galleryEntries, setGalleryEntries] = useState<CommunityGalleryEntry[]>([]);
+  const [galleryLoading, setGalleryLoading] = useState(false);
+  const [galleryOffline, setGalleryOffline] = useState(false);
   const [phrasebookOpen, setPhrasebookOpen] = useState(false);
   const [feedbackOpen, setFeedbackOpen] = useState(false);
   const [feedbackInitialStar, setFeedbackInitialStar] = useState(0);
@@ -129,6 +140,62 @@ export function ToHeGameRoot() {
   }, [albumOpen]);
   const todayKey = new Date().toISOString().slice(0, 10);
   const dailyCompletedToday = dailyCompletedDates.includes(todayKey);
+
+  // Non-blocking read-only fetch of today's global Daily Craft count + persistent featured gallery.
+  // Fails silently (hiding the counter) when offline or when D1 is unavailable.
+  useEffect(() => {
+    if (wallCode) return;
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (!cancelled) setGalleryLoading(true);
+    });
+    void fetchCommunitySnapshot(todayKey).then((snap) => {
+      if (cancelled) return;
+      setGalleryLoading(false);
+      if (!snap) {
+        setDailyGlobalCount(null);
+        setGalleryOffline(true);
+        return;
+      }
+      setDailyGlobalCount(snap.dailyCount);
+      setGalleryEntries(snap.entries);
+      setGalleryOffline(false);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [todayKey, wallCode]);
+
+  const handleOpenGallery = () => {
+    setGalleryOpen(true);
+    // Refresh in the background so visitors see newly shared figurines
+    void fetchCommunitySnapshot(todayKey).then((snap) => {
+      if (!snap) {
+        setGalleryOffline(true);
+        return;
+      }
+      setDailyGlobalCount(snap.dailyCount);
+      setGalleryEntries(snap.entries);
+      setGalleryOffline(false);
+    });
+  };
+
+  const handleCompleteDaily = (dateKey: string) => {
+    markDailyCompleted(dateKey);
+    void reportDailyCraftCompletion(dateKey).then((nextCount) => {
+      if (typeof nextCount === 'number' && dateKey === todayKey) {
+        setDailyGlobalCount(nextCount);
+      }
+    });
+  };
+
+  const handleGalleryShared = (entry: CommunityGalleryEntry) => {
+    setGalleryOffline(false);
+    setGalleryEntries((prev) => {
+      const deduped = prev.filter((item) => item.id !== entry.id);
+      return [entry, ...deduped].slice(0, 100);
+    });
+  };
   const [audioState, setAudioState] = useState<{ muted: boolean; bgm: boolean }>({
     muted: false,
     bgm: true,
@@ -225,6 +292,7 @@ export function ToHeGameRoot() {
           collectionCount={collection.length}
           bestRushScore={bestRushScore}
           dailyCompletedToday={dailyCompletedToday}
+          dailyGlobalCount={dailyGlobalCount}
           coins={coins}
           onSelectLang={setLang}
           onCycleGloss={cycleGlossLang}
@@ -233,6 +301,7 @@ export function ToHeGameRoot() {
           onStartRush={() => startMode('rush')}
           onStartDaily={() => startMode('daily')}
           onStartFree={() => startMode('free')}
+          onOpenGallery={handleOpenGallery}
           onOpenPhrasebook={() => setPhrasebookOpen(true)}
           onOpenFeedback={() => {
             setFeedbackInitialStar(0);
@@ -276,7 +345,8 @@ export function ToHeGameRoot() {
           }}
           onDiscoverWord={markWordDiscovered}
           onRecordRushScore={recordRushScore}
-          onCompleteDaily={markDailyCompleted}
+          onCompleteDaily={handleCompleteDaily}
+          onGalleryShared={handleGalleryShared}
           onSaveResult={(item) => addCollectionItem(item)}
           onApplyReward={applyCraftReward}
         />
@@ -473,6 +543,17 @@ export function ToHeGameRoot() {
           }}
         />
       )}
+
+      {/* Persistent Global Featured Tò He Gallery */}
+      <GlobalGalleryModal
+        open={galleryOpen}
+        lang={lang}
+        entries={galleryEntries}
+        loading={galleryLoading}
+        offline={galleryOffline}
+        dailyCount={dailyGlobalCount}
+        onClose={() => setGalleryOpen(false)}
+      />
 
       {/* 7-Language Artisan Phrasebook & Mastery Passport */}
       <PhrasebookModal

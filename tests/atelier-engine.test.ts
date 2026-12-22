@@ -2632,3 +2632,295 @@ test('root layout stays store-free and each real entry point mounts StoreHydrato
     );
   }
 });
+
+test('test_vietnamese_dna_and_community_api_validator_and_handlers', async () => {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const communityApi = require('../functions/api/community.js') as {
+    validateCommunityPostBody: (
+      body: unknown,
+      nowMs?: number,
+    ) =>
+      | { ok: true; action: 'daily_complete'; dateKey: string }
+      | {
+          ok: true;
+          action: 'submit_figurine';
+          id: string;
+          dna: ReturnType<typeof createDefaultDna>;
+          dnaJson: string;
+        }
+      | { ok: false; status: number; error: string };
+    onRequestGet: (ctx: {
+      request: Request;
+      env: { ROOMS?: unknown };
+    }) => Promise<Response>;
+    onRequestPost: (ctx: {
+      request: Request & { cf?: { country?: string } };
+      env: { ROOMS?: unknown };
+      waitUntil?: (p: Promise<unknown>) => void;
+    }) => Promise<Response>;
+  };
+
+  // 1. Vietnamese ('vi') is accepted by FigurineDNA, /api/wall, and /api/community
+  const viDna = createDefaultDna({
+    baseId: 'lotus',
+    p1: 'gac',
+    p2: 'rice',
+    mix: 100,
+    accId: 'nonla',
+    lang: 'vi',
+  });
+  assert.equal(viDna.lang, 'vi');
+  assert.equal(parseFigurineDna(viDna).lang, 'vi');
+  assert.equal(validateStrictDnaPayload(viDna).ok, true);
+
+  const wallVi = validateWallPostBody({ code: 'ULIS26', dna: viDna });
+  assert.equal(wallVi.ok, true);
+  if (wallVi.ok) assert.equal(wallVi.dna.lang, 'vi');
+
+  // 2. Validator enforces strict enum-only DNA and rejects free-text / client-supplied country
+  const commVi = communityApi.validateCommunityPostBody({
+    action: 'submit_figurine',
+    id: 'fig_vi_01',
+    dna: viDna,
+  });
+  assert.equal(commVi.ok, true);
+  if (commVi.ok && commVi.action === 'submit_figurine') {
+    assert.equal(commVi.dna.lang, 'vi');
+    assert.ok(Buffer.byteLength(commVi.dnaJson, 'utf8') <= MAX_DNA_BYTES);
+  }
+
+  assert.equal(
+    communityApi.validateCommunityPostBody({
+      action: 'submit_figurine',
+      dna: { ...viDna, caption: 'free text not allowed' },
+    }).ok,
+    false,
+  );
+  assert.equal(
+    communityApi.validateCommunityPostBody({
+      action: 'submit_figurine',
+      dna: viDna,
+      country: 'VN',
+    }).ok,
+    false,
+  );
+  assert.equal(
+    communityApi.validateCommunityPostBody({
+      action: 'daily_complete',
+      dateKey: '2026-12-21',
+    }).ok,
+    true,
+  );
+  assert.equal(
+    communityApi.validateCommunityPostBody({
+      action: 'daily_complete',
+      dateKey: 'not-a-date',
+    }).ok,
+    false,
+  );
+  assert.equal(
+    communityApi.validateCommunityPostBody({ action: 'unknown' }).ok,
+    false,
+  );
+
+  // 3. Missing D1 binding degrades cleanly to 503
+  const missingDb = await communityApi.onRequestGet({
+    request: new Request('https://tohe-ulis.pages.dev/api/community?date=2026-12-21'),
+    env: {},
+  });
+  assert.equal(missingDb.status, 503);
+
+  // 4. Mock D1 verifying zero-write cold GET, >12h persistence, 100-entry cap, server cf.country, and daily counter
+  let tablesExist = false;
+  let writesDuringGet = 0;
+  let inGet = false;
+  let waitUntilCalls = 0;
+  const figurineRows: Array<{
+    id: string;
+    dna: string;
+    lang: string;
+    country: string;
+    created_at: number;
+  }> = [];
+  const dailyRows = new Map<string, { date_key: string; count: number; updated_at: number }>();
+
+  const mockDb = {
+    prepare(sql: string) {
+      const upper = sql.trim().toUpperCase();
+      return {
+        args: [] as unknown[],
+        bind(...args: unknown[]) {
+          this.args = args;
+          return this;
+        },
+        async run() {
+          if (inGet) writesDuringGet += 1;
+          if (upper.startsWith('CREATE TABLE')) {
+            tablesExist = true;
+            return { success: true, meta: { changes: 0 } };
+          }
+          if (upper.startsWith('INSERT INTO DAILY_CRAFT_COUNTS')) {
+            const [dateKey, updatedAt] = this.args as [string, number];
+            const prev = dailyRows.get(dateKey);
+            dailyRows.set(dateKey, {
+              date_key: dateKey,
+              count: (prev?.count ?? 0) + 1,
+              updated_at: updatedAt,
+            });
+            return { success: true, meta: { changes: 1 } };
+          }
+          if (upper.startsWith('INSERT OR IGNORE INTO FEATURED_FIGURINES')) {
+            const [id, dna, lang, country, created_at] = this.args as [
+              string,
+              string,
+              string,
+              string,
+              number,
+            ];
+            if (figurineRows.some((r) => r.id === id)) {
+              return { success: true, meta: { changes: 0 } };
+            }
+            figurineRows.push({ id, dna, lang, country, created_at });
+            return { success: true, meta: { changes: 1 } };
+          }
+          if (upper.startsWith('DELETE FROM FEATURED_FIGURINES')) {
+            const [cap] = this.args as [number];
+            figurineRows.sort((a, b) => b.created_at - a.created_at);
+            const removed = Math.max(0, figurineRows.length - cap);
+            if (removed > 0) figurineRows.splice(cap);
+            return { success: true, meta: { changes: removed } };
+          }
+          return { success: true, meta: { changes: 0 } };
+        },
+        async first() {
+          if (!tablesExist) {
+            throw new Error('D1_ERROR: no such table: daily_craft_counts');
+          }
+          const [dateKey] = this.args as [string];
+          return dailyRows.get(dateKey) ?? null;
+        },
+        async all() {
+          if (!tablesExist) {
+            throw new Error('D1_ERROR: no such table: featured_figurines');
+          }
+          const [limit] = this.args as [number];
+          const sorted = [...figurineRows]
+            .sort((a, b) => b.created_at - a.created_at)
+            .slice(0, limit);
+          return { results: sorted };
+        },
+      };
+    },
+  };
+
+  // Cold-start GET executes ZERO D1 writes
+  inGet = true;
+  const coldGet = await communityApi.onRequestGet({
+    request: new Request('https://tohe-ulis.pages.dev/api/community?date=2026-12-21'),
+    env: { ROOMS: mockDb },
+  });
+  inGet = false;
+  assert.equal(coldGet.status, 200);
+  assert.equal(writesDuringGet, 0);
+  const coldJson = (await coldGet.json()) as {
+    ok: boolean;
+    dailyCount: number;
+    entries: unknown[];
+  };
+  assert.equal(coldJson.ok, true);
+  assert.equal(coldJson.dailyCount, 0);
+  assert.equal(coldJson.entries.length, 0);
+
+  // Increment Daily Craft counter twice for 2026-12-21
+  for (let i = 0; i < 2; i += 1) {
+    const r = await communityApi.onRequestPost({
+      request: new Request('https://tohe-ulis.pages.dev/api/community', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'CF-Connecting-IP': '10.1.1.1' },
+        body: JSON.stringify({ action: 'daily_complete', dateKey: '2026-12-21' }),
+      }),
+      env: { ROOMS: mockDb },
+    });
+    assert.equal(r.status, 200);
+  }
+
+  // Submit Vietnamese figurine with server-derived cf.country = 'VN'
+  const viReq = new Request('https://tohe-ulis.pages.dev/api/community', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'CF-Connecting-IP': '10.1.1.2' },
+    body: JSON.stringify({ action: 'submit_figurine', id: 'fig_vi_persist', dna: viDna }),
+  }) as Request & { cf?: { country?: string } };
+  viReq.cf = { country: 'VN' };
+
+  const postVi = await communityApi.onRequestPost({
+    request: viReq,
+    env: { ROOMS: mockDb },
+    waitUntil: () => {
+      waitUntilCalls += 1;
+    },
+  });
+  assert.equal(postVi.status, 200);
+  assert.equal(waitUntilCalls, 1);
+  const postViJson = (await postVi.json()) as { ok: boolean; lang: string; country: string };
+  assert.equal(postViJson.ok, true);
+  assert.equal(postViJson.lang, 'vi');
+  assert.equal(postViJson.country, 'VN');
+
+  // Duplicate ID returns 409
+  const dupRes = await communityApi.onRequestPost({
+    request: new Request('https://tohe-ulis.pages.dev/api/community', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'CF-Connecting-IP': '10.1.1.3' },
+      body: JSON.stringify({ action: 'submit_figurine', id: 'fig_vi_persist', dna: viDna }),
+    }),
+    env: { ROOMS: mockDb },
+  });
+  assert.equal(dupRes.status, 409);
+
+  // Verify entry older than 12h (48h ago) persists in GET with zero writes
+  const fortyEightHoursAgo = Date.now() - 48 * 60 * 60 * 1000;
+  figurineRows.push({
+    id: 'fig_old_48h',
+    dna: JSON.stringify(createDefaultDna({ baseId: 'dragon', lang: 'jp' })),
+    lang: 'jp',
+    country: 'JP',
+    created_at: fortyEightHoursAgo,
+  });
+
+  inGet = true;
+  const liveGet = await communityApi.onRequestGet({
+    request: new Request('https://tohe-ulis.pages.dev/api/community?date=2026-12-21'),
+    env: { ROOMS: mockDb },
+  });
+  inGet = false;
+  assert.equal(liveGet.status, 200);
+  assert.equal(writesDuringGet, 0);
+  const liveJson = (await liveGet.json()) as {
+    ok: boolean;
+    dailyCount: number;
+    entries: Array<{ id: string; lang: string; country: string }>;
+  };
+  assert.equal(liveJson.dailyCount, 2);
+  assert.equal(liveJson.entries.length, 2);
+  assert.equal(liveJson.entries[0].id, 'fig_vi_persist');
+  assert.equal(liveJson.entries[0].lang, 'vi');
+  assert.equal(liveJson.entries[0].country, 'VN');
+  assert.equal(liveJson.entries[1].id, 'fig_old_48h');
+  assert.equal(liveJson.entries[1].lang, 'jp');
+
+  // Per-IP rate limit returns 429 after 30 POSTs
+  let rlStatus = 200;
+  for (let i = 0; i < 31; i += 1) {
+    const r = await communityApi.onRequestPost({
+      request: new Request('https://tohe-ulis.pages.dev/api/community', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'CF-Connecting-IP': '10.8.8.8' },
+        body: JSON.stringify({ action: 'daily_complete', dateKey: '2026-12-21' }),
+      }),
+      env: { ROOMS: mockDb },
+    });
+    rlStatus = r.status;
+  }
+  assert.equal(rlStatus, 429);
+});
+

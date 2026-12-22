@@ -143,6 +143,50 @@
   font: 500 .82rem/1.45 var(--font-sans), sans-serif;
 }
 
+.stitch-community {
+  margin-top: 1.25rem;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: .65rem;
+  padding: .65rem .85rem;
+  border-radius: .95rem;
+  border: 1px solid #d5b884;
+  background: rgba(255, 248, 232, 0.85);
+}
+
+.stitch-community-count {
+  display: inline-flex;
+  align-items: center;
+  gap: .45rem;
+  font-size: .78rem;
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.stitch-studio .stitch-community-btn {
+  min-height: 36px;
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: .4rem;
+  padding: .35rem .85rem;
+  border-radius: .7rem;
+  border: 1px solid #b8844c;
+  background: var(--cream);
+  color: var(--ink);
+  font-size: .78rem;
+  font-weight: 800;
+  box-shadow: 0 2px #c29158;
+}
+
+.stitch-studio .stitch-community-btn--full {
+  width: 100%;
+  margin-left: 0;
+}
+
 .stitch-lang {
   display: inline-flex;
   gap: .2rem;

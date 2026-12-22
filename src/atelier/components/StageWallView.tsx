@@ -929,6 +929,7 @@ export function StageWallView() {
       fr: 0,
       cn: 0,
       ru: 0,
+      vi: 0,
     };
     for (const e of entries) {
       if (e.lang in counts) counts[e.lang] += 1;

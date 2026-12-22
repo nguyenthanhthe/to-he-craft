@@ -1,5 +1,6 @@
 import { ULIS_FACULTY_TRACKS, type FacultyTrackId } from '@/data/ulisMultilangData';
 import { SITE_CONFIG } from '@/lib/siteConfig';
+import { reportDailyCraftCompletion } from '@/game/lib/communityGallery';
 
 /**
  * Tò He — Thử thách Sắc thái Hằng ngày (Daily Nuance Challenge).
@@ -267,6 +268,7 @@ export function recordDailyCompletion(
     cachedParsedProgress = nextState;
   }
   dailyListeners.forEach((listener) => listener());
+  void reportDailyCraftCompletion(spec.dateKey);
   return nextState;
 }
 

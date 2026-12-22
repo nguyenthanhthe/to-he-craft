@@ -48,6 +48,7 @@ export interface LandingScreenProps {
   collectionCount: number;
   bestRushScore: number;
   dailyCompletedToday: boolean;
+  dailyGlobalCount: number | null;
   coins: number;
   onSelectLang: (lang: GameLangId) => void;
   onCycleGloss: () => void;
@@ -56,6 +57,7 @@ export interface LandingScreenProps {
   onStartRush: () => void;
   onStartDaily: () => void;
   onStartFree: () => void;
+  onOpenGallery: () => void;
   onOpenPhrasebook: () => void;
   onOpenFeedback: () => void;
 }
@@ -77,6 +79,7 @@ export function LandingScreen({
   collectionCount,
   bestRushScore,
   dailyCompletedToday,
+  dailyGlobalCount,
   coins,
   onSelectLang,
   onCycleGloss,
@@ -85,6 +88,7 @@ export function LandingScreen({
   onStartRush,
   onStartDaily,
   onStartFree,
+  onOpenGallery,
   onOpenPhrasebook,
   onOpenFeedback,
 }: LandingScreenProps) {
@@ -394,7 +398,36 @@ export function LandingScreen({
               />
             </div>
 
-            <p className="mt-3.5 text-center text-[11px] font-medium text-[#5B4A3A]">
+            {/* Global Daily Craft counter + persistent featured gallery */}
+            <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[#DFD2B8] bg-[#FAF1DE]/90 px-3 py-2">
+              {dailyGlobalCount !== null && (
+                <div
+                  data-testid="landing-daily-count"
+                  className="inline-flex min-w-0 items-center gap-1.5 text-xs font-bold text-[#3F3024]"
+                >
+                  <span className="inline-flex size-6 shrink-0 items-center justify-center rounded-full bg-[#E2E9FB] text-[#1D4ED8] ring-1 ring-[#A9BDF0]">
+                    <Globe className="size-3.5" aria-hidden="true" />
+                  </span>
+                  <span className="truncate tabular-nums">
+                    {ui6.globalDailyCountBadge(dailyGlobalCount)}
+                  </span>
+                </div>
+              )}
+              <button
+                type="button"
+                data-testid="landing-gallery-btn"
+                onClick={tapUtility(onOpenGallery)}
+                className={cn(
+                  'teak-btn inline-flex min-h-9 cursor-pointer items-center justify-center gap-1.5 rounded-xl px-3 text-xs font-extrabold',
+                  dailyGlobalCount === null ? 'w-full' : 'ml-auto shrink-0',
+                )}
+              >
+                <Globe className="size-3.5 text-[#916033]" aria-hidden="true" />
+                <span>{ui6.globalGalleryBtn}</span>
+              </button>
+            </div>
+
+            <p className="mt-3 text-center text-[11px] font-medium text-[#5B4A3A]">
               {ui6.heritageFootnote}
             </p>
           </motion.div>

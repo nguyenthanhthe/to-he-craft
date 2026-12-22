@@ -28,6 +28,7 @@ import {
   Eye,
   EyeOff,
   Flame,
+  Globe,
   Hand,
   HelpCircle,
   Home,
@@ -64,7 +65,6 @@ import {
   FOLK_BASE_IDS,
   MAX_GROOVES,
   type AccessoryId,
-  type AtelierLangId,
   type FaceId,
   type FigurineDNA,
   type FolkBaseId,
@@ -81,6 +81,10 @@ import {
 import type { PostcardPayload } from '@/atelier/engine/postcardExporter';
 import { PostcardModal } from '@/atelier/components/PostcardModal';
 import { submitFigurineToWall } from '@/atelier/lib/wallChannel';
+import {
+  submitFigurineToGallery,
+  type CommunityGalleryEntry,
+} from '@/game/lib/communityGallery';
 import {
   GAME_LANG_ORDER,
   GAME_LANG_PROFILES,
@@ -233,6 +237,7 @@ interface GameStallScreenProps {
   onDiscoverWord: (lang: GameLangId, audioKey: string) => void;
   onRecordRushScore: (score: number) => void;
   onCompleteDaily: (dateKey: string) => void;
+  onGalleryShared?: (entry: CommunityGalleryEntry) => void;
   onSaveResult: (item: Omit<CollectedToHe, 'id' | 'createdAt'>) => void;
   onApplyReward: (reward: CraftRewardPayload) => void;
 }
@@ -243,10 +248,6 @@ type MicFeedbackEvent =
   | { kind: 'retry'; spoken: string }
   | { kind: 'denied' }
   | { kind: 'no-speech' };
-
-function toStageLang(lang: GameLangId): AtelierLangId {
-  return lang === 'vi' ? 'en' : lang;
-}
 
 /** Strip a leading step number ("1. Mix" -> "Mix") from stepper labels for compact reuse. */
 function stripStepNumber(label: string): string {
@@ -265,7 +266,7 @@ function createOrderDna(lang: GameLangId, seed: number): FigurineDNA {
     p2: 'rice',
     mix: 0,
     accId: 'none',
-    lang: toStageLang(lang),
+    lang,
     seed,
   });
 }
@@ -325,6 +326,7 @@ export function GameStallScreen({
   onDiscoverWord,
   onRecordRushScore,
   onCompleteDaily,
+  onGalleryShared,
   onSaveResult,
   onApplyReward,
 }: GameStallScreenProps) {
@@ -382,7 +384,7 @@ export function GameStallScreen({
           p2: 'hoe',
           mix: playMode === 'stage-express' ? 100 : 0,
           accId: playMode === 'stage-express' ? 'nonla' : 'none',
-          lang: toStageLang(lang),
+          lang,
           seed: 20260831,
         })
       : createOrderDna(lang, 20260831),
@@ -411,6 +413,8 @@ export function GameStallScreen({
   const [photoBoothOpen, setPhotoBoothOpen] = useState(false);
   const [stagePlanted, setStagePlanted] = useState(false);
   const [stageSubmitting, setStageSubmitting] = useState(false);
+  const [gallerySharing, setGallerySharing] = useState(false);
+  const [galleryShared, setGalleryShared] = useState(false);
   const [undoStack, setUndoStack] = useState<CraftSnapshot[]>([]);
   const [dragAcc, setDragAcc] = useState<AccDragState | null>(null);
   const [ghostOverBench, setGhostOverBench] = useState(false);
@@ -509,6 +513,7 @@ export function GameStallScreen({
       setUndoStack([]);
       setClueRevealed(false);
       setDragAcc(null);
+      setGalleryShared(false);
       setDna(createOrderDna(lang, (Date.now() ^ (nextIdx * 9973)) >>> 0));
       setResetSimTick((t) => t + 1);
       orderStartRef.current = Date.now();
@@ -634,7 +639,7 @@ export function GameStallScreen({
       prev.dyeA !== dyeA ||
       prev.dyeB !== dyeB;
     const restoredMix = recipeChanged ? 0 : prev.dna.mix;
-    setDna({ ...prev.dna, lang: toStageLang(lang), mix: restoredMix });
+    setDna({ ...prev.dna, lang, mix: restoredMix });
     setDyeA(prev.dyeA);
     setDyeB(prev.dyeB);
     setMascotPicked(prev.mascotPicked);
@@ -688,7 +693,7 @@ export function GameStallScreen({
     playGameSfx('sfx-bamboo-tap', 0.52);
     setMicEvent(null);
     onSelectLang(nextLang);
-    setDna((prev) => ({ ...prev, lang: toStageLang(nextLang) }));
+    setDna((prev) => ({ ...prev, lang: nextLang }));
     const nextProf = GAME_LANG_PROFILES[nextLang];
     const blendHex = mixPigments(dna.p1, dna.p2, 1).hex;
     if (phase === 'dye') {
@@ -1030,6 +1035,7 @@ export function GameStallScreen({
     setDyeB(p2);
     setMascotPicked(true);
     setSculpt(null);
+    setGalleryShared(false);
     setDna(
       createDefaultDna({
         baseId,
@@ -1039,7 +1045,7 @@ export function GameStallScreen({
         accId,
         faceId,
         grooves: [PRESET_CARVES[0]],
-        lang: toStageLang(lang),
+        lang,
         seed: Math.floor(Math.random() * 0xffffffff),
       }),
     );
@@ -1080,7 +1086,7 @@ export function GameStallScreen({
     if (!wallCode || stageSubmitting || stagePlanted) return;
     setStageSubmitting(true);
     playGameSfx('sfx-whistle-tote', 0.72);
-    const res = await submitFigurineToWall(wallCode, { ...dna, mix: 100, lang: toStageLang(lang) });
+    const res = await submitFigurineToWall(wallCode, { ...dna, mix: 100, lang });
     setStageSubmitting(false);
     if (res.ok) {
       setStagePlanted(true);
@@ -1101,6 +1107,19 @@ export function GameStallScreen({
       });
     }
   }, [culturalStory.titleEn, culturalStory.titleVi, dna, lang, langProfile.handoverCards, onSaveResult, stagePlanted, stageSubmitting, wallCode]);
+
+  const handleShareToGallery = useCallback(async () => {
+    if (gallerySharing || galleryShared) return;
+    setGallerySharing(true);
+    playGameSfx('sfx-bamboo-tap', 0.6);
+    const res = await submitFigurineToGallery({ ...dna, mix: 100, lang });
+    setGallerySharing(false);
+    if (res.ok) {
+      setGalleryShared(true);
+      playGameSfx('sfx-coin-chime', 0.65);
+      onGalleryShared?.(res.entry);
+    }
+  }, [dna, galleryShared, gallerySharing, lang, onGalleryShared]);
 
   const shuffledCards = useMemo(() => {
     const shift = orderIdx % 3;
@@ -2225,7 +2244,7 @@ export function GameStallScreen({
                         <span>{ui.savePostcardFullBtn}</span>
                       </button>
                     </div>
-                    {wallCode && (
+                    {wallCode ? (
                       <button
                         type="button"
                         onClick={() => void handlePlantToStage()}
@@ -2233,6 +2252,27 @@ export function GameStallScreen({
                       >
                         <Send className="size-4" aria-hidden="true" />
                         <span>{ui.plantStageCta}</span>
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        data-testid="share-gallery-btn"
+                        disabled={gallerySharing || galleryShared}
+                        onClick={() => void handleShareToGallery()}
+                        className="teak-btn inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-xl px-4 text-xs font-bold disabled:opacity-75"
+                      >
+                        {galleryShared ? (
+                          <Check className="size-4 text-[#15803D]" aria-hidden="true" />
+                        ) : (
+                          <Globe className="size-4 text-[#916033]" aria-hidden="true" />
+                        )}
+                        <span>
+                          {gallerySharing
+                            ? ui6.shareGallerySendingBtn
+                            : galleryShared
+                              ? ui6.shareGalleryDoneBtn
+                              : `${ui6.shareGalleryBtn} · ${ui6.globalGalleryBtn}`}
+                        </span>
                       </button>
                     )}
                   </div>
@@ -2322,6 +2362,27 @@ export function GameStallScreen({
 
                     <InlineStarRatingBar lang={lang} onPickStar={(s) => onOpenFeedback(s)} />
                     </div>
+
+                    <button
+                      type="button"
+                      data-testid="share-gallery-btn"
+                      disabled={gallerySharing || galleryShared}
+                      onClick={() => void handleShareToGallery()}
+                      className="teak-btn inline-flex min-h-9 w-full shrink-0 items-center justify-center gap-1.5 rounded-xl px-3 text-[11px] font-bold disabled:opacity-75"
+                    >
+                      {galleryShared ? (
+                        <Check className="size-3.5 text-[#15803D]" aria-hidden="true" />
+                      ) : (
+                        <Globe className="size-3.5 text-[#916033]" aria-hidden="true" />
+                      )}
+                      <span>
+                        {gallerySharing
+                          ? ui6.shareGallerySendingBtn
+                          : galleryShared
+                            ? ui6.shareGalleryDoneBtn
+                            : `${ui6.shareGalleryBtn} · ${ui6.globalGalleryBtn}`}
+                      </span>
+                    </button>
 
                     <div className="mt-auto grid shrink-0 grid-cols-3 gap-1.5">
                       <button

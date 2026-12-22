@@ -134,6 +134,18 @@ export interface GameUiStringsV6 {
   feedbackSuccessSaved: (refId: string) => string;
   feedbackOpenGithubBtn: string;
   feedbackDoneBtn: string;
+  // Global Daily Craft counter & persistent featured gallery
+  globalDailyCountBadge: (count: number) => string;
+  globalGalleryBtn: string;
+  globalGalleryTitle: string;
+  globalGallerySubtitle: string;
+  globalGalleryAllLangs: string;
+  globalGalleryEmpty: string;
+  globalGalleryOffline: string;
+  globalGalleryCloseAria: string;
+  shareGalleryBtn: string;
+  shareGalleryDoneBtn: string;
+  shareGallerySendingBtn: string;
 }
 
 export const UI_STRINGS_V6: Record<GameLangId, GameUiStringsV6> = {
@@ -274,6 +286,17 @@ export const UI_STRINGS_V6: Record<GameLangId, GameUiStringsV6> = {
     feedbackSuccessSaved: (id) => `Saved safely (Ref: ${id})`,
     feedbackOpenGithubBtn: 'Open on GitHub Issues',
     feedbackDoneBtn: 'Back to Game',
+    globalDailyCountBadge: (count) => `${count} Daily Crafts today`,
+    globalGalleryBtn: 'Global Gallery',
+    globalGalleryTitle: 'Global Tò He Gallery',
+    globalGallerySubtitle: 'Featured clay creations from players worldwide',
+    globalGalleryAllLangs: 'All',
+    globalGalleryEmpty: 'No figurines shared yet — craft one and share it!',
+    globalGalleryOffline: 'Gallery is offline right now. Try again shortly.',
+    globalGalleryCloseAria: 'Close global gallery',
+    shareGalleryBtn: 'Share',
+    shareGalleryDoneBtn: 'Shared!',
+    shareGallerySendingBtn: 'Sharing...',
   },
 
   kr: {
@@ -413,6 +436,17 @@ export const UI_STRINGS_V6: Record<GameLangId, GameUiStringsV6> = {
     feedbackSuccessSaved: (id) => `안전하게 저장되었습니다 (${id})`,
     feedbackOpenGithubBtn: 'GitHub Issues 열기',
     feedbackDoneBtn: '게임으로 돌아가기',
+    globalDailyCountBadge: (count) => `오늘의 데일리 ${count}회 완료`,
+    globalGalleryBtn: '글로벌 갤러리',
+    globalGalleryTitle: '글로벌 Tò He 갤러리',
+    globalGallerySubtitle: '전 세계 플레이어의 추천 점토 작품',
+    globalGalleryAllLangs: '전체',
+    globalGalleryEmpty: '아직 공유된 작품이 없어요 — 첫 작품을 올려보세요!',
+    globalGalleryOffline: '현재 갤러리에 연결할 수 없어요. 잠시 후 다시 시도하세요.',
+    globalGalleryCloseAria: '글로벌 갤러리 닫기',
+    shareGalleryBtn: '갤러리 공유',
+    shareGalleryDoneBtn: '공유됨!',
+    shareGallerySendingBtn: '공유 중...',
   },
 
   jp: {
@@ -552,6 +586,17 @@ export const UI_STRINGS_V6: Record<GameLangId, GameUiStringsV6> = {
     feedbackSuccessSaved: (id) => `安全に記録されました (${id})`,
     feedbackOpenGithubBtn: 'GitHub Issues で開く',
     feedbackDoneBtn: 'ゲームへ戻る',
+    globalDailyCountBadge: (count) => `本日のデイリー達成 ${count}件`,
+    globalGalleryBtn: 'みんなのギャラリー',
+    globalGalleryTitle: 'グローバル Tò He ギャラリー',
+    globalGallerySubtitle: '世界中のプレイヤーが作った注目の粘土作品',
+    globalGalleryAllLangs: 'すべて',
+    globalGalleryEmpty: 'まだ作品がありません — 最初の作品をシェアしよう！',
+    globalGalleryOffline: '現在ギャラリーに接続できません。少し後でお試しください。',
+    globalGalleryCloseAria: 'グローバルギャラリーを閉じる',
+    shareGalleryBtn: 'ギャラリーへ',
+    shareGalleryDoneBtn: '共有済み!',
+    shareGallerySendingBtn: '送信中...',
   },
 
   fr: {
@@ -691,6 +736,17 @@ export const UI_STRINGS_V6: Record<GameLangId, GameUiStringsV6> = {
     feedbackSuccessSaved: (id) => `Bien enregistré (Réf : ${id})`,
     feedbackOpenGithubBtn: 'Ouvrir sur GitHub Issues',
     feedbackDoneBtn: 'Retour au jeu',
+    globalDailyCountBadge: (count) => `${count} défis du jour réussis`,
+    globalGalleryBtn: 'Galerie mondiale',
+    globalGalleryTitle: 'Galerie mondiale Tò He',
+    globalGallerySubtitle: 'Créations en pâte de riz partagées dans le monde',
+    globalGalleryAllLangs: 'Toutes',
+    globalGalleryEmpty: 'Aucune figurine partagée — créez et partagez la vôtre !',
+    globalGalleryOffline: 'La galerie est hors ligne pour le moment.',
+    globalGalleryCloseAria: 'Fermer la galerie mondiale',
+    shareGalleryBtn: 'Partager',
+    shareGalleryDoneBtn: 'Partagé !',
+    shareGallerySendingBtn: 'Envoi...',
   },
 
   cn: {
@@ -830,6 +886,17 @@ export const UI_STRINGS_V6: Record<GameLangId, GameUiStringsV6> = {
     feedbackSuccessSaved: (id) => `已安全保存 (${id})`,
     feedbackOpenGithubBtn: '在 GitHub Issues 查看',
     feedbackDoneBtn: '返回游戏',
+    globalDailyCountBadge: (count) => `今日全球完成 ${count} 次`,
+    globalGalleryBtn: '全球展廊',
+    globalGalleryTitle: '全球 Tò He 展廊',
+    globalGallerySubtitle: '来自世界各地玩家的精选面塑作品',
+    globalGalleryAllLangs: '全部',
+    globalGalleryEmpty: '还没有分享的作品 — 捏一个并分享吧！',
+    globalGalleryOffline: '展廊暂时离线，请稍后再试。',
+    globalGalleryCloseAria: '关闭全球展廊',
+    shareGalleryBtn: '分享展廊',
+    shareGalleryDoneBtn: '已分享!',
+    shareGallerySendingBtn: '分享中...',
   },
 
   ru: {
@@ -969,6 +1036,17 @@ export const UI_STRINGS_V6: Record<GameLangId, GameUiStringsV6> = {
     feedbackSuccessSaved: (id) => `Сохранено (код: ${id})`,
     feedbackOpenGithubBtn: 'Открыть GitHub Issues',
     feedbackDoneBtn: 'Вернуться в игру',
+    globalDailyCountBadge: (count) => `Выполнено сегодня: ${count}`,
+    globalGalleryBtn: 'Мировая галерея',
+    globalGalleryTitle: 'Мировая галерея Tò He',
+    globalGallerySubtitle: 'Избранные фигурки игроков со всего мира',
+    globalGalleryAllLangs: 'Все',
+    globalGalleryEmpty: 'Фигурок пока нет — слепите и поделитесь первой!',
+    globalGalleryOffline: 'Галерея сейчас недоступна. Попробуйте позже.',
+    globalGalleryCloseAria: 'Закрыть мировую галерею',
+    shareGalleryBtn: 'В галерею',
+    shareGalleryDoneBtn: 'Опубликовано!',
+    shareGallerySendingBtn: 'Отправка...',
   },
 
   vi: {
@@ -1108,6 +1186,17 @@ export const UI_STRINGS_V6: Record<GameLangId, GameUiStringsV6> = {
     feedbackSuccessSaved: (id) => `Đã lưu an toàn (Mã: ${id})`,
     feedbackOpenGithubBtn: 'Mở trên GitHub Issues',
     feedbackDoneBtn: 'Quay lại chơi',
+    globalDailyCountBadge: (count) => `${count} lượt hoàn thành hôm nay`,
+    globalGalleryBtn: 'Triển lãm toàn cầu',
+    globalGalleryTitle: 'Triển lãm Tò He toàn cầu',
+    globalGallerySubtitle: 'Những que Tò He nổi bật từ người chơi khắp thế giới',
+    globalGalleryAllLangs: 'Tất cả',
+    globalGalleryEmpty: 'Chưa có Tò He nào — hãy nặn và chia sẻ tác phẩm đầu tiên!',
+    globalGalleryOffline: 'Triển lãm đang tạm ngoại tuyến. Vui lòng thử lại sau.',
+    globalGalleryCloseAria: 'Đóng triển lãm toàn cầu',
+    shareGalleryBtn: 'Gửi triển lãm',
+    shareGalleryDoneBtn: 'Đã gửi!',
+    shareGallerySendingBtn: 'Đang gửi...',
   },
 };
 
