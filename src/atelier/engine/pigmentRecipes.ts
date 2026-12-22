@@ -250,17 +250,19 @@ export function isDarkClayHex(hex: string): boolean {
 }
 
 /**
- * Deterministic order-invariant botanical pigment blending.
- * Optional `ratio` (`0..1`, default `1`) interpolates from raw `p1` toward the curated blend.
+ * Deterministic botanical pigment blending.
+ * `ratio` (`0..1`, default `0.5`) interpolates from raw `p1` (`0`) through the curated
+ * `PAIR_RECIPES` midpoint (`0.5`) to raw `p2` (`1`).
  */
 export function mixPigments(
   p1: PigmentId,
   p2: PigmentId,
-  ratio = 1,
+  ratio = 0.5,
 ): PigmentBlendResult {
   const m1 = getPigmentMeta(p1);
+  const m2 = getPigmentMeta(p2);
   const recipeKey = getRecipeKey(p1, p2);
-  const clampedRatio = Math.max(0, Math.min(1, Number.isFinite(ratio) ? ratio : 1));
+  const clampedRatio = Math.max(0, Math.min(1, Number.isFinite(ratio) ? ratio : 0.5));
 
   if (p1 === p2) {
     return {
@@ -276,30 +278,43 @@ export function mixPigments(
 
   const recipe = PAIR_RECIPES[recipeKey];
   if (!recipe) {
-    const m2 = getPigmentMeta(p2);
     return {
-      hex: interpolateHex(m1.hex, m2.hex, 0.5 * clampedRatio),
-      highlightHex: interpolateHex(m1.highlightHex, m2.highlightHex, 0.5 * clampedRatio),
-      shadowHex: interpolateHex(m1.shadowHex, m2.shadowHex, 0.5 * clampedRatio),
-      rimHex: interpolateHex(m1.rimHex, m2.rimHex, 0.5 * clampedRatio),
+      hex: interpolateHex(m1.hex, m2.hex, clampedRatio),
+      highlightHex: interpolateHex(m1.highlightHex, m2.highlightHex, clampedRatio),
+      shadowHex: interpolateHex(m1.shadowHex, m2.shadowHex, clampedRatio),
+      rimHex: interpolateHex(m1.rimHex, m2.rimHex, clampedRatio),
       nameVi: `${m1.nameVi} + ${m2.nameVi}`,
       nameEn: `${m1.nameEn} + ${m2.nameEn}`,
       recipeKey,
     };
   }
 
-  if (clampedRatio >= 0.999) {
+  if (Math.abs(clampedRatio - 0.5) < 0.001) {
     return {
       ...recipe,
       recipeKey,
     };
   }
 
+  if (clampedRatio < 0.5) {
+    const t = clampedRatio * 2;
+    return {
+      hex: interpolateHex(m1.hex, recipe.hex, t),
+      highlightHex: interpolateHex(m1.highlightHex, recipe.highlightHex, t),
+      shadowHex: interpolateHex(m1.shadowHex, recipe.shadowHex, t),
+      rimHex: interpolateHex(m1.rimHex, recipe.rimHex, t),
+      nameVi: recipe.nameVi,
+      nameEn: recipe.nameEn,
+      recipeKey,
+    };
+  }
+
+  const t = (clampedRatio - 0.5) * 2;
   return {
-    hex: interpolateHex(m1.hex, recipe.hex, clampedRatio),
-    highlightHex: interpolateHex(m1.highlightHex, recipe.highlightHex, clampedRatio),
-    shadowHex: interpolateHex(m1.shadowHex, recipe.shadowHex, clampedRatio),
-    rimHex: interpolateHex(m1.rimHex, recipe.rimHex, clampedRatio),
+    hex: interpolateHex(recipe.hex, m2.hex, t),
+    highlightHex: interpolateHex(recipe.highlightHex, m2.highlightHex, t),
+    shadowHex: interpolateHex(recipe.shadowHex, m2.shadowHex, t),
+    rimHex: interpolateHex(recipe.rimHex, m2.rimHex, t),
     nameVi: recipe.nameVi,
     nameEn: recipe.nameEn,
     recipeKey,

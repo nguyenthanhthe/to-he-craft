@@ -1066,7 +1066,7 @@ export function renderKneadBench(
 
   const meta1 = getPigmentMeta(dna.p1);
   const meta2 = getPigmentMeta(dna.p2);
-  const finalBlend = mixPigments(dna.p1, dna.p2, 1);
+  const finalBlend = mixPigments(dna.p1, dna.p2, dna.mix / 100);
   const progress = Math.max(0, Math.min(1, sim.kneadProgress));
 
   // Progress-interpolated surface palette
@@ -3145,7 +3145,7 @@ export function renderFigurine(
   drawBambooStickAndWhistle(ctx, cx, stickTopY, stickBottomY, whistleY, unit, whistlePulse);
 
   // 2. Sculpted clay figurine body with volume-preserving squash/stretch
-  const mixFactor = Math.max(0.25, Math.min(1, dna.mix / 100));
+  const mixFactor = Math.max(0, Math.min(1, dna.mix / 100));
   const primaryBlend = mixPigments(dna.p1, dna.p2, mixFactor);
   const darkClay = isDarkClayHex(primaryBlend.hex);
   const secondaryMeta = getPigmentMeta(dna.p2 === dna.p1 ? 'hoe' : dna.p2);

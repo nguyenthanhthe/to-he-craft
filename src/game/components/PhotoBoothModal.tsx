@@ -38,6 +38,7 @@ import {
 import { fireHeritageConfetti } from '@/game/engine/confettiBurst';
 import { playGameSfx } from '@/game/audio/soundEngine';
 import type { GameLangId } from '@/game/data/lexicon';
+import type { PigmentId } from '@/atelier/engine/pigmentRecipes';
 import { getUiStrings } from '@/game/data/uiStrings';
 import type { GlossLang } from '@/game/store/game-ui-store';
 import { cn } from '@/lib/utils';
@@ -50,6 +51,7 @@ export interface PhotoBoothModalProps {
   glossLang?: GlossLang;
   nativeLine: string;
   glossLine: string;
+  accentOverride?: PigmentId | null;
   onClose: () => void;
 }
 
@@ -71,6 +73,7 @@ export function PhotoBoothModal({
   glossLang = 'off',
   nativeLine,
   glossLine,
+  accentOverride = null,
   onClose,
 }: PhotoBoothModalProps) {
   const ui = getUiStrings(lang);
@@ -281,11 +284,16 @@ export function PhotoBoothModal({
       const figBox = Math.min(w, h) * 0.66 * scaleRef.current;
       const cx = posRef.current.x * w;
       const cy = posRef.current.y * h;
-      const dnaKey = `${dna.baseId}|${dna.p1}|${dna.p2}|${dna.mix}|${dna.faceId}|${dna.accId}|${dna.squash}|${dna.grooves.length}`;
+      const dnaKey = `${dna.baseId}|${dna.p1}|${dna.p2}|${dna.mix}|${dna.faceId}|${dna.accId}|${dna.squash}|${dna.grooves.length}|${accentOverride ?? 'auto'}`;
       if (snap3dRef.current.key !== dnaKey) {
         snap3dRef.current = {
           key: dnaKey,
-          canvas: renderToHe3DSnapshot(dna, { size: 512, transparentBg: true, yaw: 0.16 }),
+          canvas: renderToHe3DSnapshot(dna, {
+            size: 512,
+            transparentBg: true,
+            yaw: 0.16,
+            accentOverride,
+          }),
         };
       }
       ctx.save();
@@ -357,7 +365,7 @@ export function PhotoBoothModal({
 
       ctx.restore();
     },
-    [cameraState, dna, facingMode, shownGloss, nativeLine],
+    [accentOverride, cameraState, dna, facingMode, shownGloss, nativeLine],
   );
 
   // Live 30-60fps viewfinder render loop + optional MediaPipe HandLandmarker tracking

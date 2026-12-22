@@ -53,10 +53,12 @@ import { getUiStringsV6, UI_STRINGS_V6 } from '@/game/data/uiStringsV6';
 
 import {
   FOLK_PIGMENTS,
+  getPigmentMeta,
   isDarkClayHex,
   mixPigments,
   type PigmentId,
 } from '@/atelier/engine/pigmentRecipes';
+import { resolveClayPaletteColors } from '@/game/engine/tohe3d/clayMaterials';
 import {
   drawStaticBackdrop,
   getFigurineAccessoryBounds,
@@ -2632,3 +2634,64 @@ test('root layout stays store-free and each real entry point mounts StoreHydrato
     );
   }
 });
+
+test('continuous pigment ratio blending preserves p1..curated..p2 and accent clay presets', () => {
+  const rice = getPigmentMeta('rice');
+  const gac = getPigmentMeta('gac');
+
+  // Ratio 0 -> raw p1, ratio 0.5 (and default) -> curated midpoint, ratio 1 -> raw p2
+  const at0 = mixPigments('rice', 'gac', 0);
+  const atMid = mixPigments('rice', 'gac', 0.5);
+  const atDefault = mixPigments('rice', 'gac');
+  const at1 = mixPigments('rice', 'gac', 1);
+  const pastelPink = mixPigments('rice', 'gac', 0.25);
+  const deepBerry = mixPigments('rice', 'gac', 0.75);
+
+  assert.equal(at0.hex.toUpperCase(), rice.hex.toUpperCase());
+  assert.equal(atMid.hex.toUpperCase(), '#F472B6');
+  assert.deepEqual(atDefault, atMid);
+  assert.equal(at1.hex.toUpperCase(), gac.hex.toUpperCase());
+  assert.notEqual(pastelPink.hex.toUpperCase(), rice.hex.toUpperCase());
+  assert.notEqual(pastelPink.hex.toUpperCase(), atMid.hex.toUpperCase());
+  assert.notEqual(deepBerry.hex.toUpperCase(), atMid.hex.toUpperCase());
+  assert.notEqual(deepBerry.hex.toUpperCase(), gac.hex.toUpperCase());
+
+  // resolveClayPaletteColors honors exact dna.mix / 100 and local accentOverride
+  const paleDna = createDefaultDna({ p1: 'rice', p2: 'gac', mix: 25 });
+  const autoPalette = resolveClayPaletteColors(paleDna, null);
+  assert.equal(autoPalette.primaryHex, pastelPink.hex.toUpperCase());
+  assert.notEqual(autoPalette.primaryHex, atMid.hex.toUpperCase());
+
+  const goldAccentPalette = resolveClayPaletteColors(paleDna, 'hoe');
+  assert.equal(goldAccentPalette.primaryHex, pastelPink.hex.toUpperCase());
+  assert.equal(goldAccentPalette.accentHex, getPigmentMeta('hoe').hex.toUpperCase());
+
+  const indigoAccentPalette = resolveClayPaletteColors(paleDna, 'cham');
+  assert.equal(indigoAccentPalette.accentHex, getPigmentMeta('cham').hex.toUpperCase());
+
+  // Festival Order color matching remains invariant to dna.mix
+  const order = FESTIVAL_ORDERS[0];
+  for (const mixVal of [0, 20, 50, 75, 100]) {
+    const orderDna = createDefaultDna({
+      baseId: order.targetBase,
+      p1: order.targetP1,
+      p2: order.targetP2,
+      mix: mixVal,
+      accId: order.targetAcc,
+    });
+    const res = evaluateCraftDelivery({
+      order,
+      dna: orderDna,
+      pickedTier: order.targetTier,
+      kneadQuality: 'silky',
+      sculptQuality: 'great',
+      voiceBadge: false,
+      elapsedSec: 20,
+      currentStreak: 1,
+      completedOrderCount: 1,
+      currentCoins: 50,
+    });
+    assert.equal(res.colorMatched, true, `Order must match color at mix=${mixVal}`);
+  }
+});
+

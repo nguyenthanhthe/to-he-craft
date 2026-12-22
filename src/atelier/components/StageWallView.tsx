@@ -1024,7 +1024,7 @@ export function StageWallView() {
           const spotLang = getUlisLangMeta(spotlightEntry.lang);
           const spotBase = getFolkBaseMeta(spotlightEntry.dna.baseId);
           const spotAcc = getAccessoryMeta(spotlightEntry.dna.accId);
-          const spotBlend = mixPigments(spotlightEntry.dna.p1, spotlightEntry.dna.p2, 1);
+          const spotBlend = mixPigments(spotlightEntry.dna.p1, spotlightEntry.dna.p2, spotlightEntry.dna.mix / 100);
           return (
             <div
               key={spotlightEntry.id}

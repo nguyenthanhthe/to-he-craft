@@ -5,7 +5,7 @@
  */
 import type { FigurineDNA } from './figurineDna';
 import { renderBambooTrayBackdrop, renderFigurine } from './figurineRenderer';
-import { getPigmentMeta, mixPigments } from './pigmentRecipes';
+import { getPigmentMeta, mixPigments, type PigmentId } from './pigmentRecipes';
 import {
   ensureFigurineSpritesReady,
   renderIllustratedFigurine,
@@ -32,6 +32,8 @@ export interface PostcardPayload {
   lang?: GameLangId;
   /** Gloss line under the greeting: 'off' (default) shows only native text + romanization. */
   glossLang?: GlossLang;
+  /** Optional session-only accent clay pigment override for 3D figurine snapshot. */
+  accentOverride?: PigmentId | null;
 }
 
 /** Localized share-sheet copy ("My handcrafted Tò He Craft figurine!"). */
@@ -58,7 +60,7 @@ function resolvePostcardLabels(payload: PostcardPayload): PostcardLabels {
   const { dna } = payload;
   const p1 = getPigmentMeta(dna.p1);
   const p2 = getPigmentMeta(dna.p2);
-  const blend = mixPigments(dna.p1, dna.p2, 1);
+  const blend = mixPigments(dna.p1, dna.p2, dna.mix / 100);
 
   if (!payload.lang) {
     const vi = payload.locale === 'vi';
@@ -305,7 +307,12 @@ export async function renderPostcardImage(
   ctx.clip();
   ctx.translate(stageX, stageY);
   try {
-    const snap3d = renderToHe3DSnapshot(payload.dna, { size: 720, timeOfDay: 'morning', yaw: 0.14 });
+    const snap3d = renderToHe3DSnapshot(payload.dna, {
+      size: 720,
+      timeOfDay: 'morning',
+      yaw: 0.14,
+      accentOverride: payload.accentOverride ?? null,
+    });
     if (snap3d) {
       const coverScale = Math.max(stageW / snap3d.width, stageH / snap3d.height);
       const dw = snap3d.width * coverScale;
@@ -343,7 +350,7 @@ export async function renderPostcardImage(
   // 3. Natural botanical pigment swatches & title
   const p1 = getPigmentMeta(payload.dna.p1);
   const p2 = getPigmentMeta(payload.dna.p2);
-  const blend = mixPigments(payload.dna.p1, payload.dna.p2, 1);
+  const blend = mixPigments(payload.dna.p1, payload.dna.p2, payload.dna.mix / 100);
 
   const infoY = 895;
   ctx.textAlign = 'left';

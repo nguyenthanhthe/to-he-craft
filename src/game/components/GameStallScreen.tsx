@@ -72,6 +72,7 @@ import {
   type PolitenessTier,
 } from '@/atelier/engine/figurineDna';
 import {
+  getPigmentMeta,
   getRecipeKey,
   mixPigments,
   PIGMENT_IDS,
@@ -190,6 +191,8 @@ interface CraftSnapshot {
   dna: FigurineDNA;
   dyeA: PigmentId | null;
   dyeB: PigmentId | null;
+  kneadPct: number;
+  accentOverride: PigmentId | null;
   mascotPicked: boolean;
   sculpt: SculptChallengeState | null;
 }
@@ -263,7 +266,7 @@ function createOrderDna(lang: GameLangId, seed: number): FigurineDNA {
     baseId: 'carp',
     p1: 'rice',
     p2: 'rice',
-    mix: 0,
+    mix: 50,
     accId: 'none',
     lang: toStageLang(lang),
     seed,
@@ -371,7 +374,9 @@ export function GameStallScreen({
   const [dyeB, setDyeB] = useState<PigmentId | null>(() => (isFree ? 'hoe' : null));
   const [activeSlot, setActiveSlot] = useState<'A' | 'B'>('A');
   const [kneadMetrics, setKneadMetrics] = useState<KneadMetrics>(createInitialKneadMetrics);
+  const [kneadPct, setKneadPct] = useState<number>(() => (playMode === 'stage-express' ? 100 : 0));
   const [kneadResult, setKneadResult] = useState<KneadEvaluation | null>(null);
+  const [accentOverride, setAccentOverride] = useState<PigmentId | null>(null);
   const [mascotPicked, setMascotPicked] = useState<boolean>(isFree);
   const [sculpt, setSculpt] = useState<SculptChallengeState | null>(null);
   const [dna, setDna] = useState<FigurineDNA>(() =>
@@ -380,7 +385,7 @@ export function GameStallScreen({
           baseId: 'carp',
           p1: 'gac',
           p2: 'hoe',
-          mix: playMode === 'stage-express' ? 100 : 0,
+          mix: 50,
           accId: playMode === 'stage-express' ? 'nonla' : 'none',
           lang: toStageLang(lang),
           seed: 20260831,
@@ -424,6 +429,7 @@ export function GameStallScreen({
   const benchWrapRef = useRef<HTMLDivElement | null>(null);
   const orderCompletedRef = useRef<boolean>(false);
   const squashUndoRecordedRef = useRef<boolean>(false);
+  const ratioUndoRecordedRef = useRef<boolean>(false);
   const orderStartRef = useRef<number>(0);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const toastSeqRef = useRef(0);
@@ -498,7 +504,9 @@ export function GameStallScreen({
       setDyeB(null);
       setActiveSlot('A');
       setKneadMetrics(createInitialKneadMetrics());
+      setKneadPct(0);
       setKneadResult(null);
+      setAccentOverride(null);
       setMascotPicked(false);
       setSculpt(null);
       setHandoverStatus('idle');
@@ -553,12 +561,12 @@ export function GameStallScreen({
 
   /* ───────────── Derived recipe matching (defaults never auto-satisfy) ───────────── */
   const dyeReady = dyeA !== null && dyeB !== null;
-  const targetBlend = mixPigments(currentOrder.targetP1, currentOrder.targetP2, 1);
+  const targetBlend = mixPigments(currentOrder.targetP1, currentOrder.targetP2);
   const colorMatched =
     dyeReady && getRecipeKey(dna.p1, dna.p2) === getRecipeKey(currentOrder.targetP1, currentOrder.targetP2);
   const baseMatched = mascotPicked && dna.baseId === currentOrder.targetBase;
   const accMatched = dna.accId === currentOrder.targetAcc;
-  const kneadEval = evaluateKneadQuality(kneadMetrics, dna.mix);
+  const kneadEval = evaluateKneadQuality(kneadMetrics, kneadPct);
   const kneadReady = dyeReady && kneadEval.readyToSculpt;
   const sculptDone = Boolean(sculpt?.completed);
   const effectiveUnlocked: readonly FolkBaseId[] =
@@ -620,7 +628,7 @@ export function GameStallScreen({
   }, [langProfile.nameNative, micEvent, ui]);
 
   /* ───────────── Undo ───────────── */
-  const snapshot = (): CraftSnapshot => ({ dna, dyeA, dyeB, mascotPicked, sculpt });
+  const snapshot = (): CraftSnapshot => ({ dna, dyeA, dyeB, kneadPct, accentOverride, mascotPicked, sculpt });
   const pushUndo = () => setUndoStack((prev) => [...prev.slice(-19), snapshot()]);
 
   const handleGlobalUndo = () => {
@@ -633,10 +641,12 @@ export function GameStallScreen({
       getRecipeKey(prev.dna.p1, prev.dna.p2) !== getRecipeKey(dna.p1, dna.p2) ||
       prev.dyeA !== dyeA ||
       prev.dyeB !== dyeB;
-    const restoredMix = recipeChanged ? 0 : prev.dna.mix;
-    setDna({ ...prev.dna, lang: toStageLang(lang), mix: restoredMix });
+    const restoredKneadPct = recipeChanged ? 0 : prev.kneadPct;
+    setDna({ ...prev.dna, lang: toStageLang(lang) });
     setDyeA(prev.dyeA);
     setDyeB(prev.dyeB);
+    setKneadPct(restoredKneadPct);
+    setAccentOverride(prev.accentOverride);
     setMascotPicked(prev.mascotPicked);
     setSculpt(prev.sculpt);
     if (recipeChanged) {
@@ -644,7 +654,7 @@ export function GameStallScreen({
       setResetSimTick((t) => t + 1);
     }
     if (!isFree) {
-      const restoredDyeReady = prev.dyeA !== null && prev.dyeB !== null && restoredMix >= 80;
+      const restoredDyeReady = prev.dyeA !== null && prev.dyeB !== null && restoredKneadPct >= 80;
       const restoredSculptDone = Boolean(prev.mascotPicked && prev.sculpt?.completed);
       if (!restoredDyeReady && phase !== 'dye') {
         setPhase('dye');
@@ -690,7 +700,7 @@ export function GameStallScreen({
     onSelectLang(nextLang);
     setDna((prev) => ({ ...prev, lang: toStageLang(nextLang) }));
     const nextProf = GAME_LANG_PROFILES[nextLang];
-    const blendHex = mixPigments(dna.p1, dna.p2, 1).hex;
+    const blendHex = mixPigments(dna.p1, dna.p2, dna.mix / 100).hex;
     if (phase === 'dye') {
       const w = dyeReady
         ? getMixedWord(nextLang, dna.p1, dna.p2)
@@ -721,14 +731,16 @@ export function GameStallScreen({
     const p1 = nextA ?? nextB ?? 'rice';
     const p2 = nextB ?? nextA ?? 'rice';
     const changed = getRecipeKey(p1, p2) !== getRecipeKey(dna.p1, dna.p2) || !dyeReady;
-    setDna((prev) => ({ ...prev, p1, p2, mix: changed ? 0 : prev.mix }));
+    const nextMix = changed ? 50 : dna.mix;
+    setDna((prev) => ({ ...prev, p1, p2, mix: changed ? 50 : prev.mix }));
     if (changed) {
       setKneadMetrics(createInitialKneadMetrics());
+      setKneadPct(0);
       setKneadResult(null);
       setResetSimTick((t) => t + 1);
     }
     const bothPicked = nextA !== null && nextB !== null;
-    const blend = mixPigments(p1, p2, 1);
+    const blend = mixPigments(p1, p2, nextMix / 100);
     const word = bothPicked && p1 !== p2 ? getMixedWord(lang, p1, p2) : langProfile.dyes[pigment];
     announceWord(word, lang, blend.hex, true);
   };
@@ -738,12 +750,11 @@ export function GameStallScreen({
     unlockAndStartBgm();
     playGameSfx('sfx-clay-pop', 0.68);
     setKneadResult(kneadEval);
-    setDna((prev) => ({ ...prev, mix: Math.max(prev.mix, 100) }));
     if (kneadEval.quality === 'master') pushToast(ui6.kneadMasterBadge, 'gold');
     else if (kneadEval.quality === 'silky') pushToast(ui6.kneadSilkyBadge, 'gold');
     setPhase('sculpt');
     if (mascotPicked) {
-      announceWord(langProfile.bases[dna.baseId], lang, mixPigments(dna.p1, dna.p2, 1).hex, true);
+      announceWord(langProfile.bases[dna.baseId], lang, mixPigments(dna.p1, dna.p2, dna.mix / 100).hex, true);
     }
   };
 
@@ -753,11 +764,11 @@ export function GameStallScreen({
     unlockAndStartBgm();
     playGameSfx('sfx-clay-pop', 0.72);
     pushUndo();
-    setDna((prev) => ({ ...prev, baseId, mix: Math.max(prev.mix, 100) }));
+    setDna((prev) => ({ ...prev, baseId }));
     setMascotPicked(true);
     if (!sculpt || sculpt.baseId !== baseId) setSculpt(createSculptChallenge(baseId));
     setPopTick((t) => t + 1);
-    announceWord(langProfile.bases[baseId], lang, mixPigments(dna.p1, dna.p2, 1).hex, true);
+    announceWord(langProfile.bases[baseId], lang, mixPigments(dna.p1, dna.p2, dna.mix / 100).hex, true);
   };
 
   const handleSculptStroke = (accuracy01: number) => {
@@ -1028,6 +1039,8 @@ export function GameStallScreen({
     const faceId = FACE_IDS[Math.floor(Math.random() * FACE_IDS.length)];
     setDyeA(p1);
     setDyeB(p2);
+    setKneadPct(100);
+    setAccentOverride(null);
     setMascotPicked(true);
     setSculpt(null);
     setDna(
@@ -1035,7 +1048,7 @@ export function GameStallScreen({
         baseId,
         p1,
         p2,
-        mix: 100,
+        mix: 50,
         accId,
         faceId,
         grooves: [PRESET_CARVES[0]],
@@ -1044,7 +1057,7 @@ export function GameStallScreen({
       }),
     );
     setPopTick((t) => t + 1);
-    announceWord(langProfile.bases[baseId], lang, mixPigments(p1, p2, 1).hex, true);
+    announceWord(langProfile.bases[baseId], lang, mixPigments(p1, p2, 0.5).hex, true);
   };
 
   const handleCycleAtmosphere = () => {
@@ -1073,6 +1086,7 @@ export function GameStallScreen({
       culturalNote: culturalStory.title,
       locale: lang === 'vi' ? 'vi' : 'en',
       lang,
+      accentOverride,
     });
   };
 
@@ -1080,7 +1094,7 @@ export function GameStallScreen({
     if (!wallCode || stageSubmitting || stagePlanted) return;
     setStageSubmitting(true);
     playGameSfx('sfx-whistle-tote', 0.72);
-    const res = await submitFigurineToWall(wallCode, { ...dna, mix: 100, lang: toStageLang(lang) });
+    const res = await submitFigurineToWall(wallCode, { ...dna, lang: toStageLang(lang) });
     setStageSubmitting(false);
     if (res.ok) {
       setStagePlanted(true);
@@ -1128,7 +1142,10 @@ export function GameStallScreen({
   const glossLabel =
     glossLang === 'off' ? ui6.glossOffLabel : glossLang === 'vi' ? ui6.glossViLabel : ui6.glossEnLabel;
   const mixedWord = getMixedWord(lang, dna.p1, dna.p2);
-  const blendNow = mixPigments(dna.p1, dna.p2, 1);
+  const blendNow = mixPigments(dna.p1, dna.p2, dna.mix / 100);
+  const curatedMidpointHex = mixPigments(dna.p1, dna.p2, 0.5).hex;
+  const p1HexNow = getPigmentMeta(dna.p1).hex;
+  const p2HexNow = getPigmentMeta(dna.p2).hex;
   const showRecipeChips = clueTier === 'clear' || clueRevealed;
 
   /** Hide the DOM drag ghost over the canvas (the canvas draws its own preview + snap ring). */
@@ -1393,6 +1410,8 @@ export function GameStallScreen({
             timeOfDay={timeOfDay}
             combActive={phase === 'style' && styleTab === 'comb'}
             glaze={glazeEnabled && glazeAvailable}
+            kneadPct={kneadPct}
+            accentOverride={accentOverride}
             allowFlickToPlant={playMode === 'stage-express' && !stagePlanted}
             celebrationTick={celebrationTick}
             popTick={popTick}
@@ -1404,7 +1423,7 @@ export function GameStallScreen({
             dragAcc={dragAcc}
             onAccDrop={handleAccDrop}
             showSocketForAcc={phase === 'style' && styleTab === 'acc' && dna.accId === 'none' ? currentOrder.targetAcc : null}
-            onMixChange={(mix) => setDna((prev) => (prev.mix === mix ? prev : { ...prev, mix }))}
+            onMixChange={(pct) => setKneadPct((prev) => (prev === pct ? prev : pct))}
             onKneadMetrics={setKneadMetrics}
             onAddGroove={addGroove}
             onFlickPlant={handlePlantToStage}
@@ -1855,7 +1874,7 @@ export function GameStallScreen({
                       )}
                     </div>
                     {[
-                      { label: stripStepNumber(ui6.phaseMixLabel), pct: dna.mix, color: blendNow.hex, testid: 'mix-meter' },
+                      { label: stripStepNumber(ui6.phaseMixLabel), pct: kneadPct, color: blendNow.hex, testid: 'mix-meter' },
                       { label: ui6.kneadSmoothnessLabel, pct: kneadEval.smoothnessPct, color: '#2E7D4F', testid: 'smooth-meter' },
                     ].map((m) => (
                       <div key={m.testid} className="flex items-center gap-2 text-[10px] font-bold text-[#5C4A38]">
@@ -1875,6 +1894,51 @@ export function GameStallScreen({
                         <span className="w-8 shrink-0 text-right font-mono tabular-nums sm:w-9">{m.pct}%</span>
                       </div>
                     ))}
+                    <div className="flex items-center gap-2 pt-0.5 text-[10px] font-bold text-[#5C4A38]">
+                      <span className="w-16 shrink-0 truncate sm:w-20">{ui6.dyeBalanceLabel}</span>
+                      <span
+                        className="size-3.5 shrink-0 rounded-full ring-1 ring-black/20"
+                        style={{ backgroundColor: p1HexNow }}
+                        aria-hidden="true"
+                      />
+                      <input
+                        type="range"
+                        min={0}
+                        max={100}
+                        value={dna.mix}
+                        data-testid="dye-ratio-slider"
+                        aria-label={ui6.dyeBalanceLabel}
+                        onPointerDown={() => {
+                          ratioUndoRecordedRef.current = false;
+                        }}
+                        onKeyDown={() => {
+                          if (!ratioUndoRecordedRef.current) {
+                            ratioUndoRecordedRef.current = true;
+                            pushUndo();
+                          }
+                        }}
+                        onBlur={() => {
+                          ratioUndoRecordedRef.current = false;
+                        }}
+                        onChange={(e) => {
+                          if (!ratioUndoRecordedRef.current) {
+                            ratioUndoRecordedRef.current = true;
+                            pushUndo();
+                          }
+                          setDna((prev) => ({ ...prev, mix: Number(e.target.value) }));
+                        }}
+                        style={{
+                          background: `linear-gradient(90deg, ${p1HexNow} 0%, ${curatedMidpointHex} 50%, ${p2HexNow} 100%)`,
+                        }}
+                        className="h-2 min-w-0 flex-1 cursor-pointer appearance-none rounded-full accent-[#C93B2B] ring-1 ring-black/15"
+                      />
+                      <span
+                        className="size-3.5 shrink-0 rounded-full ring-1 ring-black/20"
+                        style={{ backgroundColor: p2HexNow }}
+                        aria-hidden="true"
+                      />
+                      <span className="w-8 shrink-0 text-right font-mono tabular-nums sm:w-9">{dna.mix}%</span>
+                    </div>
                   </div>
                 )}
 
@@ -2010,6 +2074,66 @@ export function GameStallScreen({
                       <span className="truncate">{label}</span>
                     </button>
                   ))}
+                </div>
+
+                <div
+                  className="paper-inset flex shrink-0 items-center justify-between gap-2 rounded-xl px-2.5 py-1.5"
+                  data-testid="accent-clay-row"
+                >
+                  <span className="shrink-0 text-[10px] font-bold text-[#5C4A38] sm:text-[11px]">
+                    {ui6.accentClayLabel}
+                  </span>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      data-accent-id="auto"
+                      aria-pressed={accentOverride === null}
+                      aria-label={`${ui6.accentClayLabel}: ${ui6.accentAutoLabel}`}
+                      onClick={() => {
+                        unlockAndStartBgm();
+                        playGameSfx('sfx-clay-pop', 0.5);
+                        pushUndo();
+                        setAccentOverride(null);
+                        setPopTick((t) => t + 1);
+                      }}
+                      className={cn(
+                        'inline-flex min-h-7 cursor-pointer items-center justify-center rounded-full border px-2 text-[10px] font-extrabold transition-transform active:scale-95',
+                        accentOverride === null
+                          ? 'border-[#C93B2B] bg-[#C93B2B] text-white shadow-sm'
+                          : 'border-[#DFD2B8] bg-[#FFFDF8] text-[#5C4A38] hover:border-[#C93B2B]/60',
+                      )}
+                    >
+                      {ui6.accentAutoLabel}
+                    </button>
+                    {FOLK_PIGMENTS.map((pig) => {
+                      const active = accentOverride === pig.id;
+                      const dyeWord = langProfile.dyes[pig.id];
+                      return (
+                        <button
+                          key={pig.id}
+                          type="button"
+                          data-accent-id={pig.id}
+                          aria-pressed={active}
+                          aria-label={`${ui6.accentClayLabel}: ${dyeWord.native}`}
+                          title={dyeWord.native}
+                          onClick={() => {
+                            unlockAndStartBgm();
+                            playGameSfx('sfx-clay-pop', 0.55);
+                            pushUndo();
+                            setAccentOverride(pig.id);
+                            setPopTick((t) => t + 1);
+                          }}
+                          className={cn(
+                            'inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-full transition-transform active:scale-90',
+                            active
+                              ? 'scale-110 ring-2 ring-[#C93B2B] ring-offset-2 ring-offset-[#FAF6EE]'
+                              : 'ring-1 ring-black/15 hover:scale-105',
+                          )}
+                          style={{ background: DYE_SPHERE_GRADIENTS[pig.id] }}
+                        />
+                      );
+                    })}
+                  </div>
                 </div>
 
                 {styleTab === 'acc' && (
@@ -2534,6 +2658,7 @@ export function GameStallScreen({
         dna={dna}
         lang={lang}
         glossLang={glossLang}
+        accentOverride={accentOverride}
         nativeLine={
           (langProfile.handoverCards.find((c) => c.tier === currentOrder.targetTier) ?? langProfile.handoverCards[1]).native
         }

@@ -104,6 +104,10 @@ export interface GameUiStringsV6 {
   // Glaze shimmer
   glazeOnLabel: string;
   glazeOffLabel: string;
+  // Dye balance & Accent clay presets
+  dyeBalanceLabel: string;
+  accentClayLabel: string;
+  accentAutoLabel: string;
   // 7-Language Artisan Phrasebook & Mastery Passport
   phrasebookAria: string;
   phrasebookTitle: string;
@@ -239,6 +243,9 @@ export const UI_STRINGS_V6: Record<GameLangId, GameUiStringsV6> = {
     dailyClearedBadge: 'Daily Stamp Earned!',
     glazeOnLabel: 'Glaze On',
     glazeOffLabel: 'Shimmer',
+    dyeBalanceLabel: 'Dye Ratio',
+    accentClayLabel: 'Accent Clay',
+    accentAutoLabel: 'Auto',
     phrasebookAria: '7-Language Phrasebook',
     phrasebookTitle: '7-Language Phrasebook',
     phrasebookCloseAria: 'Close phrasebook',
@@ -378,6 +385,9 @@ export const UI_STRINGS_V6: Record<GameLangId, GameUiStringsV6> = {
     dailyClearedBadge: '오늘의 스탬프 획득!',
     glazeOnLabel: '광택 ON',
     glazeOffLabel: '반짝 광택',
+    dyeBalanceLabel: '염료 비율',
+    accentClayLabel: '포인트 점토',
+    accentAutoLabel: '자동',
     phrasebookAria: '7개국어 단어장',
     phrasebookTitle: '7개국어 장인 단어장',
     phrasebookCloseAria: '단어장 닫기',
@@ -517,6 +527,9 @@ export const UI_STRINGS_V6: Record<GameLangId, GameUiStringsV6> = {
     dailyClearedBadge: 'デイリースタンプ獲得！',
     glazeOnLabel: 'ツヤ ON',
     glazeOffLabel: 'きらめき',
+    dyeBalanceLabel: '染料比率',
+    accentClayLabel: 'アクセント粘土',
+    accentAutoLabel: '自動',
     phrasebookAria: '7言語フレーズ帳',
     phrasebookTitle: '7言語・職人フレーズ帳',
     phrasebookCloseAria: 'フレーズ帳を閉じる',
@@ -656,6 +669,9 @@ export const UI_STRINGS_V6: Record<GameLangId, GameUiStringsV6> = {
     dailyClearedBadge: 'Tampon du jour gagné !',
     glazeOnLabel: 'Brillant ON',
     glazeOffLabel: 'Éclat',
+    dyeBalanceLabel: 'Dosage',
+    accentClayLabel: 'Argile accent',
+    accentAutoLabel: 'Auto',
     phrasebookAria: 'Carnet 7 langues',
     phrasebookTitle: 'Carnet d’Artisan · 7 Langues',
     phrasebookCloseAria: 'Fermer le carnet',
@@ -795,6 +811,9 @@ export const UI_STRINGS_V6: Record<GameLangId, GameUiStringsV6> = {
     dailyClearedBadge: '获得每日印章！',
     glazeOnLabel: '釉光开',
     glazeOffLabel: '闪亮釉光',
+    dyeBalanceLabel: '染料比例',
+    accentClayLabel: '点缀彩泥',
+    accentAutoLabel: '自动',
     phrasebookAria: '七语词典',
     phrasebookTitle: '七语匠人有声词典',
     phrasebookCloseAria: '关闭词典',
@@ -934,6 +953,9 @@ export const UI_STRINGS_V6: Record<GameLangId, GameUiStringsV6> = {
     dailyClearedBadge: 'Печать дня получена!',
     glazeOnLabel: 'Блеск ВКЛ',
     glazeOffLabel: 'Глазурь',
+    dyeBalanceLabel: 'Пропорция',
+    accentClayLabel: 'Акцент глина',
+    accentAutoLabel: 'Авто',
     phrasebookAria: 'Разговорник на 7 языках',
     phrasebookTitle: 'Разговорник · 7 языков',
     phrasebookCloseAria: 'Закрыть разговорник',
@@ -1073,6 +1095,9 @@ export const UI_STRINGS_V6: Record<GameLangId, GameUiStringsV6> = {
     dailyClearedBadge: 'Đã nhận dấu ấn hôm nay!',
     glazeOnLabel: 'Ánh nhũ BẬT',
     glazeOffLabel: 'Phủ nhũ',
+    dyeBalanceLabel: 'Tỉ lệ màu',
+    accentClayLabel: 'Đất nặn điểm nhấn',
+    accentAutoLabel: 'Tự động',
     phrasebookAria: 'Sổ từ vựng 7 ngôn ngữ',
     phrasebookTitle: 'Sổ Từ Vựng Nghệ Nhân · 7 Tiếng',
     phrasebookCloseAria: 'Đóng sổ từ vựng',

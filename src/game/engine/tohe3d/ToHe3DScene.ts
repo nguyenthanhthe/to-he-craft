@@ -11,7 +11,7 @@
  */
 import * as THREE from 'three';
 import type { AccessoryId, FigurineDNA } from '@/atelier/engine/figurineDna';
-import { getPigmentMeta, mixPigments } from '@/atelier/engine/pigmentRecipes';
+import { getPigmentMeta, mixPigments, type PigmentId } from '@/atelier/engine/pigmentRecipes';
 import type { CraftPhase, FestivalTimeOfDay } from '@/game/engine/craftLoopEngine';
 import {
   createClayMaterials,
@@ -44,6 +44,10 @@ export interface Scene3DState {
   dna: FigurineDNA;
   timeOfDay: FestivalTimeOfDay;
   glaze: boolean;
+  /** Optional kneading progress (0..100) separate from pigment balance ratio `dna.mix`. */
+  kneadPct?: number;
+  /** Optional session-only accent clay pigment override (null = auto-derived). */
+  accentOverride?: PigmentId | null;
   /** 0..1 kneading mix swirl angle */
   swirlAngle: number;
   /** Last knead finger dent in -1..1 tray space */
@@ -566,9 +570,9 @@ export class ToHe3DStudio {
     }
   }
 
-  private syncFigurineModel(dna: FigurineDNA, glaze: boolean): void {
+  private syncFigurineModel(dna: FigurineDNA, glaze: boolean, accentOverride: PigmentId | null = null): void {
     const groovesKey = dna.grooves.map((g) => g.join(',')).join(';');
-    const key = `${dna.baseId}|${dna.p1}|${dna.p2}|${Math.round(dna.mix / 5)}|${dna.faceId}|${dna.accId}|${glaze ? 1 : 0}|${groovesKey}`;
+    const key = `${dna.baseId}|${dna.p1}|${dna.p2}|${dna.mix}|${dna.faceId}|${dna.accId}|${glaze ? 1 : 0}|${accentOverride ?? 'auto'}|${groovesKey}`;
     if (key === this.lastModelKey) return;
     this.lastModelKey = key;
 
@@ -580,7 +584,7 @@ export class ToHe3DStudio {
     }
     this.activeClayMats?.dispose();
 
-    const mats = createClayMaterials(dna, glaze);
+    const mats = createClayMaterials(dna, glaze, accentOverride);
     this.activeClayMats = mats;
 
     const skewer = buildBambooSkewerAndWhistle(mats);
@@ -722,11 +726,12 @@ export class ToHe3DStudio {
       // Update dynamic swirling marbled texture on the 3D rice dough
       const p1Hex = getPigmentMeta(state.dna.p1).hex;
       const p2Hex = getPigmentMeta(state.dna.p2).hex;
-      const blendHex = mixPigments(state.dna.p1, state.dna.p2, 1).hex;
-      const paintKey = `${p1Hex}|${p2Hex}|${Math.round(state.dna.mix / 2)}|${Math.round(state.swirlAngle * 10)}`;
+      const blendHex = mixPigments(state.dna.p1, state.dna.p2, state.dna.mix / 100).hex;
+      const kneadPct = state.kneadPct ?? state.dna.mix;
+      const paintKey = `${p1Hex}|${p2Hex}|${blendHex}|${Math.round(kneadPct / 2)}|${Math.round(state.swirlAngle * 10)}`;
       if (paintKey !== this.lastDoughPaintKey) {
         this.lastDoughPaintKey = paintKey;
-        paintMarbledDoughCanvas(this.doughCanvas, p1Hex, p2Hex, blendHex, state.dna.mix, state.swirlAngle);
+        paintMarbledDoughCanvas(this.doughCanvas, p1Hex, p2Hex, blendHex, kneadPct, state.swirlAngle);
         this.doughTexture.needsUpdate = true;
       }
 
@@ -761,7 +766,7 @@ export class ToHe3DStudio {
     } else {
       this.doughGroup.visible = false;
       this.figurinePivot.visible = true;
-      this.syncFigurineModel(state.dna, state.glaze);
+      this.syncFigurineModel(state.dna, state.glaze, state.accentOverride ?? null);
       this.syncDragPreview(state.dragPreviewAcc);
 
       // Smooth sculpt morph scale during Phase 2 before final step finishes
@@ -862,6 +867,7 @@ export function renderToHe3DSnapshot(
     yaw?: number;
     transparentBg?: boolean;
     showSocketForAcc?: Exclude<AccessoryId, 'none'> | null;
+    accentOverride?: PigmentId | null;
   } = {},
 ): HTMLCanvasElement | null {
   if (typeof window === 'undefined' || typeof document === 'undefined') return null;
@@ -898,6 +904,7 @@ export function renderToHe3DSnapshot(
         dna,
         timeOfDay: options.timeOfDay ?? 'morning',
         glaze: Boolean(options.glaze),
+        accentOverride: options.accentOverride ?? null,
         swirlAngle: 0,
         dentX: 0,
         dentY: 0,
