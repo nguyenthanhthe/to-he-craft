@@ -60,7 +60,7 @@ import {
   resolveWebGLQualityProfile,
   type DragPreview3D,
 } from '@/game/engine/tohe3d/ToHe3DScene';
-import type { ClayPartColors } from '@/game/engine/tohe3d/clayMaterials';
+import type { ClayPartChannel, ClayPartColors } from '@/game/engine/tohe3d/clayMaterials';
 import {
   computeTangentStrokeOffsets,
   projectCanvasToCanonicalUv,
@@ -111,6 +111,10 @@ interface GameBenchCanvasProps {
   lang: StudioLang;
   timeOfDay: FestivalTimeOfDay;
   combActive: boolean;
+  paintActive?: boolean;
+  paintSwatchHex?: string;
+  solidPrimary?: boolean;
+  onPickClayChannel?: (channel: ClayPartChannel) => void;
   glaze?: boolean;
   activeFinish?: StudioFinishId | null;
   swirlAngle?: number;
@@ -154,6 +158,10 @@ export function GameBenchCanvas({
   lang,
   timeOfDay,
   combActive,
+  paintActive = false,
+  paintSwatchHex,
+  solidPrimary = false,
+  onPickClayChannel,
   glaze = false,
   activeFinish = null,
   swirlAngle,
@@ -201,6 +209,10 @@ export function GameBenchCanvas({
   const dyeReadyRef = useRef<boolean>(dyeReady);
   const timeOfDayRef = useRef<FestivalTimeOfDay>(timeOfDay);
   const combRef = useRef<boolean>(combActive);
+  const paintActiveRef = useRef<boolean>(paintActive);
+  const paintSwatchHexRef = useRef<string | undefined>(paintSwatchHex);
+  const solidPrimaryRef = useRef<boolean>(solidPrimary);
+  const onPickClayChannelRef = useRef(onPickClayChannel);
   const glazeRef = useRef<boolean>(glaze);
   const activeFinishRef = useRef<StudioFinishId | null>(activeFinish);
   const swirlAngleOverrideRef = useRef<number | undefined>(swirlAngle);
@@ -304,6 +316,7 @@ export function GameBenchCanvas({
   useEffect(() => {
     onAccDropRef.current = onAccDrop;
     onKneadMetricsRef.current = onKneadMetrics;
+    onPickClayChannelRef.current = onPickClayChannel;
     onRendererStateChangeRef.current = onRendererStateChange;
     require3DRef.current = require3D;
     soundsRef.current = sounds;
@@ -435,6 +448,9 @@ export function GameBenchCanvas({
     dyeReadyRef.current = dyeReady;
     timeOfDayRef.current = timeOfDay;
     combRef.current = combActive;
+    paintActiveRef.current = paintActive;
+    paintSwatchHexRef.current = paintSwatchHex;
+    solidPrimaryRef.current = solidPrimary;
     glazeRef.current = glaze;
     activeFinishRef.current = activeFinish;
     swirlAngleOverrideRef.current = swirlAngle;
@@ -443,7 +459,7 @@ export function GameBenchCanvas({
     sculptRef.current = sculptChallenge;
     showSocketRef.current = showSocketForAcc;
     wakeRef.current?.();
-  }, [activeFinish, combActive, dyeReady, glaze, mascotPicked, partColors, sculptChallenge, showSocketForAcc, swirlAngle, timeOfDay]);
+  }, [activeFinish, combActive, dyeReady, glaze, mascotPicked, paintActive, paintSwatchHex, partColors, sculptChallenge, showSocketForAcc, solidPrimary, swirlAngle, timeOfDay]);
 
   useEffect(() => {
     if (resetSimTick === 0) return;
@@ -704,6 +720,9 @@ export function GameBenchCanvas({
             showSocketForAcc: curPhase === 'style' ? showSocketRef.current : null,
             dragPreviewAcc: curPhase === 'style' ? dragPreviewRef.current : null,
             combActive: combRef.current,
+            paintActive: paintActiveRef.current,
+            paintSwatchHex: paintSwatchHexRef.current,
+            solidPrimary: solidPrimaryRef.current,
             pointerNx: hv.nx,
             pointerNy: hv.ny,
             pointerOver: hv.over,
@@ -785,7 +804,7 @@ export function GameBenchCanvas({
       }
 
       // 2D overlay cursor ring when falling back to illustrated 2D mode
-      if (use2DFallback && shouldPerformSurfaceRaycast(curPhase, combRef.current, hv.over, p.isOrbiting)) {
+      if (use2DFallback && shouldPerformSurfaceRaycast(curPhase, combRef.current, hv.over, p.isOrbiting, paintActiveRef.current)) {
         const rx = hv.nx * width;
         const ry = hv.ny * height;
         ctx.save();
@@ -1236,6 +1255,23 @@ export function GameBenchCanvas({
       return;
     }
 
+    if (curPhase === 'style' && !combRef.current && paintActiveRef.current) {
+      const moved = Math.hypot(x - p.startX, y - p.startY);
+      if (moved < 8) {
+        const hitChannel = studioRef.current?.pickClayChannelAt(
+          x / Math.max(1, w),
+          y / Math.max(1, h),
+        );
+        if (hitChannel) {
+          onPickClayChannelRef.current?.(hitChannel);
+          triggerClaySnapPop(simRef.current, 0.35);
+          triggerHaptic('press');
+          wakeRef.current?.();
+          return;
+        }
+      }
+    }
+
     if (allowFlickToPlant && onFlickPlant && curPhase === 'style' && !combRef.current) {
       const dy = y - p.startY;
       const elapsedSec = Math.max(0.05, (performance.now() - p.startTime) / 1000);
@@ -1359,7 +1395,7 @@ export function GameBenchCanvas({
         data-testid="bench-canvas"
         className={cn(
           'clay-canvas-surface relative z-10 block h-full w-full touch-none',
-          resolveBenchCursorClass(interactive, phase, combActive, overClay3D),
+          resolveBenchCursorClass(interactive, phase, combActive, overClay3D, paintActive),
         )}
       />
 
