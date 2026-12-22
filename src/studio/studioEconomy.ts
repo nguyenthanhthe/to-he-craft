@@ -301,3 +301,14 @@ export function recordKeepsakeReward(
     },
   };
 }
+
+export function applyBonusCoins(
+  state: StudioEconomyState,
+  bonusCoins: number,
+): StudioEconomyState {
+  if (!Number.isFinite(bonusCoins) || bonusCoins <= 0) return state;
+  return {
+    ...state,
+    coins: state.coins + Math.floor(bonusCoins),
+  };
+}
