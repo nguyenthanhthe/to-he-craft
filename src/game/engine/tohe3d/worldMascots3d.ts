@@ -1,6 +1,6 @@
 /**
- * 8 International Hand-Sculpted 3D Clay Tò He Mascots (Japan, Korea, China, France,
- * Russia, India, Mexico, Egypt).
+ * 12 Vietnamese Folkloric & International Hand-Sculpted 3D Clay Tò He Mascots
+ * (Japan, Korea, China, France, Russia, India, Mexico, Egypt, Vietnam Legends, Peru).
  *
  * Uses the exact same clay thickness shader, sesame eyes, and socket anchor pipeline
  * as the 10 classic Vietnamese mascots in `mascots3d.ts`.
@@ -690,6 +690,363 @@ function buildBastet(faceId: FaceId, mats: ClayMaterialSet): BuiltMascot3D {
   };
 }
 
+function buildGiong(faceId: FaceId, mats: ClayMaterialSet): BuiltMascot3D {
+  const g = new THREE.Group();
+
+  // Armored hero torso with crimson sash & golden chest plate
+  const body = new THREE.Mesh(new THREE.SphereGeometry(0.45, 52, 38), mats.primary);
+  body.scale.set(1.06, 1.12, 0.94);
+  body.position.set(0, -0.10, 0);
+  attachClayThickness(body, 'thick');
+  g.add(body);
+
+  const chestPlate = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.36, 0.44, 24), mats.navy);
+  chestPlate.position.set(0, -0.02, 0.14);
+  chestPlate.scale.set(1.0, 1.0, 0.65);
+  attachClayThickness(chestPlate, 'medium');
+  g.add(chestPlate);
+
+  const sash = new THREE.Mesh(new THREE.TorusGeometry(0.37, 0.068, 12, 28), mats.accent);
+  sash.rotation.x = Math.PI * 0.5;
+  sash.position.set(0, -0.22, 0.02);
+  attachClayThickness(sash, 'medium');
+  g.add(sash);
+
+  const heroMedal = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 0.04, 18), mats.gold);
+  heroMedal.rotation.x = Math.PI * 0.5;
+  heroMedal.position.set(0, 0.04, 0.37);
+  g.add(heroMedal);
+
+  // Flowing crimson hero cape behind shoulders
+  const cape = new THREE.Mesh(new THREE.ConeGeometry(0.48, 0.88, 24, 10), mats.crimson);
+  cape.position.set(0, -0.08, -0.24);
+  cape.rotation.x = 0.28;
+  cape.scale.set(1.05, 1.0, 0.38);
+  attachClayThickness(cape, 'thin');
+  g.add(cape);
+
+  // Sculpted head + warrior helmet crest
+  const head = new THREE.Mesh(new THREE.SphereGeometry(0.41, 52, 38), mats.cream);
+  head.scale.set(1.04, 0.98, 0.96);
+  head.position.set(0, 0.58, 0.02);
+  attachClayThickness(head, 'thick');
+  g.add(head);
+
+  const browGuard = new THREE.Mesh(new THREE.TorusGeometry(0.38, 0.055, 10, 26), mats.gold);
+  browGuard.rotation.x = Math.PI * 0.5;
+  browGuard.position.set(0, 0.80, 0.02);
+  g.add(browGuard);
+
+  // Raised arms & iconic golden bamboo cluster staff ("gậy tre vàng")
+  for (const side of [-1, 1]) {
+    const arm = new THREE.Mesh(new THREE.CapsuleGeometry(0.10, 0.24, 12, 18), mats.primary);
+    arm.position.set(side * 0.44, 0.08, 0.14);
+    arm.rotation.set(-0.25, 0, -side * 0.42);
+    attachClayThickness(arm, 'medium');
+    g.add(arm);
+  }
+
+  const bambooStaff = new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.042, 1.28, 14), mats.bamboo);
+  bambooStaff.position.set(0.56, 0.22, 0.20);
+  bambooStaff.rotation.z = -0.16;
+  g.add(bambooStaff);
+
+  const bambooLeaf = new THREE.Mesh(new THREE.SphereGeometry(0.11, 14, 10), mats.jade);
+  bambooLeaf.scale.set(1.5, 0.42, 0.65);
+  bambooLeaf.position.set(0.68, 0.78, 0.20);
+  bambooLeaf.rotation.z = 0.35;
+  attachClayThickness(bambooLeaf, 'thin');
+  g.add(bambooLeaf);
+
+  const rigidEyes = addClayFace(g, faceId, mats, {
+    eyeY: 0.62,
+    eyeZ: 0.37,
+    eyeSpread: 0.16,
+    eyeR: 0.064,
+    cheekY: 0.51,
+    cheekSpread: 0.27,
+    mouthY: 0.45,
+    mouthZ: 0.39,
+  });
+
+  enableShadows(g);
+  return {
+    group: g,
+    rigidEyes,
+    sockets: {
+      headPos: [0, 0.94, 0.02],
+      headRadius: 0.42,
+      headTiltX: -0.14,
+      fanPos: [-0.56, 0.12, 0.18],
+      fanRot: [0.06, 0.18, 0.32],
+      lanternStickY: -0.94,
+      lanternSideX: 0.84,
+      bodyCenter: [0, -0.10, 0.02],
+      bodyRadius: [0.46, 0.46, 0.43],
+    },
+  };
+}
+
+function buildTurtle(faceId: FaceId, mats: ClayMaterialSet): BuiltMascot3D {
+  const g = new THREE.Group();
+
+  // Plump jade clay turtle body + domed golden-rimmed hexagonal shell
+  const plastron = new THREE.Mesh(new THREE.SphereGeometry(0.46, 52, 36), mats.cream);
+  plastron.scale.set(1.12, 0.72, 1.04);
+  plastron.position.set(0, -0.20, 0.02);
+  attachClayThickness(plastron, 'thick');
+  g.add(plastron);
+
+  const shell = new THREE.Mesh(new THREE.SphereGeometry(0.50, 48, 34), mats.primary);
+  shell.scale.set(1.08, 0.92, 1.02);
+  shell.position.set(0, 0.04, -0.06);
+  attachClayThickness(shell, 'thick');
+  g.add(shell);
+
+  const shellRim = new THREE.Mesh(new THREE.TorusGeometry(0.52, 0.068, 12, 32), mats.accent);
+  shellRim.rotation.x = Math.PI * 0.5;
+  shellRim.position.set(0, -0.16, -0.04);
+  attachClayThickness(shellRim, 'medium');
+  g.add(shellRim);
+
+  // Decorative golden shell scutes
+  const topScute = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.21, 0.08, 6), mats.gold);
+  topScute.position.set(0, 0.48, -0.06);
+  g.add(topScute);
+
+  for (let i = 0; i < 6; i += 1) {
+    const a = (i / 6) * Math.PI * 2;
+    const scute = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.13, 0.06, 6), mats.accent);
+    scute.position.set(Math.cos(a) * 0.34, 0.20, -0.06 + Math.sin(a) * 0.32);
+    scute.rotation.set(Math.sin(a) * 0.45, 0, -Math.cos(a) * 0.45);
+    attachClayThickness(scute, 'thin');
+    g.add(scute);
+  }
+
+  // Forward-reaching friendly turtle head & neck
+  const neck = new THREE.Mesh(new THREE.CapsuleGeometry(0.16, 0.24, 12, 20), mats.primary);
+  neck.position.set(0, 0.26, 0.36);
+  neck.rotation.x = 0.35;
+  attachClayThickness(neck, 'medium');
+  g.add(neck);
+
+  const head = new THREE.Mesh(new THREE.SphereGeometry(0.34, 48, 34), mats.primary);
+  head.scale.set(1.06, 0.94, 1.02);
+  head.position.set(0, 0.56, 0.40);
+  attachClayThickness(head, 'thick');
+  g.add(head);
+
+  // Four rounded stubby flippers
+  for (const sx of [-1, 1]) {
+    for (const sz of [-1, 1]) {
+      const flipper = new THREE.Mesh(new THREE.SphereGeometry(0.15, 22, 16), mats.primary);
+      flipper.scale.set(1.15, 0.65, 1.25);
+      flipper.position.set(sx * 0.42, -0.34, sz * 0.28);
+      attachClayThickness(flipper, 'medium');
+      g.add(flipper);
+    }
+  }
+
+  const rigidEyes = addClayFace(g, faceId, mats, {
+    eyeY: 0.61,
+    eyeZ: 0.69,
+    eyeSpread: 0.14,
+    eyeR: 0.058,
+    cheekY: 0.50,
+    cheekSpread: 0.24,
+    mouthY: 0.45,
+    mouthZ: 0.72,
+  });
+
+  enableShadows(g);
+  return {
+    group: g,
+    rigidEyes,
+    sockets: {
+      headPos: [0, 0.86, 0.40],
+      headRadius: 0.35,
+      headTiltX: -0.12,
+      fanPos: [0.58, 0.12, 0.10],
+      fanRot: [0.06, -0.18, -0.32],
+      lanternStickY: -0.94,
+      lanternSideX: 0.84,
+      bodyCenter: [0, -0.02, 0.0],
+      bodyRadius: [0.52, 0.46, 0.50],
+    },
+  };
+}
+
+function buildDaruma(faceId: FaceId, mats: ClayMaterialSet): BuiltMascot3D {
+  const g = new THREE.Group();
+
+  // Round roly-poly Japanese Daruma body with golden belly crest
+  const body = new THREE.Mesh(new THREE.SphereGeometry(0.62, 56, 42), mats.primary);
+  body.scale.set(1.04, 1.12, 0.98);
+  body.position.set(0, 0.16, 0);
+  attachClayThickness(body, 'thick');
+  g.add(body);
+
+  // Recessed cream face oval framed by gold trim
+  const faceOval = new THREE.Mesh(new THREE.SphereGeometry(0.38, 42, 30), mats.cream);
+  faceOval.scale.set(1.12, 0.82, 0.48);
+  faceOval.position.set(0, 0.40, 0.46);
+  attachClayThickness(faceOval, 'medium');
+  g.add(faceOval);
+
+  const faceTrim = new THREE.Mesh(new THREE.TorusGeometry(0.39, 0.045, 12, 30), mats.gold);
+  faceTrim.scale.set(1.10, 0.82, 1.0);
+  faceTrim.position.set(0, 0.40, 0.52);
+  g.add(faceTrim);
+
+  // Expressive sculpted crane-brows & turtle-mustache accents
+  for (const side of [-1, 1]) {
+    const brow = new THREE.Mesh(new THREE.CapsuleGeometry(0.042, 0.16, 10, 14), mats.charcoal);
+    brow.position.set(side * 0.17, 0.56, 0.62);
+    brow.rotation.z = side * 1.25;
+    attachClayThickness(brow, 'thin');
+    g.add(brow);
+
+    const whisker = new THREE.Mesh(new THREE.CapsuleGeometry(0.036, 0.14, 10, 14), mats.charcoal);
+    whisker.position.set(side * 0.18, 0.24, 0.60);
+    whisker.rotation.z = -side * 1.15;
+    attachClayThickness(whisker, 'thin');
+    g.add(whisker);
+  }
+
+  // Golden fortune medallion on belly
+  const bellyCrest = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.18, 0.05, 22), mats.gold);
+  bellyCrest.rotation.x = Math.PI * 0.5;
+  bellyCrest.position.set(0, -0.18, 0.56);
+  g.add(bellyCrest);
+
+  const baseRing = new THREE.Mesh(new THREE.TorusGeometry(0.42, 0.06, 12, 28), mats.accent);
+  baseRing.rotation.x = Math.PI * 0.5;
+  baseRing.position.set(0, -0.44, 0);
+  attachClayThickness(baseRing, 'medium');
+  g.add(baseRing);
+
+  const rigidEyes = addClayFace(g, faceId, mats, {
+    eyeY: 0.44,
+    eyeZ: 0.63,
+    eyeSpread: 0.16,
+    eyeR: 0.072,
+    cheekY: 0.34,
+    cheekSpread: 0.28,
+    mouthY: 0.29,
+    mouthZ: 0.64,
+  });
+
+  enableShadows(g);
+  return {
+    group: g,
+    rigidEyes,
+    sockets: {
+      headPos: [0, 0.84, 0.0],
+      headRadius: 0.54,
+      headTiltX: -0.10,
+      fanPos: [0.64, 0.12, 0.12],
+      fanRot: [0.05, -0.18, -0.32],
+      lanternStickY: -0.94,
+      lanternSideX: 0.88,
+      bodyCenter: [0, 0.14, 0.0],
+      bodyRadius: [0.62, 0.66, 0.60],
+    },
+  };
+}
+
+function buildLlama(faceId: FaceId, mats: ClayMaterialSet): BuiltMascot3D {
+  const g = new THREE.Group();
+
+  // Fluffy Andean llama body wrapped in a colorful woven saddle blanket
+  const body = new THREE.Mesh(new THREE.SphereGeometry(0.45, 52, 38), mats.primary);
+  body.scale.set(0.98, 0.96, 1.18);
+  body.position.set(0, -0.16, -0.04);
+  attachClayThickness(body, 'thick');
+  g.add(body);
+
+  const blanket = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.44, 0.58), mats.crimson);
+  blanket.position.set(0, -0.10, -0.06);
+  attachClayThickness(blanket, 'thin');
+  g.add(blanket);
+
+  const trim = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.10, 0.61), mats.accent);
+  trim.position.set(0, -0.26, -0.06);
+  attachClayThickness(trim, 'thin');
+  g.add(trim);
+
+  // Tall woolly neck & charming llama head
+  const neck = new THREE.Mesh(new THREE.CapsuleGeometry(0.20, 0.44, 14, 24), mats.primary);
+  neck.position.set(0, 0.28, 0.14);
+  attachClayThickness(neck, 'thick');
+  g.add(neck);
+
+  const head = new THREE.Mesh(new THREE.SphereGeometry(0.33, 48, 36), mats.primary);
+  head.scale.set(0.96, 0.94, 1.12);
+  head.position.set(0, 0.66, 0.20);
+  attachClayThickness(head, 'thick');
+  g.add(head);
+
+  const snout = new THREE.Mesh(new THREE.SphereGeometry(0.17, 26, 20), mats.cream);
+  snout.scale.set(1.0, 0.82, 1.08);
+  snout.position.set(0, 0.56, 0.46);
+  attachClayThickness(snout, 'medium');
+  g.add(snout);
+
+  // Iconic curved banana-shaped llama ears + festive ear tassels
+  for (const side of [-1, 1]) {
+    const ear = new THREE.Mesh(new THREE.CapsuleGeometry(0.068, 0.24, 10, 16), mats.primary);
+    ear.position.set(side * 0.20, 1.00, 0.16);
+    ear.rotation.z = -side * 0.22;
+    attachClayThickness(ear, 'thin');
+    g.add(ear);
+
+    const tassel = new THREE.Mesh(new THREE.SphereGeometry(0.062, 14, 12), side < 0 ? mats.crimson : mats.accent);
+    tassel.position.set(side * 0.28, 0.90, 0.22);
+    attachClayThickness(tassel, 'thin');
+    g.add(tassel);
+  }
+
+  // Festive necklace pom-poms around neck
+  for (let i = -2; i <= 2; i += 1) {
+    const a = i * 0.38;
+    const pom = new THREE.Mesh(
+      new THREE.SphereGeometry(0.065, 14, 12),
+      Math.abs(i) % 2 === 0 ? mats.accent : mats.jade,
+    );
+    pom.position.set(Math.sin(a) * 0.24, 0.22, 0.14 + Math.cos(a) * 0.22);
+    attachClayThickness(pom, 'thin');
+    g.add(pom);
+  }
+
+  const rigidEyes = addClayFace(g, faceId, mats, {
+    eyeY: 0.70,
+    eyeZ: 0.50,
+    eyeSpread: 0.14,
+    eyeR: 0.058,
+    cheekY: 0.60,
+    cheekSpread: 0.24,
+    mouthY: 0.52,
+    mouthZ: 0.60,
+  });
+
+  enableShadows(g);
+  return {
+    group: g,
+    rigidEyes,
+    sockets: {
+      headPos: [0, 0.96, 0.20],
+      headRadius: 0.34,
+      headTiltX: -0.12,
+      fanPos: [0.54, 0.08, 0.14],
+      fanRot: [0.06, -0.18, -0.32],
+      lanternStickY: -0.94,
+      lanternSideX: 0.82,
+      bodyCenter: [0, -0.14, 0.0],
+      bodyRadius: [0.46, 0.44, 0.52],
+    },
+  };
+}
+
 export function buildWorldMascot3D(
   baseId: WorldBaseId,
   faceId: FaceId,
@@ -704,5 +1061,9 @@ export function buildWorldMascot3D(
     case 'elephant': return buildElephant(faceId, mats);
     case 'axolotl': return buildAxolotl(faceId, mats);
     case 'bastet': return buildBastet(faceId, mats);
+    case 'giong': return buildGiong(faceId, mats);
+    case 'turtle': return buildTurtle(faceId, mats);
+    case 'daruma': return buildDaruma(faceId, mats);
+    case 'llama': return buildLlama(faceId, mats);
   }
 }
