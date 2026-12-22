@@ -15,8 +15,7 @@
  *  5. Keeps Howler.js as seamless BGM streaming fallback & `speechSynthesis` strictly as offline fallback.
  */
 import { Howl, Howler } from 'howler';
-import type { GameLangId } from '@/game/data/lexicon';
-import { speakInLanguage } from '@/lib/speech';
+import type { StudioLang } from '@/studio/copy';
 
 export type GameSfxId =
   | 'sfx-clay-squish'
@@ -153,25 +152,22 @@ async function loadAudioBuffer(url: string): Promise<AudioBuffer | null> {
   return job;
 }
 
-function playHtmlVoiceFallback(url: string, lang: GameLangId, fallbackText: string): void {
+function playHtmlVoiceFallback(url: string): void {
   try {
     const el = new Audio(url);
     el.volume = 1;
     el.onended = () => restoreBgmGain();
     el.onerror = () => {
       restoreBgmGain();
-      speakInLanguage(fallbackText, lang, 0.92);
     };
     const p = el.play();
     if (p && typeof p.catch === 'function') {
       p.catch(() => {
         restoreBgmGain();
-        speakInLanguage(fallbackText, lang, 0.92);
       });
     }
   } catch {
     restoreBgmGain();
-    speakInLanguage(fallbackText, lang, 0.92);
   }
 }
 
@@ -566,9 +562,9 @@ export function playGameSfx(id: GameSfxId, volume = 0.65, minGapMs = 65): void {
  * zero HTML5 pool limit, <5ms cached replay, automatic BGM ducking).
  */
 export function playNativeVoice(
-  lang: GameLangId,
+  lang: StudioLang,
   audioKey: string,
-  fallbackText: string,
+  _fallbackText: string,
   options?: { forceUnmute?: boolean },
 ): void {
   if (typeof window === 'undefined') return;
@@ -587,7 +583,7 @@ export function playNativeVoice(
   const url = `/audio/voice/${lang}/${audioKey}.mp3`;
 
   if (!ctx || !voiceGain) {
-    speakInLanguage(fallbackText, lang, 0.92);
+    playHtmlVoiceFallback(url);
     return;
   }
 
@@ -611,7 +607,6 @@ export function playNativeVoice(
       src.start(0);
     } catch {
       restoreBgmGain();
-      speakInLanguage(fallbackText, lang, 0.92);
     }
   };
 
@@ -626,7 +621,7 @@ export function playNativeVoice(
     if (buf) {
       playDecoded(buf);
     } else {
-      playHtmlVoiceFallback(url, lang, fallbackText);
+      playHtmlVoiceFallback(url);
     }
   });
 }

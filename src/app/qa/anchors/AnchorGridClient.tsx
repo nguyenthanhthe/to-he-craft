@@ -14,7 +14,7 @@ import {
   type FolkBaseId,
 } from '@/atelier/engine/figurineDna';
 import type { PigmentId } from '@/atelier/engine/pigmentRecipes';
-import { FOLK_ORDER_PRESETS } from '@/game/data/lexicon';
+import { FESTIVAL_ORDERS } from '@/game/engine/craftLoopEngine';
 import {
   ensureFigurineSpritesReady,
   renderIllustratedFigurine,
@@ -28,7 +28,7 @@ const TILE = 200;
 const TIMES: readonly FestivalTimeOfDay[] = ['morning', 'golden', 'lantern'];
 
 function pigmentsFor(baseId: FolkBaseId): [PigmentId, PigmentId] {
-  const preset = FOLK_ORDER_PRESETS.find((o) => o.targetBase === baseId);
+  const preset = FESTIVAL_ORDERS.find((o) => o.targetBase === baseId);
   return preset ? [preset.targetP1, preset.targetP2] : ['gac', 'hoe'];
 }
 

@@ -7,7 +7,6 @@ import type { BenchRendererState } from '@/game/engine/benchRenderer';
 import { CLAY_FACES, CULTURAL_ACCESSORIES, FOLK_BASES } from '@/atelier/data/atelierCatalog';
 import { createDefaultDna, MAX_GROOVES, type FigurineDNA, type PolitenessTier } from '@/atelier/engine/figurineDna';
 import { FOLK_PIGMENTS } from '@/atelier/engine/pigmentRecipes';
-import { GAME_LANG_PROFILES } from '@/game/data/lexicon';
 import {
   createInitialKneadMetrics, createSculptChallenge, evaluateKneadQuality, FESTIVAL_ORDERS,
   KNEAD_READY_THRESHOLD, recordSculptStroke, SCULPT_TAP_ASSIST_ACCURACY,
@@ -227,9 +226,7 @@ export default function StudioWorkshop({ mode, onBack, lang, onLangChange }: Pro
             dyeReady
             dna={dna}
             lang={lang}
-            glossLang="off"
             timeOfDay={light}
-            floatingWord={null}
             glaze={glaze}
             combActive={phase === 'style' && carving}
             sculptChallenge={free ? null : sculpt}
@@ -352,9 +349,9 @@ export default function StudioWorkshop({ mode, onBack, lang, onLangChange }: Pro
           {phase === 'serve' && (
             <>
               <p role="status">{retryGreeting ? copy.greetingRetry : copy.greetingPrompt}</p>
-              {GAME_LANG_PROFILES[lang].handoverCards.map((card) => (
+              {copy.greetingCards.map((card) => (
                 <button type="button" key={card.tier} onClick={() => deliver(card.tier, performance.now())}>
-                  {card.native}
+                  {card.label}
                 </button>
               ))}
             </>

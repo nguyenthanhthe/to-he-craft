@@ -1,22 +1,7 @@
 {
-  // Cloudflare Pages deployment configuration for Tò He (ULIS × UET).
-  // Default Pages build deploys to https://tohe-ulis.pages.dev; custom `.dev` domain
-  // routing (https://tohe-ulis.dev) or Workers Routes attach to this same project name.
+  // Cloudflare Pages deployment configuration for Tò He Studio.
+  // Deploys the Next.js static export (`out/`) to https://tohe-ulis.pages.dev.
   "name": "tohe-ulis",
   "compatibility_date": "2026-04-01",
-  "compatibility_flags": ["nodejs_compat"],
-  // Next.js static export (`output: "export"`) output directory for Cloudflare Pages
-  "pages_build_output_dir": "out",
-  // Relay phòng học liên thiết bị (Pages Functions đọc/ghi trạng thái phòng vào D1).
-  "d1_databases": [
-    {
-      "binding": "ROOMS",
-      "database_name": "tohe-rooms",
-      "database_id": "f3747565-4411-423b-957d-41c18bcfcf4c"
-    }
-  ],
-  // Cloudflare Workers AI binding cho AI Pragmatic Judge & Quest Studio.
-  "ai": {
-    "binding": "AI"
-  }
+  "pages_build_output_dir": "out"
 }

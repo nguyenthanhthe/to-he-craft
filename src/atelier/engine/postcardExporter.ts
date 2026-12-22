@@ -12,10 +12,7 @@ import {
   renderIllustratedWorkbench,
 } from '@/game/engine/claySpriteRenderer';
 import { renderToHe3DSnapshot } from '@/game/engine/tohe3d/ToHe3DScene';
-import { GAME_LANG_PROFILES, getMixedWord, type GameLangId } from '@/game/data/lexicon';
-import { getUiStrings } from '@/game/data/uiStrings';
-import { getUiStringsV6 } from '@/game/data/uiStringsV6';
-import type { GlossLang } from '@/game/store/game-ui-store';
+import type { StudioLang } from '@/studio/copy';
 
 export interface PostcardPayload {
   dna: FigurineDNA;
@@ -26,23 +23,14 @@ export interface PostcardPayload {
   glossVi: string;
   glossEn: string;
   culturalNote?: string;
-  /** Legacy bilingual switch (kept for backward compatibility when `lang` is absent). */
-  locale: 'vi' | 'en';
-  /** Single game language: when set, every postcard label renders in this language. */
-  lang?: GameLangId;
-  /** Gloss line under the greeting: 'off' (default) shows only native text + romanization. */
-  glossLang?: GlossLang;
+  locale: StudioLang;
+  lang?: StudioLang;
 }
 
-/** Localized share-sheet copy ("My handcrafted Tò He Craft figurine!"). */
-const SHARE_TEXT: Record<GameLangId, string> = {
-  en: 'My handcrafted Tò He Craft figurine!',
-  kr: 'ULIS에서 직접 빚은 나만의 또헤!',
-  jp: 'ULISで手作りしたトーヘ！',
-  fr: 'Mon Tò He fait main avec Tò He Craft !',
-  cn: '我在 Tò He Craft 亲手捏的面人！',
-  ru: 'Мой Tò He ручной работы в Tò He Craft!',
-  vi: 'Tò He mình tự tay nặn tại Tò He Craft!',
+/** Localized share-sheet copy. */
+const SHARE_TEXT: Record<StudioLang, string> = {
+  en: 'My handcrafted Tò He Studio figurine!',
+  vi: 'Tò He mình tự tay nặn tại Tò He Studio!',
 };
 
 interface PostcardLabels {
@@ -60,52 +48,20 @@ function resolvePostcardLabels(payload: PostcardPayload): PostcardLabels {
   const p2 = getPigmentMeta(dna.p2);
   const blend = mixPigments(dna.p1, dna.p2, 1);
 
-  if (!payload.lang) {
-    const vi = payload.locale === 'vi';
-    return {
-      eyebrow: vi ? 'TÒ HE CRAFT · NGHỆ THUẬT DÂN GIAN' : 'TÒ HE CRAFT · VIETNAMESE FOLK ART',
-      title: vi ? payload.titleVi : payload.titleEn,
-      subtitle: vi ? payload.titleEn : payload.titleVi,
-      swatches: vi
-        ? [p1.nameVi, p2.nameVi, blend.nameVi]
-        : [p1.nameEn, p2.nameEn, blend.nameEn],
-      gloss: vi ? `${payload.glossVi} · ${payload.glossEn}` : payload.glossEn,
-      footer: payload.culturalNote
-        ? `${payload.culturalNote} · tohe-ulis.pages.dev`
-        : vi
-          ? 'tohe-ulis.pages.dev · Tò He Craft — Nghệ Thuật Nặn Tò He Dân Gian'
-          : 'tohe-ulis.pages.dev · Tò He Craft — Vietnamese Folk Clay Art',
-    };
-  }
-
-  const lang = payload.lang;
-  const glossLang: GlossLang = payload.glossLang ?? 'off';
-  const ui = getUiStrings(lang);
-  const ui6 = getUiStringsV6(lang);
-  const prof = GAME_LANG_PROFILES[lang];
-  const base = prof.bases[dna.baseId];
-  const acc = dna.accId !== 'none' ? prof.accessories[dna.accId] : null;
-  const mixed = getMixedWord(lang, dna.p1, dna.p2);
-
-  const subtitle =
-    glossLang === 'vi' && lang !== 'vi'
-      ? payload.titleVi
-      : glossLang === 'en' && lang !== 'en'
-        ? payload.titleEn
-        : payload.culturalNote ?? '';
-
+  const vi = (payload.lang ?? payload.locale) === 'vi';
   return {
-    eyebrow: ui.villageEyebrow.toLocaleUpperCase(),
-    title: acc ? `${base.native} · ${acc.native}` : base.native,
-    subtitle,
-    swatches: [prof.dyes[dna.p1].native, prof.dyes[dna.p2].native, mixed.native],
-    gloss:
-      glossLang === 'vi' && lang !== 'vi'
-        ? payload.glossVi
-        : glossLang === 'en' && lang !== 'en'
-          ? payload.glossEn
-          : '',
-    footer: `tohe-ulis.pages.dev · ${ui6.heritageFootnote}`,
+    eyebrow: vi ? 'TÒ HE STUDIO · NGHỆ THUẬT DÂN GIAN' : 'TÒ HE STUDIO · VIETNAMESE FOLK ART',
+    title: vi ? payload.titleVi : payload.titleEn,
+    subtitle: vi ? payload.titleEn : payload.titleVi,
+    swatches: vi
+      ? [p1.nameVi, p2.nameVi, blend.nameVi]
+      : [p1.nameEn, p2.nameEn, blend.nameEn],
+    gloss: vi ? `${payload.glossVi} · ${payload.glossEn}` : payload.glossEn,
+    footer: payload.culturalNote
+      ? `${payload.culturalNote} · tohe-ulis.pages.dev`
+      : vi
+        ? 'tohe-ulis.pages.dev · Tò He Studio — Nghệ Thuật Nặn Tò He Dân Gian'
+        : 'tohe-ulis.pages.dev · Tò He Studio — Vietnamese Folk Clay Art',
   };
 }
 
@@ -536,7 +492,7 @@ export async function shareOrDownloadPostcard(
   blob: Blob | null,
   dataUrl: string,
   filename: string,
-  lang: GameLangId = 'en',
+  lang: StudioLang = 'en',
 ): Promise<'shared' | 'downloaded' | 'fallback'> {
   if (typeof navigator !== 'undefined' && blob && typeof File !== 'undefined') {
     const file = new File([blob], filename, { type: 'image/png' });
@@ -547,7 +503,7 @@ export async function shareOrDownloadPostcard(
       try {
         await nav.share({
           files: [file],
-          title: 'Tò He Craft',
+          title: 'Tò He Studio',
           text: SHARE_TEXT[lang] ?? SHARE_TEXT.en,
         });
         return 'shared';
