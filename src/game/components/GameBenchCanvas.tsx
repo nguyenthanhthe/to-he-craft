@@ -68,6 +68,7 @@ import type {
 import type { GameLangId, WordEntry } from '@/game/data/lexicon';
 import { getUiStrings } from '@/game/data/uiStrings';
 import { getUiStringsV6 } from '@/game/data/uiStringsV6';
+import { triggerHaptic } from '@/game/audio/haptics';
 import type { GlossLang } from '@/game/store/game-ui-store';
 import { cn } from '@/lib/utils';
 
@@ -89,7 +90,15 @@ export interface AccDragState {
 }
 
 interface GameBenchCanvasProps {
-  sounds: Pick<typeof import('@/game/audio/soundEngine'), 'playGameSfx' | 'playNativeVoice' | 'unlockAndStartBgm'> | null;
+  sounds:
+    | (Pick<typeof import('@/game/audio/soundEngine'), 'playGameSfx' | 'playNativeVoice' | 'unlockAndStartBgm'> &
+        Partial<
+          Pick<
+            typeof import('@/game/audio/soundEngine'),
+            'startTactileDrag' | 'updateTactileDrag' | 'stopTactileDrag'
+          >
+        >)
+    | null;
   normalizedFolds?: boolean;
   phase: CraftPhase;
   dyeReady: boolean;
@@ -185,6 +194,7 @@ export function GameBenchCanvas({
   const dragReleasedRef = useRef<AccDragState | null>(null);
   const onAccDropRef = useRef(onAccDrop);
   const onKneadMetricsRef = useRef(onKneadMetrics);
+  const soundsRef = useRef(sounds);
 
   const lastReportedMixRef = useRef<number>(dna.mix);
   const whistlePulseRef = useRef<number>(0);
@@ -236,6 +246,7 @@ export function GameBenchCanvas({
     lastSquishX: 0,
     lastSquishY: 0,
     startTime: 0,
+    lastTime: 0,
     carveStartX: 0,
     carveStartY: 0,
     carveCurX: 0,
@@ -257,7 +268,18 @@ export function GameBenchCanvas({
     onKneadMetricsRef.current = onKneadMetrics;
     onRendererStateChangeRef.current = onRendererStateChange;
     require3DRef.current = require3D;
+    soundsRef.current = sounds;
   });
+
+  useEffect(() => {
+    return () => {
+      soundsRef.current?.stopTactileDrag?.();
+    };
+  }, []);
+
+  useEffect(() => {
+    soundsRef.current?.stopTactileDrag?.();
+  }, [phase, combActive]);
 
   // Mount Three.js 3D Clay Studio once per retry. A retry changes the canvas key,
   // so a fresh WebGL context is created instead of reusing a lost one.
@@ -287,6 +309,7 @@ export function GameBenchCanvas({
           ptrRef.current.isKneading = false;
           sculptDragRef.current = { active: false, samples: [], progress: 0, pointer: null };
           dragPreviewRef.current = null;
+          soundsRef.current?.stopTactileDrag?.();
           if (require3D) stopLoopRef.current?.();
         }
       },
@@ -755,6 +778,7 @@ export function GameBenchCanvas({
       lastSquishX: x,
       lastSquishY: y,
       startTime: now,
+      lastTime: now,
       carveStartX: x,
       carveStartY: y,
       carveCurX: x,
@@ -776,11 +800,21 @@ export function GameBenchCanvas({
       const accentHex = mixPigments(dnaRef.current.p1, dnaRef.current.p2, 1).highlightHex;
       applyPointerImpulse(simRef.current, nx, ny, 0.08, -0.05, accentHex);
       pushPointerTrail(simRef.current, x / w, y / h, accentHex);
-      sounds?.playGameSfx('sfx-clay-squish', 0.55, 80);
+      sounds?.playGameSfx('sfx-clay-squish', 0.45, 80);
+      sounds?.startTactileDrag?.('knead');
+      sounds?.updateTactileDrag?.(0.22, simRef.current.kneadProgress);
+      triggerHaptic('press');
       syncMixProgress();
     } else if (curPhase === 'sculpt' && mascotPickedRef.current && sculptRef.current && !sculptRef.current.completed) {
       sculptDragRef.current = { active: true, samples: [{ x, y }], progress: 0, pointer: { x, y } };
-      sounds?.playGameSfx('sfx-clay-squish', 0.45, 70);
+      sounds?.playGameSfx('sfx-clay-squish', 0.4, 70);
+      sounds?.startTactileDrag?.('sculpt');
+      sounds?.updateTactileDrag?.(0.2, 0);
+      triggerHaptic('press');
+    } else if (curPhase === 'style' && combRef.current) {
+      sounds?.startTactileDrag?.('carve');
+      sounds?.updateTactileDrag?.(0.18, 0);
+      triggerHaptic('press');
     }
     wakeRef.current?.();
   };
@@ -793,6 +827,10 @@ export function GameBenchCanvas({
     const curPhase = phaseRef.current;
     const dx = x - p.lastX;
     const dy = y - p.lastY;
+    const now = performance.now();
+    const dt = Math.max(0.008, (now - p.lastTime) / 1000);
+    const normScale = Math.max(120, Math.min(w, h) * 0.45);
+    const speed01 = Math.max(0, Math.min(1, (Math.hypot(dx, dy) / dt) / (normScale * 3.2)));
 
     if (curPhase === 'dye' && p.isKneading) {
       const nx = ((x / Math.max(1, w)) - 0.5) * 2.2;
@@ -846,8 +884,9 @@ export function GameBenchCanvas({
         p.lastTrailX = x;
         p.lastTrailY = y;
       }
+      sounds?.updateTactileDrag?.(speed01, simRef.current.kneadProgress);
       if (Math.hypot(x - p.lastSquishX, y - p.lastSquishY) >= 48) {
-        sounds?.playGameSfx('sfx-clay-squish', 0.42, 110);
+        if (speed01 >= 0.32) triggerHaptic('kneadPulse');
         p.lastSquishX = x;
         p.lastSquishY = y;
       }
@@ -861,6 +900,7 @@ export function GameBenchCanvas({
         sd.progress = score.progress;
       }
       sd.pointer = { x, y };
+      sounds?.updateTactileDrag?.(speed01, sd.progress);
       if (Math.hypot(x - p.lastTrailX, y - p.lastTrailY) >= 8) {
         pushPointerTrail(simRef.current, x / w, y / h, '#F59E0B');
         p.lastTrailX = x;
@@ -869,6 +909,14 @@ export function GameBenchCanvas({
     } else if (curPhase === 'style' && p.isCarving && combRef.current) {
       p.carveCurX = x;
       p.carveCurY = y;
+      const carveLen = Math.hypot(x - p.carveStartX, y - p.carveStartY);
+      const carveProgress = Math.min(1, carveLen / Math.max(60, Math.min(w, h) * 0.45));
+      sounds?.updateTactileDrag?.(speed01, carveProgress);
+      if (Math.hypot(x - p.lastSquishX, y - p.lastSquishY) >= 28 && speed01 >= 0.15) {
+        triggerHaptic('carveTick');
+        p.lastSquishX = x;
+        p.lastSquishY = y;
+      }
     } else if (p.isOrbiting) {
       // Smooth 360° interactive 3D turntable rotation!
       viewRef.current.yaw += (dx / Math.max(1, w)) * 5.2;
@@ -878,6 +926,7 @@ export function GameBenchCanvas({
 
     p.lastX = x;
     p.lastY = y;
+    p.lastTime = now;
     wakeRef.current?.();
   };
 
@@ -886,6 +935,7 @@ export function GameBenchCanvas({
     if (!p.active || p.id !== e.pointerId) return;
     p.active = false;
     p.isOrbiting = false;
+    sounds?.stopTactileDrag?.();
     e.currentTarget.releasePointerCapture?.(e.pointerId);
     const { x, y, w, h } = toLocal(e);
     const curPhase = phaseRef.current;
@@ -934,6 +984,7 @@ export function GameBenchCanvas({
         );
         onAddGroove(stroke);
         sounds?.playGameSfx('sfx-comb-carve', 0.7);
+        triggerHaptic('carveTick');
       }
       wakeRef.current?.();
       return;
@@ -957,6 +1008,7 @@ export function GameBenchCanvas({
     p.active = false;
     p.isCarving = false;
     p.isOrbiting = false;
+    sounds?.stopTactileDrag?.();
     if (p.isKneading) {
       p.isKneading = false;
       kneadSampleRef.current.hasDir = false;

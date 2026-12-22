@@ -91,7 +91,15 @@ import {
 } from '@/game/data/lexicon';
 import { getUiStrings } from '@/game/data/uiStrings';
 import { getUiStringsV6 } from '@/game/data/uiStringsV6';
-import { playGameSfx, playNativeVoice, unlockAndStartBgm } from '@/game/audio/soundEngine';
+import {
+  playGameSfx,
+  playNativeVoice,
+  startTactileDrag,
+  stopTactileDrag,
+  unlockAndStartBgm,
+  updateTactileDrag,
+} from '@/game/audio/soundEngine';
+import { triggerHaptic } from '@/game/audio/haptics';
 import {
   isVoiceRecognitionSupported,
   scoreSpokenMatch,
@@ -140,7 +148,14 @@ type PropId = Exclude<AccessoryId, 'none'>;
 type GuestMood = 'happy' | 'neutral' | 'waiting';
 
 const RUSH_GUEST_PATIENCE_SEC = 32;
-const benchSounds = { playGameSfx, playNativeVoice, unlockAndStartBgm };
+const benchSounds = {
+  playGameSfx,
+  playNativeVoice,
+  unlockAndStartBgm,
+  startTactileDrag,
+  updateTactileDrag,
+  stopTactileDrag,
+};
 const ATMO_CYCLE: readonly AtmosphereOverride[] = ['auto', 'morning', 'golden', 'lantern'];
 
 const PRESET_CARVES: readonly GrooveStroke[] = [
@@ -765,12 +780,14 @@ export function GameStallScreen({
     const res = recordSculptStroke(sculpt, accuracy01);
     if (!res.stepJustCompleted) {
       playGameSfx('sfx-oops-wood', 0.5);
+      triggerHaptic('oops');
       pushToast(ui6.sculptGestureHints[sculpt.baseId], 'red');
       return;
     }
     setSculpt(res.next);
     setPopTick((t) => t + 1);
     playGameSfx('sfx-sculpt-pop', 0.75);
+    triggerHaptic('sculptStep');
     if (res.finishedNow) {
       const q = res.next.quality;
       const label =
@@ -797,6 +814,7 @@ export function GameStallScreen({
       return;
     }
     playGameSfx('sfx-acc-snap', 0.75);
+    triggerHaptic('snap');
     setPopTick((t) => t + 1);
     if (viaSnap) pushToast(ui6.accSnappedToast, 'green');
     announceWord(langProfile.accessories[accId], lang, '#D7A764', true);
@@ -812,6 +830,7 @@ export function GameStallScreen({
       fitAccessory(accId, true);
     } else {
       playGameSfx('sfx-oops-wood', 0.4);
+      triggerHaptic('oops');
       pushToast(ui6.dragAccPrompt, 'red');
     }
   };
@@ -834,6 +853,7 @@ export function GameStallScreen({
     unlockAndStartBgm();
     addGroove(PRESET_CARVES[dna.grooves.length % PRESET_CARVES.length]);
     playGameSfx('sfx-comb-carve', 0.72);
+    triggerHaptic('carveTick');
   };
 
   const handleUndoGroove = () => {
