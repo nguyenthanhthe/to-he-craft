@@ -10,13 +10,15 @@
  *    physically attached 3D accessories + 3D carved comb grooves + interactive 360° turntable!
  */
 import * as THREE from 'three';
+import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import type { AccessoryId, FigurineDNA } from '@/atelier/engine/figurineDna';
 import { getPigmentMeta, mixPigments } from '@/atelier/engine/pigmentRecipes';
 import type { CraftPhase, FestivalTimeOfDay } from '@/game/engine/craftLoopEngine';
 import {
   createClayMaterials,
   getBambooTexture,
-  getClayBumpTexture,
+  getClayNormalTexture,
+  getClayRoughnessTexture,
   getWoodTableTexture,
   getWovenTrayTexture,
   paintMarbledDoughCanvas,
@@ -112,6 +114,8 @@ export class ToHe3DStudio {
   private lastDoughPaintKey = '';
   private lastAtmo: FestivalTimeOfDay | null = null;
   private bgTextures: Partial<Record<FestivalTimeOfDay, THREE.CanvasTexture>> = {};
+  private envRT: THREE.WebGLRenderTarget | null = null;
+  private clayTransmissionEnabled = true;
   private disposed = false;
 
   constructor(canvas: HTMLCanvasElement) {
@@ -129,6 +133,15 @@ export class ToHe3DStudio {
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
 
     this.scene = new THREE.Scene();
+
+    // Soft studio image-based lighting (IBL) via PMREMGenerator + RoomEnvironment
+    const pmremGenerator = new THREE.PMREMGenerator(this.renderer);
+    const roomEnv = new RoomEnvironment();
+    this.envRT = pmremGenerator.fromScene(roomEnv, 0.04);
+    this.scene.environment = this.envRT.texture;
+    this.scene.environmentIntensity = 0.42;
+    roomEnv.dispose();
+    pmremGenerator.dispose();
 
     this.camera = new THREE.PerspectiveCamera(34, 1, 0.1, 40);
     this.camera.position.set(0, 1.35, 6.2);
@@ -181,15 +194,16 @@ export class ToHe3DStudio {
 
     this.doughMat = new THREE.MeshPhysicalMaterial({
       map: this.doughTexture,
-      roughness: 0.48,
+      roughness: 0.58,
+      roughnessMap: getClayRoughnessTexture(),
       metalness: 0.0,
-      clearcoat: 0.16,
+      clearcoat: 0.14,
       clearcoatRoughness: 0.42,
-      sheen: 0.4,
-      sheenRoughness: 0.62,
+      sheen: 0.48,
+      sheenRoughness: 0.68,
       sheenColor: new THREE.Color('#FFF7E8'),
-      bumpMap: getClayBumpTexture(),
-      bumpScale: 0.018,
+      normalMap: getClayNormalTexture(),
+      normalScale: new THREE.Vector2(0.35, 0.35),
     });
 
     const doughGeo = new THREE.SphereGeometry(0.95, 36, 26);
@@ -373,10 +387,11 @@ export class ToHe3DStudio {
     });
     const crimsonMat = new THREE.MeshPhysicalMaterial({
       color: '#D63228',
-      roughness: 0.36,
+      roughness: 0.44,
+      roughnessMap: getClayRoughnessTexture(),
       clearcoat: 0.35,
-      bumpMap: getClayBumpTexture(),
-      bumpScale: 0.012,
+      normalMap: getClayNormalTexture(),
+      normalScale: new THREE.Vector2(0.28, 0.28),
     });
 
     // Real 3D wooden bamboo comb resting cleanly at back-right on the tray
@@ -521,54 +536,62 @@ export class ToHe3DStudio {
     this.scene.background = this.getBackdropTexture(timeOfDay);
 
     if (timeOfDay === 'morning') {
+      this.scene.environmentIntensity = 0.42;
       this.hemiLight.color.set('#FFF9EE');
       this.hemiLight.groundColor.set('#CCA268');
-      this.hemiLight.intensity = 1.25;
+      this.hemiLight.intensity = 0.85;
       this.keyLight.color.set('#FFF6E5');
-      this.keyLight.intensity = 2.05;
+      this.keyLight.intensity = 1.85;
       this.keyLight.position.set(-3.0, 5.4, 4.4);
       this.fillLight.color.set('#FFE9C4');
-      this.fillLight.intensity = 0.78;
+      this.fillLight.intensity = 0.58;
       this.rimLight.color.set('#FFF2D6');
-      this.rimLight.intensity = 0.55;
+      this.rimLight.intensity = 0.52;
       this.lanternPropsGroup.visible = false;
       pMat.color.set('#FFF8DF');
       pMat.size = 0.075;
     } else if (timeOfDay === 'golden') {
+      this.scene.environmentIntensity = 0.34;
       this.hemiLight.color.set('#FFE4BA');
       this.hemiLight.groundColor.set('#B4773C');
-      this.hemiLight.intensity = 1.12;
+      this.hemiLight.intensity = 0.78;
       this.keyLight.color.set('#FFC978');
-      this.keyLight.intensity = 2.25;
+      this.keyLight.intensity = 2.05;
       this.keyLight.position.set(-4.4, 3.8, 3.6);
       this.fillLight.color.set('#FFAE78');
-      this.fillLight.intensity = 0.68;
+      this.fillLight.intensity = 0.54;
       this.rimLight.color.set('#FFD482');
-      this.rimLight.intensity = 0.92;
+      this.rimLight.intensity = 0.86;
       this.lanternPropsGroup.visible = false;
       pMat.color.set('#FFB6C1');
       pMat.size = 0.11;
     } else {
       // Lantern Night: moody indigo backdrop with rich warm lantern pools lighting the bamboo & clay!
+      this.scene.environmentIntensity = 0.22;
       this.hemiLight.color.set('#808AC4');
       this.hemiLight.groundColor.set('#7A4B24');
-      this.hemiLight.intensity = 0.82;
+      this.hemiLight.intensity = 0.58;
       this.keyLight.color.set('#FFCE84');
-      this.keyLight.intensity = 1.95;
+      this.keyLight.intensity = 1.85;
       this.keyLight.position.set(-2.4, 4.8, 4.6);
       this.fillLight.color.set('#FF9C54');
-      this.fillLight.intensity = 0.65;
+      this.fillLight.intensity = 0.55;
       this.rimLight.color.set('#96A8FF');
-      this.rimLight.intensity = 0.78;
+      this.rimLight.intensity = 0.76;
       this.lanternPropsGroup.visible = true;
       pMat.color.set('#FFE175');
       pMat.size = 0.105;
     }
   }
 
+  setClayTransmissionEnabled(enabled: boolean): void {
+    this.clayTransmissionEnabled = enabled;
+    this.activeClayMats?.setTransmissionEnabled(enabled);
+  }
+
   private syncFigurineModel(dna: FigurineDNA, glaze: boolean): void {
     const groovesKey = dna.grooves.map((g) => g.join(',')).join(';');
-    const key = `${dna.baseId}|${dna.p1}|${dna.p2}|${Math.round(dna.mix / 5)}|${dna.faceId}|${dna.accId}|${glaze ? 1 : 0}|${groovesKey}`;
+    const key = `${dna.baseId}|${dna.p1}|${dna.p2}|${Math.round(dna.mix / 5)}|${dna.seed}|${dna.faceId}|${dna.accId}|${glaze ? 1 : 0}|${groovesKey}`;
     if (key === this.lastModelKey) return;
     this.lastModelKey = key;
 
@@ -580,7 +603,9 @@ export class ToHe3DStudio {
     }
     this.activeClayMats?.dispose();
 
-    const mats = createClayMaterials(dna, glaze);
+    const mats = createClayMaterials(dna, glaze, {
+      enableTransmission: this.clayTransmissionEnabled,
+    });
     this.activeClayMats = mats;
 
     const skewer = buildBambooSkewerAndWhistle(mats);
@@ -723,10 +748,18 @@ export class ToHe3DStudio {
       const p1Hex = getPigmentMeta(state.dna.p1).hex;
       const p2Hex = getPigmentMeta(state.dna.p2).hex;
       const blendHex = mixPigments(state.dna.p1, state.dna.p2, 1).hex;
-      const paintKey = `${p1Hex}|${p2Hex}|${Math.round(state.dna.mix / 2)}|${Math.round(state.swirlAngle * 10)}`;
+      const paintKey = `${p1Hex}|${p2Hex}|${state.dna.seed}|${Math.round(state.dna.mix / 2)}|${Math.round(state.swirlAngle * 10)}`;
       if (paintKey !== this.lastDoughPaintKey) {
         this.lastDoughPaintKey = paintKey;
-        paintMarbledDoughCanvas(this.doughCanvas, p1Hex, p2Hex, blendHex, state.dna.mix, state.swirlAngle);
+        paintMarbledDoughCanvas(
+          this.doughCanvas,
+          p1Hex,
+          p2Hex,
+          blendHex,
+          state.dna.mix,
+          state.swirlAngle,
+          state.dna.seed,
+        );
         this.doughTexture.needsUpdate = true;
       }
 
@@ -834,6 +867,9 @@ export class ToHe3DStudio {
     if (this.disposed) return;
     this.disposed = true;
     this.activeClayMats?.dispose();
+    this.scene.environment = null;
+    this.envRT?.dispose();
+    this.envRT = null;
     for (const tex of Object.values(this.bgTextures)) tex?.dispose();
     this.doughTexture.dispose();
     this.doughMat.dispose();
@@ -847,6 +883,8 @@ export class ToHe3DStudio {
  * ------------------------------------------------------------------------- */
 let sharedOffscreenCanvas: HTMLCanvasElement | null = null;
 let sharedOffscreenStudio: ToHe3DStudio | null = null;
+let offscreenTransmissionDisabled = false;
+const OFFSCREEN_TRANSMISSION_BUDGET_MS = 24;
 
 /**
  * Render ANY `FigurineDNA` into a crisp 3D snapshot canvas using the exact production
@@ -888,42 +926,60 @@ export function renderToHe3DSnapshot(
       sceneRef.particlePoints.visible = false;
     }
 
+    // Disable native transmission during transparentBg cutouts so alpha stays clean,
+    // or when offscreen batch renders previously exceeded frame budget (falling back to sheen + IBL).
+    const useTransmission = !options.transparentBg && !offscreenTransmissionDisabled;
+    sharedOffscreenStudio.setClayTransmissionEnabled(useTransmission);
+
     // Snap camera immediately without lerp lag
     sceneRef.camera.position.set(0, 1.15, 5.75);
     sceneRef.camera.lookAt(0, 0.05, 0);
 
-    sharedOffscreenStudio.render(
-      {
-        phase: 'style',
-        dna,
-        timeOfDay: options.timeOfDay ?? 'morning',
-        glaze: Boolean(options.glaze),
-        swirlAngle: 0,
-        dentX: 0,
-        dentY: 0,
-        dentStrength: 0,
-        sculptStep: 2,
-        sculptStrokeProgress: 1,
-        yaw: options.yaw ?? 0.14,
-        pitch: 0,
-        bounce: 0,
-        whistlePulse: 0,
-        flickOffset: 0,
-        showSocketForAcc: options.showSocketForAcc ?? null,
-        dragPreviewAcc: null,
-      },
-      0,
-    );
+    try {
+      const t0 = typeof performance !== 'undefined' ? performance.now() : 0;
+      sharedOffscreenStudio.render(
+        {
+          phase: 'style',
+          dna,
+          timeOfDay: options.timeOfDay ?? 'morning',
+          glaze: Boolean(options.glaze),
+          swirlAngle: 0,
+          dentX: 0,
+          dentY: 0,
+          dentStrength: 0,
+          sculptStep: 2,
+          sculptStrokeProgress: 1,
+          yaw: options.yaw ?? 0.14,
+          pitch: 0,
+          bounce: 0,
+          whistlePulse: 0,
+          flickOffset: 0,
+          showSocketForAcc: options.showSocketForAcc ?? null,
+          dragPreviewAcc: null,
+        },
+        0,
+      );
+      if (useTransmission && typeof performance !== 'undefined') {
+        const elapsedMs = performance.now() - t0;
+        if (elapsedMs > OFFSCREEN_TRANSMISSION_BUDGET_MS) {
+          offscreenTransmissionDisabled = true;
+        }
+      }
 
-    if (options.transparentBg) {
-      // Re-render once with null background for crisp RGBA alpha cutout
-      const prevBg = sceneRef.scene.background;
-      sceneRef.scene.background = null;
-      (sharedOffscreenStudio as unknown as { renderer: THREE.WebGLRenderer }).renderer.setClearColor(0x000000, 0);
-      (sharedOffscreenStudio as unknown as { renderer: THREE.WebGLRenderer }).renderer.render(sceneRef.scene, sceneRef.camera);
-      sceneRef.scene.background = prevBg;
-      sceneRef.tableGroup.visible = prevTableVis;
-      sceneRef.particlePoints.visible = prevPartVis;
+      if (options.transparentBg) {
+        // Re-render once with null background and transmission disabled for crisp RGBA alpha cutout
+        const prevBg = sceneRef.scene.background;
+        sceneRef.scene.background = null;
+        (sharedOffscreenStudio as unknown as { renderer: THREE.WebGLRenderer }).renderer.setClearColor(0x000000, 0);
+        (sharedOffscreenStudio as unknown as { renderer: THREE.WebGLRenderer }).renderer.render(sceneRef.scene, sceneRef.camera);
+        sceneRef.scene.background = prevBg;
+      }
+    } finally {
+      if (options.transparentBg) {
+        sceneRef.tableGroup.visible = prevTableVis;
+        sceneRef.particlePoints.visible = prevPartVis;
+      }
+      sharedOffscreenStudio.setClayTransmissionEnabled(!offscreenTransmissionDisabled);
     }
 
     const out = document.createElement('canvas');
