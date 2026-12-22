@@ -6,6 +6,7 @@
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Check, Download, Loader2, Mail, Send, Share2, X } from 'lucide-react';
+import { getLocalSculptKey, hasCustomSculpt } from '@/atelier/engine/figurineDna';
 import {
   renderPostcardImage,
   shareOrDownloadPostcard,
@@ -13,6 +14,7 @@ import {
 } from '@/atelier/engine/postcardExporter';
 import type { GameLangId } from '@/game/data/lexicon';
 import { getUiStrings } from '@/game/data/uiStrings';
+import { getUiStringsV6 } from '@/game/data/uiStringsV6';
 import type { GlossLang } from '@/game/store/game-ui-store';
 import { playButtonPress } from '@/lib/audioFeedback';
 
@@ -38,6 +40,7 @@ function getPayloadKey(payload: PostcardPayload | null): string {
   if (!payload) return '';
   return JSON.stringify([
     payload.dna,
+    getLocalSculptKey(payload.sculpt),
     payload.titleVi,
     payload.titleEn,
     payload.nativeLine,
@@ -132,6 +135,8 @@ export function PostcardModal({
   if (!open || !payload) return null;
   const uiLang: GameLangId = effectiveLang ?? payload.locale;
   const ui = getUiStrings(uiLang);
+  const ui6 = getUiStringsV6(uiLang);
+  const showSimplifiedWallNotice = hasCustomSculpt(effectivePayload?.sculpt);
   const isReady = rendered?.key === payloadKey && Boolean(rendered.dataUrl);
   const dataUrl = isReady ? rendered.dataUrl : '';
   const blob = isReady ? rendered.blob : null;
@@ -237,20 +242,31 @@ export function PostcardModal({
           </div>
 
           {wallCode && onPlantToWall && (
-            <button
-              type="button"
-              onClick={() => {
-                playButtonPress();
-                onPlantToWall();
-                onClose();
-              }}
-              className="tactile-btn mt-2 min-h-12 w-full gap-1.5 rounded-xl border-[#15803D] border-b-[#14532D] bg-[#15803D] px-3 text-xs font-bold text-white hover:bg-[#166534]"
-            >
-              <Send className="size-4 shrink-0" aria-hidden="true" />
-              <span>
-                {ui.postcardPlantWallBtn} (#{wallCode})
-              </span>
-            </button>
+            <>
+              <button
+                type="button"
+                onClick={() => {
+                  playButtonPress();
+                  onPlantToWall();
+                  onClose();
+                }}
+                className="tactile-btn mt-2 min-h-12 w-full gap-1.5 rounded-xl border-[#15803D] border-b-[#14532D] bg-[#15803D] px-3 text-xs font-bold text-white hover:bg-[#166534]"
+              >
+                <Send className="size-4 shrink-0" aria-hidden="true" />
+                <span>
+                  {ui.postcardPlantWallBtn} (#{wallCode})
+                </span>
+              </button>
+              {showSimplifiedWallNotice && (
+                <p
+                  role="note"
+                  data-testid="stage-wall-simplified-notice"
+                  className="mt-2 rounded-xl border border-[#DFD2B8] bg-[#FAF3E4] px-3 py-2 text-center text-[11px] font-medium leading-snug text-[#5B4A3A]"
+                >
+                  {ui6.stageWallSimplifiedNotice}
+                </p>
+              )}
+            </>
           )}
         </div>
       </div>

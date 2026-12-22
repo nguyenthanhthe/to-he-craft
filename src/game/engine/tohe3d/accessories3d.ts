@@ -9,7 +9,12 @@
  *  - Continuous authentic bamboo skewer with node rings + crimson clay whistle + wooden stand.
  */
 import * as THREE from 'three';
-import type { AccessoryId, GrooveStroke } from '@/atelier/engine/figurineDna';
+import type {
+  AccessoryId,
+  GrooveStroke,
+  GrooveStroke3D,
+  SculptDeformation,
+} from '@/atelier/engine/figurineDna';
 import type { ClayMaterialSet } from './clayMaterials';
 
 export interface MascotSockets {
@@ -484,18 +489,117 @@ export function buildAccessory3D(
   return root;
 }
 
+function computeDeformedPoint(
+  pt: THREE.Vector3,
+  deformations: readonly SculptDeformation[],
+  sockets: MascotSockets,
+): THREE.Vector3 {
+  if (deformations.length === 0) return pt;
+  const [cx, cy, cz] = sockets.bodyCenter;
+  const [rx, ry, rz] = sockets.bodyRadius;
+  const bodyScale = Math.max(rx, ry, rz);
+  const out = pt.clone();
+
+  for (const [qx, qy, qz, qRadius, qStrength] of deformations) {
+    if (qStrength === 0) continue;
+    const bx = cx + (qx / 100) * rx;
+    const by = cy + (qy / 100) * ry;
+    const bz = cz + (qz / 100) * rz;
+    const rad = Math.max(0.05, (qRadius / 100) * bodyScale * 1.15);
+    const dx = out.x - bx;
+    const dy = out.y - by;
+    const dz = out.z - bz;
+    const dist = Math.hypot(dx, dy, dz);
+    if (dist >= rad) continue;
+
+    const norm = dist / rad;
+    const falloff = (1 - norm * norm) * (1 - norm * norm);
+    const amp = (qStrength / 100) * 0.28 * bodyScale * falloff;
+
+    // Push/pull radially from the mascot body center so clay stays organic and manifold
+    let dirX = out.x - cx;
+    let dirY = out.y - cy;
+    let dirZ = out.z - cz;
+    const dirLen = Math.hypot(dirX, dirY, dirZ);
+    if (dirLen > 1e-4) {
+      dirX /= dirLen;
+      dirY /= dirLen;
+      dirZ /= dirLen;
+    } else {
+      dirX = 0;
+      dirY = 0;
+      dirZ = 1;
+    }
+    out.x += dirX * amp;
+    out.y += dirY * amp;
+    out.z += dirZ * amp;
+  }
+
+  return out;
+}
+
 /**
- * Project quantized bamboo-comb strokes (`[x0, y0, x1, y1]` in 0..255) directly onto
- * the 3D figurine's curved ellipsoidal clay torso as 3 parallel carved grooves!
+ * Apply quantized 3D brush deformations (`SculptDeformation[]`) to a freshly built
+ * 3D mascot group in-place, displacing clay vertices smoothly and recomputing normals.
+ */
+export function applySculptDeformations3D(
+  mascotGroup: THREE.Group,
+  deformations: readonly SculptDeformation[],
+  sockets: MascotSockets,
+): void {
+  if (deformations.length === 0) return;
+
+  mascotGroup.updateMatrixWorld(true);
+  const groupInv = mascotGroup.matrixWorld.clone().invert();
+  const toGroup = new THREE.Matrix4();
+  const toMesh = new THREE.Matrix4();
+  const v = new THREE.Vector3();
+
+  mascotGroup.traverse((child) => {
+    const mesh = child as THREE.Mesh;
+    if (!mesh.isMesh || !mesh.geometry) return;
+    const posAttr = mesh.geometry.attributes.position as THREE.BufferAttribute | undefined;
+    if (!posAttr || posAttr.count === 0) return;
+
+    toGroup.multiplyMatrices(groupInv, mesh.matrixWorld);
+    toMesh.copy(toGroup).invert();
+
+    let modified = false;
+    for (let i = 0; i < posAttr.count; i += 1) {
+      v.set(posAttr.getX(i), posAttr.getY(i), posAttr.getZ(i)).applyMatrix4(toGroup);
+      const displaced = computeDeformedPoint(v, deformations, sockets);
+      if (displaced.distanceToSquared(v) > 1e-10) {
+        displaced.applyMatrix4(toMesh);
+        posAttr.setXYZ(i, displaced.x, displaced.y, displaced.z);
+        modified = true;
+      }
+    }
+
+    if (modified) {
+      posAttr.needsUpdate = true;
+      mesh.geometry.computeVertexNormals();
+      mesh.geometry.computeBoundingSphere();
+    }
+  });
+}
+
+/**
+ * Project quantized bamboo-comb strokes directly onto the 3D figurine's curved ellipsoidal
+ * clay torso as 3 parallel carved grooves.
+ * Supports full 360-degree `grooves3d` (hugging optional 3D clay deformations) and falls back
+ * cleanly to v1 front-hemisphere `grooves` when `grooves3d` is absent.
  */
 export function buildCarvedGrooves3D(
   grooves: readonly GrooveStroke[],
   sockets: MascotSockets,
   mats: ClayMaterialSet,
+  grooves3d?: readonly GrooveStroke3D[],
+  deformations: readonly SculptDeformation[] = [],
 ): THREE.Group {
   const group = new THREE.Group();
   group.name = 'carved-grooves-3d';
-  if (grooves.length === 0) return group;
+  const use3D = Boolean(grooves3d && grooves3d.length > 0);
+  if (!use3D && grooves.length === 0) return group;
 
   const [cx, cy, cz] = sockets.bodyCenter;
   const [rx, ry, rz] = sockets.bodyRadius;
@@ -511,6 +615,60 @@ export function buildCarvedGrooves3D(
     metalness: 0.0,
   });
 
+  if (use3D && grooves3d) {
+    const projectSpherical = (azDeg: number, elDeg: number): { pos: THREE.Vector3; normal: THREE.Vector3 } => {
+      const azRad = (azDeg * Math.PI) / 180;
+      const elRad = (Math.max(-82, Math.min(82, elDeg)) * Math.PI) / 180;
+      const ex = Math.cos(elRad) * Math.sin(azRad);
+      const ey = Math.sin(elRad);
+      const ez = Math.cos(elRad) * Math.cos(azRad);
+      const normal = new THREE.Vector3(ex / Math.max(0.05, rx), ey / Math.max(0.05, ry), ez / Math.max(0.05, rz)).normalize();
+      const basePt = new THREE.Vector3(
+        cx + ex * rx + normal.x * 0.008,
+        cy + ey * ry + normal.y * 0.008,
+        cz + ez * rz + normal.z * 0.008,
+      );
+      return {
+        pos: deformations.length > 0 ? computeDeformedPoint(basePt, deformations, sockets) : basePt,
+        normal,
+      };
+    };
+
+    for (const [az0, el0, az1, el1] of grooves3d) {
+      // Shortest angular path around the 360-degree seam
+      let dAz = az1 - az0;
+      if (dAz > 180) dAz -= 360;
+      if (dAz < -180) dAz += 360;
+      const dEl = el1 - el0;
+      const len = Math.hypot(dAz, dEl) || 1;
+      const pAz = (-dEl / len) * 5.2;
+      const pEl = (dAz / len) * 5.2;
+
+      for (const toothIdx of [-1, 0, 1]) {
+        const pts: THREE.Vector3[] = [];
+        const lipPts: THREE.Vector3[] = [];
+        for (let s = 0; s <= 7; s += 1) {
+          const f = s / 7;
+          const { pos, normal } = projectSpherical(
+            az0 + dAz * f + pAz * toothIdx,
+            el0 + dEl * f + pEl * toothIdx,
+          );
+          pts.push(pos);
+          lipPts.push(new THREE.Vector3(pos.x + normal.x * 0.004, pos.y + 0.011, pos.z + normal.z * 0.004));
+        }
+        const curve = new THREE.CatmullRomCurve3(pts);
+        const recess = new THREE.Mesh(new THREE.TubeGeometry(curve, 12, 0.011, 6, false), darkMat);
+        group.add(recess);
+
+        const lipCurve = new THREE.CatmullRomCurve3(lipPts);
+        const lip = new THREE.Mesh(new THREE.TubeGeometry(lipCurve, 10, 0.006, 5, false), lipMat);
+        group.add(lip);
+      }
+    }
+
+    return group;
+  }
+
   const projectToBody = (u: number, v: number): THREE.Vector3 => {
     // Map normalized [0..1] into [-0.72..0.72] across the front of the body ellipsoid
     const nx = (u - 0.5) * 1.44;
@@ -520,7 +678,8 @@ export function buildCarvedGrooves3D(
     const ex = nx * clampScale;
     const ey = ny * clampScale;
     const ez = Math.sqrt(Math.max(0.08, 1 - ex * ex - ey * ey));
-    return new THREE.Vector3(cx + ex * rx, cy + ey * ry, cz + ez * rz + 0.008);
+    const basePt = new THREE.Vector3(cx + ex * rx, cy + ey * ry, cz + ez * rz + 0.008);
+    return deformations.length > 0 ? computeDeformedPoint(basePt, deformations, sockets) : basePt;
   };
 
   for (const [qx0, qy0, qx1, qy1] of grooves) {

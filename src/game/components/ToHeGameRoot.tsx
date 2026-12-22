@@ -195,6 +195,7 @@ export function ToHeGameRoot() {
     const localizedBridge = getCulturalBridge(item.dna.baseId, item.dna.accId, item.lang, lang);
     setAlbumPostcard({
       dna: item.dna,
+      ...(item.sculpt ? { sculpt: item.sculpt } : {}),
       titleVi:
         item.dna.accId !== 'none' && accMeta
           ? `${baseMeta.nameVi} · ${accMeta.nameVi}`
@@ -452,6 +453,7 @@ export function ToHeGameRoot() {
         <PhotoBoothModal
           open={Boolean(albumPhotoItem)}
           dna={albumPhotoItem.dna}
+          sculpt={albumPhotoItem.sculpt}
           lang={lang}
           glossLang={glossLang}
           nativeLine={

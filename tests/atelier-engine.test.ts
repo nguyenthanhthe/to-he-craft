@@ -83,19 +83,42 @@ import {
 } from '@/atelier/lib/spotlightLayout';
 import { createSafeWebStorage } from '@/atelier/store/atelier-store';
 import { wrapTextByWidth } from '@/atelier/engine/postcardExporter';
+import * as THREE from 'three';
 import {
   ACCESSORY_IDS,
   FOLK_BASE_IDS,
   MAX_DNA_BYTES,
+  MAX_GROOVES,
+  MAX_GROOVES_3D,
+  MAX_LOCAL_SCULPT_BYTES,
+  MAX_SCULPT_DEFORMATIONS,
   createDefaultDna,
+  getLocalSculptKey,
+  hasCustomSculpt,
   mulberry32,
   normalizeGrooveStroke,
+  normalizeGrooveStroke3D,
   parseFigurineDna,
+  parseLocalSculptData,
+  projectGroove3DToV1,
+  projectLocalSculptToV1Dna,
   serializeFigurineDna,
   validateStrictDnaPayload,
   type AccessoryId,
   type GrooveStroke,
+  type GrooveStroke3D,
+  type LocalSculptData,
+  type SculptDeformation,
 } from '@/atelier/engine/figurineDna';
+import {
+  applySculptDeformations3D,
+  buildCarvedGrooves3D,
+  type MascotSockets,
+} from '@/game/engine/tohe3d/accessories3d';
+import {
+  STORE_STORAGE_KEY,
+  useToHeGameStore,
+} from '@/game/store/game-ui-store';
 import {
   CLAY_NODE_COUNT,
   PARTICLE_POOL_SIZE,
@@ -125,6 +148,7 @@ import {
   hasWallEntriesChanged,
   isStageAnimationActive,
   mergeWallEntries,
+  submitFigurineToWall,
   type WallEntry,
 } from '@/atelier/lib/wallChannel';
 
@@ -2631,4 +2655,276 @@ test('root layout stays store-free and each real entry point mounts StoreHydrato
       `src/app/${route}/layout.tsx must not add a second StoreHydrator mount`,
     );
   }
+});
+
+test('local sculpt data: bounds <= 4KB, sanitizes invalid ops, and keys change on edit', () => {
+  // Empty / absent / wrong version degrade to undefined so v1 entries stay clean
+  assert.equal(parseLocalSculptData(undefined), undefined);
+  assert.equal(parseLocalSculptData({ v: 2, deformations: [], grooves3d: [] }), undefined);
+  assert.equal(parseLocalSculptData({ v: 99, deformations: [[0, 0, 0, 20, 50]], grooves3d: [] }), undefined);
+
+  // Oversized arrays are clamped to MAX_SCULPT_DEFORMATIONS / MAX_GROOVES_3D and <= 4 KB
+  const hugeDefs: SculptDeformation[] = Array.from({ length: 120 }, (_, i) => [
+    ((i * 17) % 200) - 100,
+    ((i * 31) % 200) - 100,
+    ((i * 13) % 200) - 100,
+    45,
+    (i % 2 === 0 ? 1 : -1) * 80,
+  ]);
+  const hugeGrooves: GrooveStroke3D[] = Array.from({ length: 80 }, (_, i) => [
+    ((i * 29) % 360) - 180,
+    ((i * 11) % 140) - 70,
+    (((i * 29) + 25) % 360) - 180,
+    (((i * 11) + 15) % 140) - 70,
+  ]);
+
+  const parsed = parseLocalSculptData({
+    v: 2,
+    deformations: hugeDefs,
+    grooves3d: hugeGrooves,
+  });
+  assert.ok(parsed);
+  assert.equal(parsed.v, 2);
+  assert.ok(parsed.deformations.length <= MAX_SCULPT_DEFORMATIONS);
+  assert.ok(parsed.grooves3d.length <= MAX_GROOVES_3D);
+  assert.ok(
+    Buffer.byteLength(JSON.stringify(parsed), 'utf8') <= MAX_LOCAL_SCULPT_BYTES,
+    'LocalSculptData must stay strictly <= 4096 bytes',
+  );
+  assert.equal(hasCustomSculpt(parsed), true);
+
+  // Cache key invalidation whenever deformations or grooves3d change
+  const s1: LocalSculptData = { v: 2, deformations: [[10, 20, 30, 40, 50]], grooves3d: [[0, 0, 30, 15]] };
+  const s2: LocalSculptData = { v: 2, deformations: [[10, 20, 30, 40, -50]], grooves3d: [[0, 0, 30, 15]] };
+  const s3: LocalSculptData = { v: 2, deformations: [[10, 20, 30, 40, 50]], grooves3d: [[160, 0, 175, 15]] };
+  assert.equal(getLocalSculptKey(undefined), '');
+  assert.notEqual(getLocalSculptKey(s1), getLocalSculptKey(s2));
+  assert.notEqual(getLocalSculptKey(s1), getLocalSculptKey(s3));
+
+  // normalizeGrooveStroke3D rotates azimuth by -yawRad for 360-degree carving
+  const frontStroke = normalizeGrooveStroke3D(0.4, 0.4, 0.6, 0.6, 0);
+  const backStroke = normalizeGrooveStroke3D(0.4, 0.4, 0.6, 0.6, Math.PI);
+  assert.ok(Math.abs(frontStroke[0]) <= 80 && Math.abs(frontStroke[2]) <= 80);
+  assert.ok(Math.abs(backStroke[0]) > 100 && Math.abs(backStroke[2]) > 100);
+  assert.ok(projectGroove3DToV1(frontStroke) !== null);
+  assert.equal(projectGroove3DToV1(backStroke), null);
+});
+
+test('Stage Wall v1 fallback: projectLocalSculptToV1Dna & submitFigurineToWall pass unmodified wall.js validator', async () => {
+  const baseDna = createDefaultDna({
+    baseId: 'phoenix',
+    p1: 'gac',
+    p2: 'hoe',
+    mix: 100,
+    squash: 12,
+    faceId: 'proud',
+    accId: 'lantern',
+    lang: 'jp',
+    tier: 'respectful',
+  });
+
+  // 8 front-facing carvings + 4 back-facing carvings + custom 3D deformations
+  const sculpt: LocalSculptData = {
+    v: 2,
+    deformations: [
+      [15, 10, 80, 40, 65],
+      [-20, -15, -75, 50, -55],
+    ],
+    grooves3d: [
+      [-40, -20, -10, 10],
+      [-30, -10, 0, 20],
+      [-20, 0, 10, 30],
+      [-10, 10, 20, 35],
+      [0, -15, 30, 15],
+      [10, -25, 40, 5],
+      [20, -5, 50, 25],
+      [30, 5, 60, 30],
+      // Back-facing grooves (must be dropped in v1 projection)
+      [140, -10, 175, 20],
+      [-170, 0, -135, 15],
+      [110, -20, 150, 10],
+      [-120, 10, -160, -15],
+    ],
+  };
+
+  const projected = projectLocalSculptToV1Dna(baseDna, sculpt);
+  assert.equal(projected.v, 1);
+  assert.equal(projected.baseId, 'phoenix');
+  assert.equal(projected.accId, 'lantern');
+  assert.equal(projected.squash, 12);
+  assert.equal(projected.grooves.length, MAX_GROOVES);
+  const strict = validateStrictDnaPayload(projected);
+  assert.equal(strict.ok, true);
+  assert.ok(Buffer.byteLength(serializeFigurineDna(projected), 'utf8') <= MAX_DNA_BYTES);
+
+  // Intercept fetch('/api/wall') inside submitFigurineToWall and validate against unmodified wall.js
+  const originalFetch = globalThis.fetch;
+  let capturedBody: Record<string, unknown> | null = null;
+  globalThis.fetch = (async (_input: unknown, init?: RequestInit) => {
+    capturedBody = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>;
+    const check = validateWallPostBody(capturedBody);
+    assert.equal(check.ok, true, `wall.js rejected projected payload: ${!check.ok ? check.error : ''}`);
+    return new Response(
+      JSON.stringify({ ok: true, id: check.ok ? check.id : '', createdAt: Date.now() }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } },
+    );
+  }) as typeof fetch;
+
+  try {
+    const res = await submitFigurineToWall('AB23CD', baseDna, sculpt);
+    assert.equal(res.ok, true);
+    assert.equal(res.mode, 'relay');
+    assert.equal(res.projectedFromSculpt, true);
+    assert.ok(capturedBody);
+    const sentDna = (capturedBody as { dna?: Record<string, unknown> }).dna;
+    assert.ok(sentDna);
+    assert.equal('sculpt' in sentDna, false);
+    assert.equal('deformations' in sentDna, false);
+    assert.equal('grooves3d' in sentDna, false);
+    assert.equal(Array.isArray(sentDna.grooves) && sentDna.grooves.length, MAX_GROOVES);
+
+    // Without custom sculpt, projectedFromSculpt is false
+    const plainRes = await submitFigurineToWall('AB23CD', baseDna);
+    assert.equal(plainRes.ok, true);
+    assert.equal(plainRes.projectedFromSculpt, false);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('game-ui-store: preserves LocalSculptData across save & reload without breaking v1 entries', async () => {
+  const dna = createDefaultDna({ baseId: 'dragon', p1: 'cham', p2: 'hoe', mix: 100, accId: 'nonla' });
+  const sculptA: LocalSculptData = {
+    v: 2,
+    deformations: [[20, 15, 60, 40, 70]],
+    grooves3d: [[0, -10, 45, 20], [160, 0, -170, 20]],
+  };
+  const sculptB: LocalSculptData = {
+    v: 2,
+    deformations: [[-20, 15, 60, 40, -70]],
+    grooves3d: [[160, 0, -170, 20]],
+  };
+
+  useToHeGameStore.setState({ collection: [], completedKeys: [] });
+
+  // 1. Add v1 entry (no sculpt), then v2 entry with sculptA, then same DNA with sculptB
+  useToHeGameStore.getState().addCollectionItem({
+    dna,
+    lang: 'en',
+    orderId: 'ord-dragon-bamboo',
+    stars: 3,
+    nativeLine: 'Legacy v1 figurine',
+  });
+  useToHeGameStore.getState().addCollectionItem({
+    dna,
+    sculpt: sculptA,
+    lang: 'en',
+    orderId: 'ord-dragon-bamboo',
+    stars: 3,
+    nativeLine: 'Legacy v1 figurine',
+  });
+  useToHeGameStore.getState().addCollectionItem({
+    dna,
+    sculpt: sculptB,
+    lang: 'en',
+    orderId: 'ord-dragon-bamboo',
+    stars: 3,
+    nativeLine: 'Legacy v1 figurine',
+  });
+
+  const col = useToHeGameStore.getState().collection;
+  assert.equal(col.length, 3, 'distinct sculpt payloads must not be deduplicated');
+  assert.deepEqual(col[0].sculpt, sculptB);
+  assert.deepEqual(col[1].sculpt, sculptA);
+  assert.equal(col[2].sculpt, undefined);
+
+  // 2. Simulate reload rehydration via persist merge with both v1 and v2 entries
+  const persistApi = useToHeGameStore.persist;
+  const persistedPayload = {
+    state: {
+      lang: 'en',
+      collection: [
+        {
+          id: 'v2-item',
+          dna,
+          sculpt: sculptA,
+          lang: 'en',
+          orderId: 'ord-dragon-bamboo',
+          stars: 3,
+          createdAt: 1700000002,
+        },
+        {
+          id: 'v1-legacy-item',
+          dna,
+          lang: 'en',
+          orderId: 'ord-dragon-bamboo',
+          stars: 2,
+          createdAt: 1700000001,
+        },
+      ],
+    },
+    version: 0,
+  };
+  await persistApi.getOptions().storage?.setItem(STORE_STORAGE_KEY, persistedPayload as never);
+  await persistApi.rehydrate();
+
+  const rehydrated = useToHeGameStore.getState().collection;
+  assert.equal(rehydrated.length, 2);
+  assert.equal(rehydrated[0].id, 'v2-item');
+  assert.deepEqual(rehydrated[0].sculpt, sculptA);
+  assert.equal(rehydrated[1].id, 'v1-legacy-item');
+  assert.equal(rehydrated[1].sculpt, undefined);
+});
+
+test('3D sculpt engine: applySculptDeformations3D displaces vertices and buildCarvedGrooves3D renders 360° & v1 fallback', () => {
+  const sockets: MascotSockets = {
+    headPos: [0, 0.85, 0],
+    headRadius: 0.35,
+    headTiltX: 0,
+    fanPos: [0.5, 0.1, 0.1],
+    fanRot: [0, 0, 0],
+    lanternStickY: -0.9,
+    lanternSideX: 0.8,
+    bodyCenter: [0, 0, 0],
+    bodyRadius: [0.5, 0.5, 0.5],
+  };
+
+  // 1. Vertex deformation shifts front vertices outward when positive strength is applied
+  const group = new THREE.Group();
+  const sphere = new THREE.Mesh(
+    new THREE.SphereGeometry(0.5, 16, 12),
+    new THREE.MeshStandardMaterial({ color: '#E11D48' }),
+  );
+  group.add(sphere);
+  const posAttr = sphere.geometry.attributes.position as THREE.BufferAttribute;
+  const before = new Float32Array(posAttr.array);
+
+  applySculptDeformations3D(group, [[0, 0, 100, 60, 80]], sockets);
+  let maxDelta = 0;
+  for (let i = 0; i < posAttr.array.length; i += 1) {
+    maxDelta = Math.max(maxDelta, Math.abs(posAttr.array[i] - before[i]));
+  }
+  assert.ok(maxDelta > 0.05, `Expected measurable vertex displacement, got ${maxDelta}`);
+
+  // 2. 360-degree carvings create geometry on both front (+Z) and back (-Z) hemispheres
+  const primaryMat = new THREE.MeshPhysicalMaterial({ color: '#E11D48' });
+  const mats = { primary: primaryMat } as unknown as Parameters<typeof buildCarvedGrooves3D>[2];
+  const backGrooveGroup = buildCarvedGrooves3D([], sockets, mats, [[170, -10, -170, 20]]);
+  assert.equal(backGrooveGroup.children.length, 6, '1 stroke x 3 comb teeth x (recess + lip)');
+
+  let hasNegativeZ = false;
+  backGrooveGroup.traverse((obj) => {
+    const m = obj as THREE.Mesh;
+    if (!m.isMesh) return;
+    const p = m.geometry.attributes.position as THREE.BufferAttribute;
+    for (let i = 0; i < p.count; i += 1) {
+      if (p.getZ(i) < -0.25) hasNegativeZ = true;
+    }
+  });
+  assert.equal(hasNegativeZ, true, '360-degree back carving must place vertices on -Z hemisphere');
+
+  // 3. Fallback to v1 front grooves when grooves3d is absent
+  const v1FallbackGroup = buildCarvedGrooves3D([[60, 80, 190, 170]], sockets, mats);
+  assert.equal(v1FallbackGroup.children.length, 6);
+  primaryMat.dispose();
 });

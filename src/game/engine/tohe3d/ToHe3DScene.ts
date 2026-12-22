@@ -10,7 +10,12 @@
  *    physically attached 3D accessories + 3D carved comb grooves + interactive 360° turntable!
  */
 import * as THREE from 'three';
-import type { AccessoryId, FigurineDNA } from '@/atelier/engine/figurineDna';
+import {
+  getLocalSculptKey,
+  type AccessoryId,
+  type FigurineDNA,
+  type LocalSculptData,
+} from '@/atelier/engine/figurineDna';
 import { getPigmentMeta, mixPigments } from '@/atelier/engine/pigmentRecipes';
 import type { CraftPhase, FestivalTimeOfDay } from '@/game/engine/craftLoopEngine';
 import {
@@ -23,6 +28,7 @@ import {
   type ClayMaterialSet,
 } from './clayMaterials';
 import {
+  applySculptDeformations3D,
   buildAccessory3D,
   buildBambooSkewerAndWhistle,
   buildCarvedGrooves3D,
@@ -42,6 +48,8 @@ export interface DragPreview3D {
 export interface Scene3DState {
   phase: CraftPhase;
   dna: FigurineDNA;
+  /** Optional client-only v2 custom sculpt deformations & 360° carvings. */
+  sculpt?: LocalSculptData;
   timeOfDay: FestivalTimeOfDay;
   glaze: boolean;
   /** 0..1 kneading mix swirl angle */
@@ -566,9 +574,10 @@ export class ToHe3DStudio {
     }
   }
 
-  private syncFigurineModel(dna: FigurineDNA, glaze: boolean): void {
+  private syncFigurineModel(dna: FigurineDNA, glaze: boolean, sculpt?: LocalSculptData): void {
     const groovesKey = dna.grooves.map((g) => g.join(',')).join(';');
-    const key = `${dna.baseId}|${dna.p1}|${dna.p2}|${Math.round(dna.mix / 5)}|${dna.faceId}|${dna.accId}|${glaze ? 1 : 0}|${groovesKey}`;
+    const sculptKey = getLocalSculptKey(sculpt);
+    const key = `${dna.baseId}|${dna.p1}|${dna.p2}|${Math.round(dna.mix / 5)}|${dna.faceId}|${dna.accId}|${glaze ? 1 : 0}|${groovesKey}|${sculptKey}`;
     if (key === this.lastModelKey) return;
     this.lastModelKey = key;
 
@@ -588,13 +597,22 @@ export class ToHe3DStudio {
     this.figurinePivot.add(skewer.group);
 
     const mascot = buildMascot3D(dna.baseId, dna.faceId, mats);
+    if (sculpt && sculpt.deformations.length > 0) {
+      applySculptDeformations3D(mascot.group, sculpt.deformations, mascot.sockets);
+    }
     this.activeSockets = mascot.sockets;
     this.figurinePivot.add(mascot.group);
 
     const acc = buildAccessory3D(dna.accId, mascot.sockets, mats);
     if (acc) this.figurinePivot.add(acc);
 
-    const carved = buildCarvedGrooves3D(dna.grooves, mascot.sockets, mats);
+    const carved = buildCarvedGrooves3D(
+      dna.grooves,
+      mascot.sockets,
+      mats,
+      sculpt?.grooves3d,
+      sculpt?.deformations ?? [],
+    );
     this.figurinePivot.add(carved);
   }
 
@@ -761,7 +779,7 @@ export class ToHe3DStudio {
     } else {
       this.doughGroup.visible = false;
       this.figurinePivot.visible = true;
-      this.syncFigurineModel(state.dna, state.glaze);
+      this.syncFigurineModel(state.dna, state.glaze, state.sculpt);
       this.syncDragPreview(state.dragPreviewAcc);
 
       // Smooth sculpt morph scale during Phase 2 before final step finishes
@@ -862,6 +880,7 @@ export function renderToHe3DSnapshot(
     yaw?: number;
     transparentBg?: boolean;
     showSocketForAcc?: Exclude<AccessoryId, 'none'> | null;
+    sculpt?: LocalSculptData;
   } = {},
 ): HTMLCanvasElement | null {
   if (typeof window === 'undefined' || typeof document === 'undefined') return null;
@@ -896,6 +915,7 @@ export function renderToHe3DSnapshot(
       {
         phase: 'style',
         dna,
+        sculpt: options.sculpt,
         timeOfDay: options.timeOfDay ?? 'morning',
         glaze: Boolean(options.glaze),
         swirlAngle: 0,

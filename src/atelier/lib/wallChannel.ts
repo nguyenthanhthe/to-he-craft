@@ -3,11 +3,15 @@
  * Guarantees zero dropped submissions on venue Wi-Fi outages or single-machine localhost demos.
  */
 import {
+  hasCustomSculpt,
   mulberry32,
   parseFigurineDna,
+  parseLocalSculptData,
+  projectLocalSculptToV1Dna,
   serializeFigurineDna,
   type AtelierLangId,
   type FigurineDNA,
+  type LocalSculptData,
 } from '@/atelier/engine/figurineDna';
 import { normalizeWallCode } from '@/lib/routes';
 
@@ -241,13 +245,23 @@ function broadcastEntry(code: string, entry: WallEntry): void {
 /**
  * Submit a single sculpted figurine to the live stage tray.
  * Always persists locally & broadcasts immediately, then posts once to `/api/wall`.
+ * When client-only `LocalSculptData` is provided, projects front-facing carvings into
+ * a strictly valid 400-byte v1 `FigurineDNA` so `/api/wall` stays 100% compatible.
  */
 export async function submitFigurineToWall(
   rawCode: string,
   rawDna: FigurineDNA,
-): Promise<{ ok: boolean; mode: 'relay' | 'local' | 'session'; entry: WallEntry }> {
+  sculpt?: LocalSculptData | null,
+): Promise<{
+  ok: boolean;
+  mode: 'relay' | 'local' | 'session';
+  entry: WallEntry;
+  projectedFromSculpt: boolean;
+}> {
   const code = normalizeWallCode(rawCode);
-  const safeDna = parseFigurineDna(rawDna);
+  const safeSculpt = parseLocalSculptData(sculpt);
+  const projectedFromSculpt = hasCustomSculpt(safeSculpt);
+  const safeDna = projectLocalSculptToV1Dna(rawDna, safeSculpt);
   const id = `fig_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
   const entry: WallEntry = {
     id,
@@ -263,7 +277,7 @@ export async function submitFigurineToWall(
   broadcastEntry(code, entry);
 
   if (typeof fetch === 'undefined' || code.length !== 6) {
-    return { ok: true, mode: fallbackMode, entry };
+    return { ok: true, mode: fallbackMode, entry, projectedFromSculpt };
   }
 
   try {
@@ -290,12 +304,12 @@ export async function submitFigurineToWall(
           id: data.id || entry.id,
           createdAt: typeof data.createdAt === 'number' ? data.createdAt : entry.createdAt,
         };
-        return { ok: true, mode: 'relay', entry: syncedEntry };
+        return { ok: true, mode: 'relay', entry: syncedEntry, projectedFromSculpt };
       }
     }
-    return { ok: true, mode: fallbackMode, entry };
+    return { ok: true, mode: fallbackMode, entry, projectedFromSculpt };
   } catch {
-    return { ok: true, mode: fallbackMode, entry };
+    return { ok: true, mode: fallbackMode, entry, projectedFromSculpt };
   }
 }
 

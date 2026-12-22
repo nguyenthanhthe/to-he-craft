@@ -3,7 +3,7 @@
  * Awaits `document.fonts.ready` before drawing so Fraunces / Plus Jakarta Sans / JetBrains Mono
  * render crisply with 100% same-origin Canvas art (zero CORS taint).
  */
-import type { FigurineDNA } from './figurineDna';
+import type { FigurineDNA, LocalSculptData } from './figurineDna';
 import { renderBambooTrayBackdrop, renderFigurine } from './figurineRenderer';
 import { getPigmentMeta, mixPigments } from './pigmentRecipes';
 import {
@@ -19,6 +19,8 @@ import type { GlossLang } from '@/game/store/game-ui-store';
 
 export interface PostcardPayload {
   dna: FigurineDNA;
+  /** Optional client-only v2 custom sculpt payload rendered in high-res 3D postcards. */
+  sculpt?: LocalSculptData;
   titleVi: string;
   titleEn: string;
   nativeLine: string;
@@ -305,7 +307,12 @@ export async function renderPostcardImage(
   ctx.clip();
   ctx.translate(stageX, stageY);
   try {
-    const snap3d = renderToHe3DSnapshot(payload.dna, { size: 720, timeOfDay: 'morning', yaw: 0.14 });
+    const snap3d = renderToHe3DSnapshot(payload.dna, {
+      size: 720,
+      timeOfDay: 'morning',
+      yaw: 0.14,
+      sculpt: payload.sculpt,
+    });
     if (snap3d) {
       const coverScale = Math.max(stageW / snap3d.width, stageH / snap3d.height);
       const dw = snap3d.width * coverScale;

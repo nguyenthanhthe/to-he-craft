@@ -33,9 +33,12 @@ import {
 } from '@/atelier/engine/clayPhysics';
 import {
   normalizeGrooveStroke,
+  normalizeGrooveStroke3D,
   type AccessoryId,
   type FigurineDNA,
   type GrooveStroke,
+  type GrooveStroke3D,
+  type LocalSculptData,
 } from '@/atelier/engine/figurineDna';
 import { mixPigments } from '@/atelier/engine/pigmentRecipes';
 import { foldGain } from '@/game/engine/foldMath';
@@ -94,6 +97,8 @@ interface GameBenchCanvasProps {
   phase: CraftPhase;
   dyeReady: boolean;
   dna: FigurineDNA;
+  /** Optional client-only v2 custom sculpt payload rendered live in 3D. */
+  localSculpt?: LocalSculptData;
   lang: GameLangId;
   glossLang: GlossLang;
   timeOfDay: FestivalTimeOfDay;
@@ -112,7 +117,7 @@ interface GameBenchCanvasProps {
   showSocketForAcc?: PropId | null;
   onMixChange: (mix: number) => void;
   onKneadMetrics?: (metrics: KneadMetrics) => void;
-  onAddGroove: (stroke: GrooveStroke) => void;
+  onAddGroove: (stroke: GrooveStroke, stroke3d?: GrooveStroke3D) => void;
   onFlickPlant?: () => void;
   /** Studio modes require a real Three.js WebGL context and never play a 2D fallback. */
   require3D?: boolean;
@@ -132,6 +137,7 @@ export function GameBenchCanvas({
   phase,
   dyeReady,
   dna,
+  localSculpt,
   lang,
   glossLang,
   timeOfDay,
@@ -173,6 +179,7 @@ export function GameBenchCanvas({
 
   const simRef = useRef<ClaySimState>(createClaySim(require3D ? dna.mix / 100 : 0));
   const dnaRef = useRef<FigurineDNA>(dna);
+  const localSculptRef = useRef<LocalSculptData | undefined>(localSculpt);
   const phaseRef = useRef<CraftPhase>(phase);
   const dyeReadyRef = useRef<boolean>(dyeReady);
   const timeOfDayRef = useRef<FestivalTimeOfDay>(timeOfDay);
@@ -311,6 +318,11 @@ export function GameBenchCanvas({
       if (studioRef.current === studio) studioRef.current = null;
     };
   }, [require3D, rendererRetryTick]);
+
+  useEffect(() => {
+    localSculptRef.current = localSculpt;
+    wakeRef.current?.();
+  }, [localSculpt]);
 
   useEffect(() => {
     dnaRef.current = dna;
@@ -583,6 +595,7 @@ export function GameBenchCanvas({
           {
             phase: curPhase,
             dna: curDna,
+            sculpt: localSculptRef.current,
             timeOfDay: atmo,
             glaze: glazeRef.current,
             swirlAngle: simRef.current.swirlAngle,
@@ -926,13 +939,13 @@ export function GameBenchCanvas({
         const gy = h * 0.22;
         const gw = w * 0.50;
         const gh = h * 0.52;
-        const stroke = normalizeGrooveStroke(
-          (p.carveStartX - gx) / gw,
-          (p.carveStartY - gy) / gh,
-          (x - gx) / gw,
-          (y - gy) / gh,
-        );
-        onAddGroove(stroke);
+        const u0 = (p.carveStartX - gx) / gw;
+        const v0 = (p.carveStartY - gy) / gh;
+        const u1 = (x - gx) / gw;
+        const v1 = (y - gy) / gh;
+        const stroke = normalizeGrooveStroke(u0, v0, u1, v1);
+        const stroke3d = normalizeGrooveStroke3D(u0, v0, u1, v1, viewRef.current.yaw);
+        onAddGroove(stroke, stroke3d);
         sounds?.playGameSfx('sfx-comb-carve', 0.7);
       }
       wakeRef.current?.();

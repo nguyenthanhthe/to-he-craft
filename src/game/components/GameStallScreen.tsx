@@ -62,13 +62,20 @@ import {
   createDefaultDna,
   FACE_IDS,
   FOLK_BASE_IDS,
+  hasCustomSculpt,
   MAX_GROOVES,
+  MAX_GROOVES_3D,
+  normalizeGrooveStroke3D,
+  parseLocalSculptData,
+  projectLocalSculptToV1Dna,
   type AccessoryId,
   type AtelierLangId,
   type FaceId,
   type FigurineDNA,
   type FolkBaseId,
   type GrooveStroke,
+  type GrooveStroke3D,
+  type LocalSculptData,
   type PolitenessTier,
 } from '@/atelier/engine/figurineDna';
 import {
@@ -188,6 +195,7 @@ const ATMO_ICON: Record<FestivalTimeOfDay, typeof Sun> = {
 
 interface CraftSnapshot {
   dna: FigurineDNA;
+  localSculpt?: LocalSculptData;
   dyeA: PigmentId | null;
   dyeB: PigmentId | null;
   mascotPicked: boolean;
@@ -374,6 +382,7 @@ export function GameStallScreen({
   const [kneadResult, setKneadResult] = useState<KneadEvaluation | null>(null);
   const [mascotPicked, setMascotPicked] = useState<boolean>(isFree);
   const [sculpt, setSculpt] = useState<SculptChallengeState | null>(null);
+  const [localSculpt, setLocalSculpt] = useState<LocalSculptData | undefined>(undefined);
   const [dna, setDna] = useState<FigurineDNA>(() =>
     isFree
       ? createDefaultDna({
@@ -501,6 +510,7 @@ export function GameStallScreen({
       setKneadResult(null);
       setMascotPicked(false);
       setSculpt(null);
+      setLocalSculpt(undefined);
       setHandoverStatus('idle');
       setLastPickedTier(null);
       setDelivery(null);
@@ -620,7 +630,7 @@ export function GameStallScreen({
   }, [langProfile.nameNative, micEvent, ui]);
 
   /* ───────────── Undo ───────────── */
-  const snapshot = (): CraftSnapshot => ({ dna, dyeA, dyeB, mascotPicked, sculpt });
+  const snapshot = (): CraftSnapshot => ({ dna, localSculpt, dyeA, dyeB, mascotPicked, sculpt });
   const pushUndo = () => setUndoStack((prev) => [...prev.slice(-19), snapshot()]);
 
   const handleGlobalUndo = () => {
@@ -635,6 +645,7 @@ export function GameStallScreen({
       prev.dyeB !== dyeB;
     const restoredMix = recipeChanged ? 0 : prev.dna.mix;
     setDna({ ...prev.dna, lang: toStageLang(lang), mix: restoredMix });
+    setLocalSculpt(prev.localSculpt);
     setDyeA(prev.dyeA);
     setDyeB(prev.dyeB);
     setMascotPicked(prev.mascotPicked);
@@ -823,24 +834,49 @@ export function GameStallScreen({
     setDna((prev) => ({ ...prev, faceId }));
   };
 
-  const addGroove = (stroke: GrooveStroke) => {
-    const first = dna.grooves.length === 0;
+  const addGroove = (stroke: GrooveStroke, stroke3d?: GrooveStroke3D) => {
+    const first = dna.grooves.length === 0 && !hasCustomSculpt(localSculpt);
     pushUndo();
-    setDna((prev) => ({ ...prev, grooves: [...prev.grooves.slice(-(MAX_GROOVES - 1)), stroke] }));
+    const resolved3d: GrooveStroke3D =
+      stroke3d ??
+      normalizeGrooveStroke3D(stroke[0] / 255, stroke[1] / 255, stroke[2] / 255, stroke[3] / 255, 0);
+    const nextSculpt = parseLocalSculptData({
+      v: 2,
+      deformations: localSculpt?.deformations ?? [],
+      grooves3d: [...(localSculpt?.grooves3d ?? []).slice(-(MAX_GROOVES_3D - 1)), resolved3d],
+    });
+    setLocalSculpt(nextSculpt);
+    setDna((prev) => projectLocalSculptToV1Dna(prev, nextSculpt));
     if (first && !isFree) pushToast(ui6.carveArtisanBonus, 'gold');
   };
 
   const handleAutoCarve = () => {
     unlockAndStartBgm();
-    addGroove(PRESET_CARVES[dna.grooves.length % PRESET_CARVES.length]);
+    const count = localSculpt?.grooves3d.length ?? dna.grooves.length;
+    addGroove(PRESET_CARVES[count % PRESET_CARVES.length]);
     playGameSfx('sfx-comb-carve', 0.72);
   };
 
   const handleUndoGroove = () => {
-    if (dna.grooves.length === 0) return;
+    const has3d = Boolean(localSculpt && localSculpt.grooves3d.length > 0);
+    if (!has3d && dna.grooves.length === 0) return;
     playGameSfx('sfx-bamboo-tap', 0.5);
     pushUndo();
-    setDna((prev) => ({ ...prev, grooves: prev.grooves.slice(0, -1) }));
+    if (has3d && localSculpt) {
+      const nextSculpt = parseLocalSculptData({
+        v: 2,
+        deformations: localSculpt.deformations,
+        grooves3d: localSculpt.grooves3d.slice(0, -1),
+      });
+      setLocalSculpt(nextSculpt);
+      setDna((prev) =>
+        nextSculpt && nextSculpt.grooves3d.length > 0
+          ? projectLocalSculptToV1Dna(prev, nextSculpt)
+          : { ...prev, grooves: [] },
+      );
+    } else {
+      setDna((prev) => ({ ...prev, grooves: prev.grooves.slice(0, -1) }));
+    }
   };
 
   /* ───────────── Stage 4: Serve ───────────── */
@@ -898,6 +934,7 @@ export function GameStallScreen({
 
     onSaveResult({
       dna,
+      ...(localSculpt ? { sculpt: localSculpt } : {}),
       lang,
       orderId: currentOrder.id,
       stars: result.stars,
@@ -1030,6 +1067,7 @@ export function GameStallScreen({
     setDyeB(p2);
     setMascotPicked(true);
     setSculpt(null);
+    setLocalSculpt(undefined);
     setDna(
       createDefaultDna({
         baseId,
@@ -1062,6 +1100,7 @@ export function GameStallScreen({
       langProfile.handoverCards[1];
     setPostcardPayload({
       dna,
+      ...(localSculpt ? { sculpt: localSculpt } : {}),
       titleVi:
         dna.accId !== 'none' && accMeta ? `${baseMeta.nameVi} · ${accMeta.nameVi}` : baseMeta.nameVi,
       titleEn:
@@ -1080,7 +1119,11 @@ export function GameStallScreen({
     if (!wallCode || stageSubmitting || stagePlanted) return;
     setStageSubmitting(true);
     playGameSfx('sfx-whistle-tote', 0.72);
-    const res = await submitFigurineToWall(wallCode, { ...dna, mix: 100, lang: toStageLang(lang) });
+    const res = await submitFigurineToWall(
+      wallCode,
+      { ...dna, mix: 100, lang: toStageLang(lang) },
+      localSculpt,
+    );
     setStageSubmitting(false);
     if (res.ok) {
       setStagePlanted(true);
@@ -1089,6 +1132,7 @@ export function GameStallScreen({
       const winCard = langProfile.handoverCards[1];
       onSaveResult({
         dna,
+        ...(localSculpt ? { sculpt: localSculpt } : {}),
         lang,
         orderId: 'stage',
         stars: 3,
@@ -1100,7 +1144,7 @@ export function GameStallScreen({
         culturalTitleEn: culturalStory.titleEn,
       });
     }
-  }, [culturalStory.titleEn, culturalStory.titleVi, dna, lang, langProfile.handoverCards, onSaveResult, stagePlanted, stageSubmitting, wallCode]);
+  }, [culturalStory.titleEn, culturalStory.titleVi, dna, lang, langProfile.handoverCards, localSculpt, onSaveResult, stagePlanted, stageSubmitting, wallCode]);
 
   const shuffledCards = useMemo(() => {
     const shift = orderIdx % 3;
@@ -1388,6 +1432,7 @@ export function GameStallScreen({
             phase={phase}
             dyeReady={dyeReady}
             dna={dna}
+            localSculpt={localSculpt}
             lang={lang}
             glossLang={glossLang}
             timeOfDay={timeOfDay}
@@ -1736,6 +1781,15 @@ export function GameStallScreen({
                   <Award className="size-6" aria-hidden="true" />
                 </div>
                 <p className="font-serif text-base font-bold">{ui.plantedStageTitle}</p>
+                {hasCustomSculpt(localSculpt) && (
+                  <p
+                    role="note"
+                    data-testid="stage-wall-simplified-notice"
+                    className="rounded-xl border border-[#DFD2B8] bg-[#FAF3E4] px-3 py-1.5 text-[11px] font-medium leading-snug text-[#5B4A3A]"
+                  >
+                    {ui6.stageWallSimplifiedNotice}
+                  </p>
+                )}
                 <div className="grid w-full grid-cols-2 gap-2">
                   <button
                     type="button"
@@ -2114,7 +2168,7 @@ export function GameStallScreen({
                         className="h-2 w-32 accent-[#C93B2B]"
                       />
                     </div>
-                    {dna.grooves.length > 0 && !isFree && (
+                    {(dna.grooves.length > 0 || (localSculpt?.grooves3d.length ?? 0) > 0) && !isFree && (
                       <span className="inline-flex items-center gap-1 rounded-full bg-[#D7A764] px-2 py-0.5 text-[10px] font-extrabold text-[#1C140D]">
                         <Award className="size-3" aria-hidden="true" />
                         {ui6.carveArtisanBonus}
@@ -2128,12 +2182,12 @@ export function GameStallScreen({
                       <button
                         type="button"
                         onClick={handleUndoGroove}
-                        disabled={dna.grooves.length === 0}
+                        disabled={dna.grooves.length === 0 && (localSculpt?.grooves3d.length ?? 0) === 0}
                         className="teak-btn inline-flex min-h-10 items-center justify-center gap-1 rounded-xl px-2 text-[11px] font-bold disabled:opacity-40"
                       >
                         <Undo2 className="size-3.5 shrink-0" aria-hidden="true" />
                         <span className="truncate">
-                          {ui.undoGrooveBtn} ({dna.grooves.length}/{MAX_GROOVES})
+                          {ui.undoGrooveBtn} ({localSculpt?.grooves3d.length ?? dna.grooves.length}/{localSculpt?.grooves3d.length ? MAX_GROOVES_3D : MAX_GROOVES})
                         </span>
                       </button>
                       <button
@@ -2179,10 +2233,21 @@ export function GameStallScreen({
                     <ArrowRight className="size-4" aria-hidden="true" />
                   </button>
                 ) : playMode === 'stage-express' ? (
-                  <button type="button" onClick={() => void handlePlantToStage()} disabled={stageSubmitting} className={ctaCls}>
-                    <Send className="size-4" aria-hidden="true" />
-                    <span>{ui.plantStageCta}</span>
-                  </button>
+                  <div className="flex flex-col gap-1.5">
+                    <button type="button" onClick={() => void handlePlantToStage()} disabled={stageSubmitting} className={ctaCls}>
+                      <Send className="size-4" aria-hidden="true" />
+                      <span>{ui.plantStageCta}</span>
+                    </button>
+                    {hasCustomSculpt(localSculpt) && (
+                      <p
+                        role="note"
+                        data-testid="stage-wall-simplified-notice"
+                        className="rounded-xl border border-[#DFD2B8] bg-[#FAF3E4] px-2.5 py-1.5 text-center text-[10.5px] font-medium leading-snug text-[#5B4A3A]"
+                      >
+                        {ui6.stageWallSimplifiedNotice}
+                      </p>
+                    )}
+                  </div>
                 ) : (
                   <button
                     type="button"
@@ -2226,14 +2291,25 @@ export function GameStallScreen({
                       </button>
                     </div>
                     {wallCode && (
-                      <button
-                        type="button"
-                        onClick={() => void handlePlantToStage()}
-                        className="teak-btn inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-xl px-4 text-xs font-bold"
-                      >
-                        <Send className="size-4" aria-hidden="true" />
-                        <span>{ui.plantStageCta}</span>
-                      </button>
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => void handlePlantToStage()}
+                          className="teak-btn inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-xl px-4 text-xs font-bold"
+                        >
+                          <Send className="size-4" aria-hidden="true" />
+                          <span>{ui.plantStageCta}</span>
+                        </button>
+                        {hasCustomSculpt(localSculpt) && (
+                          <p
+                            role="note"
+                            data-testid="stage-wall-simplified-notice"
+                            className="rounded-xl border border-[#DFD2B8] bg-[#FAF3E4] px-2.5 py-1.5 text-center text-[10.5px] font-medium leading-snug text-[#5B4A3A]"
+                          >
+                            {ui6.stageWallSimplifiedNotice}
+                          </p>
+                        )}
+                      </>
                     )}
                   </div>
                 ) : handoverStatus === 'won' && delivery ? (
@@ -2532,6 +2608,7 @@ export function GameStallScreen({
       <PhotoBoothModal
         open={photoBoothOpen}
         dna={dna}
+        sculpt={localSculpt}
         lang={lang}
         glossLang={glossLang}
         nativeLine={

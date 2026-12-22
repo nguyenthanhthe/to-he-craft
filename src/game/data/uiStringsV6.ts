@@ -134,6 +134,8 @@ export interface GameUiStringsV6 {
   feedbackSuccessSaved: (refId: string) => string;
   feedbackOpenGithubBtn: string;
   feedbackDoneBtn: string;
+  // Stage Wall v1 fallback notice when sharing a figurine with custom local 3D sculpt
+  stageWallSimplifiedNotice: string;
 }
 
 export const UI_STRINGS_V6: Record<GameLangId, GameUiStringsV6> = {
@@ -274,6 +276,8 @@ export const UI_STRINGS_V6: Record<GameLangId, GameUiStringsV6> = {
     feedbackSuccessSaved: (id) => `Saved safely (Ref: ${id})`,
     feedbackOpenGithubBtn: 'Open on GitHub Issues',
     feedbackDoneBtn: 'Back to Game',
+    stageWallSimplifiedNotice:
+      'Stage Wall shares a simplified preset figurine (up to 6 front carvings). Your full 3D sculpt stays saved on this device.',
   },
 
   kr: {
@@ -413,6 +417,8 @@ export const UI_STRINGS_V6: Record<GameLangId, GameUiStringsV6> = {
     feedbackSuccessSaved: (id) => `안전하게 저장되었습니다 (${id})`,
     feedbackOpenGithubBtn: 'GitHub Issues 열기',
     feedbackDoneBtn: '게임으로 돌아가기',
+    stageWallSimplifiedNotice:
+      '무대 벽면에는 간소화된 기본 인형(앞면 조각 최대 6개)이 전송됩니다. 전체 3D 조각은 이 기기에 그대로 저장됩니다.',
   },
 
   jp: {
@@ -552,6 +558,8 @@ export const UI_STRINGS_V6: Record<GameLangId, GameUiStringsV6> = {
     feedbackSuccessSaved: (id) => `安全に記録されました (${id})`,
     feedbackOpenGithubBtn: 'GitHub Issues で開く',
     feedbackDoneBtn: 'ゲームへ戻る',
+    stageWallSimplifiedNotice:
+      'ステージウォールには簡略化された基本フィギュア（正面の彫り最大6本）が送信されます。完全な3D造形はこの端末に保存されます。',
   },
 
   fr: {
@@ -691,6 +699,8 @@ export const UI_STRINGS_V6: Record<GameLangId, GameUiStringsV6> = {
     feedbackSuccessSaved: (id) => `Bien enregistré (Réf : ${id})`,
     feedbackOpenGithubBtn: 'Ouvrir sur GitHub Issues',
     feedbackDoneBtn: 'Retour au jeu',
+    stageWallSimplifiedNotice:
+      'Le mur de scène reçoit une figurine simplifiée (jusqu’à 6 gravures avant). Votre sculpture 3D complète reste enregistrée sur cet appareil.',
   },
 
   cn: {
@@ -830,6 +840,8 @@ export const UI_STRINGS_V6: Record<GameLangId, GameUiStringsV6> = {
     feedbackSuccessSaved: (id) => `已安全保存 (${id})`,
     feedbackOpenGithubBtn: '在 GitHub Issues 查看',
     feedbackDoneBtn: '返回游戏',
+    stageWallSimplifiedNotice:
+      '舞台墙将展示简化版基础人偶（最多6道正面刻纹），您的完整3D塑形仍会保存在本设备上。',
   },
 
   ru: {
@@ -969,6 +981,8 @@ export const UI_STRINGS_V6: Record<GameLangId, GameUiStringsV6> = {
     feedbackSuccessSaved: (id) => `Сохранено (код: ${id})`,
     feedbackOpenGithubBtn: 'Открыть GitHub Issues',
     feedbackDoneBtn: 'Вернуться в игру',
+    stageWallSimplifiedNotice:
+      'На стену сцены отправляется упрощённая базовая фигурка (до 6 передних насечек). Полная 3D-лепка сохраняется на этом устройстве.',
   },
 
   vi: {
@@ -1108,6 +1122,8 @@ export const UI_STRINGS_V6: Record<GameLangId, GameUiStringsV6> = {
     feedbackSuccessSaved: (id) => `Đã lưu an toàn (Mã: ${id})`,
     feedbackOpenGithubBtn: 'Mở trên GitHub Issues',
     feedbackDoneBtn: 'Quay lại chơi',
+    stageWallSimplifiedNotice:
+      'Tường Sân Khấu sẽ hiển thị bản tò he rút gọn (tối đa 6 nét khắc mặt trước). Bản nặn 3D đầy đủ vẫn được lưu trên thiết bị này.',
   },
 };
 

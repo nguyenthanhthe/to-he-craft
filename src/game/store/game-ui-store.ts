@@ -16,9 +16,12 @@ import { create } from 'zustand';
 import { createJSONStorage, persist, type StateStorage } from 'zustand/middleware';
 import {
   FOLK_BASE_IDS,
+  getLocalSculptKey,
   parseFigurineDna,
+  parseLocalSculptData,
   type FigurineDNA,
   type FolkBaseId,
+  type LocalSculptData,
 } from '@/atelier/engine/figurineDna';
 import { GAME_LANG_ORDER, type GameLangId } from '@/game/data/lexicon';
 import {
@@ -36,6 +39,8 @@ export const LEGACY_V3_STORAGE_KEY = 'tohe-game-v3';
 export interface CollectedToHe {
   id: string;
   dna: FigurineDNA;
+  /** Optional client-only extended v2 sculpt payload (deformations + 360° carvings, <= 4 KB). */
+  sculpt?: LocalSculptData;
   lang: GameLangId;
   orderId: string;
   stars: 1 | 2 | 3;
@@ -161,9 +166,11 @@ function sanitizeCollection(raw: unknown): CollectedToHe[] {
         ? obj.orderId
         : 'ord-carp-sunset';
     const createdAt = clampNonNegInt(obj.createdAt, Date.now());
+    const sculpt = parseLocalSculptData(obj.sculpt);
     out.push({
       id,
       dna: parseFigurineDna(obj.dna),
+      ...(sculpt ? { sculpt } : {}),
       lang,
       orderId,
       stars,
@@ -332,6 +339,7 @@ const migratingV4Storage: StateStorage = {
 function isDuplicateLatest(
   prev: CollectedToHe | undefined,
   nextDna: FigurineDNA,
+  nextSculpt: LocalSculptData | undefined,
   item: Omit<CollectedToHe, 'id' | 'createdAt'>,
 ): boolean {
   if (!prev) return false;
@@ -341,7 +349,8 @@ function isDuplicateLatest(
     prev.stars === item.stars &&
     Boolean(prev.voiceBadge) === Boolean(item.voiceBadge) &&
     (prev.nativeLine ?? '') === (item.nativeLine ?? '') &&
-    JSON.stringify(prev.dna) === JSON.stringify(nextDna)
+    JSON.stringify(prev.dna) === JSON.stringify(nextDna) &&
+    getLocalSculptKey(prev.sculpt) === getLocalSculptKey(nextSculpt)
   );
 }
 
@@ -432,16 +441,20 @@ export const useToHeGameStore = create<ToHeGameStore>()(
       addCollectionItem: (item) =>
         set((s) => {
           const safeDna = parseFigurineDna(item.dna);
-          if (isDuplicateLatest(s.collection[0], safeDna, item)) {
+          const safeSculpt = parseLocalSculptData(item.sculpt);
+          if (isDuplicateLatest(s.collection[0], safeDna, safeSculpt, item)) {
             return s;
           }
           const key = `${item.lang}:${item.orderId}`;
           const completedKeys = s.completedKeys.includes(key)
             ? s.completedKeys
             : [...s.completedKeys, key];
+          const { sculpt: _ignoredSculpt, ...restItem } = item;
+          void _ignoredSculpt;
           const entry: CollectedToHe = {
-            ...item,
+            ...restItem,
             dna: safeDna,
+            ...(safeSculpt ? { sculpt: safeSculpt } : {}),
             id: `tohe-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
             createdAt: Date.now(),
           };

@@ -24,7 +24,11 @@ import {
   Sparkles,
   X,
 } from 'lucide-react';
-import type { FigurineDNA } from '@/atelier/engine/figurineDna';
+import {
+  getLocalSculptKey,
+  type FigurineDNA,
+  type LocalSculptData,
+} from '@/atelier/engine/figurineDna';
 import { shareOrDownloadPostcard } from '@/atelier/engine/postcardExporter';
 import {
   ensureFigurineSpritesReady,
@@ -45,6 +49,8 @@ import { cn } from '@/lib/utils';
 export interface PhotoBoothModalProps {
   open: boolean;
   dna: FigurineDNA;
+  /** Optional client-only v2 custom sculpt payload rendered in AR snapshots. */
+  sculpt?: LocalSculptData;
   lang: GameLangId;
   /** 'off' (default) hides the gloss line so only the target-language greeting shows. */
   glossLang?: GlossLang;
@@ -67,6 +73,7 @@ const SNAP_H = 1350;
 export function PhotoBoothModal({
   open,
   dna,
+  sculpt,
   lang,
   glossLang = 'off',
   nativeLine,
@@ -281,11 +288,13 @@ export function PhotoBoothModal({
       const figBox = Math.min(w, h) * 0.66 * scaleRef.current;
       const cx = posRef.current.x * w;
       const cy = posRef.current.y * h;
-      const dnaKey = `${dna.baseId}|${dna.p1}|${dna.p2}|${dna.mix}|${dna.faceId}|${dna.accId}|${dna.squash}|${dna.grooves.length}`;
+      const groovesKey = dna.grooves.map((g) => g.join(',')).join(';');
+      const sculptKey = getLocalSculptKey(sculpt);
+      const dnaKey = `${dna.baseId}|${dna.p1}|${dna.p2}|${dna.mix}|${dna.faceId}|${dna.accId}|${dna.squash}|${groovesKey}|${sculptKey}`;
       if (snap3dRef.current.key !== dnaKey) {
         snap3dRef.current = {
           key: dnaKey,
-          canvas: renderToHe3DSnapshot(dna, { size: 512, transparentBg: true, yaw: 0.16 }),
+          canvas: renderToHe3DSnapshot(dna, { size: 512, transparentBg: true, yaw: 0.16, sculpt }),
         };
       }
       ctx.save();
@@ -357,7 +366,7 @@ export function PhotoBoothModal({
 
       ctx.restore();
     },
-    [cameraState, dna, facingMode, shownGloss, nativeLine],
+    [cameraState, dna, sculpt, facingMode, shownGloss, nativeLine],
   );
 
   // Live 30-60fps viewfinder render loop + optional MediaPipe HandLandmarker tracking
