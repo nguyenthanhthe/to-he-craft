@@ -68,6 +68,8 @@ import type {
 import type { GameLangId, WordEntry } from '@/game/data/lexicon';
 import { getUiStrings } from '@/game/data/uiStrings';
 import { getUiStringsV6 } from '@/game/data/uiStringsV6';
+import { resolveGlossEntry } from '@/game/data/glossDictionaries/loader';
+import { useGlossDictionary } from '@/game/hooks/useGlossDictionary';
 import type { GlossLang } from '@/game/store/game-ui-store';
 import { cn } from '@/lib/utils';
 
@@ -159,6 +161,7 @@ export function GameBenchCanvas({
 }: GameBenchCanvasProps) {
   const ui = getUiStrings(lang);
   const ui6 = getUiStringsV6(lang);
+  const { dictionary: glossDict } = useGlossDictionary(glossLang);
   const glCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const overlayCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -1041,15 +1044,16 @@ export function GameBenchCanvas({
         </button>
       )}
 
-      {/* Floating word bubble: target word + phonetic; meaning only per gloss setting */}
+      {/* Floating word bubble: target word + phonetic; editorial gloss per glossLang */}
       {floatingWord &&
         (() => {
-          const gloss =
-            glossLang === 'vi' && floatingWord.lang !== 'vi'
-              ? floatingWord.word.meaningVi
-              : glossLang === 'en' && floatingWord.lang !== 'en'
-                ? floatingWord.word.meaningEn
-                : '';
+          const gloss = resolveGlossEntry(
+            glossDict,
+            glossLang,
+            floatingWord.lang,
+            floatingWord.word.audioKey,
+            floatingWord.word.native,
+          );
           return (
             <button
               key={floatingWord.id}

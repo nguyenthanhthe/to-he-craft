@@ -15,8 +15,14 @@ import {
   GAME_LANG_ORDER,
   GAME_LANG_PROFILES,
   type GameLangId,
+  type GuestGreetingCard,
   type WordEntry,
 } from '@/game/data/lexicon';
+import {
+  resolveGlossEntry,
+  resolveHandoverNote,
+} from '@/game/data/glossDictionaries/loader';
+import { useGlossDictionary } from '@/game/hooks/useGlossDictionary';
 import { getUiStringsV6 } from '@/game/data/uiStringsV6';
 import type { GlossLang } from '@/game/store/game-ui-store';
 import {
@@ -90,6 +96,7 @@ function PhrasebookModalDialog({
   onClose,
 }: PhrasebookModalProps) {
   const ui = getUiStringsV6(lang);
+  const { dictionary: glossDict } = useGlossDictionary(glossLang);
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   const [bookLang, setBookLang] = useState<GameLangId>(initialLang);
   const [tab, setTab] = useState<BookTab>('mascots');
@@ -137,10 +144,23 @@ function PhrasebookModalDialog({
     playNativeVoice(bookLang, w.audioKey, w.native, { forceUnmute: true });
   };
 
-  /** Gloss meaning line (null when gloss is off or would just repeat the target language). */
+  /** Editorial gloss meaning line (null when gloss is off or matches the target language). */
   const glossText = (w: WordEntry): string | null => {
-    if (glossLang === 'off' || glossLang === bookLang) return null;
-    return glossLang === 'vi' ? w.meaningVi : w.meaningEn;
+    const resolved = resolveGlossEntry(glossDict, glossLang, bookLang, w.audioKey, w.native);
+    return resolved || null;
+  };
+
+  /** Cultural politeness register note for handover cards when glossLang is active. */
+  const greetingCulturalNote = (w: WordEntry | GuestGreetingCard): string | null => {
+    if (!('tier' in w) || glossLang === 'off' || glossLang === bookLang) return null;
+    const note = resolveHandoverNote(
+      glossDict,
+      glossLang,
+      bookLang,
+      w.tier,
+      getUiStringsV6(bookLang).handoverHints[w.tier],
+    );
+    return note || null;
   };
 
   const isSeen = (w: WordEntry) => discoveredSet.has(`${bookLang}:${w.audioKey}`);
@@ -319,6 +339,7 @@ function PhrasebookModalDialog({
                     key={w.audioKey}
                     word={w}
                     gloss={glossText(w)}
+                    culturalNote={greetingCulturalNote(w)}
                     seen={isSeen(w)}
                     wide
                     onSpeak={() => speakEntry(w)}
@@ -341,6 +362,7 @@ function PhrasebookModalDialog({
 function WordCard({
   word,
   gloss,
+  culturalNote,
   seen,
   media,
   wide = false,
@@ -348,6 +370,7 @@ function WordCard({
 }: {
   word: Pick<WordEntry, 'native' | 'phonetic'>;
   gloss: string | null;
+  culturalNote?: string | null;
   seen: boolean;
   media: ReactNode;
   wide?: boolean;
@@ -364,6 +387,11 @@ function WordCard({
         <div className={cn('text-[13px] font-bold leading-snug text-[#1C140D]', !wide && 'truncate')}>{word.native}</div>
         <div className={cn('font-mono text-[10.5px] text-[#916033]', !wide && 'truncate')}>{word.phonetic}</div>
         {gloss && <div className={cn('text-[11px] text-[#5B4A3A]', !wide && 'truncate')}>{gloss}</div>}
+        {culturalNote && (
+          <div className="mt-0.5 text-[10.5px] font-semibold leading-snug text-[#916033]">
+            {culturalNote}
+          </div>
+        )}
       </div>
       {seen ? (
         <Check className="size-4 shrink-0 text-[#15803D]" aria-hidden="true" />

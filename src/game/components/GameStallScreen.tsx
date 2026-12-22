@@ -32,7 +32,6 @@ import {
   HelpCircle,
   Home,
   Hourglass,
-  Languages,
   Lock,
   MessageSquareHeart,
   Mic,
@@ -129,7 +128,13 @@ import type {
   CraftRewardPayload,
   GlossLang,
 } from '@/game/store/game-ui-store';
+import {
+  resolveGlossEntry,
+  resolveHandoverNote,
+} from '@/game/data/glossDictionaries/loader';
+import { useGlossDictionary } from '@/game/hooks/useGlossDictionary';
 import { GameBenchCanvas, type AccDragState, type FloatingWordCue } from './GameBenchCanvas';
+import { GlossLangPicker } from './GlossLangPicker';
 import { PhotoBoothModal } from './PhotoBoothModal';
 import { InlineStarRatingBar } from './FeedbackModal';
 import { cn } from '@/lib/utils';
@@ -221,7 +226,7 @@ interface GameStallScreenProps {
   onGoHome: () => void;
   onSwitchPlayMode: (nextMode: PlayMode) => void;
   onSelectLang: (lang: GameLangId) => void;
-  onCycleGloss: () => void;
+  onSelectGlossLang: (next: GlossLang) => void;
   onSetAtmosphere: (next: AtmosphereOverride) => void;
   onToggleMute: () => void;
   onToggleBgm: () => void;
@@ -313,7 +318,7 @@ export function GameStallScreen({
   onGoHome,
   onSwitchPlayMode,
   onSelectLang,
-  onCycleGloss,
+  onSelectGlossLang,
   onSetAtmosphere,
   onToggleMute,
   onToggleBgm,
@@ -330,6 +335,7 @@ export function GameStallScreen({
 }: GameStallScreenProps) {
   const ui = getUiStrings(lang);
   const ui6 = getUiStringsV6(lang);
+  const { dictionary: glossDict } = useGlossDictionary(glossLang);
   const langProfile = GAME_LANG_PROFILES[lang];
   const isRush = playMode === 'rush';
   const isScored = playMode === 'orders' || playMode === 'daily';
@@ -350,12 +356,9 @@ export function GameStallScreen({
 
   /* ───────────── Gloss helpers (Off = target word + phonetic only) ───────────── */
   const glossOf = useCallback(
-    (w: { meaningVi: string; meaningEn: string }) => {
-      if (glossLang === 'vi') return lang === 'vi' ? '' : w.meaningVi;
-      if (glossLang === 'en') return lang === 'en' ? '' : w.meaningEn;
-      return '';
-    },
-    [glossLang, lang],
+    (w: { audioKey: string; native?: string }) =>
+      resolveGlossEntry(glossDict, glossLang, lang, w.audioKey, w.native),
+    [glossDict, glossLang, lang],
   );
   const wordSub = (w: WordEntry) => {
     const g = glossOf(w);
@@ -599,9 +602,15 @@ export function GameStallScreen({
 
   const handoverFeedback = useMemo(() => {
     if (handoverStatus === 'idle' || !lastPickedTier) return '';
-    const hint = ui6.handoverHints[lastPickedTier];
+    const hint = resolveHandoverNote(
+      glossDict,
+      glossLang,
+      lang,
+      lastPickedTier,
+      ui6.handoverHints[lastPickedTier],
+    );
     return handoverStatus === 'oops' ? `${hint} ${ui.oopsToneHint}` : hint;
-  }, [handoverStatus, lastPickedTier, ui.oopsToneHint, ui6.handoverHints]);
+  }, [glossDict, glossLang, handoverStatus, lang, lastPickedTier, ui.oopsToneHint, ui6.handoverHints]);
 
   const micNote = useMemo(() => {
     if (!micEvent) return '';
@@ -901,6 +910,7 @@ export function GameStallScreen({
       lang,
       orderId: currentOrder.id,
       stars: result.stars,
+      greetingAudioKey: card.audioKey,
       nativeLine: card.native,
       phonetic: card.phonetic,
       glossVi: card.meaningVi,
@@ -1066,6 +1076,7 @@ export function GameStallScreen({
         dna.accId !== 'none' && accMeta ? `${baseMeta.nameVi} · ${accMeta.nameVi}` : baseMeta.nameVi,
       titleEn:
         dna.accId !== 'none' && accMeta ? `${baseMeta.nameEn} · ${accMeta.nameEn}` : baseMeta.nameEn,
+      greetingAudioKey: winCard.audioKey,
       nativeLine: winCard.native,
       romanization: winCard.phonetic,
       glossVi: winCard.meaningVi,
@@ -1073,6 +1084,7 @@ export function GameStallScreen({
       culturalNote: culturalStory.title,
       locale: lang === 'vi' ? 'vi' : 'en',
       lang,
+      glossLang,
     });
   };
 
@@ -1092,6 +1104,7 @@ export function GameStallScreen({
         lang,
         orderId: 'stage',
         stars: 3,
+        greetingAudioKey: winCard.audioKey,
         nativeLine: winCard.native,
         phonetic: winCard.phonetic,
         glossVi: winCard.meaningVi,
@@ -1125,8 +1138,6 @@ export function GameStallScreen({
   const AtmoIcon = ATMO_ICON[timeOfDay];
   const atmoName =
     timeOfDay === 'morning' ? ui6.atmoMorning : timeOfDay === 'golden' ? ui6.atmoGolden : ui6.atmoLantern;
-  const glossLabel =
-    glossLang === 'off' ? ui6.glossOffLabel : glossLang === 'vi' ? ui6.glossViLabel : ui6.glossEnLabel;
   const mixedWord = getMixedWord(lang, dna.p1, dna.p2);
   const blendNow = mixPigments(dna.p1, dna.p2, 1);
   const showRecipeChips = clueTier === 'clear' || clueRevealed;
@@ -1265,23 +1276,13 @@ export function GameStallScreen({
             </span>
           </button>
 
-          <button
-            type="button"
-            data-testid="gloss-toggle"
-            onClick={() => {
-              playGameSfx('sfx-bamboo-tap', 0.5);
-              onCycleGloss();
-            }}
-            aria-label={ui6.glossToggleAria}
-            aria-pressed={glossLang !== 'off'}
-            className={cn(
-              'teak-btn inline-flex min-h-9 items-center gap-1 rounded-xl px-2 text-[11px] font-bold sm:min-h-10',
-              glossLang !== 'off' && 'is-active',
-            )}
-          >
-            <Languages className="size-4" aria-hidden="true" />
-            <span className="hidden sm:inline">{glossLabel}</span>
-          </button>
+          <GlossLangPicker
+            lang={lang}
+            glossLang={glossLang}
+            onSelectGlossLang={onSelectGlossLang}
+            testId="gloss-toggle"
+            variant="teak"
+          />
 
           <button
             type="button"
@@ -2309,6 +2310,15 @@ export function GameStallScreen({
                       )}
                     </div>
 
+                    {handoverFeedback && glossLang !== 'off' && (
+                      <div
+                        data-testid="handover-cultural-note"
+                        className="rounded-xl border border-[#D7A764] bg-[#FFF8E8] px-3 py-1.5 text-left text-[11px] font-semibold leading-snug text-[#3A2A1C]"
+                      >
+                        {handoverFeedback}
+                      </div>
+                    )}
+
                     <div className="paper-inset rounded-xl px-3 py-2 text-left">
                       <div className="flex items-center justify-between gap-2">
                         <span className="font-mono text-[10px] font-bold uppercase tracking-wider text-[#916033]">
@@ -2534,6 +2544,9 @@ export function GameStallScreen({
         dna={dna}
         lang={lang}
         glossLang={glossLang}
+        greetingAudioKey={
+          (langProfile.handoverCards.find((c) => c.tier === currentOrder.targetTier) ?? langProfile.handoverCards[1]).audioKey
+        }
         nativeLine={
           (langProfile.handoverCards.find((c) => c.tier === currentOrder.targetTier) ?? langProfile.handoverCards[1]).native
         }

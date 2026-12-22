@@ -8,7 +8,7 @@
  * - Stage Express (`/?wall=CODE`): jumps directly into fast styling & upward-flick planting.
  * - Legacy classroom link (`/?pin=123456`): silently forwards to `/study?pin=123456`.
  * - ONE authoritative `lang` (store v4) drives 100% of UI, guest dialogue, `<html lang>`,
- *   `document.title` and audio. `glossLang` (off | vi | en) is the only extra meaning layer.
+ *   `document.title` and audio. `glossLang` (`off` | `GameLangId`) is the only extra meaning layer.
  */
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { BookOpen, Camera, Download, Mic, Sparkles, Star, X } from 'lucide-react';
@@ -79,6 +79,7 @@ export function ToHeGameRoot() {
 
   const lang = useToHeGameStore((s) => s.lang);
   const glossLang = useToHeGameStore((s) => s.glossLang);
+  const glossOnboarded = useToHeGameStore((s) => s.glossOnboarded);
   const atmosphereOverride = useToHeGameStore((s) => s.atmosphereOverride);
   const coins = useToHeGameStore((s) => s.coins);
   const streak = useToHeGameStore((s) => s.streak);
@@ -93,7 +94,8 @@ export function ToHeGameRoot() {
   const discoveredWordKeys = useToHeGameStore((s) => s.discoveredWordKeys);
   const glazeEnabled = useToHeGameStore((s) => s.glazeEnabled);
   const setLang = useToHeGameStore((s) => s.setLang);
-  const cycleGlossLang = useToHeGameStore((s) => s.cycleGlossLang);
+  const setGlossLang = useToHeGameStore((s) => s.setGlossLang);
+  const markGlossOnboarded = useToHeGameStore((s) => s.markGlossOnboarded);
   const setAtmosphereOverride = useToHeGameStore((s) => s.setAtmosphereOverride);
   const applyCraftReward = useToHeGameStore((s) => s.applyCraftReward);
   const markCoachSeen = useToHeGameStore((s) => s.markCoachSeen);
@@ -203,6 +205,7 @@ export function ToHeGameRoot() {
         item.dna.accId !== 'none' && accMeta
           ? `${baseMeta.nameEn} · ${accMeta.nameEn}`
           : baseMeta.nameEn,
+      greetingAudioKey: item.greetingAudioKey ?? fallbackCard.audioKey,
       nativeLine: item.nativeLine ?? fallbackCard.native,
       romanization: item.phonetic ?? fallbackCard.phonetic,
       glossVi: item.glossVi ?? fallbackCard.meaningVi,
@@ -210,6 +213,7 @@ export function ToHeGameRoot() {
       culturalNote: localizedBridge.title,
       locale: lang === 'vi' ? 'vi' : 'en',
       lang,
+      glossLang,
     });
   };
 
@@ -221,13 +225,16 @@ export function ToHeGameRoot() {
         <LandingScreen
           lang={lang}
           glossLang={glossLang}
+          glossOnboarded={glossOnboarded}
+          hasHydrated={hasHydrated}
           muted={audioState.muted}
           collectionCount={collection.length}
           bestRushScore={bestRushScore}
           dailyCompletedToday={dailyCompletedToday}
           coins={coins}
           onSelectLang={setLang}
-          onCycleGloss={cycleGlossLang}
+          onSelectGlossLang={setGlossLang}
+          onMarkGlossOnboarded={markGlossOnboarded}
           onToggleMute={toggleMute}
           onStartPlay={() => startMode('orders')}
           onStartRush={() => startMode('rush')}
@@ -262,7 +269,10 @@ export function ToHeGameRoot() {
           onGoHome={() => setView('landing')}
           onSwitchPlayMode={(nextMode) => setPlayMode(nextMode)}
           onSelectLang={setLang}
-          onCycleGloss={cycleGlossLang}
+          onSelectGlossLang={(next) => {
+            setGlossLang(next);
+            if (!glossOnboarded) markGlossOnboarded();
+          }}
           onSetAtmosphere={setAtmosphereOverride}
           onToggleMute={toggleMute}
           onToggleBgm={() => setGameBgmEnabled(!audioState.bgm)}
@@ -454,6 +464,7 @@ export function ToHeGameRoot() {
           dna={albumPhotoItem.dna}
           lang={lang}
           glossLang={glossLang}
+          greetingAudioKey={albumPhotoItem.greetingAudioKey ?? 'greet_friendly'}
           nativeLine={
             albumPhotoItem.nativeLine ??
             (GAME_LANG_PROFILES[albumPhotoItem.lang] ?? GAME_LANG_PROFILES.en).handoverCards[1]

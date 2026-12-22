@@ -7,6 +7,7 @@
  * warm Dó paper menu card, honey bamboo chips and a vermilion lacquer Play CTA.
  * Every visible string comes from `getUiStrings(lang)` / `getUiStringsV6(lang)`.
  */
+import { useEffect, useState } from 'react';
 import { motion, useReducedMotion } from 'framer-motion';
 import {
   Award,
@@ -24,12 +25,17 @@ import {
   Sparkles,
   Volume2,
   VolumeX,
+  X,
 } from 'lucide-react';
 import {
   GAME_LANG_ORDER,
   GAME_LANG_PROFILES,
   type GameLangId,
 } from '@/game/data/lexicon';
+import {
+  GLOSS_ONBOARDING_COPY,
+  mapBrowserLocaleToGlossLang,
+} from '@/game/data/glossLocale';
 import { getUiStrings } from '@/game/data/uiStrings';
 import { getUiStringsV6 } from '@/game/data/uiStringsV6';
 import type { GlossLang } from '@/game/store/game-ui-store';
@@ -40,17 +46,21 @@ import {
   unlockAndStartBgm,
 } from '@/game/audio/soundEngine';
 import { cn } from '@/lib/utils';
+import { GlossLangPicker } from './GlossLangPicker';
 
 export interface LandingScreenProps {
   lang: GameLangId;
   glossLang: GlossLang;
+  glossOnboarded: boolean;
+  hasHydrated: boolean;
   muted: boolean;
   collectionCount: number;
   bestRushScore: number;
   dailyCompletedToday: boolean;
   coins: number;
   onSelectLang: (lang: GameLangId) => void;
-  onCycleGloss: () => void;
+  onSelectGlossLang: (glossLang: GlossLang) => void;
+  onMarkGlossOnboarded: () => void;
   onToggleMute: () => void;
   onStartPlay: () => void;
   onStartRush: () => void;
@@ -73,13 +83,16 @@ const MOTES = [
 export function LandingScreen({
   lang,
   glossLang,
+  glossOnboarded,
+  hasHydrated,
   muted,
   collectionCount,
   bestRushScore,
   dailyCompletedToday,
   coins,
   onSelectLang,
-  onCycleGloss,
+  onSelectGlossLang,
+  onMarkGlossOnboarded,
   onToggleMute,
   onStartPlay,
   onStartRush,
@@ -95,12 +108,41 @@ export function LandingScreen({
   const activeProfile = GAME_LANG_PROFILES[lang];
   const todayKey = new Date().toISOString().slice(5, 10);
 
-  const glossLabel =
-    glossLang === 'vi'
-      ? ui6.glossViLabel
-      : glossLang === 'en'
-        ? ui6.glossEnLabel
-        : ui6.glossOffLabel;
+  // Strictly client-effect locale detection after hydration to avoid SSR/hydration mismatch.
+  const [detectedBrowserGloss, setDetectedBrowserGloss] = useState<GameLangId | null>(null);
+  useEffect(() => {
+    if (!hasHydrated || typeof navigator === 'undefined') return;
+    const rawLocale = navigator.language || navigator.languages?.[0] || '';
+    const mapped = mapBrowserLocaleToGlossLang(rawLocale);
+    queueMicrotask(() => setDetectedBrowserGloss(mapped));
+  }, [hasHydrated]);
+
+  const suggestedGloss: GameLangId | null =
+    hasHydrated &&
+    !glossOnboarded &&
+    glossLang === 'off' &&
+    detectedBrowserGloss &&
+    detectedBrowserGloss !== lang
+      ? detectedBrowserGloss
+      : null;
+
+  const handleSelectGloss = (next: GlossLang) => {
+    onSelectGlossLang(next);
+    if (!glossOnboarded) onMarkGlossOnboarded();
+  };
+
+  const handleAcceptSuggestedGloss = () => {
+    if (!suggestedGloss) return;
+    playGameSfx('sfx-bamboo-tap', 0.55);
+    onSelectGlossLang(suggestedGloss);
+    onMarkGlossOnboarded();
+  };
+
+  const handleDismissSuggestedGloss = () => {
+    playGameSfx('sfx-bamboo-tap', 0.45);
+    onSelectGlossLang('off');
+    onMarkGlossOnboarded();
+  };
 
   const handlePlay = () => {
     unlockAndStartBgm();
@@ -192,18 +234,13 @@ export function LandingScreen({
           </div>
 
           <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
-            <button
-              type="button"
-              data-testid="landing-gloss-btn"
-              onClick={tapUtility(onCycleGloss)}
-              aria-label={`${ui6.glossToggleAria}: ${glossLabel}`}
-              aria-pressed={glossLang !== 'off'}
-              className="bamboo-chip min-h-10 px-3 text-xs sm:min-h-11"
-            >
-              <Languages className="size-4 text-[#916033]" aria-hidden="true" />
-              <span className="hidden sm:inline">{glossLabel}</span>
-              <span className="font-mono sm:hidden">{glossLang === 'off' ? '—' : glossLang.toUpperCase()}</span>
-            </button>
+            <GlossLangPicker
+              lang={lang}
+              glossLang={glossLang}
+              onSelectGlossLang={handleSelectGloss}
+              testId="landing-gloss-btn"
+              variant="bamboo"
+            />
             <button
               type="button"
               data-testid="landing-phrasebook-btn"
@@ -331,6 +368,44 @@ export function LandingScreen({
                 })}
               </div>
             </div>
+
+            {/* Non-blocking, one-tap native gloss onboarding prompt (client-only after hydration) */}
+            {suggestedGloss && (
+              <div
+                role="region"
+                aria-label={GLOSS_ONBOARDING_COPY[suggestedGloss].menuTitle}
+                data-testid="gloss-onboarding-banner"
+                className="mt-3 flex items-center justify-between gap-2 rounded-2xl border border-[#D7A764] bg-[#FFF8E8] px-3 py-2 text-left shadow-[0_2px_0_#DFD2B8]"
+              >
+                <div className="flex min-w-0 items-center gap-2">
+                  <span className="inline-flex size-7 shrink-0 items-center justify-center rounded-full bg-[#F7E2B8] text-[#916033]">
+                    <Languages className="size-3.5" aria-hidden="true" />
+                  </span>
+                  <p className="min-w-0 text-[11.5px] font-bold leading-snug text-[#1C140D]">
+                    {GLOSS_ONBOARDING_COPY[suggestedGloss].prompt}
+                  </p>
+                </div>
+                <div className="flex shrink-0 items-center gap-1">
+                  <button
+                    type="button"
+                    data-testid="gloss-onboarding-accept"
+                    onClick={handleAcceptSuggestedGloss}
+                    className="inline-flex min-h-8 cursor-pointer items-center rounded-xl bg-[#1C140D] px-2.5 text-[11px] font-extrabold text-[#FFFDF8] transition-transform active:scale-95"
+                  >
+                    {GLOSS_ONBOARDING_COPY[suggestedGloss].acceptBtn}
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="gloss-onboarding-dismiss"
+                    onClick={handleDismissSuggestedGloss}
+                    aria-label={GLOSS_ONBOARDING_COPY[suggestedGloss].dismissBtn}
+                    className="inline-flex size-8 cursor-pointer items-center justify-center rounded-xl border border-[#DFD2B8] bg-[#FFFDF8] text-[#5B4A3A] hover:bg-[#F3E7D0]"
+                  >
+                    <X className="size-3.5" aria-hidden="true" />
+                  </button>
+                </div>
+              </div>
+            )}
 
             {/* Primary Play CTA */}
             <button

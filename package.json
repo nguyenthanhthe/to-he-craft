@@ -12,8 +12,10 @@
     "private": false,
     "scripts": {
         "dev": "next dev",
+        "prebuild": "node scripts/check-gloss-dictionaries.mjs",
         "build": "next build && node scripts/harden-out.mjs",
         "build:plain": "next build",
+        "check:gloss": "node scripts/check-gloss-dictionaries.mjs",
         "start": "next start",
         "lint": "eslint",
         "optimize:stitch": "node scripts/optimize-stitch.mjs",

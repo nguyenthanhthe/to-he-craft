@@ -38,6 +38,8 @@ import {
 import { fireHeritageConfetti } from '@/game/engine/confettiBurst';
 import { playGameSfx } from '@/game/audio/soundEngine';
 import type { GameLangId } from '@/game/data/lexicon';
+import { resolveGlossEntry } from '@/game/data/glossDictionaries/loader';
+import { useGlossDictionary } from '@/game/hooks/useGlossDictionary';
 import { getUiStrings } from '@/game/data/uiStrings';
 import type { GlossLang } from '@/game/store/game-ui-store';
 import { cn } from '@/lib/utils';
@@ -48,6 +50,7 @@ export interface PhotoBoothModalProps {
   lang: GameLangId;
   /** 'off' (default) hides the gloss line so only the target-language greeting shows. */
   glossLang?: GlossLang;
+  greetingAudioKey?: string;
   nativeLine: string;
   glossLine: string;
   onClose: () => void;
@@ -69,12 +72,21 @@ export function PhotoBoothModal({
   dna,
   lang,
   glossLang = 'off',
+  greetingAudioKey,
   nativeLine,
   glossLine,
   onClose,
 }: PhotoBoothModalProps) {
   const ui = getUiStrings(lang);
-  const shownGloss = glossLang === 'off' ? '' : glossLine;
+  const { dictionary: glossDict } = useGlossDictionary(glossLang);
+  const resolvedEditorialGloss =
+    greetingAudioKey && glossLang !== 'off'
+      ? resolveGlossEntry(glossDict, glossLang, lang, greetingAudioKey)
+      : '';
+  const shownGloss =
+    glossLang === 'off'
+      ? ''
+      : resolvedEditorialGloss || (glossLang === lang ? '' : glossLine);
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);

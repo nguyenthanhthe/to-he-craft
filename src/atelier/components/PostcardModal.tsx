@@ -40,6 +40,7 @@ function getPayloadKey(payload: PostcardPayload | null): string {
     payload.dna,
     payload.titleVi,
     payload.titleEn,
+    payload.greetingAudioKey,
     payload.nativeLine,
     payload.locale,
     payload.lang,

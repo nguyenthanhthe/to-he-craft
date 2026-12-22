@@ -6,8 +6,8 @@
  * Single-source-of-truth language model:
  *  - `lang: GameLangId` (default `'en'`) drives 100% of UI, guest dialogue,
  *    browser title, and voice audio — eliminating legacy locale mismatch leaks.
- *  - `glossLang: 'off' | 'vi' | 'en'` defaults to `'off'` so non-VI sessions
- *    show ZERO Vietnamese unless the player explicitly enables gloss subtitles.
+ *  - `glossLang: 'off' | GameLangId` defaults to `'off'` so sessions show ZERO
+ *    unrequested glosses unless the player accepts onboarding or enables a gloss language.
  *  - Persists under `'tohe-game-v4'` with a safe one-time migration (`migrateLegacyV3`)
  *    from `'tohe-game-v3'` for saved figurines, Rush records, daily stamps, phrasebook
  *    discoveries, and glaze toggle.
@@ -27,7 +27,7 @@ import {
   type FestivalTimeOfDay,
 } from '@/game/engine/craftLoopEngine';
 
-export type GlossLang = 'off' | 'vi' | 'en';
+export type GlossLang = 'off' | GameLangId;
 export type AtmosphereOverride = 'auto' | FestivalTimeOfDay;
 
 export const STORE_STORAGE_KEY = 'tohe-game-v4';
@@ -41,6 +41,7 @@ export interface CollectedToHe {
   stars: 1 | 2 | 3;
   createdAt: number;
   /** Preserved per-figurine guest greeting so re-opening postcards keeps exact dialogue. */
+  greetingAudioKey?: string;
   nativeLine?: string;
   phonetic?: string;
   glossVi?: string;
@@ -61,6 +62,7 @@ export interface CraftRewardPayload {
 export interface PersistedToHeGameState {
   lang: GameLangId;
   glossLang: GlossLang;
+  glossOnboarded: boolean;
   atmosphereOverride: AtmosphereOverride;
   coachSeen: boolean;
   coins: number;
@@ -82,6 +84,7 @@ export interface ToHeGameStore extends PersistedToHeGameState {
   setLang: (lang: GameLangId) => void;
   setGlossLang: (glossLang: GlossLang) => void;
   cycleGlossLang: () => void;
+  markGlossOnboarded: () => void;
   setAtmosphereOverride: (override: AtmosphereOverride) => void;
   applyCraftReward: (reward: CraftRewardPayload) => void;
   markCoachSeen: () => void;
@@ -93,7 +96,7 @@ export interface ToHeGameStore extends PersistedToHeGameState {
   addCollectionItem: (item: Omit<CollectedToHe, 'id' | 'createdAt'>) => void;
 }
 
-const VALID_GLOSS_LANGS: readonly GlossLang[] = ['off', 'vi', 'en'];
+export const VALID_GLOSS_LANGS: readonly GlossLang[] = ['off', ...GAME_LANG_ORDER];
 const VALID_ATMOSPHERES: readonly AtmosphereOverride[] = [
   'auto',
   'morning',
@@ -168,6 +171,8 @@ function sanitizeCollection(raw: unknown): CollectedToHe[] {
       orderId,
       stars,
       createdAt,
+      greetingAudioKey:
+        typeof obj.greetingAudioKey === 'string' ? obj.greetingAudioKey : undefined,
       nativeLine: typeof obj.nativeLine === 'string' ? obj.nativeLine : undefined,
       phonetic: typeof obj.phonetic === 'string' ? obj.phonetic : undefined,
       glossVi: typeof obj.glossVi === 'string' ? obj.glossVi : undefined,
@@ -186,6 +191,7 @@ function sanitizeCollection(raw: unknown): CollectedToHe[] {
 const DEFAULT_PERSISTED_STATE: PersistedToHeGameState = {
   lang: 'en',
   glossLang: 'off',
+  glossOnboarded: false,
   atmosphereOverride: 'auto',
   coachSeen: false,
   coins: 0,
@@ -358,10 +364,13 @@ export const useToHeGameStore = create<ToHeGameStore>()(
         set((s) => (isValidGlossLang(glossLang) ? { glossLang } : s)),
 
       cycleGlossLang: () =>
-        set((s) => ({
-          glossLang:
-            s.glossLang === 'off' ? 'vi' : s.glossLang === 'vi' ? 'en' : 'off',
-        })),
+        set((s) => {
+          const idx = VALID_GLOSS_LANGS.indexOf(s.glossLang);
+          const next = VALID_GLOSS_LANGS[(idx + 1) % VALID_GLOSS_LANGS.length];
+          return { glossLang: next };
+        }),
+
+      markGlossOnboarded: () => set({ glossOnboarded: true }),
 
       setAtmosphereOverride: (atmosphereOverride) =>
         set((s) => (isValidAtmosphere(atmosphereOverride) ? { atmosphereOverride } : s)),
@@ -458,6 +467,7 @@ export const useToHeGameStore = create<ToHeGameStore>()(
       partialize: (s): PersistedToHeGameState => ({
         lang: s.lang,
         glossLang: s.glossLang,
+        glossOnboarded: s.glossOnboarded,
         atmosphereOverride: s.atmosphereOverride,
         coachSeen: s.coachSeen,
         coins: s.coins,
@@ -480,12 +490,19 @@ export const useToHeGameStore = create<ToHeGameStore>()(
             : {};
         const coins = clampNonNegInt(raw.coins, currentState.coins);
         const completedOrderIds = sanitizeStringArray(raw.completedOrderIds, 200);
+        const persistedGlossLang = isValidGlossLang(raw.glossLang)
+          ? raw.glossLang
+          : currentState.glossLang;
         return {
           ...currentState,
           lang: isValidLang(raw.lang) ? raw.lang : currentState.lang,
-          glossLang: isValidGlossLang(raw.glossLang)
-            ? raw.glossLang
-            : currentState.glossLang,
+          glossLang: persistedGlossLang,
+          glossOnboarded:
+            typeof raw.glossOnboarded === 'boolean'
+              ? raw.glossOnboarded
+              : persistedGlossLang !== 'off'
+                ? true
+                : currentState.glossOnboarded,
           atmosphereOverride: isValidAtmosphere(raw.atmosphereOverride)
             ? raw.atmosphereOverride
             : currentState.atmosphereOverride,

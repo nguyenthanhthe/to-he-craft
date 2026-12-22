@@ -13,6 +13,11 @@ import {
 } from '@/game/engine/claySpriteRenderer';
 import { renderToHe3DSnapshot } from '@/game/engine/tohe3d/ToHe3DScene';
 import { GAME_LANG_PROFILES, getMixedWord, type GameLangId } from '@/game/data/lexicon';
+import {
+  loadGlossDictionary,
+  resolveGlossEntry,
+} from '@/game/data/glossDictionaries/loader';
+import type { GlossDictionary } from '@/game/data/glossDictionaries/types';
 import { getUiStrings } from '@/game/data/uiStrings';
 import { getUiStringsV6 } from '@/game/data/uiStringsV6';
 import type { GlossLang } from '@/game/store/game-ui-store';
@@ -21,6 +26,7 @@ export interface PostcardPayload {
   dna: FigurineDNA;
   titleVi: string;
   titleEn: string;
+  greetingAudioKey?: string;
   nativeLine: string;
   romanization: string;
   glossVi: string;
@@ -54,7 +60,10 @@ interface PostcardLabels {
   footer: string;
 }
 
-function resolvePostcardLabels(payload: PostcardPayload): PostcardLabels {
+export function resolvePostcardLabels(
+  payload: PostcardPayload,
+  glossDict: GlossDictionary | null = null,
+): PostcardLabels {
   const { dna } = payload;
   const p1 = getPigmentMeta(dna.p1);
   const p2 = getPigmentMeta(dna.p2);
@@ -87,24 +96,41 @@ function resolvePostcardLabels(payload: PostcardPayload): PostcardLabels {
   const acc = dna.accId !== 'none' ? prof.accessories[dna.accId] : null;
   const mixed = getMixedWord(lang, dna.p1, dna.p2);
 
-  const subtitle =
-    glossLang === 'vi' && lang !== 'vi'
-      ? payload.titleVi
-      : glossLang === 'en' && lang !== 'en'
-        ? payload.titleEn
-        : payload.culturalNote ?? '';
+  let subtitle = payload.culturalNote ?? '';
+  let gloss = '';
+
+  if (glossLang !== 'off' && glossLang !== lang) {
+    const baseGloss = resolveGlossEntry(glossDict, glossLang, lang, base.audioKey);
+    const accGloss = acc
+      ? resolveGlossEntry(glossDict, glossLang, lang, acc.audioKey)
+      : '';
+    if (baseGloss) {
+      subtitle = accGloss ? `${baseGloss} · ${accGloss}` : baseGloss;
+    } else if (glossLang === 'vi') {
+      subtitle = payload.titleVi;
+    } else if (glossLang === 'en') {
+      subtitle = payload.titleEn;
+    }
+
+    if (payload.greetingAudioKey) {
+      gloss = resolveGlossEntry(glossDict, glossLang, lang, payload.greetingAudioKey);
+    }
+    if (!gloss) {
+      gloss =
+        glossLang === 'vi'
+          ? payload.glossVi
+          : glossLang === 'en'
+            ? payload.glossEn
+            : '';
+    }
+  }
 
   return {
     eyebrow: ui.villageEyebrow.toLocaleUpperCase(),
     title: acc ? `${base.native} · ${acc.native}` : base.native,
     subtitle,
     swatches: [prof.dyes[dna.p1].native, prof.dyes[dna.p2].native, mixed.native],
-    gloss:
-      glossLang === 'vi' && lang !== 'vi'
-        ? payload.glossVi
-        : glossLang === 'en' && lang !== 'en'
-          ? payload.glossEn
-          : '',
+    gloss,
     footer: `tohe-ulis.pages.dev · ${ui6.heritageFootnote}`,
   };
 }
@@ -270,7 +296,14 @@ export async function renderPostcardImage(
   const ctx = canvas.getContext('2d');
   if (!ctx) return { blob: null, dataUrl: '' };
 
-  const labels = resolvePostcardLabels(payload);
+  // Lazy-load the active editorial gloss dictionary on demand before rendering labels.
+  const activeGlossLang: GlossLang = payload.glossLang ?? 'off';
+  const glossDict =
+    payload.lang && activeGlossLang !== 'off' && activeGlossLang !== payload.lang
+      ? await loadGlossDictionary(activeGlossLang)
+      : null;
+
+  const labels = resolvePostcardLabels(payload, glossDict);
 
   // 1. Warm handmade Dó paper outer card
   ctx.fillStyle = '#FAF6EE';
