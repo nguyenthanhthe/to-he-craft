@@ -13,6 +13,7 @@ import * as THREE from 'three';
 import { createDefaultDna, type AccessoryId, type FigurineDNA } from '@/atelier/engine/figurineDna';
 import type { CraftPhase, FestivalTimeOfDay } from '@/game/engine/craftLoopEngine';
 import {
+  CLAY_PART_CHANNELS,
   createClayMaterials,
   createDoughClayMaterial,
   getBambooTexture,
@@ -21,9 +22,11 @@ import {
   getStudioEnvironmentTexture,
   getWoodTableTexture,
   getWovenTrayTexture,
+  isClayPartChannel,
   syncClayMaterials,
   syncDoughClayMaterial,
   type ClayMaterialSet,
+  type ClayPartChannel,
   type ClayPartColors,
 } from './clayMaterials';
 import { isClayShaderMaterial, updateClayMaterialAtmosphere } from './clayShader';
@@ -116,6 +119,12 @@ export interface Scene3DState {
   dragPreviewAcc: DragPreview3D | null;
   /** Active bamboo comb tool state in Style mode */
   combActive: boolean;
+  /** Direct 3D tap-to-paint mode in Style phase */
+  paintActive?: boolean;
+  /** Hex color of the active paint pigment swatch for the 3D surface reticle */
+  paintSwatchHex?: string;
+  /** When true, primary part paint flattens marbling into a solid coat instead of preserving kneaded veins */
+  solidPrimary?: boolean;
   /** Normalized canvas pointer hover coordinates (0..1) */
   pointerNx: number;
   pointerNy: number;
@@ -154,9 +163,14 @@ function disposeObjectTree(root: THREE.Object3D): void {
   });
 }
 
-function serializePartColorsKey(partColors?: ClayPartColors): string {
-  if (!partColors) return '';
-  return `${partColors.primary ?? ''},${partColors.accent ?? ''},${partColors.crimson ?? ''},${partColors.jade ?? ''}`;
+export function serializePartColorsKey(
+  partColors?: ClayPartColors,
+  solidPrimary = false,
+): string {
+  const channels = partColors
+    ? CLAY_PART_CHANNELS.map((ch) => partColors[ch] ?? '').join(',')
+    : '';
+  return `${channels}|${solidPrimary ? '1' : '0'}`;
 }
 
 export class ToHe3DStudio {
@@ -784,12 +798,13 @@ export class ToHe3DStudio {
     studioAccId?: StudioAccessoryId,
     activeFinish?: StudioFinishId | null,
     swirlAngle = 0,
+    solidPrimary = false,
   ): void {
     const effectiveBaseId: StudioBaseId = studioBaseId ?? dna.baseId;
     const effectiveAccId: StudioAccessoryId = studioAccId ?? dna.accId;
     const groovesKey = dna.grooves.map((g) => g.join(',')).join(';');
     const squashKey = dna.grooves.length > 0 ? dna.squash : 0;
-    const partKey = serializePartColorsKey(partColors);
+    const partKey = serializePartColorsKey(partColors, solidPrimary);
     const finishKey = activeFinish ?? '';
     const swirlKey = Math.round(swirlAngle * 100);
 
@@ -813,13 +828,14 @@ export class ToHe3DStudio {
         partColors,
         activeFinish,
         swirlAngle,
+        solidPrimary,
       );
       this.activeClayMats = mats;
       const skewer = buildBambooSkewerAndWhistle(mats);
       this.activeSkewer = skewer;
       this.rigidPropsGroup.add(skewer.group);
     } else if (needsMaterial && this.activeClayMats) {
-      syncClayMaterials(this.activeClayMats, dna, glaze, partColors, activeFinish, swirlAngle);
+      syncClayMaterials(this.activeClayMats, dna, glaze, partColors, activeFinish, swirlAngle, solidPrimary);
       if (this.lastAtmo) {
         this.activeClayMats.applyAtmosphere(this.lastAtmo);
       }
@@ -1229,6 +1245,7 @@ export class ToHe3DStudio {
         state.studioAccId,
         state.activeFinish,
         state.swirlAngle,
+        Boolean(state.solidPrimary),
       );
 
       // Smooth sculpt morph scale during Phase 2 before final step finishes
@@ -1327,6 +1344,37 @@ export class ToHe3DStudio {
     return this.lastSurfaceHit;
   }
 
+  /**
+   * Raycast the figurine + equipped accessory at normalized canvas coordinates [0..1]
+   * and return the clay part channel (`primary`, `accent`, `cream`, `blush`, `crimson`,
+   * `jade`, `navy`, `charcoal`) tagged on the nearest hit clay mesh, or null if none.
+   */
+  pickClayChannelAt(nx: number, ny: number): ClayPartChannel | null {
+    if (this.disposed || !this.activeMascotGroup) return null;
+    this.camera.updateMatrixWorld();
+    this.figurinePivot.updateMatrixWorld(true);
+    this.scratchNdc.set(nx * 2 - 1, -(ny * 2 - 1));
+    this.raycaster.setFromCamera(this.scratchNdc, this.camera);
+    this.rayHits.length = 0;
+    this.raycaster.intersectObject(this.activeMascotGroup, true, this.rayHits);
+    if (this.activeAccessoryGroup) {
+      this.raycaster.intersectObject(this.activeAccessoryGroup, true, this.rayHits);
+    }
+    this.rayHits.sort((a, b) => a.distance - b.distance);
+    for (const hit of this.rayHits) {
+      const mesh = hit.object as THREE.Mesh;
+      if (!mesh.isMesh) continue;
+      const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+      for (const mat of mats) {
+        const channel = mat?.userData?.clayChannel;
+        if (isClayPartChannel(channel)) {
+          return channel;
+        }
+      }
+    }
+    return null;
+  }
+
   private updateSurfaceCursorAndComb(state: Scene3DState): void {
     const canRaycast =
       shouldPerformSurfaceRaycast(
@@ -1334,6 +1382,7 @@ export class ToHe3DStudio {
         state.combActive,
         state.pointerOver,
         Boolean(state.isOrbiting),
+        Boolean(state.paintActive),
       ) && !state.dragPreviewAcc;
 
     let hit: THREE.Intersection | null = null;
@@ -1349,6 +1398,10 @@ export class ToHe3DStudio {
       } else if (this.activeMascotGroup) {
         this.figurinePivot.updateMatrixWorld(true);
         this.raycaster.intersectObject(this.activeMascotGroup, true, this.rayHits);
+        if (state.phase === 'style' && state.paintActive && this.activeAccessoryGroup) {
+          this.raycaster.intersectObject(this.activeAccessoryGroup, true, this.rayHits);
+          this.rayHits.sort((a, b) => a.distance - b.distance);
+        }
       }
 
       if (this.rayHits.length > 0 && this.rayHits[0].face) {
@@ -1374,6 +1427,7 @@ export class ToHe3DStudio {
       // Position & align 3D reticle flush with curved clay surface
       const isDye = state.phase === 'dye';
       const isCombCarve = state.phase === 'style' && state.combActive;
+      const isPaint = state.phase === 'style' && Boolean(state.paintActive) && !state.combActive;
       const normalOffset = isDye && state.pointerDown ? 0.008 : 0.018;
       this.scratchPos.copy(hit.point).addScaledVector(this.scratchNormal, normalOffset);
       this.scratchQuat.setFromUnitVectors(this.unitZ, this.scratchNormal);
@@ -1414,6 +1468,10 @@ export class ToHe3DStudio {
         this.reticleInnerMat.color.set('#F59E0B');
         this.reticleInnerMat.opacity = state.pointerDown ? 0.88 : 0.56;
         this.reticleOuterMat.opacity = 0.76;
+      } else if (isPaint) {
+        this.reticleInnerMat.color.set(state.paintSwatchHex ?? '#F59E0B');
+        this.reticleInnerMat.opacity = state.pointerDown ? 0.95 : 0.85;
+        this.reticleOuterMat.opacity = 0.94;
       } else {
         this.reticleInnerMat.color.set('#F59E0B');
         this.reticleInnerMat.opacity = state.pointerDown ? 0.92 : 0.75;
