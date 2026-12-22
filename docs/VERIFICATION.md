@@ -27,7 +27,7 @@ npm run build     # TypeScript check + static Next.js export (`out/`) + secret s
   - `?keepsake=` URL codec: round-trip integrity across all 22 figurines, 20 headwear/accessories, pigments, lighting, and fail-closed handling for malformed/oversized payloads.
   - `craftSession`: countdown never goes negative; WebGL `context-lost` pauses the Challenge timer cleanly.
 - **`tests/studio-world.test.ts`**: Validates all 22 multicultural/folkloric figurines, 20 cultural headwear/props, baked `aThickness` attributes, rigid sesame eyes, and `shouldRebuildDoughGeometry` idle-frame guard.
-- **`tests/clay-shader.test.ts`**: Custom GLSL clay PBR/SSS shader, `cavityShade` contour sharpness, 4 procedural clay finishes (`lotus_glaze`, `festival_gold`, `celadon_porcelain`, `lacquer_vermilion`), 8-channel tap-to-paint, soulful layered `addClayFace` eyes/eyelids/brows/mouths across all 4 `FaceId`s, Milestone 11 smooth `clay-neck-fillet` joints + anatomical folk details across all 10 Vietnamese figurines, and Milestone 12 smooth neck fillets + signature cultural sculpt details across all 12 world & legendary figurines.
+- **`tests/clay-shader.test.ts`**: Custom GLSL clay PBR/SSS shader, `cavityShade` contour sharpness, 4 procedural clay finishes (`lotus_glaze`, `festival_gold`, `celadon_porcelain`, `lacquer_vermilion`), 8-channel tap-to-paint, soulful layered `addClayFace` eyes/eyelids/brows/mouths across all 4 `FaceId`s, Milestone 11 smooth `clay-neck-fillet` joints + anatomical folk details across all 10 Vietnamese figurines, Milestone 12 smooth neck fillets + signature cultural sculpt details across all 12 world & legendary figurines, and Milestone 13 cultural sculpt details across all 20 headwear/festival accessories + shared `ClayMaterialSet` disposal protection during rebuilds.
 - **`tests/studio-entry.test.ts`**: 100% translation key parity across all 12 playable languages (`vi`, `en`, `ja`, `ko`, `zh`, `fr`, `es`, `de`, `th`, `id`, `pt`, `ar`), RTL metadata, and illustrated 4-act `CraftFilm` Breath-of-Life constraints (zero WebGL, zero photo frames, zero pixel-art).
 - **`tests/studio-codex.test.ts`**: Cultural Heritage Codex chapters, 10 curated botanical dye recipes, 4 seasonal festival themes, and storage fallback invariants.
 - **`tests/studio-sculpt-brushes.test.ts`**: 3D clay sculpting brush quantization/deformation (`push`, `inflate`, `pinch`, `smooth`, X-symmetry, thin-mesh clamping), deterministic replay, Phase 2 progressive clay-to-mascot emergence, DNA v2 strict validation, keepsake/share round-trip, and 12-language brush copy.
@@ -56,6 +56,6 @@ npm run verify:ui   # python3 scripts/verify-web-ui.py
 
 Each landed milestone records:
 1. Exact `main` commit SHA
-2. Local `npm test` (94/94), `npx next typegen && npx tsc --noEmit`, `npm run lint`, `npm run build`, and `npm run verify:ui` pass counts
+2. Local `npm test` (96/96), `npx next typegen && npx tsc --noEmit`, `npm run lint`, `npm run build`, and `npm run verify:ui` pass counts
 3. GitHub Actions CI (`test-and-build`) `success` status
 4. Verified Cloudflare Pages Git auto-deployment of static `out/` to `tohe-ulis` (`https://tohe-ulis.pages.dev`) via `LIST_PAGES_DEPLOYMENTS`
