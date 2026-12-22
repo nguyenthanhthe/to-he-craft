@@ -2632,3 +2632,65 @@ test('root layout stays store-free and each real entry point mounts StoreHydrato
     );
   }
 });
+
+test('PWA manifest, raster/maskable PNG icons, layout metadata, headers, and Service Worker contracts', () => {
+  const rootDir = process.cwd();
+  const read = (relativePath: string) =>
+    fs.readFileSync(path.join(rootDir, ...relativePath.split('/')), 'utf8');
+
+  // 1. Verify PNG signature and exact IHDR dimensions for all generated PWA icons.
+  const expectedIcons: Array<[string, number, number]> = [
+    ['public/icon-192.png', 192, 192],
+    ['public/icon-512.png', 512, 512],
+    ['public/icon-512-maskable.png', 512, 512],
+    ['public/apple-touch-icon.png', 180, 180],
+  ];
+  const pngSig = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  for (const [relPath, expectedW, expectedH] of expectedIcons) {
+    const buf = fs.readFileSync(path.join(rootDir, ...relPath.split('/')));
+    assert.ok(buf.length > 24, `${relPath} must be a non-empty PNG`);
+    assert.deepEqual(buf.subarray(0, 8), pngSig, `${relPath} must have a valid PNG signature`);
+    assert.equal(buf.readUInt32BE(16), expectedW, `${relPath} width must be ${expectedW}`);
+    assert.equal(buf.readUInt32BE(20), expectedH, `${relPath} height must be ${expectedH}`);
+  }
+
+  // 2. Manifest aligns theme_color, unlocks orientation, and registers PNG + maskable + SVG icons.
+  const manifestSource = read('src/app/manifest.ts');
+  assert.match(manifestSource, /orientation:\s*'any'/);
+  assert.match(manifestSource, /theme_color:\s*'#1E1008'/);
+  assert.ok(manifestSource.includes("src: '/icon-192.png'"));
+  assert.ok(manifestSource.includes("src: '/icon-512.png'"));
+  assert.ok(manifestSource.includes("src: '/icon-512-maskable.png'"));
+  assert.ok(manifestSource.includes("purpose: 'maskable'"));
+  assert.ok(manifestSource.includes("src: '/icon.svg'"));
+
+  // 3. Root layout sets Apple touch icon, appleWebApp, and mounts ServiceWorkerRegistrar.
+  const layoutSource = read('src/app/layout.tsx');
+  assert.match(layoutSource, /themeColor:\s*["']#1E1008["']/);
+  assert.ok(layoutSource.includes('/apple-touch-icon.png'));
+  assert.ok(layoutSource.includes('appleWebApp'));
+  assert.ok(layoutSource.includes('<ServiceWorkerRegistrar />'));
+
+  // 4. Cloudflare Pages _headers disables caching for /sw.js.
+  const headersSource = read('public/_headers');
+  assert.match(
+    headersSource,
+    /\/sw\.js\s*\n\s*Cache-Control:\s*no-cache,\s*no-store,\s*must-revalidate/,
+  );
+
+  // 5. Service Worker prunes old caches, caches navigations/assets, never precaches /audio/*, and bypasses /api/*.
+  const swSource = read('public/sw.js');
+  assert.ok(swSource.includes("addEventListener('install'"));
+  assert.ok(swSource.includes("addEventListener('activate'"));
+  assert.ok(swSource.includes('caches.delete'));
+  assert.ok(swSource.includes("url.pathname.startsWith('/api/')"));
+  assert.ok(swSource.includes("'/_next/static/'"));
+  assert.ok(swSource.includes("'/art/'"));
+  assert.ok(swSource.includes("'/game-art/'"));
+  assert.ok(swSource.includes("'/audio/'"));
+  assert.equal(
+    /SHELL_PRECACHE_URLS\s*=\s*\[[^\]]*\/audio\//.test(swSource),
+    false,
+    'Service Worker must not eagerly precache /audio/* files',
+  );
+});

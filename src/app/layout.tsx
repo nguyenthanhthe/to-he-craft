@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from "next";
 import { Fraunces, JetBrains_Mono, Plus_Jakarta_Sans } from "next/font/google";
 import "./globals.css";
 import { SITE_CONFIG } from "@/lib/siteConfig";
+import { ServiceWorkerRegistrar } from "@/components/ServiceWorkerRegistrar";
 
 const jakarta = Plus_Jakarta_Sans({
   variable: "--font-sans",
@@ -38,6 +39,21 @@ export const metadata: Metadata = {
   authors: SITE_CONFIG.authors.map((author) => ({
     name: `${author.name} (${author.role})`,
   })),
+  icons: {
+    icon: [
+      { url: "/icon.svg", type: "image/svg+xml" },
+      { url: "/icon-192.png", sizes: "192x192", type: "image/png" },
+      { url: "/icon-512.png", sizes: "512x512", type: "image/png" },
+    ],
+    apple: [
+      { url: "/apple-touch-icon.png", sizes: "180x180", type: "image/png" },
+    ],
+  },
+  appleWebApp: {
+    capable: true,
+    title: SITE_CONFIG.shortName,
+    statusBarStyle: "black-translucent",
+  },
   openGraph: {
     type: "website",
     locale: "vi_VN",
@@ -54,7 +70,10 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
       lang="vi"
       className={`${jakarta.variable} ${fraunces.variable} ${jetbrainsMono.variable} h-full antialiased`}
     >
-      <body className="min-h-full flex flex-col">{children}</body>
+      <body className="min-h-full flex flex-col">
+        <ServiceWorkerRegistrar />
+        {children}
+      </body>
     </html>
   );
 }
