@@ -3,7 +3,7 @@
  *
  * GET    /api/profiles?q=&faculty=&level=
  * POST   /api/profiles
- * DELETE /api/profiles?id=...&token=...
+ * DELETE /api/profiles  (id in query or JSON body; token in X-Delete-Token / Authorization: Bearer header or JSON body)
  *
  * Quy tắc bảo mật nghiêm ngặt:
  * - Hồ sơ không có visibility === 'public' KHÔNG BAO GIỜ lộ displayName trong JSON,
@@ -289,13 +289,23 @@ export async function onRequestPost(context) {
   }
 }
 
+function extractBearerToken(request) {
+  const auth = (request.headers?.get('Authorization') || '').trim();
+  const match = /^Bearer\s+(.+)$/i.exec(auth);
+  return match ? match[1].trim() : '';
+}
+
 export async function onRequestDelete(context) {
   const { request, env } = context;
   if (!env?.ROOMS) return json({ ok: false, error: 'db_not_configured' }, 503);
 
   const url = new URL(request.url);
+  if (url.searchParams.has('token') || url.searchParams.has('deleteToken')) {
+    return json({ ok: false, error: 'token_in_query_not_allowed' }, 400);
+  }
+
   let id = clampStr(url.searchParams.get('id'), 64);
-  let token = (url.searchParams.get('token') || '').trim();
+  let token = (request.headers?.get('X-Delete-Token') || '').trim() || extractBearerToken(request);
 
   if (!id || !token) {
     try {

@@ -155,10 +155,17 @@ export const useProfileStore = create<ProfileState>()(
         });
 
         if (currentProfile?.id && currentToken) {
-          void fetch(
-            `/api/profiles?id=${encodeURIComponent(currentProfile.id)}&token=${encodeURIComponent(currentToken)}`,
-            { method: 'DELETE' },
-          ).catch(() => {});
+          void fetch('/api/profiles', {
+            method: 'DELETE',
+            headers: {
+              'Content-Type': 'application/json',
+              'X-Delete-Token': currentToken,
+            },
+            body: JSON.stringify({
+              id: currentProfile.id,
+              deleteToken: currentToken,
+            }),
+          }).catch(() => {});
         }
       },
 

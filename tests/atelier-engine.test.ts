@@ -159,6 +159,28 @@ const telemetryApi = require('../functions/api/telemetry.js') as {
 };
 const { onRequestGet: telemetryGet, onRequestPost: telemetryPost } = telemetryApi;
 
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+const profilesApi = require('../functions/api/profiles.js') as {
+  onRequestGet: (ctx: {
+    request: Request;
+    env: { ROOMS?: unknown };
+  }) => Promise<Response>;
+  onRequestPost: (ctx: {
+    request: Request;
+    env: { ROOMS?: unknown };
+  }) => Promise<Response>;
+  onRequestDelete: (ctx: {
+    request: Request;
+    env: { ROOMS?: unknown };
+  }) => Promise<Response>;
+};
+const {
+  onRequestGet: profilesGet,
+  onRequestPost: profilesPost,
+  onRequestDelete: profilesDelete,
+} = profilesApi;
+import { useProfileStore } from '@/store/profile-store';
+
 const HEX_RE = /^#[0-9A-Fa-f]{6}$/;
 
 test('test_pigment_mixing_recipes', () => {
@@ -2630,5 +2652,254 @@ test('root layout stays store-free and each real entry point mounts StoreHydrato
       false,
       `src/app/${route}/layout.tsx must not add a second StoreHydrator mount`,
     );
+  }
+});
+
+test('profiles DELETE rejects query-string tokens and accepts header or JSON body tokens', async () => {
+  type ProfileRow = {
+    id: string;
+    anon_code: string;
+    display_name: string;
+    faculty: string;
+    level: string;
+    visibility: string;
+    delete_token_hash: string;
+    figurines_count: number;
+    best_score: number;
+    updated_at: number;
+  };
+  const rows = new Map<string, ProfileRow>();
+
+  const mockDb = {
+    prepare(sql: string) {
+      const normalized = sql.replace(/\s+/g, ' ').trim();
+      const upper = normalized.toUpperCase();
+      let bound: unknown[] = [];
+
+      const stmt = {
+        bind(...args: unknown[]) {
+          bound = args;
+          return stmt;
+        },
+        async run() {
+          if (upper.startsWith('INSERT INTO PROFILES')) {
+            const [
+              id,
+              anon_code,
+              display_name,
+              faculty,
+              level,
+              visibility,
+              delete_token_hash,
+              figurines_count,
+              best_score,
+              updated_at,
+            ] = bound;
+            rows.set(String(id), {
+              id: String(id),
+              anon_code: String(anon_code),
+              display_name: String(display_name),
+              faculty: String(faculty),
+              level: String(level),
+              visibility: String(visibility),
+              delete_token_hash: String(delete_token_hash),
+              figurines_count: Number(figurines_count),
+              best_score: Number(best_score),
+              updated_at: Number(updated_at),
+            });
+          } else if (upper.startsWith('DELETE FROM PROFILES WHERE ID = ?1')) {
+            rows.delete(String(bound[0]));
+          }
+          return { success: true };
+        },
+        async first() {
+          if (upper.includes('FROM PROFILES WHERE ID = ?1')) {
+            return rows.get(String(bound[0])) ?? null;
+          }
+          return null;
+        },
+        async all() {
+          return {
+            results: Array.from(rows.values()).sort((a, b) => b.updated_at - a.updated_at),
+          };
+        },
+      };
+      return stmt;
+    },
+  };
+
+  const baseUrl = 'https://tohe-ulis.pages.dev';
+  const createProfile = async (id: string, deleteToken: string) => {
+    const res = await profilesPost({
+      request: new Request(`${baseUrl}/api/profiles`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          id,
+          deleteToken,
+          faculty: 'EN',
+          level: 'B2',
+          visibility: 'anonymous',
+        }),
+      }),
+      env: { ROOMS: mockDb },
+    });
+    assert.equal(res.status, 200);
+  };
+
+  const listIds = async () => {
+    const res = await profilesGet({
+      request: new Request(`${baseUrl}/api/profiles`),
+      env: { ROOMS: mockDb },
+    });
+    assert.equal(res.status, 200);
+    const data = (await res.json()) as { ok: boolean; profiles: Array<{ id: string }> };
+    return data.profiles.map((p) => p.id);
+  };
+
+  // 1. Create profile and attempt DELETE with token in query string -> must return 400 and preserve profile
+  const profileId = 'verify-profile-1';
+  const inertToken = 'inert-delete-token-marker-1234';
+  await createProfile(profileId, inertToken);
+
+  const queryTokenRes = await profilesDelete({
+    request: new Request(
+      `${baseUrl}/api/profiles?id=${encodeURIComponent(profileId)}&token=${encodeURIComponent(inertToken)}`,
+      { method: 'DELETE' },
+    ),
+    env: { ROOMS: mockDb },
+  });
+  assert.equal(queryTokenRes.status, 400);
+  assert.deepEqual(await queryTokenRes.json(), {
+    ok: false,
+    error: 'token_in_query_not_allowed',
+  });
+  assert.deepEqual(await listIds(), [profileId]);
+
+  // Also reject deleteToken query param and reject even when X-Delete-Token header is also sent
+  const queryDeleteTokenRes = await profilesDelete({
+    request: new Request(
+      `${baseUrl}/api/profiles?id=${encodeURIComponent(profileId)}&deleteToken=${encodeURIComponent(inertToken)}`,
+      { method: 'DELETE', headers: { 'X-Delete-Token': inertToken } },
+    ),
+    env: { ROOMS: mockDb },
+  });
+  assert.equal(queryDeleteTokenRes.status, 400);
+  assert.deepEqual(await listIds(), [profileId]);
+
+  // Malformed JSON body without header token returns 400 cleanly
+  const malformedRes = await profilesDelete({
+    request: new Request(`${baseUrl}/api/profiles?id=${encodeURIComponent(profileId)}`, {
+      method: 'DELETE',
+      headers: { 'Content-Type': 'application/json' },
+      body: '{bad-json',
+    }),
+    env: { ROOMS: mockDb },
+  });
+  assert.equal(malformedRes.status, 400);
+  assert.deepEqual(await listIds(), [profileId]);
+
+  // Wrong token in header returns 403 and preserves profile
+  const wrongTokenRes = await profilesDelete({
+    request: new Request(`${baseUrl}/api/profiles?id=${encodeURIComponent(profileId)}`, {
+      method: 'DELETE',
+      headers: { 'X-Delete-Token': 'wrong-token-value' },
+    }),
+    env: { ROOMS: mockDb },
+  });
+  assert.equal(wrongTokenRes.status, 403);
+  assert.deepEqual(await listIds(), [profileId]);
+
+  // 2. Delete with JSON body (id + deleteToken) -> 200 and deleted
+  const bodyDeleteRes = await profilesDelete({
+    request: new Request(`${baseUrl}/api/profiles`, {
+      method: 'DELETE',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id: profileId, deleteToken: inertToken }),
+    }),
+    env: { ROOMS: mockDb },
+  });
+  assert.equal(bodyDeleteRes.status, 200);
+  assert.deepEqual(await bodyDeleteRes.json(), { ok: true, deleted: true, id: profileId });
+  assert.deepEqual(await listIds(), []);
+
+  // 3. Delete with id in query string and token in X-Delete-Token header -> 200 and deleted
+  const profileId2 = 'verify-profile-2';
+  const token2 = 'header-delete-token-5678';
+  await createProfile(profileId2, token2);
+
+  const headerDeleteRes = await profilesDelete({
+    request: new Request(`${baseUrl}/api/profiles?id=${encodeURIComponent(profileId2)}`, {
+      method: 'DELETE',
+      headers: { 'X-Delete-Token': token2 },
+    }),
+    env: { ROOMS: mockDb },
+  });
+  assert.equal(headerDeleteRes.status, 200);
+  assert.deepEqual(await headerDeleteRes.json(), { ok: true, deleted: true, id: profileId2 });
+  assert.deepEqual(await listIds(), []);
+
+  // 4. Delete with Authorization: Bearer header and id in JSON body -> 200 and deleted
+  const profileId3 = 'verify-profile-3';
+  const token3 = 'bearer-delete-token-9012';
+  await createProfile(profileId3, token3);
+
+  const bearerDeleteRes = await profilesDelete({
+    request: new Request(`${baseUrl}/api/profiles`, {
+      method: 'DELETE',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token3}`,
+      },
+      body: JSON.stringify({ id: profileId3 }),
+    }),
+    env: { ROOMS: mockDb },
+  });
+  assert.equal(bearerDeleteRes.status, 200);
+  assert.deepEqual(await bearerDeleteRes.json(), { ok: true, deleted: true, id: profileId3 });
+  assert.deepEqual(await listIds(), []);
+});
+
+test('profile store remove() sends deleteToken via header and JSON body, never in URL query', () => {
+  const calls: Array<{ url: string; init?: RequestInit }> = [];
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    calls.push({ url: String(input), init });
+    return new Response(JSON.stringify({ ok: true }), { status: 200 });
+  }) as typeof fetch;
+
+  try {
+    useProfileStore.setState({
+      profile: {
+        id: 'store-profile-1',
+        anonCode: 'SV-1234',
+        displayName: '',
+        faculty: 'EN',
+        level: 'B2',
+        visibility: 'anonymous',
+      },
+      deleteToken: 'secret-store-token-abcd',
+      syncStatus: 'synced',
+      syncError: null,
+    });
+
+    useProfileStore.getState().remove();
+
+    assert.equal(calls.length, 1);
+    const { url, init } = calls[0];
+    assert.equal(url, '/api/profiles');
+    assert.equal(url.includes('token'), false);
+    assert.equal(url.includes('secret-store-token-abcd'), false);
+    assert.equal(init?.method, 'DELETE');
+
+    const headers = new Headers(init?.headers);
+    assert.equal(headers.get('Content-Type'), 'application/json');
+    assert.equal(headers.get('X-Delete-Token'), 'secret-store-token-abcd');
+    assert.deepEqual(JSON.parse(String(init?.body)), {
+      id: 'store-profile-1',
+      deleteToken: 'secret-store-token-abcd',
+    });
+  } finally {
+    globalThis.fetch = origFetch;
   }
 });
