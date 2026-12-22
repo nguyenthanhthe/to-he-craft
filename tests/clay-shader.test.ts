@@ -1,0 +1,264 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import * as THREE from 'three';
+
+import {
+  ACCESSORY_IDS,
+  FOLK_BASE_IDS,
+  createDefaultDna,
+} from '@/atelier/engine/figurineDna';
+import { mixPigments } from '@/atelier/engine/pigmentRecipes';
+import {
+  createClayMaterials,
+  createDoughClayMaterial,
+  syncDoughClayMaterial,
+} from '@/game/engine/tohe3d/clayMaterials';
+import { isClayShaderMaterial } from '@/game/engine/tohe3d/clayShader';
+import {
+  initDoughThickness,
+  updateDoughThickness,
+} from '@/game/engine/tohe3d/clayThickness';
+import { buildMascot3D } from '@/game/engine/tohe3d/mascots3d';
+import {
+  buildAccessory3D,
+  buildBambooSkewerAndWhistle,
+  buildCarvedGrooves3D,
+} from '@/game/engine/tohe3d/accessories3d';
+
+function meanAttribute(attr: THREE.BufferAttribute): number {
+  let sum = 0;
+  for (let i = 0; i < attr.count; i += 1) {
+    sum += attr.getX(i);
+  }
+  return attr.count > 0 ? sum / attr.count : 0;
+}
+
+function assertAllClayMeshesHaveValidThickness(root: THREE.Object3D, label: string): number {
+  let clayMeshCount = 0;
+  root.traverse((obj) => {
+    const mesh = obj as THREE.Mesh;
+    if (!mesh.isMesh || !mesh.geometry) return;
+    const mat = mesh.material;
+    const isClay = Array.isArray(mat)
+      ? mat.some((m) => isClayShaderMaterial(m))
+      : isClayShaderMaterial(mat);
+    if (!isClay) return;
+
+    clayMeshCount += 1;
+    const pos = mesh.geometry.getAttribute('position') as THREE.BufferAttribute | undefined;
+    const thick = mesh.geometry.getAttribute('aThickness') as THREE.BufferAttribute | undefined;
+    assert.ok(pos && pos.count > 0, `${label}: clay mesh missing position attribute`);
+    assert.ok(thick, `${label}: clay mesh missing aThickness attribute`);
+    assert.equal(thick.itemSize, 1, `${label}: aThickness itemSize must be 1`);
+    assert.equal(thick.count, pos.count, `${label}: aThickness count must match vertex count`);
+    for (let i = 0; i < thick.count; i += 1) {
+      const v = thick.getX(i);
+      assert.ok(Number.isFinite(v) && v >= 0.05 && v <= 1.0, `${label}: invalid aThickness ${v}`);
+    }
+  });
+  return clayMeshCount;
+}
+
+test('clay shader: all 10 mascots and clay accessories carry valid aThickness attributes', () => {
+  const dna = createDefaultDna({ p1: 'gac', p2: 'hoe', mix: 35, seed: 1337 });
+  const mats = createClayMaterials(dna, false, 'morning');
+
+  try {
+    for (const baseId of FOLK_BASE_IDS) {
+      const built = buildMascot3D(baseId, 'smile', mats);
+      const count = assertAllClayMeshesHaveValidThickness(built.group, `mascot:${baseId}`);
+      assert.ok(count >= 4, `mascot:${baseId} should have multiple clay meshes, got ${count}`);
+
+      for (const accId of ACCESSORY_IDS) {
+        if (accId === 'none') continue;
+        const acc = buildAccessory3D(accId, built.sockets, mats);
+        assert.ok(acc, `accessory:${accId} should build`);
+        const accClayCount = assertAllClayMeshesHaveValidThickness(acc, `acc:${baseId}:${accId}`);
+        assert.ok(accClayCount >= 1, `accessory:${accId} should have at least 1 clay mesh`);
+      }
+
+      const grooves = buildCarvedGrooves3D([[40, 60, 180, 160]], built.sockets, mats);
+      assert.ok(grooves.children.length > 0, `carved grooves should build for ${baseId}`);
+    }
+
+    const skewer = buildBambooSkewerAndWhistle(mats);
+    const whistleClayCount = assertAllClayMeshesHaveValidThickness(skewer.group, 'skewer-whistle');
+    assert.ok(whistleClayCount >= 2, 'whistle bulb and mouthpiece should carry aThickness');
+  } finally {
+    mats.dispose();
+  }
+});
+
+test('clay thickness: thin sculpted features encode lower aThickness than solid torsos', () => {
+  const dna = createDefaultDna({ p1: 'gac', p2: 'rice', mix: 50 });
+  const mats = createClayMaterials(dna, false, 'golden');
+
+  try {
+    // Carp: solid lathe body (mats.primary) vs thin cone fins/tail (mats.accent)
+    const carp = buildMascot3D('carp', 'smile', mats);
+    let carpBodyThickness = 0;
+    const carpFinThicknesses: number[] = [];
+    carp.group.traverse((obj) => {
+      const m = obj as THREE.Mesh;
+      if (!m.isMesh || !m.geometry) return;
+      const thick = m.geometry.getAttribute('aThickness') as THREE.BufferAttribute | undefined;
+      if (!thick) return;
+      if (m.geometry.type === 'LatheGeometry') {
+        carpBodyThickness = meanAttribute(thick);
+      } else if (m.geometry.type === 'ConeGeometry') {
+        carpFinThicknesses.push(meanAttribute(thick));
+      }
+    });
+    const avgFinThickness =
+      carpFinThicknesses.reduce((a, b) => a + b, 0) / carpFinThicknesses.length;
+    assert.ok(
+      carpBodyThickness > 0.65 && avgFinThickness < 0.35 && carpBodyThickness - avgFinThickness > 0.35,
+      `expected carp body (${carpBodyThickness.toFixed(3)}) >> fins (${avgFinThickness.toFixed(3)})`,
+    );
+
+    // Lotus: thick cream heart pod vs thin petals
+    const lotus = buildMascot3D('lotus', 'smile', mats);
+    let podThickness = 0;
+    const petalThicknesses: number[] = [];
+    lotus.group.traverse((obj) => {
+      const m = obj as THREE.Mesh;
+      if (!m.isMesh || !m.geometry) return;
+      const thick = m.geometry.getAttribute('aThickness') as THREE.BufferAttribute | undefined;
+      if (!thick) return;
+      if (m.material === mats.cream) {
+        podThickness = meanAttribute(thick);
+      } else if (m.material === mats.primary || m.material === mats.accent) {
+        petalThicknesses.push(meanAttribute(thick));
+      }
+    });
+    const avgPetalThickness =
+      petalThicknesses.reduce((a, b) => a + b, 0) / petalThicknesses.length;
+    assert.ok(
+      podThickness > 0.65 && avgPetalThickness < 0.35,
+      `expected lotus pod (${podThickness.toFixed(3)}) >> petals (${avgPetalThickness.toFixed(3)})`,
+    );
+  } finally {
+    mats.dispose();
+  }
+});
+
+test('clay shader: custom ShaderMaterial swatches, unclamped mix, glaze, shadows, and atmosphere', () => {
+  const dnaLowMix = createDefaultDna({ p1: 'gac', p2: 'hoe', mix: 15, seed: 424242 });
+  const unglazed = createClayMaterials(dnaLowMix, false, 'morning');
+  const glazed = createClayMaterials(dnaLowMix, true, 'lantern');
+
+  try {
+    // 8 clay swatches are custom ShaderMaterials; non-clay materials stay on standard materials
+    const clayKeys = [
+      'primary',
+      'accent',
+      'cream',
+      'blush',
+      'crimson',
+      'jade',
+      'navy',
+      'charcoal',
+    ] as const;
+    for (const key of clayKeys) {
+      const mat = unglazed[key];
+      assert.ok(mat instanceof THREE.ShaderMaterial, `${key} should be THREE.ShaderMaterial`);
+      assert.equal(isClayShaderMaterial(mat), true, `${key} should be tagged isClayShader`);
+      assert.equal(mat.lights, true, `${key} must enable Three.js lights`);
+      assert.equal(mat.toneMapped, true, `${key} must enable ACESFilmic tone mapping`);
+      assert.ok(
+        mat.fragmentShader.includes('#include <tonemapping_fragment>') &&
+          mat.fragmentShader.includes('#include <colorspace_fragment>') &&
+          mat.fragmentShader.includes('directionalShadowMap'),
+        `${key} shader must integrate tone mapping, sRGB colorspace, and directional shadows`,
+      );
+    }
+
+    assert.ok(unglazed.gold instanceof THREE.MeshStandardMaterial);
+    assert.ok(unglazed.eye instanceof THREE.MeshPhysicalMaterial);
+    assert.ok(unglazed.bamboo instanceof THREE.MeshStandardMaterial);
+    assert.ok(unglazed.straw instanceof THREE.MeshStandardMaterial);
+    assert.ok(unglazed.wood instanceof THREE.MeshStandardMaterial);
+    assert.ok(unglazed.fur instanceof THREE.MeshStandardMaterial);
+    assert.ok(unglazed.paper instanceof THREE.MeshStandardMaterial);
+
+    // Unclamped mix (0.15, NOT clamped up to 0.65) and seed
+    assert.ok(Math.abs(unglazed.primary.uniforms.uMix.value - 0.15) < 1e-6);
+    assert.equal(unglazed.primary.uniforms.uSeed.value, 424242);
+
+    // shadowHex & rimHex from mixPigments wired into subsurface tint uniforms
+    const expectedBlend = mixPigments('gac', 'hoe', 0.15);
+    const expectedShadow = new THREE.Color(expectedBlend.shadowHex);
+    const expectedRim = new THREE.Color(expectedBlend.rimHex);
+    const actualShadow = unglazed.primary.uniforms.uShadowColor.value as THREE.Color;
+    const actualRim = unglazed.primary.uniforms.uRimColor.value as THREE.Color;
+    assert.ok(Math.abs(actualShadow.r - expectedShadow.r) < 1e-4);
+    assert.ok(Math.abs(actualRim.r - expectedRim.r) < 1e-4);
+
+    // Glaze toggle drives roughness and clearcoat
+    assert.equal(unglazed.primary.uniforms.uGlaze.value, 0.0);
+    assert.equal(glazed.primary.uniforms.uGlaze.value, 1.0);
+    assert.ok(
+      glazed.primary.uniforms.uClearcoat.value > unglazed.primary.uniforms.uClearcoat.value + 0.5,
+    );
+    assert.ok(
+      glazed.primary.uniforms.uRoughness.value < unglazed.primary.uniforms.uRoughness.value - 0.15,
+    );
+
+    // Atmosphere updates boost SSS warmth under golden & lantern vs morning
+    const morningWarmth = unglazed.primary.uniforms.uSssWarmth.value as number;
+    unglazed.applyAtmosphere('golden');
+    const goldenWarmth = unglazed.primary.uniforms.uSssWarmth.value as number;
+    unglazed.applyAtmosphere('lantern');
+    const lanternWarmth = unglazed.primary.uniforms.uSssWarmth.value as number;
+    assert.ok(goldenWarmth > morningWarmth);
+    assert.ok(lanternWarmth > morningWarmth);
+  } finally {
+    unglazed.dispose();
+    glazed.dispose();
+  }
+});
+
+test('phase 1 dough: custom clay shader & dynamic vertex thickness update during kneading', () => {
+  const dna = createDefaultDna({ p1: 'cham', p2: 'hoe', mix: 25, seed: 99 });
+  const doughMat = createDoughClayMaterial(dna, 'morning', false);
+  const geo = new THREE.SphereGeometry(0.95, 24, 16);
+  const posAttr = geo.attributes.position as THREE.BufferAttribute;
+  for (let i = 0; i < posAttr.count; i += 1) {
+    const x = posAttr.getX(i);
+    const y = posAttr.getY(i);
+    const z = posAttr.getZ(i);
+    posAttr.setXYZ(i, x * 1.12, y < 0 ? y * 0.48 : y * 0.72, z * 1.04);
+  }
+  const basePos = new Float32Array(posAttr.array);
+  const baseThickness = initDoughThickness(geo);
+
+  try {
+    assert.equal(isClayShaderMaterial(doughMat), true);
+    syncDoughClayMaterial(doughMat, { ...dna, mix: 62 }, 1.8, true);
+    assert.ok(Math.abs(doughMat.uniforms.uMix.value - 0.62) < 1e-6);
+    assert.ok(Math.abs(doughMat.uniforms.uSwirlAngle.value - 1.8) < 1e-6);
+    assert.equal(doughMat.uniforms.uGlaze.value, 1.0);
+
+    // Find top-center vertex directly under the fingertip dent (dentX=0, dentY=0)
+    let topIdx = 0;
+    let maxY = -Infinity;
+    for (let i = 0; i < posAttr.count; i += 1) {
+      if (basePos[i * 3 + 1] > maxY) {
+        maxY = basePos[i * 3 + 1];
+        topIdx = i;
+      }
+    }
+
+    const before = (geo.getAttribute('aThickness') as THREE.BufferAttribute).getX(topIdx);
+    updateDoughThickness(geo, basePos, baseThickness, 0, 0, 0.9);
+    const after = (geo.getAttribute('aThickness') as THREE.BufferAttribute).getX(topIdx);
+
+    assert.ok(
+      after < before - 0.2,
+      `expected fingertip dent to reduce vertex thickness (${before.toFixed(3)} -> ${after.toFixed(3)})`,
+    );
+  } finally {
+    geo.dispose();
+    doughMat.dispose();
+  }
+});
