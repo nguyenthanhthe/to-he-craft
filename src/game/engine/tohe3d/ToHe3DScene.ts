@@ -171,14 +171,40 @@ export interface Scene3DState {
   activeFinish?: StudioFinishId | null;
 }
 
-function disposeObjectTree(root: THREE.Object3D): void {
+export function collectClayMaterialSet(mats: ClayMaterialSet | null): Set<THREE.Material> {
+  const shared = new Set<THREE.Material>();
+  if (!mats) return shared;
+  shared.add(mats.primary);
+  shared.add(mats.accent);
+  shared.add(mats.cream);
+  shared.add(mats.blush);
+  shared.add(mats.crimson);
+  shared.add(mats.jade);
+  shared.add(mats.navy);
+  shared.add(mats.charcoal);
+  shared.add(mats.gold);
+  shared.add(mats.eye);
+  shared.add(mats.bamboo);
+  shared.add(mats.straw);
+  shared.add(mats.wood);
+  shared.add(mats.fur);
+  shared.add(mats.paper);
+  return shared;
+}
+
+export function disposeObjectTree(
+  root: THREE.Object3D,
+  sharedMaterials?: ReadonlySet<THREE.Material>,
+): void {
   root.traverse((obj) => {
     const mesh = obj as THREE.Mesh;
     if (mesh.geometry) mesh.geometry.dispose();
     if (mesh.material) {
       if (Array.isArray(mesh.material)) {
-        for (const m of mesh.material) m.dispose();
-      } else {
+        for (const m of mesh.material) {
+          if (!sharedMaterials || !sharedMaterials.has(m)) m.dispose();
+        }
+      } else if (!sharedMaterials || !sharedMaterials.has(mesh.material)) {
         mesh.material.dispose();
       }
     }
@@ -905,16 +931,17 @@ export class ToHe3DStudio {
     this.lastMaterialKey = materialKey;
 
     const mats = this.activeClayMats!;
+    const sharedMats = collectClayMaterialSet(this.activeClayMats);
 
     if (needsGeometry) {
       // Clear previous clay body meshes & rigid eyes (keep skewer, socketRing, preview, and accessory if unchanged)
       for (const c of [...this.clayBodyGroup.children]) {
         this.clayBodyGroup.remove(c);
-        disposeObjectTree(c);
+        disposeObjectTree(c, sharedMats);
       }
       for (const eyeNode of this.activeRigidEyes) {
         this.rigidPropsGroup.remove(eyeNode.group);
-        disposeObjectTree(eyeNode.group);
+        disposeObjectTree(eyeNode.group, sharedMats);
       }
       this.activeMascotGroup = null;
       this.activeHalfThicknessMap = null;
@@ -950,7 +977,7 @@ export class ToHe3DStudio {
     if (needsAccessory && this.activeSockets) {
       if (this.activeAccessoryGroup) {
         this.rigidPropsGroup.remove(this.activeAccessoryGroup);
-        disposeObjectTree(this.activeAccessoryGroup);
+        disposeObjectTree(this.activeAccessoryGroup, sharedMats);
         this.activeAccessoryGroup = null;
       }
       this.activeAccessoryId = effectiveAccId;
@@ -967,10 +994,11 @@ export class ToHe3DStudio {
 
   private syncDragPreview(preview: DragPreview3D | null, clayScale: Scale3D): void {
     const key = preview ? `${preview.accId}|${this.lastModelKey}` : '';
+    const sharedMats = collectClayMaterialSet(this.activeClayMats);
     if (!preview || !this.activeClayMats || !this.activeSockets) {
       if (this.activePreviewGroup) {
         this.rigidPropsGroup.remove(this.activePreviewGroup);
-        disposeObjectTree(this.activePreviewGroup);
+        disposeObjectTree(this.activePreviewGroup, sharedMats);
         this.activePreviewGroup = null;
         this.activePreviewKey = '';
       }
@@ -980,7 +1008,7 @@ export class ToHe3DStudio {
     if (key !== this.activePreviewKey) {
       if (this.activePreviewGroup) {
         this.rigidPropsGroup.remove(this.activePreviewGroup);
-        disposeObjectTree(this.activePreviewGroup);
+        disposeObjectTree(this.activePreviewGroup, sharedMats);
       }
       const grp = buildAccessory3D(preview.accId, this.activeSockets, this.activeClayMats);
       if (grp) {
