@@ -703,9 +703,7 @@ export function ClayBenchCanvas({
         />
         <span className="text-xs font-bold text-[#0F172A]">
           {mode === 'raw-dough'
-            ? locale === 'vi'
-              ? 'Bột Nếp Thảo Mộc'
-              : 'Raw Rice Dough'
+            ? copy.benchBotanicalDough
             : locale === 'vi'
               ? blend.nameVi
               : blend.nameEn}
@@ -727,14 +725,10 @@ export function ClayBenchCanvas({
         <div className="pointer-events-none absolute bottom-2 left-1/2 inline-flex max-w-[94%] -translate-x-1/2 items-center gap-1.5 whitespace-nowrap rounded-full border border-[#DFD8C8]/90 bg-white/94 px-2.5 py-1 text-[10px] font-semibold text-[#475569] shadow-xs sm:bottom-2.5 sm:px-3 sm:text-[11px]">
           <Sparkles className="size-3 shrink-0 text-[#E11D48] sm:size-3.5" aria-hidden="true" />
           <span className="hidden truncate sm:inline">
-            {locale === 'vi'
-              ? 'Bột nếp & que tre sẵn sàng · Chạm còi đỏ nghe tiếng “tò te”!'
-              : 'Steamed rice dough & skewer ready · Tap the red whistle!'}
+            {copy.benchReadyWhistle}
           </span>
           <span className="truncate sm:hidden">
-            {locale === 'vi'
-              ? 'Chạm còi đỏ nghe tiếng “tò te”!'
-              : 'Tap the crimson whistle!'}
+            {copy.benchTapWhistle}
           </span>
         </div>
       )}
@@ -764,12 +758,10 @@ export function ClayBenchCanvas({
           <span className="inline-flex items-center gap-1.5">
             <Sparkles className="size-3.5 shrink-0" aria-hidden="true" />
             <span className="hidden sm:inline">
-              {locale === 'vi'
-                ? 'Quẹt trực tiếp lên Tò He để khắc vân lược tre'
-                : 'Swipe across the clay to carve bamboo-comb lines'}
+              {copy.benchSwipeToCarveFull}
             </span>
             <span className="sm:hidden">
-              {locale === 'vi' ? 'Quẹt để khắc' : 'Swipe to carve'}
+              {copy.benchSwipeToCarveShort}
             </span>
           </span>
         </div>

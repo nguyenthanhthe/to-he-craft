@@ -11,7 +11,7 @@ import {
   Trophy,
 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
-import type { FavoriteMode, TelemetryLog, TurnRecord } from '@/types';
+import { ULIS_FACULTIES, type FavoriteMode, type TelemetryLog } from '@/types';
 import { getLandmark } from '@/data/ulisCampusData';
 import { SITE_CONFIG } from '@/lib/siteConfig';
 import { computeFacultyBoard } from '@/lib/telemetry';
@@ -21,52 +21,19 @@ import { useProfileStore, shownName } from '@/store/profile-store';
 import { useTelemetryStore } from '@/store/telemetry-store';
 import { isRoomActive, publishScore } from '@/lib/roomChannel';
 import { Badge, Button, Textarea } from '@/components/ui';
+import { getPlayCopy, type PlayCopy } from '@/i18n/play';
+import { useGameLang } from '@/i18n/types';
 
-const EMOTION_TEXT: Record<TurnRecord['emotion'], string> = {
-  neutral: 'Trung lập',
-  happy: 'Hài lòng',
-  impressed: 'Đánh giá cao',
-  awkward: 'Ngập ngừng',
-  shocked: 'Bất ngờ',
-  angry: 'Dè dặt',
-};
-
-const SOURCE_LABEL: Record<TurnRecord['source'], string> = {
-  card: 'Thẻ phản xạ',
-  phrase: 'Ghép cấu trúc',
-  'ai-parry': 'Phản biện AI',
-  timeout: 'Hết giờ',
-};
-
-const MODE_OPTIONS: {
-  id: FavoriteMode;
-  code: string;
-  label: string;
-  sub: string;
-}[] = [
-  {
-    id: 'cards',
-    code: '01',
-    label: 'Thẻ phản xạ',
-    sub: 'Đối chiếu nhanh A/B/C',
-  },
-  {
-    id: 'ai-parry',
-    code: '02',
-    label: 'Phản biện AI',
-    sub: 'Tự soạn & AI góp ý',
-  },
-  {
-    id: 'both',
-    code: '03',
-    label: 'Kết hợp cả hai',
-    sub: 'Quen mẫu rồi tự diễn đạt',
-  },
+const MODE_OPTION_CODES: { id: 'cards' | 'ai-parry' | 'both'; code: string }[] = [
+  { id: 'cards', code: '01' },
+  { id: 'ai-parry', code: '02' },
+  { id: 'both', code: '03' },
 ];
 
 function getMissionVerdict(
   finalScore: number,
   knockout: boolean,
+  verdicts: PlayCopy['result']['verdicts'],
 ): {
   title: string;
   badgeLabel: string;
@@ -74,49 +41,52 @@ function getMissionVerdict(
 } {
   if (knockout) {
     return {
-      title: 'Cần điều chỉnh sắc thái',
-      badgeLabel: 'CẦN RÀ SOÁT',
-      subtitle: 'Một chỉ số tương tác chạm mức 0. Xem lại bài học bên dưới.',
+      title: verdicts.knockout.title,
+      badgeLabel: verdicts.knockout.badge,
+      subtitle: verdicts.knockout.subtitle,
     };
   }
   if (finalScore >= 4000) {
     return {
-      title: 'Giao tiếp rõ ý & đồng điệu',
-      badgeLabel: 'XUẤT SẮC',
-      subtitle: 'Truyền đạt mạch lạc và giữ trọn thể diện đôi bên.',
+      title: verdicts.excellent.title,
+      badgeLabel: verdicts.excellent.badge,
+      subtitle: verdicts.excellent.subtitle,
     };
   }
   return {
-    title: 'Hoàn thành nhiệm vụ hội thoại',
-    badgeLabel: 'ĐẠT CHUẨN',
-    subtitle: 'Duy trì mạch giao tiếp tự nhiên qua các lượt trao đổi.',
+    title: verdicts.passed.title,
+    badgeLabel: verdicts.passed.badge,
+    subtitle: verdicts.passed.subtitle,
   };
 }
 
-function getMeterStatus(value: number): {
+function getMeterStatus(
+  value: number,
+  labels: PlayCopy['result']['meterStatus'],
+): {
   label: string;
   toneClass: string;
 } {
   if (value >= 70) {
     return {
-      label: 'Tốt',
+      label: labels.good,
       toneClass: 'border-[#A7F3D0] bg-[#ECFDF5] text-[#065F46]',
     };
   }
   if (value >= 45) {
     return {
-      label: 'Ổn định',
+      label: labels.steady,
       toneClass: 'border-[#BFDBFE] bg-[#EFF6FF] text-[#1D4ED8]',
     };
   }
   if (value >= 20) {
     return {
-      label: 'Cần lưu ý',
+      label: labels.caution,
       toneClass: 'border-[#FDE68A] bg-[#FFFBEB] text-[#92400E]',
     };
   }
   return {
-    label: 'Cần điều chỉnh',
+    label: labels.adjust,
     toneClass: 'border-[#FECDD3] bg-[#FFF1F2] text-[#9F1239]',
   };
 }
@@ -125,8 +95,10 @@ function getMeterStatus(value: number): {
 
 function SurveyWidget({
   onSubmitted,
+  copy,
 }: {
   onSubmitted: () => void;
+  copy: PlayCopy['result'];
 }) {
   const result = useGameStore((s) => s.result);
   const nickname = useGameStore((s) => s.nickname);
@@ -150,8 +122,8 @@ function SurveyWidget({
 
     const log: TelemetryLog = {
       id: `live-${Date.now()}`,
-      nickname: nickname.trim() || 'Sinh viên Festival',
-      faculty: faculty ?? 'Khoa Ngôn ngữ và Văn hóa Anh',
+      nickname: nickname.trim() || copy.defaultStudentName,
+      faculty: faculty ?? ULIS_FACULTIES[0],
       landmarkId: result.landmarkId,
       completed: !result.knockout,
       finalScore: result.finalScore,
@@ -170,7 +142,7 @@ function SurveyWidget({
 
   return (
     <section
-      aria-label="Khảo sát nhanh 2 bước"
+      aria-label={copy.survey.aria}
       className="bento-card p-4 sm:p-5"
     >
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E2DFD5] pb-3">
@@ -180,18 +152,18 @@ function SurveyWidget({
             aria-hidden="true"
           />
           <h3 className="text-sm font-bold text-[#0F172A]">
-            Góp ý nhanh (2 bước)
+            {copy.survey.heading}
           </h3>
         </div>
         <Badge className="text-[11px] font-semibold text-[#475569]">
-          Lưu vào Hồ sơ
+          {copy.survey.savedBadge}
         </Badge>
       </div>
 
       {/* Step 1 — Confidence rating */}
       <div className="mt-3.5">
         <p className="text-xs font-semibold text-[#0F172A]">
-          Bước 1 · Mức độ tự tin khi giao tiếp thực tế
+          {copy.survey.step1}
         </p>
         <div className="mt-2 grid grid-cols-5 gap-2">
           {[1, 2, 3, 4, 5].map((n) => {
@@ -200,7 +172,7 @@ function SurveyWidget({
               <button
                 key={n}
                 type="button"
-                aria-label={`Mức ${n} trên 5`}
+                aria-label={copy.survey.ratingAria(n)}
                 aria-pressed={selected}
                 onClick={() => setRating(n)}
                 className={cn(
@@ -216,19 +188,20 @@ function SurveyWidget({
           })}
         </div>
         <div className="mt-1 flex items-center justify-between text-[11px] text-[#475569]">
-          <span>1 · Chưa tự tin</span>
-          <span>5 · Rất tự tin</span>
+          <span>{copy.survey.lowConfidence}</span>
+          <span>{copy.survey.highConfidence}</span>
         </div>
       </div>
 
       {/* Step 2 — Preferred mode + optional note */}
       <div className="mt-4">
         <p className="text-xs font-semibold text-[#0F172A]">
-          Bước 2 · Chế độ giúp bạn luyện hiệu quả nhất
+          {copy.survey.step2}
         </p>
         <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-3">
-          {MODE_OPTIONS.map((opt) => {
+          {MODE_OPTION_CODES.map((opt) => {
             const active = mode === opt.id;
+            const modeText = copy.survey.modes[opt.id];
             return (
               <button
                 key={opt.id}
@@ -251,7 +224,7 @@ function SurveyWidget({
                   {opt.code}
                 </span>
                 <span className="mt-0.5 block text-xs font-bold">
-                  {opt.label}
+                  {modeText.label}
                 </span>
                 <span
                   className={cn(
@@ -259,7 +232,7 @@ function SurveyWidget({
                     active ? 'text-white/85' : 'text-[#475569]',
                   )}
                 >
-                  {opt.sub}
+                  {modeText.sub}
                 </span>
               </button>
             );
@@ -272,7 +245,7 @@ function SurveyWidget({
           htmlFor="result-survey-comment"
           className="mb-1.5 block text-xs font-semibold text-[#0F172A]"
         >
-          Ghi chú ngắn (không bắt buộc)
+          {copy.survey.commentLabel}
         </label>
         <Textarea
           id="result-survey-comment"
@@ -281,7 +254,7 @@ function SurveyWidget({
           maxLength={220}
           onChange={(e) => setComment(e.target.value)}
           className="border-[#CBD5E1] bg-[#F7F5EE] focus:bg-white"
-          placeholder="Điểm bạn thấy hữu ích nhất..."
+          placeholder={copy.survey.commentPlaceholder}
         />
       </div>
 
@@ -292,7 +265,7 @@ function SurveyWidget({
           onClick={submit}
         >
           <Send className="h-4 w-4 shrink-0" aria-hidden="true" />
-          <span>Gửi phản hồi</span>
+          <span>{copy.survey.submit}</span>
         </Button>
       </div>
     </section>
@@ -302,6 +275,9 @@ function SurveyWidget({
 /* ----------------------------- ResultScreen --------------------------- */
 
 export function ResultScreen() {
+  const lang = useGameLang();
+  const copy = getPlayCopy(lang).result;
+  const battleCopy = getPlayCopy(lang).battle;
   const result = useGameStore((s) => s.result);
   const nickname = useGameStore((s) => s.nickname);
   const faculty = useGameStore((s) => s.faculty);
@@ -314,22 +290,22 @@ export function ResultScreen() {
   const [thanks, setThanks] = useState(false);
   const [copiedResult, setCopiedResult] = useState(false);
 
-  /* Phòng PIN/QR: phát điểm thật của lượt này lên kênh phòng (đa tab). */
+  /* PIN/QR classroom room: broadcast score to the room channel (multi-tab). */
   useEffect(() => {
     if (!result || !isRoomActive()) return;
     const profile = useProfileStore.getState().profile;
     const name = profile
       ? shownName(profile)
-      : nickname.trim() || 'Khách';
+      : nickname.trim() || copy.guestName;
     publishScore(
       result.finalScore,
       Math.max(1, result.history.length),
       name,
-      profile ? profile.faculty : (faculty ?? 'Khách'),
+      profile ? profile.faculty : (faculty ?? copy.guestName),
     );
-  }, [result, nickname, faculty]);
+  }, [result, nickname, faculty, copy.guestName]);
 
-  const activeFaculty = faculty ?? 'Khoa Ngôn ngữ và Văn hóa Anh';
+  const activeFaculty = faculty ?? ULIS_FACULTIES[0];
   const facultyBoard = useMemo(() => computeFacultyBoard(logs), [logs]);
   const facultyRankIndex = useMemo(
     () => facultyBoard.findIndex((f) => f.faculty === activeFaculty),
@@ -342,16 +318,16 @@ export function ResultScreen() {
 
   const quest =
     resolveQuestById(result.landmarkId) ?? getLandmark(result.landmarkId);
-  const verdict = getMissionVerdict(result.finalScore, result.knockout);
-  const clarityStatus = getMeterStatus(clarity);
-  const vibeStatus = getMeterStatus(vibe);
+  const verdict = getMissionVerdict(result.finalScore, result.knockout, copy.verdicts);
+  const clarityStatus = getMeterStatus(clarity, copy.meterStatus);
+  const vibeStatus = getMeterStatus(vibe, copy.meterStatus);
 
   const positiveTurns = result.history.filter((h) => h.vibeDelta > 0).length;
   const paceStatus = result.knockout
-    ? 'Cần điều chỉnh'
+    ? copy.paceAdjust
     : positiveTurns >= result.history.length
-      ? 'Mượt mà'
-      : 'Ổn định';
+      ? copy.paceSmooth
+      : copy.paceSteady;
 
   const failedTurn =
     result.knockout && quest && result.knockoutTurn !== null
@@ -365,11 +341,11 @@ export function ResultScreen() {
 
   const handleCopyShare = async () => {
     const shareText = [
-      `${SITE_CONFIG.name} — Tổng kết hội thoại`,
-      `Nhiệm vụ: ${quest?.questTitle ?? quest?.name ?? result.landmarkId}`,
-      `Điểm: ${formatScore(result.finalScore)} | Rõ ý ${clarity}/100 | Đồng điệu ${vibe}/100`,
-      `Nhịp độ: ${positiveTurns}/${result.history.length} lượt phù hợp (${formatDuration(result.durationSeconds)})`,
-      `Trải nghiệm tại: ${shareUrl}`,
+      copy.shareLines.header(SITE_CONFIG.name),
+      copy.shareLines.mission(quest?.questTitle ?? quest?.name ?? result.landmarkId),
+      copy.shareLines.stats(formatScore(result.finalScore), clarity, vibe),
+      copy.shareLines.pace(positiveTurns, result.history.length, formatDuration(result.durationSeconds)),
+      copy.shareLines.tryAt(shareUrl),
     ].join('\n');
 
     try {
@@ -393,7 +369,7 @@ export function ResultScreen() {
                 aria-hidden="true"
               />
               <span className="font-mono text-xs font-bold uppercase tracking-wider text-[#1D4ED8]">
-                Tổng kết {SITE_CONFIG.name}
+                {copy.summaryHeading(SITE_CONFIG.name)}
               </span>
             </div>
 
@@ -419,7 +395,7 @@ export function ResultScreen() {
                       className="h-3.5 w-3.5 shrink-0 text-[#059669]"
                       aria-hidden="true"
                     />
-                    <span>Đã chép</span>
+                    <span>{copy.copied}</span>
                   </>
                 ) : (
                   <>
@@ -427,7 +403,7 @@ export function ResultScreen() {
                       className="h-3.5 w-3.5 shrink-0"
                       aria-hidden="true"
                     />
-                    <span>Chia sẻ</span>
+                    <span>{copy.share}</span>
                   </>
                 )}
               </button>
@@ -436,9 +412,9 @@ export function ResultScreen() {
 
           <div className="mt-4">
             <p className="truncate text-xs font-medium text-[#475569]">
-              {quest?.questTitle ?? quest?.name ?? 'Nhiệm vụ giao tiếp'} ·{' '}
+              {quest?.questTitle ?? quest?.name ?? copy.defaultMissionTitle} ·{' '}
               <span className="font-semibold text-[#0F172A]">
-                {nickname.trim() || 'Sinh viên Festival'}
+                {nickname.trim() || copy.defaultStudentName}
               </span>
             </p>
             <h1 className="mt-1 text-xl font-bold text-[#0F172A] sm:text-2xl">
@@ -449,28 +425,28 @@ export function ResultScreen() {
             </p>
           </div>
 
-          {/* 3-Tile Bento Summary: Điểm · Nhịp độ · Bài học sắc thái */}
+          {/* 3-Tile Bento Summary */}
           <div className="mt-4 grid grid-cols-2 gap-2.5 sm:grid-cols-3">
             <div className="rounded-xl border border-[#E2DFD5] bg-[#F7F5EE] p-3.5">
               <p className="font-mono text-[11px] font-bold uppercase tracking-wider text-[#475569]">
-                Điểm
+                {copy.scoreLabel}
               </p>
               <p className="mt-1 font-mono text-2xl font-bold tabular-nums text-[#1D4ED8]">
                 {formatScore(result.finalScore)}
               </p>
               <p className="mt-1 font-mono text-[11px] tabular-nums text-[#475569]">
-                Rõ ý {clarity} · Đồng điệu {vibe}
+                {copy.clarityShort} {clarity} · {copy.vibeShort} {vibe}
               </p>
             </div>
 
             <div className="rounded-xl border border-[#E2DFD5] bg-[#F7F5EE] p-3.5">
               <p className="font-mono text-[11px] font-bold uppercase tracking-wider text-[#475569]">
-                Nhịp độ
+                {copy.paceLabel}
               </p>
               <p className="mt-1 font-mono text-2xl font-bold tabular-nums text-[#0F172A]">
                 {positiveTurns}/{result.history.length}
                 <span className="ml-1 font-sans text-xs font-medium text-[#475569]">
-                  lượt hợp
+                  {copy.goodTurnsUnit}
                 </span>
               </p>
               <p className="mt-1 font-mono text-[11px] tabular-nums text-[#475569]">
@@ -480,10 +456,10 @@ export function ResultScreen() {
 
             <div className="col-span-2 rounded-xl border border-[#E2DFD5] bg-[#F7F5EE] p-3.5 sm:col-span-1">
               <p className="font-mono text-[11px] font-bold uppercase tracking-wider text-[#475569]">
-                Bài học sắc thái
+                {copy.takeawayHeading}
               </p>
               <p className="mt-1 line-clamp-2 text-xs font-bold leading-snug text-[#0F172A] sm:text-sm">
-                {takeawayTurn?.trapName ?? 'Giữ hài hòa & rõ ý'}
+                {takeawayTurn?.trapName ?? copy.takeawayFallback}
               </p>
               {takeawayTurn && takeawayTurn.expectedKeywords.length > 0 && (
                 <p className="mt-1 truncate font-mono text-[11px] font-semibold text-[#1D4ED8]">
@@ -497,7 +473,7 @@ export function ResultScreen() {
           <div className="mt-3 grid gap-2.5 sm:grid-cols-2">
             <div className="rounded-xl border border-[#E2DFD5] bg-white p-3">
               <div className="flex items-center justify-between gap-2 text-xs">
-                <span className="font-bold text-[#0F172A]">Mức độ rõ ý</span>
+                <span className="font-bold text-[#0F172A]">{copy.clarityFull}</span>
                 <div className="flex items-center gap-1.5">
                   <span
                     className={cn(
@@ -519,14 +495,14 @@ export function ResultScreen() {
                   'editorial-progress mt-2 block w-full',
                   clarity <= 25 && 'is-warning',
                 )}
-                aria-label="Mức độ rõ ý"
+                aria-label={copy.clarityFull}
               />
             </div>
 
             <div className="rounded-xl border border-[#E2DFD5] bg-white p-3">
               <div className="flex items-center justify-between gap-2 text-xs">
                 <span className="font-bold text-[#0F172A]">
-                  Đồng điệu văn hóa
+                  {copy.vibeFull}
                 </span>
                 <div className="flex items-center gap-1.5">
                   <span
@@ -549,7 +525,7 @@ export function ResultScreen() {
                   'editorial-progress mt-2 block w-full',
                   vibe <= 25 && 'is-warning',
                 )}
-                aria-label="Đồng điệu văn hóa"
+                aria-label={copy.vibeFull}
               />
             </div>
           </div>
@@ -558,7 +534,7 @@ export function ResultScreen() {
           {takeawayTurn && (
             <div className="mt-3 rounded-xl border border-[#E2DFD5] bg-[#F7F5EE] p-3.5">
               <p className="text-xs leading-relaxed text-[#475569] sm:text-sm">
-                <strong className="text-[#0F172A]">Ghi chú sắc thái: </strong>
+                <strong className="text-[#0F172A]">{copy.rubricPrefix}</strong>
                 {takeawayTurn.culturalTrapRubric}
               </p>
               {takeawayTurn.expectedKeywords.length > 0 && (
@@ -581,11 +557,11 @@ export function ResultScreen() {
         <section className="bento-card p-4 sm:p-5">
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E2DFD5] pb-3">
             <h2 className="text-xs font-bold uppercase tracking-wider text-[#0F172A]">
-              Nhật ký ({result.history.length} lượt)
+              {copy.logHeading(result.history.length)}
             </h2>
             {facultyStats && (
               <span className="truncate font-mono text-[11px] font-medium tabular-nums text-[#475569]">
-                {activeFaculty} · #{facultyRankIndex + 1} (TB{' '}
+                {activeFaculty} · #{facultyRankIndex + 1} ({copy.avgShort}{' '}
                 {formatScore(facultyStats.avgScore)})
               </span>
             )}
@@ -602,11 +578,11 @@ export function ResultScreen() {
                 >
                   <div className="flex items-center justify-between gap-2">
                     <span className="font-mono font-bold tabular-nums text-[#1D4ED8]">
-                      Lượt 0{h.turnNumber} ·{' '}
-                      {SOURCE_LABEL[h.source] ?? SOURCE_LABEL.card}
+                      {copy.turnPrefix} 0{h.turnNumber} ·{' '}
+                      {copy.sources[h.source] ?? copy.sources.card}
                     </span>
                     <span className="font-mono font-bold tabular-nums text-[#0F172A]">
-                      +{formatScore(h.turnPoints)} đ
+                      +{formatScore(h.turnPoints)} {battleCopy.pointsShort}
                     </span>
                   </div>
                   {turnMeta && (
@@ -616,7 +592,7 @@ export function ResultScreen() {
                   )}
                   <div className="mt-1.5 flex items-center justify-between gap-2 text-[11px]">
                     <span className="text-[#475569]">
-                      {EMOTION_TEXT[h.emotion]}
+                      {copy.emotions[h.emotion]}
                     </span>
                     <span className="font-mono font-semibold tabular-nums">
                       <span
@@ -626,7 +602,7 @@ export function ResultScreen() {
                             : 'text-[#DC2626]'
                         }
                       >
-                        Rõ ý {h.clarityDelta >= 0 ? '+' : ''}
+                        {copy.clarityShort} {h.clarityDelta >= 0 ? '+' : ''}
                         {h.clarityDelta}
                       </span>
                       {' · '}
@@ -637,7 +613,7 @@ export function ResultScreen() {
                             : 'text-[#DC2626]'
                         }
                       >
-                        Đồng điệu {h.vibeDelta >= 0 ? '+' : ''}
+                        {copy.vibeShort} {h.vibeDelta >= 0 ? '+' : ''}
                         {h.vibeDelta}
                       </span>
                     </span>
@@ -652,12 +628,12 @@ export function ResultScreen() {
             <table className="w-full text-left text-xs">
               <thead className="border-b border-[#E2DFD5] bg-[#F7F5EE] font-mono text-[11px] uppercase text-[#475569]">
                 <tr>
-                  <th className="px-3 py-2">Lượt</th>
-                  <th className="px-3 py-2">Phương thức</th>
-                  <th className="px-3 py-2">Phản ứng</th>
-                  <th className="px-3 py-2 text-right">Rõ ý</th>
-                  <th className="px-3 py-2 text-right">Đồng điệu</th>
-                  <th className="px-3 py-2 text-right">Điểm</th>
+                  <th className="px-3 py-2">{copy.tableHeaders.turn}</th>
+                  <th className="px-3 py-2">{copy.tableHeaders.method}</th>
+                  <th className="px-3 py-2">{copy.tableHeaders.reaction}</th>
+                  <th className="px-3 py-2 text-right">{copy.tableHeaders.clarity}</th>
+                  <th className="px-3 py-2 text-right">{copy.tableHeaders.vibe}</th>
+                  <th className="px-3 py-2 text-right">{copy.tableHeaders.points}</th>
                 </tr>
               </thead>
               <tbody>
@@ -673,7 +649,7 @@ export function ResultScreen() {
                       </td>
                       <td className="px-3 py-2.5">
                         <p className="font-semibold text-[#0F172A]">
-                          {SOURCE_LABEL[h.source] ?? SOURCE_LABEL.card}
+                          {copy.sources[h.source] ?? copy.sources.card}
                         </p>
                         {turnMeta && (
                           <p className="mt-0.5 text-[11px] text-[#475569]">
@@ -682,7 +658,7 @@ export function ResultScreen() {
                         )}
                       </td>
                       <td className="px-3 py-2.5 text-[#475569]">
-                        {EMOTION_TEXT[h.emotion]}
+                        {copy.emotions[h.emotion]}
                       </td>
                       <td
                         className={cn(
@@ -721,6 +697,7 @@ export function ResultScreen() {
         {!result.surveySubmitted ? (
           <SurveyWidget
             onSubmitted={() => setThanks(true)}
+            copy={copy}
           />
         ) : (
           <section className="bento-card border-[#A7F3D0] bg-[#ECFDF5] p-4 sm:p-5">
@@ -731,8 +708,8 @@ export function ResultScreen() {
               />
               <span>
                 {thanks
-                  ? 'Đã lưu góp ý của bạn — cảm ơn rất nhiều!'
-                  : 'Dữ liệu phiên đã được ghi nhận.'}
+                  ? copy.survey.thanksSaved
+                  : copy.survey.alreadyRecorded}
               </span>
             </div>
           </section>
@@ -746,7 +723,7 @@ export function ResultScreen() {
             onClick={goLobby}
           >
             <ArrowLeft className="h-4 w-4 shrink-0" aria-hidden="true" />
-            <span>Quay về {SITE_CONFIG.name}</span>
+            <span>{copy.backToHub(SITE_CONFIG.name)}</span>
           </Button>
           <Button
             variant="outline"
@@ -754,14 +731,14 @@ export function ResultScreen() {
             onClick={() => startQuest(result.landmarkId)}
           >
             <RotateCcw className="h-4 w-4 shrink-0" aria-hidden="true" />
-            <span>Trò chuyện lại</span>
+            <span>{copy.replay}</span>
           </Button>
           <Link
             href="/"
             className="tactile-btn min-h-11 w-full gap-2 rounded-xl border-[#E2DFD5] border-b-[#CBD5E1] bg-white px-4 py-2.5 text-sm font-semibold text-[#1D4ED8] hover:border-[#1D4ED8]"
           >
             <ArrowLeft className="h-4 w-4 shrink-0" aria-hidden="true" />
-            <span>Tiệm Tò He Craft</span>
+            <span>{copy.homeShop}</span>
           </Link>
         </div>
 

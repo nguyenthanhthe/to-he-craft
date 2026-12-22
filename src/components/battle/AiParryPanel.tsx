@@ -8,7 +8,7 @@ import { getFigurineByCampaignId } from '@/lib/artCatalog';
 import { playSuccessChime, playTileTap } from '@/lib/audioFeedback';
 import {
   createSpeechRecognizer,
-  inferSpeechLang,
+  resolveDialogueLang,
   speakInLanguage,
   type BrowserSpeechRecognitionInstance,
   type SpeechLangKey,
@@ -16,6 +16,8 @@ import {
 import { cn } from '@/lib/utils';
 import { useGameStore } from '@/store/game-store';
 import { Button, Textarea } from '@/components/ui';
+import { getPlayCopy } from '@/i18n/play';
+import { useGameLang } from '@/i18n/types';
 
 interface AiParryPanelProps {
   campaignId: string;
@@ -27,8 +29,6 @@ interface AiParryPanelProps {
 const EAST_ASIAN_SCRIPT_RE =
   /[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af]/;
 const CYRILLIC_SCRIPT_RE = /[\u0400-\u04ff]/;
-const FRENCH_TEXT_RE =
-  /[àâæçéèêëîïôœùûüÿ]|\b(bonjour|merci|professeur|vous|selon|votre|puis-je|excusez|pourriez|c['’]est|travaill|d['’]accord)\b/i;
 
 const LANG_DISPLAY_BADGE: Record<SpeechLangKey, string> = {
   en: 'EN · English',
@@ -48,38 +48,6 @@ const VALID_EMOTIONS: readonly NPCEmotion[] = [
   'shocked',
   'angry',
 ];
-
-function resolveSpeechLang(
-  campaignId: string,
-  npcLine: string,
-  languageBadge?: string,
-): SpeechLangKey {
-  if (/[\uac00-\ud7af]/.test(npcLine)) return 'kr';
-  if (/[\u3040-\u30ff]/.test(npcLine)) return 'jp';
-  if (/[\u4e00-\u9fff]/.test(npcLine)) return 'cn';
-  if (/[\u0400-\u04ff]/.test(npcLine)) return 'ru';
-
-  const idLower = campaignId.toLowerCase();
-  if (idLower.includes('khoa-phap') || idLower.includes('fr-')) {
-    return FRENCH_TEXT_RE.test(npcLine) ? 'fr' : 'en';
-  }
-  if (idLower.includes('jp') || idLower.includes('ho-dinh') || idLower.includes('japan')) return 'jp';
-  if (idLower.includes('kr') && !idLower.includes('cn-kr')) return 'kr';
-  if (idLower.includes('cn') || idLower.includes('gate')) return 'cn';
-  if (idLower.includes('ru') || idLower.includes('moscow') || idLower.includes('nga')) return 'ru';
-
-  if (languageBadge) {
-    const badgeLower = languageBadge.toLowerCase();
-    if (badgeLower.includes('kr') || badgeLower.includes('hàn') || badgeLower.includes('한국')) return 'kr';
-    if (badgeLower.includes('jp') || badgeLower.includes('ja') || badgeLower.includes('nhật') || badgeLower.includes('日本')) return 'jp';
-    if (badgeLower.includes('fr') || badgeLower.includes('pháp') || badgeLower.includes('fran')) return 'fr';
-    if (badgeLower.includes('cn') || badgeLower.includes('zh') || badgeLower.includes('trung') || badgeLower.includes('中文')) return 'cn';
-    if (badgeLower.includes('ru') || badgeLower.includes('nga') || badgeLower.includes('рус')) return 'ru';
-    return inferSpeechLang(languageBadge);
-  }
-
-  return getFigurineByCampaignId(campaignId).trackId;
-}
 
 function parseEdgeEvaluation(raw: unknown): EvaluateResponse | null {
   if (!raw || typeof raw !== 'object') return null;
@@ -125,6 +93,8 @@ export function AiParryPanel({
   languageBadge,
   disabled = false,
 }: AiParryPanelProps) {
+  const lang = useGameLang();
+  const copy = getPlayCopy(lang).aiParry;
   const [input, setInput] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -133,7 +103,13 @@ export function AiParryPanel({
   const responseErrorId = useId();
 
   const speechLang = useMemo(
-    () => resolveSpeechLang(campaignId, turn.npcLine, languageBadge),
+    () =>
+      resolveDialogueLang(
+        campaignId,
+        turn.npcLine,
+        languageBadge,
+        getFigurineByCampaignId(campaignId).trackId,
+      ),
     [campaignId, turn.npcLine, languageBadge],
   );
   const activeLangBadge = LANG_DISPLAY_BADGE[speechLang];
@@ -163,7 +139,7 @@ export function AiParryPanel({
 
     const rec = createSpeechRecognizer(speechLang);
     if (!rec) {
-      setError('Trình duyệt của bạn chưa bật hoặc chưa hỗ trợ Web Speech API.');
+      setError(copy.speechUnsupportedError);
       return;
     }
 
@@ -262,11 +238,11 @@ export function AiParryPanel({
   const handleSubmit = async () => {
     const trimmed = input.trim();
     if (!trimmed) {
-      setError('Nhập phản hồi hoặc chọn một mẫu gợi ý bên dưới.');
+      setError(copy.emptyInputError);
       return;
     }
     if (trimmed.length < 3) {
-      setError('Phản hồi quá ngắn — viết ít nhất một cụm từ hoàn chỉnh.');
+      setError(copy.tooShortError);
       return;
     }
     if (disabled || submitting) return;
@@ -328,7 +304,7 @@ export function AiParryPanel({
             className="h-4 w-4 shrink-0 text-[#1D4ED8]"
             aria-hidden="true"
           />
-          <h3 className="text-sm font-bold text-[#0F172A]">Phản biện AI</h3>
+          <h3 className="text-sm font-bold text-[#0F172A]">{copy.title}</h3>
         </div>
         <span className="inline-flex items-center gap-1 rounded-lg border border-[#E2DFD5] bg-[#F7F5EE] px-2 py-0.5 font-mono text-[11px] font-semibold text-[#475569]">
           Hybrid Edge AI · Offline &lt;5ms
@@ -338,10 +314,10 @@ export function AiParryPanel({
       {/* Concise rubric pills */}
       <div className="mt-3 flex flex-wrap items-center gap-1.5">
         <span className="rounded-lg border border-[#E2DFD5] bg-[#F7F5EE] px-2 py-1 text-[11px] font-semibold text-[#0F172A]">
-          Rõ ý
+          {copy.clarityPill}
         </span>
         <span className="rounded-lg border border-[#E2DFD5] bg-[#F7F5EE] px-2 py-1 text-[11px] font-semibold text-[#0F172A]">
-          Sắc thái &amp; Thể diện
+          {copy.nuanceFacePill}
         </span>
         {turn.expectedKeywords.length > 0 && (
           <span
@@ -352,21 +328,21 @@ export function AiParryPanel({
                 : 'border-[#E2DFD5] bg-[#F7F5EE] text-[#475569]',
             )}
           >
-            Từ khóa {matchedKeywordsLive.length}/{turn.expectedKeywords.length}
+            {copy.keywordsCounter(matchedKeywordsLive.length, turn.expectedKeywords.length)}
           </span>
         )}
       </div>
 
       {turn.trapName && (
         <p className="mt-2 truncate text-xs font-medium text-[#475569]">
-          Trọng tâm: <span className="text-[#0F172A]">{turn.trapName}</span>
+          {copy.focusPrefix}<span className="text-[#0F172A]">{turn.trapName}</span>
         </p>
       )}
 
       {/* Prompt textarea + 6-language voice controls */}
       <div className="mt-3">
         <div className="mb-1.5 flex flex-wrap items-center justify-between gap-1.5 text-xs font-semibold text-[#0F172A]">
-          <label htmlFor="pragmatic-response-input">Câu trả lời của bạn</label>
+          <label htmlFor="pragmatic-response-input">{copy.yourReplyLabel}</label>
           <div className="flex flex-wrap items-center gap-1.5">
             <span className="rounded-md border border-[#BFDBFE] bg-[#EFF6FF] px-2 py-0.5 font-mono text-[11px] font-bold text-[#1D4ED8]">
               {activeLangBadge}
@@ -374,17 +350,17 @@ export function AiParryPanel({
             <button
               type="button"
               onClick={handleSpeakNpc}
-              title={`Nghe câu thoại tình huống (${activeLangBadge})`}
+              title={copy.listenTitle(activeLangBadge)}
               className="inline-flex min-h-8 cursor-pointer items-center gap-1 rounded-lg border border-[#E2DFD5] bg-[#F7F5EE] px-2 py-0.5 text-[11px] font-semibold text-[#1D4ED8] transition-colors hover:border-[#1D4ED8] hover:bg-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1D4ED8]"
             >
               <Volume2 className="size-3.5 shrink-0" aria-hidden="true" />
-              <span>Nghe</span>
+              <span>{copy.listenShort}</span>
             </button>
             <button
               type="button"
               onClick={handleToggleListen}
               aria-pressed={isListening}
-              title={`Luyện nói phản hồi qua micro (${activeLangBadge})`}
+              title={copy.micTitle(activeLangBadge)}
               className={cn(
                 'inline-flex min-h-8 cursor-pointer items-center gap-1 rounded-lg px-2 py-0.5 text-[11px] font-semibold transition-all focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1D4ED8]',
                 isListening
@@ -397,7 +373,7 @@ export function AiParryPanel({
               ) : (
                 <Mic className="size-3.5 text-[#1D4ED8]" aria-hidden="true" />
               )}
-              <span>{isListening ? 'Đang nghe...' : 'Nói (Mic)'}</span>
+              <span>{isListening ? copy.listening : copy.speakMic}</span>
             </button>
             <span className="font-mono text-[11px] font-medium tabular-nums text-[#475569]">
               {input.length}/320
@@ -422,7 +398,7 @@ export function AiParryPanel({
               void handleSubmit();
             }
           }}
-          placeholder="Nhập câu phản hồi tự nhiên (Enter để gửi)..."
+          placeholder={copy.placeholder}
           className="border-[#CBD5E1] bg-[#F7F5EE] focus:border-[#1D4ED8] focus:bg-white"
         />
       </div>
@@ -451,7 +427,7 @@ export function AiParryPanel({
                 <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-[#1D4ED8] [animation-delay:300ms] motion-reduce:animate-none" />
               </span>
               <span className="font-semibold">
-                AI đang phân tích sắc thái &amp; độ rõ ý...
+                {copy.evaluatingLive}
               </span>
             </>
           ) : isTooShort ? (
@@ -461,7 +437,7 @@ export function AiParryPanel({
                 aria-hidden="true"
               />
               <span className="font-medium">
-                Câu còn ngắn — thêm lớp đệm lịch sự để tránh cộc lốc.
+                {copy.tooShortLive}
               </span>
             </>
           ) : (
@@ -472,8 +448,8 @@ export function AiParryPanel({
               />
               <span className="font-medium">
                 {matchedKeywordsLive.length > 0
-                  ? `Khớp ${matchedKeywordsLive.length} từ khóa · Sẵn sàng gửi AI chấm`
-                  : 'Đủ độ dài · Chèn thêm từ khóa nếu phù hợp'}
+                  ? copy.matchedReadyLive(matchedKeywordsLive.length)
+                  : copy.goodLengthLive}
               </span>
             </>
           )}
@@ -483,7 +459,7 @@ export function AiParryPanel({
       {/* Interactive keyword chips */}
       {turn.expectedKeywords.length > 0 && (
         <div className="mt-3.5">
-          <p className="text-xs font-semibold text-[#0F172A]">Từ khóa gợi ý</p>
+          <p className="text-xs font-semibold text-[#0F172A]">{copy.suggestedKeywords}</p>
           <div className="mt-1.5 flex flex-wrap gap-1.5">
             {turn.expectedKeywords.map((kw) => {
               const matched = matchedKeywordsLive.includes(kw);
@@ -494,7 +470,7 @@ export function AiParryPanel({
                   disabled={disabled || submitting}
                   onClick={() => handleInsertKeyword(kw)}
                   aria-label={
-                    matched ? `Đã dùng từ khóa ${kw}` : `Chèn từ khóa ${kw}`
+                    matched ? copy.usedKeywordAria(kw) : copy.insertKeywordAria(kw)
                   }
                   className={cn(
                     'tactile-btn min-h-8 gap-1 rounded-lg px-2.5 py-1 font-mono text-xs font-semibold',
@@ -520,7 +496,7 @@ export function AiParryPanel({
       {/* Sample chips */}
       {exampleChips.length > 0 && (
         <div className="mt-3.5">
-          <p className="text-xs font-semibold text-[#0F172A]">Mẫu nhanh</p>
+          <p className="text-xs font-semibold text-[#0F172A]">{copy.quickSamples}</p>
           <div className="mt-1.5 grid gap-2">
             {exampleChips.map((chip, idx) => (
               <button
@@ -567,12 +543,12 @@ export function AiParryPanel({
           {submitting ? (
             <>
               <Sparkles className="h-4 w-4 shrink-0" aria-hidden="true" />
-              <span>AI đang chấm ngữ dụng...</span>
+              <span>{copy.submittingBtn}</span>
             </>
           ) : (
             <>
               <Send className="h-4 w-4 shrink-0" aria-hidden="true" />
-              <span>Gửi phản biện AI</span>
+              <span>{copy.submitBtn}</span>
             </>
           )}
         </Button>

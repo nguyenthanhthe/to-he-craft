@@ -7,21 +7,14 @@ import { evaluatePhraseCombo } from '@/lib/phraseEval';
 import { playBambooSlide, playTileTap } from '@/lib/audioFeedback';
 import { useGameStore } from '@/store/game-store';
 import { cn } from '@/lib/utils';
+import { getPlayCopy } from '@/i18n/play';
+import { useGameLang } from '@/i18n/types';
 
-/* Ghép câu 3 khối (Mở lời · Nội dung · Kết) — chấm offline tức thì, hệ số 1.5×.
-   Chế độ này có sẵn trong store/dữ liệu từ đầu nhưng chưa từng có UI. */
+/* 3-block phrase builder (Opening · Core · Closer) — instant offline scoring, 1.5x multiplier. */
 
 type PhraseColumnKey = 'opening' | 'core' | 'closer';
 
-const COLUMNS: Array<{
-  key: PhraseColumnKey;
-  title: string;
-  hint: string;
-}> = [
-  { key: 'opening', title: 'Mở lời', hint: 'Lớp đệm lịch sự' },
-  { key: 'core', title: 'Nội dung', hint: 'Thông điệp chính' },
-  { key: 'closer', title: 'Kết câu', hint: 'Tông giọng kết thúc' },
-];
+const COLUMN_KEYS: PhraseColumnKey[] = ['opening', 'core', 'closer'];
 
 export function PhrasePanel({
   turn,
@@ -30,6 +23,8 @@ export function PhrasePanel({
   turn: QuestTurn;
   disabled?: boolean;
 }) {
+  const lang = useGameLang();
+  const copy = getPlayCopy(lang).phrase;
   const selection = useGameStore((s) => s.selection);
   const selectBlock = useGameStore((s) => s.selectBlock);
   const answerWithPhrase = useGameStore((s) => s.answerWithPhrase);
@@ -75,20 +70,21 @@ export function PhrasePanel({
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E2DFD5] pb-3">
         <div className="flex min-w-0 items-center gap-2">
           <Layers className="h-4 w-4 shrink-0 text-[#1D4ED8]" aria-hidden="true" />
-          <h3 className="text-sm font-bold text-[#0F172A]">Ghép câu 3 khối</h3>
+          <h3 className="text-sm font-bold text-[#0F172A]">{copy.title}</h3>
         </div>
         <span className="inline-flex items-center gap-1 rounded-lg border border-[#E2DFD5] bg-[#F7F5EE] px-2 py-0.5 font-mono text-[11px] font-semibold text-[#475569]">
           <Sparkles className="size-3" aria-hidden="true" />
-          1.5× điểm · chấm offline
+          {copy.multiplierBadge}
         </span>
       </div>
 
       <div className="mt-3 grid gap-2.5 sm:grid-cols-3">
-        {COLUMNS.map((column) => {
-          const blocks = blocksByColumn.get(column.key) ?? [];
-          const selectedId = selection[column.key];
+        {COLUMN_KEYS.map((key) => {
+          const column = copy.columns[key];
+          const blocks = blocksByColumn.get(key) ?? [];
+          const selectedId = selection[key];
           return (
-            <div key={column.key} className="min-w-0 space-y-1.5">
+            <div key={key} className="min-w-0 space-y-1.5">
               <p className="flex items-baseline justify-between gap-1 px-0.5">
                 <span className="text-xs font-bold text-[#0F172A]">{column.title}</span>
                 <span className="text-[10px] font-medium text-[#64748B]">{column.hint}</span>
@@ -101,7 +97,7 @@ export function PhrasePanel({
                       key={block.id}
                       type="button"
                       disabled={disabled}
-                      onClick={() => handlePick(column.key, block)}
+                      onClick={() => handlePick(key, block)}
                       aria-pressed={isSelected}
                       className={cn(
                         'tactile-tile flex min-h-14 w-full items-start rounded-xl px-3 py-2 text-left text-xs font-semibold leading-relaxed sm:text-[13px]',
@@ -119,11 +115,11 @@ export function PhrasePanel({
         })}
       </div>
 
-      {/* Câu ghép dự kiến + điểm đồng điệu xem trước */}
+      {/* Composed phrase preview + projected harmony */}
       {composedSentence && (
         <div className="mt-3.5 rounded-xl border border-[#E2DFD5] bg-[#F7F5EE] p-3">
           <p className="font-mono text-[11px] font-semibold uppercase tracking-wider text-[#475569]">
-            Câu ghép của bạn
+            {copy.previewHeading}
           </p>
           <p className="mt-1 break-words text-sm font-semibold text-[#0F172A]">
             &ldquo;{composedSentence}&rdquo;
@@ -139,7 +135,7 @@ export function PhrasePanel({
                     : 'border-[#FDE68A] bg-[#FFFBEB] text-[#92400E]',
               )}
             >
-              Đồng điệu dự kiến {preview.totalVibeDelta >= 0 ? '+' : ''}
+              {copy.projectedVibe} {preview.totalVibeDelta >= 0 ? '+' : ''}
               {preview.totalVibeDelta}
               {preview.isCombo && ' · CRITICAL COMBO 1.5×'}
             </p>
@@ -160,8 +156,8 @@ export function PhrasePanel({
           <Send className="h-4 w-4 shrink-0" aria-hidden="true" />
           <span>
             {isComplete
-              ? 'Gửi câu ghép'
-              : `Chọn đủ 3 khối (${selectedCount}/3)`}
+              ? copy.submitReady
+              : copy.submitIncomplete(selectedCount)}
           </span>
         </button>
       </div>

@@ -89,6 +89,42 @@ export function inferSpeechLang(hint?: string): SpeechLangKey {
   return 'en';
 }
 
+const FRENCH_TEXT_RE =
+  /[àâæçéèêëîïôœùûüÿ]|\b(bonjour|merci|professeur|vous|selon|votre|puis-je|excusez|pourriez|c['’]est|travaill|d['’]accord)\b/i;
+
+export function resolveDialogueLang(
+  campaignId: string,
+  npcLine: string,
+  languageBadge?: string,
+  fallbackTrackId: SpeechLangKey = 'en',
+): SpeechLangKey {
+  if (/[\uac00-\ud7af]/.test(npcLine)) return 'kr';
+  if (/[\u3040-\u30ff]/.test(npcLine)) return 'jp';
+  if (/[\u4e00-\u9fff]/.test(npcLine)) return 'cn';
+  if (/[\u0400-\u04ff]/.test(npcLine)) return 'ru';
+
+  const idLower = campaignId.toLowerCase();
+  if (idLower.includes('khoa-phap') || idLower.includes('fr-')) {
+    return FRENCH_TEXT_RE.test(npcLine) ? 'fr' : 'en';
+  }
+  if (idLower.includes('jp') || idLower.includes('ho-dinh') || idLower.includes('japan')) return 'jp';
+  if (idLower.includes('kr') && !idLower.includes('cn-kr')) return 'kr';
+  if (idLower.includes('cn') || idLower.includes('gate')) return 'cn';
+  if (idLower.includes('ru') || idLower.includes('moscow') || idLower.includes('nga')) return 'ru';
+
+  if (languageBadge) {
+    const badgeLower = languageBadge.toLowerCase();
+    if (badgeLower.includes('kr') || badgeLower.includes('hàn') || badgeLower.includes('한국')) return 'kr';
+    if (badgeLower.includes('jp') || badgeLower.includes('ja') || badgeLower.includes('nhật') || badgeLower.includes('日本')) return 'jp';
+    if (badgeLower.includes('fr') || badgeLower.includes('pháp') || badgeLower.includes('fran')) return 'fr';
+    if (badgeLower.includes('cn') || badgeLower.includes('zh') || badgeLower.includes('trung') || badgeLower.includes('中文')) return 'cn';
+    if (badgeLower.includes('ru') || badgeLower.includes('nga') || badgeLower.includes('рус')) return 'ru';
+    return inferSpeechLang(languageBadge);
+  }
+
+  return fallbackTrackId;
+}
+
 export function getSpeechLocale(langOrHint?: string): string {
   return SPEECH_LOCALE_MAP[inferSpeechLang(langOrHint)];
 }

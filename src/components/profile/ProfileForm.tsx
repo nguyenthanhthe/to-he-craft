@@ -2,11 +2,15 @@
 
 import { useId, useState } from 'react';
 import { Button, Field, Input, Select } from '@/components/ui';
+import { getAccountCopy } from '@/i18n/account';
+import { useGameLang } from '@/i18n/types';
 import {
   FACULTIES, LEVELS, profileSchema, useProfileStore, type Profile,
 } from '@/store/profile-store';
 
 export function ProfileForm({ initial, onDone }: { initial?: Profile | null; onDone?: () => void }) {
+  const lang = useGameLang();
+  const t = getAccountCopy(lang);
   const save = useProfileStore((s) => s.save);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const consentErrorId = useId();
@@ -14,8 +18,9 @@ export function ProfileForm({ initial, onDone }: { initial?: Profile | null; onD
   function submit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     const f = new FormData(e.currentTarget);
+    const rawName = String(f.get('displayName') ?? '');
     const parsed = profileSchema.safeParse({
-      displayName: f.get('displayName'),
+      displayName: rawName,
       faculty: f.get('faculty'),
       level: f.get('level'),
       visibility: f.get('visibility'),
@@ -23,7 +28,21 @@ export function ProfileForm({ initial, onDone }: { initial?: Profile | null; onD
     });
     if (!parsed.success) {
       const errs: Record<string, string> = {};
-      for (const i of parsed.error.issues) errs[String(i.path[0])] ??= i.message;
+      for (const issue of parsed.error.issues) {
+        const key = String(issue.path[0]);
+        if (errs[key]) continue;
+        if (key === 'displayName') {
+          errs[key] = rawName.trim().length > 40 ? t.errNameMax : t.errNameMin;
+        } else if (key === 'faculty') {
+          errs[key] = t.errFaculty;
+        } else if (key === 'level') {
+          errs[key] = t.errLevel;
+        } else if (key === 'consent') {
+          errs[key] = t.errConsent;
+        } else {
+          errs[key] = issue.message;
+        }
+      }
       return setErrors(errs);
     }
     setErrors({});
@@ -35,30 +54,30 @@ export function ProfileForm({ initial, onDone }: { initial?: Profile | null; onD
 
   return (
     <form onSubmit={submit} className="bento-card space-y-4 p-5" noValidate>
-      <Field label="Tên hiển thị" error={errors.displayName} required>
+      <Field label={t.formDisplayName} error={errors.displayName} required>
         <Input name="displayName" defaultValue={initial?.displayName} maxLength={40} autoComplete="nickname" />
       </Field>
-      <Field label="Khoa" error={errors.faculty} required>
+      <Field label={t.formFaculty} error={errors.faculty} required>
         <Select name="faculty" defaultValue={initial?.faculty ?? ''}>
-          <option value="" disabled>Chọn khoa…</option>
+          <option value="" disabled>{t.formFacultyPlaceholder}</option>
           {FACULTIES.map((f) => <option key={f}>{f}</option>)}
         </Select>
       </Field>
-      <Field label="Trình độ mục tiêu (CEFR)" error={errors.level} required>
+      <Field label={t.formLevel} error={errors.level} required>
         <Select name="level" defaultValue={initial?.level ?? ''}>
-          <option value="" disabled>Chọn trình độ…</option>
+          <option value="" disabled>{t.formLevelPlaceholder}</option>
           {LEVELS.map((l) => <option key={l}>{l}</option>)}
         </Select>
       </Field>
       <fieldset className="space-y-1">
-        <legend className="text-sm font-semibold">Hiển thị trên trang Hồ sơ</legend>
+        <legend className="text-sm font-semibold">{t.formVisibilityLegend}</legend>
         {[
-          ['public', 'Công khai tên'],
-          ['anonymous', 'Ẩn danh (hiển thị mã SV-XXXX)'],
-        ].map(([v, t]) => (
+          ['public', t.formVisibilityPublic],
+          ['anonymous', t.formVisibilityAnonymous],
+        ].map(([v, labelText]) => (
           <label key={v} className="flex min-h-11 items-center gap-3 text-sm">
             <input type="radio" name="visibility" value={v} defaultChecked={(initial?.visibility ?? 'anonymous') === v} className="size-5 accent-[#1D4ED8]" />
-            {t}
+            {labelText}
           </label>
         ))}
       </fieldset>
@@ -73,9 +92,7 @@ export function ProfileForm({ initial, onDone }: { initial?: Profile | null; onD
             aria-describedby={errors.consent ? consentErrorId : undefined}
             className="mt-0.5 size-5 shrink-0 accent-[#1D4ED8]"
           />
-          <span>
-            Tôi đồng ý lưu hồ sơ trên thiết bị này (chỉ hiện tên khi chọn Công khai; xóa bất cứ lúc nào).
-          </span>
+          <span>{t.formConsent}</span>
         </label>
         {errors.consent && (
           <p id={consentErrorId} role="alert" className="text-xs font-medium text-[#E11D48]">
@@ -84,9 +101,9 @@ export function ProfileForm({ initial, onDone }: { initial?: Profile | null; onD
         )}
       </div>
       <div className="flex flex-wrap gap-2">
-        <Button type="submit" variant="tohe">{initial ? 'Lưu thay đổi' : 'Tạo hồ sơ'}</Button>
+        <Button type="submit" variant="tohe">{initial ? t.formSaveChanges : t.formCreateProfile}</Button>
         {initial && onDone && (
-          <Button type="button" variant="outline" onClick={onDone}>Hủy</Button>
+          <Button type="button" variant="outline" onClick={onDone}>{t.formCancel}</Button>
         )}
       </div>
     </form>

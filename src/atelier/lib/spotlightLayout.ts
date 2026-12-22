@@ -84,7 +84,7 @@ export const SPOTLIGHT_TOUR_STEPS: readonly SpotlightStepDef[] = [
 export function formatSpotlightBadge(
   step: SpotlightStepDef,
   stepIndex: number,
-  locale: 'vi' | 'en',
+  locale: string,
 ): string {
   const num = Number.isFinite(stepIndex) && stepIndex >= 0 ? Math.floor(stepIndex) + 1 : 1;
   return locale === 'vi' ? `Bước ${num} · ${step.topicVi}` : `Step ${num} · ${step.topicEn}`;

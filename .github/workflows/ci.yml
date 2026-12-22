@@ -38,6 +38,9 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Check i18n (no hardcoded Vietnamese UI strings)
+        run: npm run check:i18n
+
       - name: Tests
         run: npm test
 

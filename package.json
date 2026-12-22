@@ -19,6 +19,7 @@
         "optimize:stitch": "node scripts/optimize-stitch.mjs",
         "check:stitch": "node scripts/optimize-stitch.mjs --check",
         "check:stitch:exact": "node scripts/optimize-stitch.mjs --check-bit-exact",
+        "check:i18n": "node scripts/check-i18n-vn.mjs",
         "test": "node scripts/run-atelier-tests.mjs"
     },
     "dependencies": {

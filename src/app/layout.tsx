@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from "next";
 import { Fraunces, JetBrains_Mono, Plus_Jakarta_Sans } from "next/font/google";
 import "./globals.css";
 import { SITE_CONFIG } from "@/lib/siteConfig";
+import { LocaleDocumentSync } from "@/i18n/LocaleDocumentSync";
 
 const jakarta = Plus_Jakarta_Sans({
   variable: "--font-sans",
@@ -27,9 +28,9 @@ export const viewport: Viewport = {
   colorScheme: "light",
 };
 
-const pageTitle = "Tò He Studio — Nặn Tò He bột gạo Việt Nam";
+const pageTitle = "Tò He Studio — Vietnamese Folk Clay & 7-Language Craft";
 const pageDescription =
-  "Tò He Studio: nặn Tò He bột gạo Việt Nam trong xưởng 3D trực tiếp — trộn màu tự nhiên, tạo hình 10 mẫu Tò He, chạm khắc, phủ men và trao tặng.";
+  "Tò He Studio: sculpt Vietnamese folk rice-dough Tò He figurines in 3D — mix natural botanical dyes, shape 10 folk mascots, carve, glaze, and gift across 7 languages.";
 
 export const metadata: Metadata = {
   metadataBase: new URL(SITE_CONFIG.url),
@@ -40,7 +41,7 @@ export const metadata: Metadata = {
   })),
   openGraph: {
     type: "website",
-    locale: "vi_VN",
+    locale: "en_US",
     url: SITE_CONFIG.url,
     siteName: "Tò He Studio",
     title: pageTitle,
@@ -51,10 +52,13 @@ export const metadata: Metadata = {
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
     <html
-      lang="vi"
+      lang="en"
       className={`${jakarta.variable} ${fraunces.variable} ${jetbrainsMono.variable} h-full antialiased`}
     >
-      <body className="min-h-full flex flex-col">{children}</body>
+      <body className="min-h-full flex flex-col">
+        <LocaleDocumentSync />
+        {children}
+      </body>
     </html>
   );
 }

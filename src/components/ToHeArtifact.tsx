@@ -14,6 +14,8 @@ import { useEffect, useRef, useState } from 'react';
 import { TOHE_FIGURINES, type ToHeFigurineMeta } from '@/lib/artCatalog';
 import type { FacultyTrackId } from '@/data/ulisMultilangData';
 import { cn } from '@/lib/utils';
+import { getShellCopy } from '@/i18n/shell';
+import { useGameLang } from '@/i18n/types';
 
 export type ArtifactState = 'idle' | 'molding' | 'happy' | 'awkward' | 'celebrate';
 
@@ -159,7 +161,7 @@ export function ToHeArtifact({
  * hoặc hiển thị chứng thực thẩm định chuyên môn ULIS.
  */
 export function ToHeSealStamp({
-  label = 'Đã Nặn',
+  label,
   tone = 'crimson',
   className,
 }: {
@@ -167,6 +169,8 @@ export function ToHeSealStamp({
   tone?: 'crimson' | 'emerald';
   className?: string;
 }) {
+  const lang = useGameLang();
+  const resolvedLabel = label ?? getShellCopy(lang).sealDefault;
   const prefersReduced = useReducedMotion();
   const isEmerald = tone === 'emerald';
   return (
@@ -189,7 +193,7 @@ export function ToHeSealStamp({
           isEmerald ? 'bg-[#059669]' : 'bg-[#E11D48]',
         )}
       />
-      <span>{label}</span>
+      <span>{resolvedLabel}</span>
     </motion.span>
   );
 }

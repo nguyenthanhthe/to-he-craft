@@ -5,6 +5,8 @@ import { Cloud, RefreshCw, WifiOff } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Badge, Button, Card, Input, Select } from '@/components/ui';
 import { Field, ProfileFrame } from '@/components/profile/ProfileFrame';
+import { getAccountCopy } from '@/i18n/account';
+import { useGameLang } from '@/i18n/types';
 import {
   anonCode,
   FACULTIES,
@@ -64,6 +66,8 @@ function normalizeRemoteProfile(row: ProfilesApiRow): Profile | null {
 
 export default function ProfilesPage() {
   useProfileHydrate();
+  const lang = useGameLang();
+  const t = getAccountCopy(lang);
   const mine = useProfileStore((s) => s.profile);
   const [q, setQ] = useState('');
   const [faculty, setFaculty] = useState('');
@@ -132,11 +136,11 @@ export default function ProfilesPage() {
 
   return (
     <ProfileFrame
-      title="Tìm hồ sơ"
-      subtitle="Hồ sơ ẩn danh chỉ hiển thị mã SV-XXXX; chỉ lộ tên khi chủ tài khoản bật Công khai."
+      title={t.profilesTitle}
+      subtitle={t.profilesSubtitle}
     >
       <div className="bento-card grid gap-3 p-4 sm:grid-cols-3">
-        <Field label="Tìm tên hoặc mã">
+        <Field label={t.searchLabel}>
           <Input
             type="search"
             value={q}
@@ -144,17 +148,17 @@ export default function ProfilesPage() {
             placeholder="SV-0000…"
           />
         </Field>
-        <Field label="Khoa">
+        <Field label={t.filterFacultyLabel}>
           <Select value={faculty} onChange={(e) => setFaculty(e.target.value)}>
-            <option value="">Tất cả</option>
+            <option value="">{t.filterAll}</option>
             {FACULTIES.map((f) => (
               <option key={f}>{f}</option>
             ))}
           </Select>
         </Field>
-        <Field label="Trình độ">
+        <Field label={t.filterLevelLabel}>
           <Select value={level} onChange={(e) => setLevel(e.target.value)}>
-            <option value="">Tất cả</option>
+            <option value="">{t.filterAll}</option>
             {LEVELS.map((l) => (
               <option key={l}>{l}</option>
             ))}
@@ -165,7 +169,7 @@ export default function ProfilesPage() {
       <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#475569]">
         <div className="flex flex-wrap items-center gap-2">
           <p aria-live="polite" className="font-semibold text-[#0F172A]">
-            {list.length} hồ sơ phù hợp
+            {t.matchingCount(list.length)}
           </p>
           <Badge
             className={
@@ -185,10 +189,10 @@ export default function ProfilesPage() {
             )}
             <span>
               {dataSource === 'd1'
-                ? 'Đồng bộ D1 liên thiết bị'
+                ? t.sourceD1
                 : dataSource === 'loading'
-                  ? 'Đang tải danh sách D1...'
-                  : 'Chế độ cục bộ'}
+                  ? t.sourceLoading
+                  : t.sourceLocal}
             </span>
           </Badge>
           <Button
@@ -197,7 +201,7 @@ export default function ProfilesPage() {
             onClick={() => setReloadNonce((n) => n + 1)}
           >
             <RefreshCw className="size-3 shrink-0" aria-hidden="true" />
-            <span>Làm mới</span>
+            <span>{t.refreshBtn}</span>
           </Button>
         </div>
 
@@ -206,14 +210,14 @@ export default function ProfilesPage() {
             href="/account"
             className="font-semibold text-[#1D4ED8] hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1D4ED8]"
           >
-            + Tạo hồ sơ của bạn
+            {t.createProfileLink}
           </Link>
         )}
       </div>
 
       {list.length === 0 ? (
         <Card className="p-6 text-center text-sm text-[#475569]">
-          Không có hồ sơ nào khớp bộ lọc hiện tại.
+          {t.emptyFilter}
         </Card>
       ) : (
         <ul className="grid gap-3 sm:grid-cols-2">
@@ -227,15 +231,15 @@ export default function ProfilesPage() {
                       <span className="truncate">{displayLabel}</span>
                       {p.id === mine?.id && (
                         <Badge className="shrink-0 border-[#1D4ED8]/25 bg-[#EFF6FF] text-[#1D4ED8]">
-                          Bạn
+                          {t.youBadge}
                         </Badge>
                       )}
                     </p>
                     {((p.figurinesCount ?? 0) > 0 || (p.bestScore ?? 0) > 0) && (
                       <p className="mt-1 font-mono text-[11px] tabular-nums text-[#475569]">
-                        {(p.figurinesCount ?? 0) > 0 && `${p.figurinesCount} tượng Tò He`}
+                        {(p.figurinesCount ?? 0) > 0 && t.figurinesCount(p.figurinesCount ?? 0)}
                         {(p.figurinesCount ?? 0) > 0 && (p.bestScore ?? 0) > 0 && ' · '}
-                        {(p.bestScore ?? 0) > 0 && `Kỷ lục ${p.bestScore}đ`}
+                        {(p.bestScore ?? 0) > 0 && t.bestScoreLabel(p.bestScore ?? 0)}
                       </p>
                     )}
                   </div>

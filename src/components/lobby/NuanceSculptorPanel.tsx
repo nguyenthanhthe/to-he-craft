@@ -47,6 +47,8 @@ import {
 } from '@/lib/speech';
 import { ToHeArtifact, ToHeSealStamp, type ArtifactState } from '@/components/ToHeArtifact';
 import { Button } from '@/components/ui';
+import { getStudyCopy } from '@/i18n/study';
+import { useGameLang } from '@/i18n/types';
 import { cn } from '@/lib/utils';
 
 export interface NuanceSculptorPanelProps {
@@ -56,21 +58,18 @@ export interface NuanceSculptorPanelProps {
   onSculptComplete?: (result: SculptedNuanceResult) => void;
 }
 
-const RISK_META = {
+const RISK_STYLE = {
   danger: {
-    label: 'Rủi ro mất thể diện',
     badgeClass: 'border-[#FECDD3] bg-[#FFF1F2] text-[#BE123C]',
     cardClass: 'border-[#FECDD3] bg-[#FFF1F2]/70',
     icon: ShieldAlert,
   },
   caution: {
-    label: 'Hơi trực diện · Cần cân nhắc',
     badgeClass: 'border-[#FDE68A] bg-[#FFFBEB] text-[#92400E]',
     cardClass: 'border-[#FDE68A] bg-[#FFFBEB]/70',
     icon: AlertTriangle,
   },
   safe: {
-    label: 'Chuẩn ngữ dụng · Giữ thể diện',
     badgeClass: 'border-[#A7F3D0] bg-[#ECFDF5] text-[#065F46]',
     cardClass: 'border-[#A7F3D0] bg-[#ECFDF5]/65',
     icon: CheckCircle2,
@@ -83,6 +82,8 @@ export function NuanceSculptorPanel({
   onSwitchToPractice,
   onSculptComplete,
 }: NuanceSculptorPanelProps) {
+  const uiLang = useGameLang();
+  const s = getStudyCopy(uiLang).sculptor;
   const presets = SCULPT_PRESETS_BY_TRACK[trackId] ?? SCULPT_PRESETS_BY_TRACK.en;
   const defaultPreset = presets[0];
   const figurine = TOHE_FIGURINES[trackId] ?? TOHE_FIGURINES.en;
@@ -98,8 +99,14 @@ export function NuanceSculptorPanel({
 
   const activeTier = result.levels[tierIdx] ?? result.levels[0];
   const activePigment = TOHE_PIGMENT_STEPS[tierIdx] ?? TOHE_PIGMENT_STEPS[0];
-  const riskInfo = RISK_META[activeTier.riskLevel] ?? RISK_META.safe;
-  const RiskIcon = riskInfo.icon;
+  const riskStyle = RISK_STYLE[activeTier.riskLevel] ?? RISK_STYLE.safe;
+  const riskLabel =
+    activeTier.riskLevel === 'danger'
+      ? s.riskHigh
+      : activeTier.riskLevel === 'caution'
+        ? s.riskMedium
+        : s.riskSafe;
+  const RiskIcon = riskStyle.icon;
 
   // Clay figurine state reacts physically to slider notch
   const moldingProgress = Math.min(1, 0.2 + tierIdx * 0.2);
@@ -169,12 +176,11 @@ export function NuanceSculptorPanel({
       return;
     }
 
-    const rec = createSpeechRecognizer('vi');
+    const rec = createSpeechRecognizer(uiLang);
     if (!rec) {
-      setMicError('Trình duyệt hiện chưa hỗ trợ nhận dạng giọng nói Web Speech.');
+      setMicError(s.micUnsupported);
       return;
     }
-    rec.lang = 'vi-VN';
     recRef.current = rec;
     setMicError(null);
 
@@ -191,7 +197,7 @@ export function NuanceSculptorPanel({
     };
     rec.onerror = () => {
       setIsListening(false);
-      setMicError('Không thu được giọng nói — kiểm tra quyền Micro hoặc gõ trực tiếp nhé.');
+      setMicError(s.micNoSpeech);
     };
     rec.onend = () => {
       setIsListening(false);
@@ -222,7 +228,7 @@ export function NuanceSculptorPanel({
 
   return (
     <section
-      aria-label="Thanh Trượt Nặn Sắc Thái Sống"
+      aria-label={s.sectionAria}
       className="grid grid-cols-1 gap-4 lg:grid-cols-12"
     >
       {/* Left column (7 cols): Input + Live 5-Color Clay Slider + Sculpted Output */}
@@ -232,10 +238,10 @@ export function NuanceSculptorPanel({
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <h2 className="font-serif text-lg font-bold tracking-tight text-[#0F172A] sm:text-xl">
-                Nặn sắc thái câu nói đời thực của bạn
+                {s.heading}
               </h2>
               <p className="text-xs text-[#475569]">
-                Gõ hoặc nói bất kỳ câu khó xử nào (tiếng Việt hoặc {figurine.code}) → kéo thanh 5 màu Tò He để đổi độ lịch sự &amp; tránh bẫy văn hóa.
+                {s.subtitle(figurine.code)}
               </p>
             </div>
             <span
@@ -253,8 +259,8 @@ export function NuanceSculptorPanel({
                 {result.mode === 'llm'
                   ? `Workers AI${result.latencyMs ? ` · ${(result.latencyMs / 1000).toFixed(1)}s` : ''}`
                   : result.mode === 'curated'
-                    ? 'Tình huống Festival · 0ms'
-                    : 'Khung ngoại tuyến · <5ms'}
+                    ? s.badgeFestival
+                    : s.badgeOffline}
               </span>
             </span>
           </div>
@@ -272,15 +278,15 @@ export function NuanceSculptorPanel({
                 value={inputText}
                 onChange={(e) => setInputText(e.target.value)}
                 maxLength={240}
-                placeholder="VD: Thầy ơi cho em lùi deadline báo cáo sang thứ Sáu được không ạ?"
-                aria-label="Nhập câu muốn nặn sắc thái"
+                placeholder={s.inputPlaceholder}
+                aria-label={s.inputAria}
                 className="min-h-11 w-full rounded-xl border border-[#CBD5E1] bg-white py-2.5 pl-3.5 pr-11 text-sm text-[#0F172A] placeholder:text-[#64748B] outline-none transition-colors focus:border-[#1D4ED8] focus:ring-2 focus:ring-[#1D4ED8]/20"
               />
               <button
                 type="button"
                 onClick={handleToggleVoice}
-                aria-label={isListening ? 'Dừng thu giọng nói' : 'Nói bằng giọng tiếng Việt'}
-                title="Bấm để nói câu của bạn bằng micro"
+                aria-label={isListening ? s.micStopAria : s.micStartAria}
+                title={s.micTitle}
                 className={cn(
                   'absolute right-1.5 top-1/2 inline-flex size-8 -translate-y-1/2 cursor-pointer items-center justify-center rounded-lg transition-colors focus-visible:outline-2 focus-visible:outline-[#1D4ED8]',
                   isListening
@@ -305,12 +311,12 @@ export function NuanceSculptorPanel({
               {loading ? (
                 <>
                   <Loader2 className="size-4 animate-spin" aria-hidden="true" />
-                  <span>Đang nặn…</span>
+                  <span>{s.sculptingBtn}</span>
                 </>
               ) : (
                 <>
                   <Wand2 className="size-4" aria-hidden="true" />
-                  <span>Nặn 5 sắc thái</span>
+                  <span>{s.sculptBtn}</span>
                 </>
               )}
             </Button>
@@ -324,7 +330,7 @@ export function NuanceSculptorPanel({
 
           {/* One-tap Festival real-life dilemma presets */}
           <div className="flex flex-wrap items-center gap-1.5">
-            <span className="text-[11px] font-semibold text-[#64748B]">Thử nhanh:</span>
+            <span className="text-[11px] font-semibold text-[#64748B]">{s.quickTryLabel}</span>
             {presets.map((preset, idx) => {
               const isCurrent = result.id === preset.id;
               return (
@@ -350,7 +356,7 @@ export function NuanceSculptorPanel({
         <div className="paper-craft-surface space-y-3 rounded-xl border border-[#E2DFD5] p-3.5 sm:p-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="text-xs font-bold text-[#0F172A]">
-              Thanh trượt 5 màu bột Tò He thảo mộc
+              {s.sliderHeading}
             </span>
             <span
               className="rounded-md px-2 py-0.5 font-mono text-xs font-bold"
@@ -367,7 +373,7 @@ export function NuanceSculptorPanel({
             step={1}
             value={tierIdx}
             onChange={(e) => handleTierSelect(Number(e.target.value))}
-            aria-label="Kéo chọn mức độ trang trọng từ A2 đến C2"
+            aria-label={s.sliderAria}
             style={{ accentColor: activePigment.hex }}
             className="h-2.5 w-full cursor-pointer rounded-full bg-[#E2DFD5]"
           />
@@ -427,7 +433,7 @@ export function NuanceSculptorPanel({
                 className="inline-flex min-h-9 cursor-pointer items-center gap-1.5 rounded-xl border border-[#E2DFD5] bg-[#F7F5EE] px-3 py-1.5 text-xs font-semibold text-[#0F172A] transition-colors hover:border-[#1D4ED8] hover:text-[#1D4ED8]"
               >
                 <Volume2 className="size-3.5 text-[#1D4ED8]" aria-hidden="true" />
-                <span>Nghe bản ngữ</span>
+                <span>{s.listenNative}</span>
               </button>
               <button
                 type="button"
@@ -437,12 +443,12 @@ export function NuanceSculptorPanel({
                 {copied ? (
                   <>
                     <Check className="size-3.5 text-[#059669]" aria-hidden="true" />
-                    <span className="text-[#059669]">Đã chép</span>
+                    <span className="text-[#059669]">{s.copiedBtn}</span>
                   </>
                 ) : (
                   <>
                     <ClipboardCopy className="size-3.5 text-[#475569]" aria-hidden="true" />
-                    <span>Sao chép</span>
+                    <span>{s.copyBtn}</span>
                   </>
                 )}
               </button>
@@ -460,7 +466,7 @@ export function NuanceSculptorPanel({
           )}
 
           <p className="mt-2.5 border-t border-[#E2DFD5] pt-2.5 text-xs leading-relaxed text-[#334155]">
-            <strong className="text-[#0F172A]">Sắc thái tiếng Việt:</strong> {activeTier.literalVi}
+            <strong className="text-[#0F172A]">{s.meaningLabel}</strong> {activeTier.literalVi}
           </p>
         </div>
       </div>
@@ -487,7 +493,7 @@ export function NuanceSculptorPanel({
                 <p className="font-serif text-base font-bold text-[#0F172A]">
                   {result.scenarioTitle}
                 </p>
-                {tierIdx >= 3 && <ToHeSealStamp label="Chuẩn bản ngữ" tone="emerald" />}
+                {tierIdx >= 3 && <ToHeSealStamp label={s.nativeStamp} tone="emerald" />}
               </div>
               <p className="text-xs leading-relaxed text-[#475569]">
                 {result.culturalTrapSummary}
@@ -498,13 +504,13 @@ export function NuanceSculptorPanel({
           {/* 3-Axis Pragmatic X-Ray */}
           <div className="space-y-2.5">
             <p className="text-xs font-bold text-[#0F172A]">
-              Soi X-Quang Ngữ Dụng (Bậc {activeTier.level})
+              {s.xrayHeading(activeTier.level)}
             </p>
 
-            <div className={cn('rounded-xl border p-3 text-xs', riskInfo.cardClass)}>
+            <div className={cn('rounded-xl border p-3 text-xs', riskStyle.cardClass)}>
               <div className="flex items-center gap-1.5 font-bold">
                 <RiskIcon className="size-4 shrink-0" aria-hidden="true" />
-                <span>{riskInfo.label}</span>
+                <span>{riskLabel}</span>
               </div>
               <p className="mt-1 leading-relaxed text-[#0F172A]">{activeTier.riskNote}</p>
             </div>
@@ -513,7 +519,7 @@ export function NuanceSculptorPanel({
               <div className="rounded-xl border border-[#E2DFD5] bg-[#F7F5EE] p-3 text-xs">
                 <p className="flex items-center gap-1.5 font-bold text-[#0F172A]">
                   <Users className="size-3.5 text-[#1D4ED8]" aria-hidden="true" />
-                  <span>Đối tượng phù hợp</span>
+                  <span>{s.audienceLabel}</span>
                 </p>
                 <p className="mt-1 text-[#334155]">{activeTier.audience}</p>
               </div>
@@ -521,7 +527,7 @@ export function NuanceSculptorPanel({
               <div className="rounded-xl border border-[#E2DFD5] bg-[#F7F5EE] p-3 text-xs">
                 <p className="flex items-center gap-1.5 font-bold text-[#0F172A]">
                   <Sparkles className="size-3.5 text-[#E11D48]" aria-hidden="true" />
-                  <span>Bí quyết bản ngữ Tò He</span>
+                  <span>{s.tipLabel}</span>
                 </p>
                 <p className="mt-1 leading-relaxed text-[#334155]">{activeTier.craftTip}</p>
               </div>
@@ -541,7 +547,7 @@ export function NuanceSculptorPanel({
                 }}
                 className="min-h-10 px-3 text-xs"
               >
-                Luyện xếp 5 bậc A2→C2
+                {s.practiceLadderBtn}
               </Button>
             )}
             {onOpenRoom && (
@@ -554,12 +560,12 @@ export function NuanceSculptorPanel({
                 className="min-h-10 gap-1.5 border-[#E11D48]/35 px-3 text-xs text-[#E11D48] hover:border-[#E11D48] hover:bg-[#FFF1F2] hover:text-[#BE123C]"
               >
                 <Radio className="size-3.5 shrink-0" aria-hidden="true" />
-                <span>Phát Phòng QR lớp</span>
+                <span>{s.launchQrBtn}</span>
               </Button>
             )}
           </div>
           <p className="text-[11px] text-[#64748B]">
-            Mẹo sân khấu: Thử kéo từ <strong>A2</strong> sang <strong>C2</strong> và bấm <strong>Nghe bản ngữ</strong> để cảm nhận ngay khoảng cách văn hóa.
+            {s.stageTipPrefix}<strong>A2</strong>{s.stageTipMid}<strong>C2</strong>{s.stageTipSuffix}
           </p>
         </div>
       </div>

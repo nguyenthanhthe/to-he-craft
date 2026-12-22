@@ -285,7 +285,7 @@ export function PassportDrawer({
             className="flex min-h-10 items-center justify-center gap-1.5 rounded-xl border border-[#E2DFD5] bg-[#FAF8F2] px-2 text-[11px] font-bold text-[#334155] hover:border-[#1D4ED8] hover:text-[#1D4ED8]"
           >
             <BookOpen className="size-3.5" aria-hidden="true" />
-            <span>{locale === 'vi' ? 'Phòng Học Ngôn Ngữ (/study)' : 'Language Study Lab'}</span>
+            <span>{copy.navStudyLabShort}</span>
           </Link>
         </footer>
       </aside>

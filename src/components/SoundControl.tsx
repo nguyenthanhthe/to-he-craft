@@ -8,20 +8,24 @@ import {
   setSoundVolume,
   toggleAudioMute,
 } from '@/lib/audioFeedback';
+import { getShellCopy } from '@/i18n/shell';
+import { useGameLang, type GameLangId } from '@/i18n/types';
 import { cn } from '@/lib/utils';
 
-/* Điều khiển âm thanh tactile: thanh equalizer phản hồi thời gian thực
-   (nhấp nháy theo từng earcon đang phát) + nút tắt tiếng + popover âm lượng. */
+/* Tactile sound control: live equalizer + mute button + volume popover. */
 
 const ACTIVITY_WINDOW_MS = 650;
 
 export function SoundControl({
   compactOnMobile = false,
-  locale = 'vi',
+  locale,
 }: {
   compactOnMobile?: boolean;
-  locale?: 'vi' | 'en';
+  locale?: GameLangId;
 } = {}) {
+  const storeLang = useGameLang();
+  const activeLang = locale ?? storeLang;
+  const sCopy = getShellCopy(activeLang).sound;
   // Khởi tạo giá trị mặc định để SSR/hydration khớp; đồng bộ giá trị đã lưu sau mount.
   const [muted, setMuted] = useState(false);
   const [volume, setVolume] = useState(0.75);
@@ -114,38 +118,21 @@ export function SoundControl({
   };
 
   const volumePercent = Math.round(volume * 100);
-  const isEn = locale === 'en';
-  const labels = isEn
-    ? {
-        eqAriaMuted: 'Sound is muted — open volume controls',
-        eqAriaUnmuted: `Volume ${volumePercent}% — open volume controls`,
-        eqTitle: `Volume ${volumePercent}%${muted ? ' (muted)' : ''}`,
-        muteTitleMuted: 'Unmute Tò He tactile sound',
-        muteTitleUnmuted: 'Mute sound',
-        muteAriaMuted: 'Unmute sound',
-        muteAriaUnmuted: 'Mute sound',
-        dialogAria: 'Adjust tactile audio volume',
-        heading: 'Tò He Tactile Sound',
-        sliderAria: 'Volume',
-        statusMuted: 'Sound is off',
-        statusUnmuted: 'Sound is on',
-        caption: 'Ceramic, bamboo & folk chime audio — your preference is saved on this device.',
-      }
-    : {
-        eqAriaMuted: 'Âm thanh đang tắt — mở phần chỉnh âm lượng',
-        eqAriaUnmuted: `Âm lượng ${volumePercent}% — mở phần chỉnh âm lượng`,
-        eqTitle: `Âm lượng ${volumePercent}%${muted ? ' (đang tắt tiếng)' : ''}`,
-        muteTitleMuted: 'Bật âm thanh xúc giác Tò He',
-        muteTitleUnmuted: 'Tắt âm thanh',
-        muteAriaMuted: 'Bật âm thanh',
-        muteAriaUnmuted: 'Tắt âm thanh',
-        dialogAria: 'Chỉnh âm lượng phản hồi xúc giác',
-        heading: 'Âm thanh xúc giác Tò He',
-        sliderAria: 'Âm lượng',
-        statusMuted: 'Âm thanh đang tắt',
-        statusUnmuted: 'Âm thanh đang bật',
-        caption: 'Âm sắc gốm – tre – chuông khánh, luôn nhớ lựa chọn của bạn trên thiết bị này.',
-      };
+  const labels = {
+    eqAriaMuted: sCopy.eqAriaMuted,
+    eqAriaUnmuted: sCopy.eqAriaUnmuted(volumePercent),
+    eqTitle: sCopy.eqTitle(volumePercent, muted),
+    muteTitleMuted: sCopy.muteTitleMuted,
+    muteTitleUnmuted: sCopy.muteTitleUnmuted,
+    muteAriaMuted: sCopy.muteAriaMuted,
+    muteAriaUnmuted: sCopy.muteAriaUnmuted,
+    dialogAria: sCopy.dialogAria,
+    heading: sCopy.heading,
+    sliderAria: sCopy.sliderAria,
+    statusMuted: sCopy.statusMuted,
+    statusUnmuted: sCopy.statusUnmuted,
+    caption: sCopy.caption,
+  };
 
   return (
     <div className="relative flex shrink-0 items-center">

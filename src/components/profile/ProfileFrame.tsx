@@ -3,15 +3,18 @@
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import type { ReactNode } from 'react';
+import { LanguageSwitcher } from '@/components/LanguageSwitcher';
+import { getShellCopy } from '@/i18n/shell';
+import { useGameLang } from '@/i18n/types';
 import { ROUTES } from '@/lib/routes';
 import { SITE_CONFIG } from '@/lib/siteConfig';
 import { cn } from '@/lib/utils';
 
-const NAV_ITEMS = [
-  { href: ROUTES.HOME, label: 'Tiệm Tò He' },
-  { href: ROUTES.STUDY, label: 'Học thuật' },
-  { href: ROUTES.ACCOUNT, label: 'Tài khoản' },
-  { href: ROUTES.PROFILES, label: 'Hồ sơ' },
+const NAV_ITEM_KEYS = [
+  { href: ROUTES.HOME, key: 'navHome' as const },
+  { href: ROUTES.STUDY, key: 'navStudy' as const },
+  { href: ROUTES.ACCOUNT, key: 'navAccount' as const },
+  { href: ROUTES.PROFILES, key: 'navProfiles' as const },
 ] as const;
 
 export function ProfileFrame({
@@ -24,11 +27,13 @@ export function ProfileFrame({
   children: ReactNode;
 }) {
   const pathname = usePathname();
+  const lang = useGameLang();
+  const shellCopy = getShellCopy(lang);
 
   return (
     <div className="min-h-[100dvh] bg-[#F7F5EE] pb-[max(1.5rem,env(safe-area-inset-bottom))] text-[#0F172A]">
       <header className="sticky top-0 z-30 border-b border-[#E2DFD5] bg-white/95 backdrop-blur-sm">
-        <div className="mx-auto flex w-full max-w-5xl items-center justify-between gap-2 px-4 py-2 sm:px-6">
+        <div className="mx-auto flex w-full max-w-5xl flex-wrap items-center justify-between gap-2 px-4 py-2 sm:px-6">
           <Link
             href="/"
             className="inline-flex min-h-10 items-baseline gap-1 rounded-lg px-1 transition-opacity hover:opacity-80 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1D4ED8]"
@@ -39,8 +44,8 @@ export function ProfileFrame({
             <span className="size-1.5 rounded-full bg-[#E11D48]" aria-hidden="true" />
           </Link>
 
-          <nav aria-label="Điều hướng chính" className="flex items-center gap-1">
-            {NAV_ITEMS.map(({ href, label }) => {
+          <nav aria-label={shellCopy.navAria} className="flex flex-wrap items-center gap-1">
+            {NAV_ITEM_KEYS.map(({ href, key }) => {
               const active = pathname === href || pathname === `${href}/`;
               return (
                 <Link
@@ -54,10 +59,11 @@ export function ProfileFrame({
                       : 'text-[#475569] hover:bg-[#F7F5EE] hover:text-[#1D4ED8]',
                   )}
                 >
-                  {label}
+                  {shellCopy[key]}
                 </Link>
               );
             })}
+            <LanguageSwitcher />
           </nav>
         </div>
       </header>

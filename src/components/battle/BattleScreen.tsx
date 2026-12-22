@@ -26,10 +26,13 @@ import {
   TOHE_FIGURINES,
   type ToHeFigurineMeta,
 } from '@/lib/artCatalog';
-import { inferSpeechLang, speakInLanguage, type SpeechLangKey } from '@/lib/speech';
+import { inferSpeechLang, resolveDialogueLang, speakInLanguage, type SpeechLangKey } from '@/lib/speech';
 import { resolveQuestById, useGameStore } from '@/store/game-store';
 import { anonCode, useProfileStore } from '@/store/profile-store';
+import { LanguageSwitcher } from '@/components/LanguageSwitcher';
 import { Button, Tabs, type TabItem } from '@/components/ui';
+import { getPlayCopy, type PlayCopy } from '@/i18n/play';
+import { useGameLang } from '@/i18n/types';
 import {
   playSoftWarning,
   playStreakChime,
@@ -42,15 +45,6 @@ import { AiParryPanel } from './AiParryPanel';
 import { PhrasePanel } from './PhrasePanel';
 
 /* ------------------------------ constants ----------------------------- */
-
-const EMOTION_LABEL: Record<NPCEmotion, string> = {
-  neutral: 'Đang lắng nghe',
-  happy: 'Cởi mở',
-  impressed: 'Đánh giá cao',
-  awkward: 'Ngập ngừng',
-  shocked: 'Bất ngờ',
-  angry: 'Dè dặt',
-};
 
 const PORTRAIT_MOTION: Record<
   NPCEmotion,
@@ -74,41 +68,6 @@ const LANG_SHORT_LABEL: Record<SpeechLangKey, string> = {
   vi: 'VI · Tiếng Việt',
 };
 
-const FRENCH_TEXT_RE =
-  /[àâæçéèêëîïôœùûüÿ]|\b(bonjour|merci|professeur|vous|selon|votre|puis-je|excusez|pourriez|c['’]est|travaill|d['’]accord)\b/i;
-
-function resolveDialogueLang(
-  campaignId: string,
-  npcLine: string,
-  languageBadge?: string,
-): SpeechLangKey {
-  if (/[\uac00-\ud7af]/.test(npcLine)) return 'kr';
-  if (/[\u3040-\u30ff]/.test(npcLine)) return 'jp';
-  if (/[\u4e00-\u9fff]/.test(npcLine)) return 'cn';
-  if (/[\u0400-\u04ff]/.test(npcLine)) return 'ru';
-
-  const idLower = campaignId.toLowerCase();
-  if (idLower.includes('khoa-phap') || idLower.includes('fr-')) {
-    return FRENCH_TEXT_RE.test(npcLine) ? 'fr' : 'en';
-  }
-  if (idLower.includes('jp') || idLower.includes('ho-dinh') || idLower.includes('japan')) return 'jp';
-  if (idLower.includes('kr') && !idLower.includes('cn-kr')) return 'kr';
-  if (idLower.includes('cn') || idLower.includes('gate')) return 'cn';
-  if (idLower.includes('ru') || idLower.includes('moscow') || idLower.includes('nga')) return 'ru';
-
-  if (languageBadge) {
-    const badgeLower = languageBadge.toLowerCase();
-    if (badgeLower.includes('kr') || badgeLower.includes('hàn') || badgeLower.includes('한국')) return 'kr';
-    if (badgeLower.includes('jp') || badgeLower.includes('ja') || badgeLower.includes('nhật') || badgeLower.includes('日本')) return 'jp';
-    if (badgeLower.includes('fr') || badgeLower.includes('pháp') || badgeLower.includes('fran')) return 'fr';
-    if (badgeLower.includes('cn') || badgeLower.includes('zh') || badgeLower.includes('trung') || badgeLower.includes('中文')) return 'cn';
-    if (badgeLower.includes('ru') || badgeLower.includes('nga') || badgeLower.includes('рус')) return 'ru';
-    return inferSpeechLang(languageBadge);
-  }
-
-  return getFigurineByCampaignId(campaignId).trackId;
-}
-
 function resolveFigurineMeta(
   campaignId: string,
   languageBadge?: string,
@@ -118,7 +77,7 @@ function resolveFigurineMeta(
     return byId;
   }
   if (languageBadge) {
-    const lang = resolveDialogueLang(campaignId, '', languageBadge);
+    const lang = resolveDialogueLang(campaignId, '', languageBadge, byId.trackId);
     return lang !== 'vi' ? TOHE_FIGURINES[lang] ?? byId : byId;
   }
   return byId;
@@ -127,15 +86,12 @@ function resolveFigurineMeta(
 function mapFacultyToCode(rawFaculty: string | null | undefined, fallbackCode: string): string {
   if (!rawFaculty) return fallbackCode;
   const f = rawFaculty.trim();
-  if (['EN', 'KR', 'JP', 'FR', 'CN', 'RU', 'UET', 'CNN'].includes(f)) return f;
-  if (f.includes('Nhật')) return 'JP';
-  if (f.includes('Hàn')) return 'KR';
-  if (f.includes('Pháp')) return 'FR';
-  if (f.includes('Trung')) return 'CN';
-  if (f.includes('Nga')) return 'RU';
-  if (f.includes('CNN') || f.includes('Chuyên Ngoại ngữ')) return 'CNN';
-  if (f.includes('UET') || f.includes('Công nghệ')) return 'UET';
-  if (f.includes('Anh')) return 'EN';
+  const upper = f.toUpperCase();
+  if (['EN', 'KR', 'JP', 'FR', 'CN', 'RU', 'UET', 'CNN'].includes(upper)) return upper;
+  if (upper.includes('CNN')) return 'CNN';
+  if (upper.includes('UET')) return 'UET';
+  const inferred = inferSpeechLang(f);
+  if (inferred !== 'vi') return inferred.toUpperCase();
   return fallbackCode;
 }
 
@@ -175,11 +131,14 @@ function stripLeadingSymbolEmoji(text: string): string {
   return text.replace(/^[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}\uFE0F\s]+/u, '').trim();
 }
 
-function getMeterStatusText(value: number): string {
-  if (value >= 75) return 'Tốt';
-  if (value >= 45) return 'Ổn định';
-  if (value > 0) return 'Cần lưu ý';
-  return 'Cần điều chỉnh';
+function getMeterStatusText(
+  value: number,
+  status: PlayCopy['battle']['meterStatus'],
+): string {
+  if (value >= 75) return status.good;
+  if (value >= 45) return status.steady;
+  if (value > 0) return status.caution;
+  return status.adjust;
 }
 
 /* --------------------------- pragmatic meter -------------------------- */
@@ -188,13 +147,15 @@ function InteractionMeter({
   label,
   value,
   delta,
+  statusLabels,
 }: {
   label: string;
   value: number;
   delta?: number | null;
+  statusLabels: PlayCopy['battle']['meterStatus'];
 }) {
   const clamped = Math.max(0, Math.min(100, Math.round(value)));
-  const statusText = getMeterStatusText(clamped);
+  const statusText = getMeterStatusText(clamped, statusLabels);
   const isLow = clamped <= 25;
 
   return (
@@ -250,12 +211,14 @@ function CulturalCoachCard({
   turnNumber,
   nextLabel,
   onContinue,
+  copy,
 }: {
   resolution: Resolution;
   turn: QuestTurn;
   turnNumber: number;
   nextLabel: string;
   onContinue: () => void;
+  copy: PlayCopy['battle'];
 }) {
   const [aiVote, setAiVote] = useState<'up' | 'down' | null>(null);
   const isAiParry = resolution.source === 'ai-parry';
@@ -293,7 +256,7 @@ function CulturalCoachCard({
 
   return (
     <section
-      aria-label="Phân tích ngữ dụng và gợi ý diễn đạt"
+      aria-label={copy.coachAria}
       className="bento-card border-[#1D4ED8]/40 p-4 sm:p-5"
     >
       {/* Drawer Header */}
@@ -304,7 +267,7 @@ function CulturalCoachCard({
             aria-hidden="true"
           />
           <h2 className="text-sm font-bold text-[#0F172A]">
-            Góc nhìn văn hóa
+            {copy.coachHeading}
           </h2>
         </div>
 
@@ -327,7 +290,7 @@ function CulturalCoachCard({
             </span>
           )}
           <span className="rounded-lg border border-[#E2DFD5] bg-[#F7F5EE] px-2 py-0.5 font-mono text-[11px] font-semibold tabular-nums text-[#475569]">
-            Lượt 0{turnNumber}
+            {copy.turnBadge(turnNumber)}
           </span>
         </div>
       </div>
@@ -340,10 +303,10 @@ function CulturalCoachCard({
           />
           <div className="min-w-0 text-xs">
             <p className="font-bold text-[#92400E]">
-              Nhịp hội thoại chạm ngưỡng 0 tại lượt 0{turnNumber}
+              {copy.knockoutTitle(turnNumber)}
             </p>
             <p className="mt-0.5 text-[#92400E]/90">
-              Xem ghi chú ngữ dụng bên dưới để điều chỉnh cách mở lời.
+              {copy.knockoutBody}
             </p>
           </div>
         </div>
@@ -352,7 +315,7 @@ function CulturalCoachCard({
       {/* Sent line + Partner reaction */}
       <div className="mt-3 rounded-xl border border-[#E2DFD5] bg-[#F7F5EE] p-3.5">
         <span className="font-mono text-[11px] font-semibold uppercase tracking-wider text-[#475569]">
-          Bạn đã nói
+          {copy.youSaid}
         </span>
         <p className="mt-1 break-words text-sm font-semibold text-[#0F172A]">
           “{resolution.spokenText}”
@@ -364,7 +327,7 @@ function CulturalCoachCard({
               {turn.speakerName}
             </span>
             <span className="rounded-md border border-[#E2DFD5] bg-white px-2 py-0.5 text-[11px] font-medium text-[#475569]">
-              {EMOTION_LABEL[resolution.npcEmotion]}
+              {copy.emotions[resolution.npcEmotion]}
             </span>
           </div>
           <p className="mt-1 break-words text-xs leading-relaxed text-[#475569] sm:text-sm">
@@ -376,7 +339,7 @@ function CulturalCoachCard({
       {/* 3-Tile Bento Metric Breakdown */}
       <div className="mt-3 grid grid-cols-3 gap-2">
         <div className="rounded-xl border border-[#E2DFD5] bg-[#F7F5EE] px-2.5 py-2">
-          <div className="text-[11px] font-medium text-[#475569]">Rõ ý</div>
+          <div className="text-[11px] font-medium text-[#475569]">{copy.clarityLabel}</div>
           <div className="mt-0.5 font-mono text-xs font-bold tabular-nums text-[#0F172A]">
             {resolution.clarityDelta >= 0
               ? `+${resolution.clarityDelta}`
@@ -385,7 +348,7 @@ function CulturalCoachCard({
         </div>
         <div className="rounded-xl border border-[#E2DFD5] bg-[#F7F5EE] px-2.5 py-2">
           <div className="text-[11px] font-medium text-[#475569]">
-            Đồng điệu
+            {copy.vibeLabel}
           </div>
           <div className="mt-0.5 font-mono text-xs font-bold tabular-nums text-[#0F172A]">
             {resolution.vibeDelta >= 0
@@ -394,7 +357,7 @@ function CulturalCoachCard({
           </div>
         </div>
         <div className="rounded-xl border border-[#E2DFD5] bg-[#F7F5EE] px-2.5 py-2">
-          <div className="text-[11px] font-medium text-[#475569]">Điểm</div>
+          <div className="text-[11px] font-medium text-[#475569]">{copy.pointsLabel}</div>
           <div className="mt-0.5 font-mono text-xs font-bold tabular-nums text-[#1D4ED8]">
             +{formatScore(resolution.turnPoints)}
           </div>
@@ -411,7 +374,7 @@ function CulturalCoachCard({
             <div className="flex shrink-0 items-center gap-1">
               <button
                 type="button"
-                aria-label="Góp ý AI hữu ích"
+                aria-label={copy.voteHelpfulAria}
                 aria-pressed={aiVote === 'up'}
                 onClick={() => setAiVote((v) => (v === 'up' ? null : 'up'))}
                 className={cn(
@@ -425,7 +388,7 @@ function CulturalCoachCard({
               </button>
               <button
                 type="button"
-                aria-label="Góp ý AI chưa sát"
+                aria-label={copy.voteUnhelpfulAria}
                 aria-pressed={aiVote === 'down'}
                 onClick={() =>
                   setAiVote((v) => (v === 'down' ? null : 'down'))
@@ -450,7 +413,7 @@ function CulturalCoachCard({
       {/* Useful expressions */}
       {turn.expectedKeywords.length > 0 && (
         <div className="mt-3">
-          <p className="text-xs font-semibold text-[#0F172A]">Từ khóa nên nhớ</p>
+          <p className="text-xs font-semibold text-[#0F172A]">{copy.keywordsToRemember}</p>
           <div className="mt-1.5 flex flex-wrap gap-1.5">
             {turn.expectedKeywords.map((kw) => {
               const matched = resolution.matchedKeywords?.some(
@@ -497,6 +460,8 @@ function CulturalCoachCard({
 /* --------------------- conversation mission screen -------------------- */
 
 export function BattleScreen({ onExit }: { onExit?: () => void } = {}) {
+  const lang = useGameLang();
+  const copy = getPlayCopy(lang).battle;
   const activeLandmarkId = useGameStore((s) => s.activeLandmarkId);
   const turnIndex = useGameStore((s) => s.turnIndex);
   const clarity = useGameStore((s) => s.clarity);
@@ -533,6 +498,7 @@ export function BattleScreen({ onExit }: { onExit?: () => void } = {}) {
     landmark.id,
     turn.npcLine,
     landmark.languageBadge,
+    figurine.trackId,
   );
 
   const canAnswer = phase === 'countdown';
@@ -548,23 +514,23 @@ export function BattleScreen({ onExit }: { onExit?: () => void } = {}) {
 
   const nextLabel =
     resolution && (resolution.causedKnockout || isLast)
-      ? 'Xem tổng kết hội thoại'
-      : 'Tiếp tục lượt sau';
+      ? copy.viewSummary
+      : copy.nextTurn;
 
   const modeTabItems: TabItem<'cards' | 'phrase' | 'ai-parry'>[] = [
     {
       id: 'cards',
-      label: 'Thẻ phản xạ',
+      label: copy.tabs.cards,
       icon: <Sparkles className="h-4 w-4 shrink-0" aria-hidden="true" />,
     },
     {
       id: 'phrase',
-      label: 'Ghép câu',
+      label: copy.tabs.phrase,
       icon: <Layers className="h-4 w-4 shrink-0" aria-hidden="true" />,
     },
     {
       id: 'ai-parry',
-      label: 'Phản biện AI',
+      label: copy.tabs.aiParry,
       icon: <PenLine className="h-4 w-4 shrink-0" aria-hidden="true" />,
     },
   ];
@@ -648,7 +614,7 @@ export function BattleScreen({ onExit }: { onExit?: () => void } = {}) {
                   className="h-3.5 w-3.5 shrink-0"
                   aria-hidden="true"
                 />
-                <span>Quay về</span>
+                <span>{copy.back}</span>
               </button>
               <span className="truncate rounded-lg border border-[#E2DFD5] bg-[#F7F5EE] px-2 py-1 font-mono text-[11px] font-bold text-[#1D4ED8]">
                 {landmark.languageBadge}
@@ -656,8 +622,9 @@ export function BattleScreen({ onExit }: { onExit?: () => void } = {}) {
             </div>
 
             <div className="flex shrink-0 items-center gap-2 font-mono text-xs font-bold tabular-nums">
+              <LanguageSwitcher />
               <span className="rounded-lg border border-[#BFDBFE] bg-[#EFF6FF] px-2.5 py-1 text-[#1D4ED8]">
-                {formatScore(score)} điểm
+                {formatScore(score)} {copy.pointsUnit}
               </span>
             </div>
           </div>
@@ -666,11 +633,11 @@ export function BattleScreen({ onExit }: { onExit?: () => void } = {}) {
 
       {/* ---------------- Centered 800px Single-Column Workspace ---------------- */}
       <div className="mx-auto w-full max-w-[800px] space-y-4 px-3.5 pt-4 sm:px-6 sm:pt-5">
-        {/* Crisp 1-line NHIỆM VỤ Header Bar */}
+        {/* Crisp 1-line MISSION Header Bar */}
         <div className="bento-card flex items-center justify-between gap-2 px-3.5 py-2.5">
           <div className="flex min-w-0 items-center gap-2">
             <span className="shrink-0 rounded-md bg-[#1D4ED8] px-2 py-0.5 font-mono text-[11px] font-bold uppercase tracking-wider text-white">
-              NHIỆM VỤ
+              {copy.missionBadge}
             </span>
             <h1 className="min-w-0 truncate text-xs font-bold text-[#0F172A] sm:text-sm">
               {landmark.questTitle}
@@ -678,11 +645,11 @@ export function BattleScreen({ onExit }: { onExit?: () => void } = {}) {
           </div>
           <div className="flex shrink-0 items-center gap-1.5 font-mono text-[11px] font-bold tabular-nums">
             <span className="rounded-md border border-[#E2DFD5] bg-[#F7F5EE] px-2 py-0.5 text-[#0F172A]">
-              Lượt {turn.turnNumber}/{landmark.turns.length}
+              {copy.turnCounter(turn.turnNumber, landmark.turns.length)}
             </span>
             {!onExit && (
               <span className="rounded-md border border-[#BFDBFE] bg-[#EFF6FF] px-2 py-0.5 text-[#1D4ED8]">
-                {formatScore(score)} đ
+                {formatScore(score)} {copy.pointsShort}
               </span>
             )}
           </div>
@@ -690,18 +657,20 @@ export function BattleScreen({ onExit }: { onExit?: () => void } = {}) {
 
         {/* Bento Interaction Meters */}
         <section
-          aria-label="Chỉ số tương tác"
+          aria-label={copy.metersAria}
           className="grid grid-cols-2 gap-2.5"
         >
           <InteractionMeter
-            label="Rõ ý"
+            label={copy.clarityLabel}
             value={clarity}
             delta={resolution ? resolution.clarityDelta : null}
+            statusLabels={copy.meterStatus}
           />
           <InteractionMeter
-            label="Đồng điệu"
+            label={copy.vibeLabel}
             value={vibe}
             delta={resolution ? resolution.vibeDelta : null}
+            statusLabels={copy.meterStatus}
           />
         </section>
 
@@ -786,7 +755,7 @@ export function BattleScreen({ onExit }: { onExit?: () => void } = {}) {
                   {turn.speakerName}
                 </span>
                 <span className="rounded-md border border-[#E2DFD5] bg-white px-2 py-0.5 text-[11px] font-medium text-[#475569]">
-                  {EMOTION_LABEL[currentEmotion]}
+                  {copy.emotions[currentEmotion]}
                 </span>
               </div>
 
@@ -796,7 +765,7 @@ export function BattleScreen({ onExit }: { onExit?: () => void } = {}) {
 
               {showTranslation && (
                 <p className="mt-2.5 border-t border-[#E2DFD5] pt-2.5 text-xs leading-relaxed text-[#475569] sm:text-sm">
-                  <span className="font-semibold text-[#0F172A]">Nghĩa: </span>
+                  <span className="font-semibold text-[#0F172A]">{copy.meaningPrefix}</span>
                   {turn.npcTranslation}
                 </p>
               )}
@@ -812,7 +781,7 @@ export function BattleScreen({ onExit }: { onExit?: () => void } = {}) {
                   className="inline-flex min-h-9 cursor-pointer touch-manipulation items-center gap-1.5 rounded-lg border border-[#CBD5E1] bg-white px-2.5 py-1 text-xs font-semibold text-[#1D4ED8] transition-colors hover:border-[#1D4ED8] hover:bg-[#EFF6FF] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1D4ED8]"
                 >
                   <Volume2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                  <span>Nghe ({LANG_SHORT_LABEL[dialogueLang]})</span>
+                  <span>{copy.listenLabel(LANG_SHORT_LABEL[dialogueLang])}</span>
                 </button>
 
                 <button
@@ -829,7 +798,7 @@ export function BattleScreen({ onExit }: { onExit?: () => void } = {}) {
                   ) : (
                     <Eye className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                   )}
-                  <span>{showTranslation ? 'Ẩn bản dịch' : 'Dịch nghĩa'}</span>
+                  <span>{showTranslation ? copy.hideTranslation : copy.showTranslation}</span>
                 </button>
 
                 {!hintUsed && canAnswer && (
@@ -845,7 +814,7 @@ export function BattleScreen({ onExit }: { onExit?: () => void } = {}) {
                       className="h-3.5 w-3.5 shrink-0"
                       aria-hidden="true"
                     />
-                    <span>Gợi ý sắc thái</span>
+                    <span>{copy.nuanceHint}</span>
                   </button>
                 )}
               </div>
@@ -855,7 +824,7 @@ export function BattleScreen({ onExit }: { onExit?: () => void } = {}) {
           {hintUsed && (
             <div className="mt-3 rounded-xl border border-[#BFDBFE] bg-[#EFF6FF] p-3">
               <p className="font-mono text-[11px] font-bold uppercase tracking-wider text-[#1D4ED8]">
-                Góc nhìn ngữ dụng
+                {copy.pragmaticInsightHeading}
               </p>
               <p className="mt-1 text-xs leading-relaxed text-[#0F172A] sm:text-sm">
                 {turn.culturalTrapRubric}
@@ -866,7 +835,7 @@ export function BattleScreen({ onExit }: { onExit?: () => void } = {}) {
 
         {/* Response Options OR Cultural Coach Drawer */}
         {canAnswer ? (
-          <section aria-label="Chọn cách phản hồi" className="space-y-3">
+          <section aria-label={copy.chooseResponseAria} className="space-y-3">
             <Tabs
               items={modeTabItems}
               active={activeTab}
@@ -947,6 +916,7 @@ export function BattleScreen({ onExit }: { onExit?: () => void } = {}) {
               turnNumber={turn.turnNumber}
               nextLabel={nextLabel}
               onContinue={handleContinue}
+              copy={copy}
             />
           )
         )}

@@ -65,7 +65,9 @@ import {
   subscribeRoom,
 } from '@/lib/roomChannel';
 import { SITE_CONFIG } from '@/lib/siteConfig';
-import { speakInLanguage } from '@/lib/speech';
+import { inferSpeechLang, speakInLanguage } from '@/lib/speech';
+import { getStudyCopy, type StudyCopy } from '@/i18n/study';
+import { useGameLang } from '@/i18n/types';
 import { resolveQuestById, useGameStore } from '@/store/game-store';
 import { anonCode, useProfileStore } from '@/store/profile-store';
 import { QuestStudioModal } from '@/components/report/QuestStudioModal';
@@ -166,14 +168,10 @@ function getClientAnonCode(): string {
 }
 
 function mapFacultyToTrackId(raw: string): FacultyTrackId | null {
-  const s = raw.trim().toLowerCase();
-  if (s === 'en' || s.includes('anh')) return 'en';
-  if (s === 'kr' || s.includes('hàn') || s.includes('han')) return 'kr';
-  if (s === 'jp' || s.includes('nhật') || s.includes('nhat')) return 'jp';
-  if (s === 'fr' || s.includes('pháp') || s.includes('phap')) return 'fr';
-  if (s === 'cn' || s.includes('trung')) return 'cn';
-  if (s === 'ru' || s.includes('nga')) return 'ru';
-  return null;
+  const s = raw.trim();
+  if (!s) return null;
+  const detected = inferSpeechLang(s);
+  return detected === 'vi' ? null : detected;
 }
 
 function parseApprovedReviewIds(raw: unknown): Set<string> {
@@ -432,14 +430,6 @@ const CEFR_BADGE_CLASS: Record<CefrLevel, string> = {
   C2: 'cefr-badge-c2',
 };
 
-const CEFR_ANCHOR_LABEL: Record<CefrLevel, string> = {
-  A2: 'Thân mật',
-  B1: 'Trung tính',
-  B2: 'Rõ nét',
-  C1: 'Chuyên sâu',
-  C2: 'Trang trọng',
-};
-
 /* Deterministic non-sorted permutation per puzzle index so SSR === Client */
 const LADDER_SHUFFLE_PATTERNS: number[][] = [
   [2, 0, 4, 1, 3],
@@ -551,6 +541,7 @@ interface LadderSlotActionsProps {
   isExact: boolean;
   ladderRevealed: boolean;
   trackId: FacultyTrackId;
+  slotCopy: StudyCopy['slot'];
   onSwap: (fromIdx: number, toIdx: number) => void;
   onReturn: (idx: number) => void;
 }
@@ -562,6 +553,7 @@ function LadderSlotActions({
   isExact,
   ladderRevealed,
   trackId,
+  slotCopy,
   onSwap,
   onReturn,
 }: LadderSlotActionsProps) {
@@ -569,9 +561,9 @@ function LadderSlotActions({
     <div className="flex shrink-0 items-center gap-0.5">
       {ladderChecked &&
         (isExact ? (
-          <Check className="mr-0.5 size-4 text-[#059669]" aria-label="Đúng" />
+          <Check className="mr-0.5 size-4 text-[#059669]" aria-label={slotCopy.correctAria} />
         ) : (
-          <X className="mr-0.5 size-4 text-[#D97706]" aria-label="Lệch" />
+          <X className="mr-0.5 size-4 text-[#D97706]" aria-label={slotCopy.offAria} />
         ))}
       <button
         type="button"
@@ -579,8 +571,8 @@ function LadderSlotActions({
           playTileTap();
           speakInLanguage(placedWord.word, trackId);
         }}
-        aria-label={`Phát âm ${placedWord.word}`}
-        title="Nghe phát âm bản ngữ"
+        aria-label={slotCopy.speakAria(placedWord.word)}
+        title={slotCopy.speakTitle}
         className={cn(ICON_BTN, 'text-[#1D4ED8]')}
       >
         <Volume2 className="size-4" aria-hidden="true" />
@@ -591,7 +583,7 @@ function LadderSlotActions({
             type="button"
             onClick={() => onSwap(idx, idx - 1)}
             disabled={idx === 0}
-            aria-label={`Đưa ${placedWord.word} lên bậc trên`}
+            aria-label={slotCopy.moveUpAria(placedWord.word)}
             className={ICON_BTN}
           >
             <ArrowUp className="size-3.5" aria-hidden="true" />
@@ -600,7 +592,7 @@ function LadderSlotActions({
             type="button"
             onClick={() => onSwap(idx, idx + 1)}
             disabled={idx === 4}
-            aria-label={`Đưa ${placedWord.word} xuống bậc dưới`}
+            aria-label={slotCopy.moveDownAria(placedWord.word)}
             className={ICON_BTN}
           >
             <ArrowDown className="size-3.5" aria-hidden="true" />
@@ -608,7 +600,7 @@ function LadderSlotActions({
           <button
             type="button"
             onClick={() => onReturn(idx)}
-            aria-label={`Trả ${placedWord.word} về khay từ`}
+            aria-label={slotCopy.returnAria(placedWord.word)}
             className={cn(ICON_BTN, 'hover:text-[#E11D48]')}
           >
             <X className="size-3.5" aria-hidden="true" />
@@ -625,10 +617,12 @@ function FeedbackPulseCard({
   puzzleId,
   submittedChoice,
   onSubmit,
+  copy,
 }: {
   puzzleId: string;
   submittedChoice: 'new' | 'known' | undefined;
   onSubmit: (puzzleId: string, learnedNew: boolean, comment: string) => void;
+  copy: StudyCopy['feedbackPulse'];
 }) {
   const [comment, setComment] = useState('');
   const [pendingChoice, setPendingChoice] = useState<boolean | null>(null);
@@ -638,7 +632,7 @@ function FeedbackPulseCard({
       <div className="rounded-xl border border-[#A7F3D0] bg-[#ECFDF5] px-3.5 py-2.5 text-xs text-[#065F46]">
         <p className="flex items-center gap-1.5 font-bold">
           <Check className="size-4 shrink-0" aria-hidden="true" />
-          <span>Cảm ơn bạn đã góp dữ liệu thật cho đội Festival!</span>
+          <span>{copy.thanks}</span>
         </p>
       </div>
     );
@@ -648,7 +642,7 @@ function FeedbackPulseCard({
     <div className="paper-craft-surface space-y-2 rounded-xl p-3 text-xs">
       <p className="flex items-center gap-1.5 font-bold text-[#0F172A]">
         <MessageSquareHeart className="size-4 shrink-0 text-[#E11D48]" aria-hidden="true" />
-        <span>Bạn vừa học được sắc thái mới không?</span>
+        <span>{copy.question}</span>
       </p>
       <div className="flex flex-wrap gap-1.5">
         <button
@@ -669,7 +663,7 @@ function FeedbackPulseCard({
               : 'border-[#A7F3D0] bg-white text-[#065F46] hover:bg-[#ECFDF5]',
           )}
         >
-          Có, rất hay!
+          {copy.yesBtn}
         </button>
         <button
           type="button"
@@ -689,7 +683,7 @@ function FeedbackPulseCard({
               : 'border-[#E2DFD5] bg-white text-[#475569] hover:bg-[#F7F5EE]',
           )}
         >
-          Đã biết rồi
+          {copy.knewBtn}
         </button>
       </div>
       <div className="flex items-center gap-1.5">
@@ -698,8 +692,8 @@ function FeedbackPulseCard({
           value={comment}
           maxLength={140}
           onChange={(e) => setComment(e.target.value)}
-          placeholder="Góp ý 1 dòng (không bắt buộc)..."
-          aria-label="Góp ý 1 dòng"
+          placeholder={copy.notePlaceholder}
+          aria-label={copy.noteAria}
           className="min-h-8 flex-1 rounded-lg border border-[#CBD5E1] bg-white px-2.5 py-1 text-xs text-[#0F172A] placeholder:text-[#64748B] outline-none focus:border-[#1D4ED8]"
         />
         {comment.trim().length > 0 && (
@@ -710,7 +704,7 @@ function FeedbackPulseCard({
               onSubmit(puzzleId, pendingChoice ?? true, comment.trim());
               setComment('');
             }}
-            aria-label="Gửi góp ý"
+            aria-label={copy.sendAria}
             className="inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-lg bg-[#1D4ED8] text-white transition-colors hover:bg-[#1E40AF]"
           >
             <Send className="size-3.5" aria-hidden="true" />
@@ -721,15 +715,17 @@ function FeedbackPulseCard({
   );
 }
 
-/* --------------------- Collectible Mẹt Tò He Grid --------------------- */
+/* --------------------- Collectible Tò He Tray Grid --------------------- */
 
 function MetToHeGrid({
   progress,
   onSculptFaculty,
+  copy,
   compact = false,
 }: {
   progress: NuanceProgress;
   onSculptFaculty: (trackId: FacultyTrackId) => void;
+  copy: StudyCopy['metGrid'];
   compact?: boolean;
 }) {
   return (
@@ -784,10 +780,10 @@ function MetToHeGrid({
               </div>
 
               {unlocked ? (
-                <ToHeSealStamp label="Đã nặn xong" tone="crimson" className="mb-1.5" />
+                <ToHeSealStamp label={copy.sculptedStamp} tone="crimson" className="mb-1.5" />
               ) : (
                 <span className="mb-1.5 rounded-md border border-[#CBD5E1] bg-white px-2 py-0.5 text-[10px] font-semibold text-[#64748B]">
-                  Bột gạo mộc
+                  {copy.rawClay}
                 </span>
               )}
 
@@ -806,7 +802,7 @@ function MetToHeGrid({
                   className="inline-flex min-h-9 w-full items-center justify-center gap-1 rounded-xl border border-[#1D4ED8] bg-[#EFF6FF] px-2.5 py-1.5 text-[11px] font-bold text-[#1D4ED8] transition-colors hover:bg-[#1D4ED8] hover:text-white"
                 >
                   <Bot className="size-3.5 shrink-0" aria-hidden="true" />
-                  <span>Vào hội thoại AI Parry</span>
+                  <span>{copy.enterAiParry}</span>
                 </Link>
               ) : (
                 <button
@@ -814,7 +810,7 @@ function MetToHeGrid({
                   onClick={() => onSculptFaculty(track.id)}
                   className="tactile-btn min-h-9 w-full rounded-xl border-[#E11D48] border-b-[#BE123C] bg-[#FFF1F2] px-2.5 py-1.5 text-[11px] font-bold text-[#BE123C] hover:bg-[#FFE4E6]"
                 >
-                  <span>Nặn ngay (1 câu)</span>
+                  <span>{copy.sculptNow}</span>
                 </button>
               )}
             </div>
@@ -828,6 +824,12 @@ function MetToHeGrid({
 /* =========================== Main Component =========================== */
 
 export function LobbyScreen({ onOpenRoom }: { onOpenRoom?: () => void } = {}) {
+  const uiLang = useGameLang();
+  const copy = getStudyCopy(uiLang);
+  const copyRef = useRef(copy);
+  useEffect(() => {
+    copyRef.current = copy;
+  }, [copy]);
   const startQuest = useGameStore((s) => s.startQuest);
 
   const [activeTrackId, setActiveTrackId] = useState<FacultyTrackId>(
@@ -1054,7 +1056,7 @@ export function LobbyScreen({ onOpenRoom }: { onOpenRoom?: () => void } = {}) {
           setLadderRevealed(false);
           setExpandedWord(null);
           setLadderStatusMsg(
-            `Thử thách Tò He Hôm Nay #${spec.challengeNumber} · ${spec.facultyShortName}`,
+            copyRef.current.modals.dailyShareHeader(spec.challengeNumber, spec.facultyShortName),
           );
           puzzleStartedAtRef.current = Date.now();
           ladderAttemptsRef.current = 0;
@@ -1102,7 +1104,7 @@ export function LobbyScreen({ onOpenRoom }: { onOpenRoom?: () => void } = {}) {
         setLadderChecked(false);
         setLadderRevealed(false);
         setExpandedWord(null);
-        setLadderStatusMsg(`Phòng #${snap.pin}: Hoàn thành thang từ nhanh và chuẩn nhất!`);
+        setLadderStatusMsg(copyRef.current.ladder.roomStart(snap.pin));
       } else if (snap.mode === 'grid') {
         const idx = Math.max(
           0,
@@ -1119,7 +1121,7 @@ export function LobbyScreen({ onOpenRoom }: { onOpenRoom?: () => void } = {}) {
         setMistakesLeft(4);
         setGridFeedback({
           tone: 'neutral',
-          text: `Phòng #${snap.pin}: Ghép đủ 4 nhóm từ càng nhanh điểm càng cao!`,
+          text: copyRef.current.grid.roomStart(snap.pin),
         });
       } else {
         const idx = Math.max(
@@ -1131,7 +1133,7 @@ export function LobbyScreen({ onOpenRoom }: { onOpenRoom?: () => void } = {}) {
         setTriShowHint(false);
         setTriStatus('idle');
         setWrongTriCandidates([]);
-        setTriFeedback(`Phòng #${snap.pin}: Chọn từ khớp cả 3 ngữ cảnh!`);
+        setTriFeedback(copyRef.current.tri.roomStart(snap.pin));
       }
     };
 
@@ -1218,7 +1220,7 @@ export function LobbyScreen({ onOpenRoom }: { onOpenRoom?: () => void } = {}) {
     setLadderRevealed(false);
     setExpandedWord(null);
     setLadderStatusMsg(
-      `Thử thách Tò He Hôm Nay #${spec.challengeNumber} · ${spec.facultyShortName}`,
+      copy.modals.dailyShareHeader(spec.challengeNumber, spec.facultyShortName),
     );
     markTimerStart(puzzleStartedAtRef);
     ladderAttemptsRef.current = 0;
@@ -1250,7 +1252,7 @@ export function LobbyScreen({ onOpenRoom }: { onOpenRoom?: () => void } = {}) {
       return {
         index: safeLadderIdx,
         total: ladders.length,
-        category: activeLadder?.category ?? 'Thang từ',
+        category: activeLadder?.category ?? copy.modals.categoryLadder,
         isSolved: activeLadder
           ? progress.solvedLadderIds.includes(activeLadder.id)
           : false,
@@ -1262,7 +1264,7 @@ export function LobbyScreen({ onOpenRoom }: { onOpenRoom?: () => void } = {}) {
       return {
         index: safeGridIdx,
         total: grids.length,
-        category: 'Nối Chủ đề 4×4',
+        category: copy.modals.categoryGrid,
         isSolved: activeGrid
           ? progress.solvedGridIds.includes(activeGrid.id)
           : false,
@@ -1273,7 +1275,7 @@ export function LobbyScreen({ onOpenRoom }: { onOpenRoom?: () => void } = {}) {
     return {
       index: safeTriIdx,
       total: tricontexts.length,
-      category: 'Đa nghĩa',
+      category: copy.modals.categoryTri,
       isSolved: activeTri
         ? progress.solvedTriIds.includes(activeTri.id)
         : false,
@@ -1288,6 +1290,9 @@ export function LobbyScreen({ onOpenRoom }: { onOpenRoom?: () => void } = {}) {
     safeGridIdx,
     grids,
     activeGrid,
+    copy.modals.categoryGrid,
+    copy.modals.categoryLadder,
+    copy.modals.categoryTri,
     safeTriIdx,
     tricontexts,
     activeTri,
@@ -1499,7 +1504,7 @@ export function LobbyScreen({ onOpenRoom }: { onOpenRoom?: () => void } = {}) {
     setSelectedSlotIdx(null);
     setLadderChecked(false);
     setLadderStatusMsg(
-      `Gợi ý: Đã đặt "${targetWord.word}" (${targetCefr}) vào Bậc 0${wrongIdx + 1}.`,
+      copy.ladder.statusHintPlaced(targetWord.word, targetCefr, wrongIdx + 1),
     );
   };
 
@@ -1546,8 +1551,8 @@ export function LobbyScreen({ onOpenRoom }: { onOpenRoom?: () => void } = {}) {
 
       setLadderStatusMsg(
         alreadySolved
-          ? 'Chính xác 5/5 bậc sắc thái. Bạn đã hoàn thành câu này trước đó.'
-          : 'Chính xác 5/5 bậc sắc thái! +100 điểm và +1 Chuỗi.',
+          ? copy.ladder.statusAlreadySolved
+          : copy.ladder.statusPerfect,
       );
 
       if (!alreadySolved) {
@@ -1594,9 +1599,7 @@ export function LobbyScreen({ onOpenRoom }: { onOpenRoom?: () => void } = {}) {
       }
     } else {
       playSoftWarning();
-      setLadderStatusMsg(
-        `Đã đúng ${exactCount}/5 vị trí. Chạm ô chưa đúng để đổi chỗ hoặc bấm × để trả về khay từ.`,
-      );
+      setLadderStatusMsg(copy.ladder.statusPartial(exactCount));
       if (roomSnapshot?.phase === 'live') {
         reportRoomAttempt({
           score: exactCount * 15,
@@ -1616,9 +1619,7 @@ export function LobbyScreen({ onOpenRoom }: { onOpenRoom?: () => void } = {}) {
     setLadderChecked(true);
     setLadderRevealed(true);
     setExpandedWord(activeLadder.orderedWords[0]?.word ?? null);
-    setLadderStatusMsg(
-      'Đã hiển thị đáp án chuẩn từ A2 đến C2. Chạm vào từng từ để mở giải thích và câu ví dụ.',
-    );
+    setLadderStatusMsg(copy.ladder.statusRevealed);
   };
 
   /* ---------------- Mode 2 Derived & Handlers ---------------- */
@@ -1704,8 +1705,8 @@ export function LobbyScreen({ onOpenRoom }: { onOpenRoom?: () => void } = {}) {
       setGridFeedback({
         tone: 'success',
         text: alreadySolvedBoard
-          ? `Hoàn thành bàn ${activeGrid.indexCode} (4/4 chủ đề).`
-          : `Xuất sắc! Hoàn thành bàn ${activeGrid.indexCode} (+140 điểm, +1 Chuỗi).`,
+          ? copy.grid.boardDoneAlready(activeGrid.indexCode)
+          : copy.grid.boardDoneFirst(activeGrid.indexCode),
       });
       if (!alreadySolvedBoard) {
         persistProgress((prev) => ({
@@ -1744,8 +1745,8 @@ export function LobbyScreen({ onOpenRoom }: { onOpenRoom?: () => void } = {}) {
       setGridFeedback({
         tone: 'success',
         text: autoDetected
-          ? `Chính xác! Đã khớp vào Chủ đề ${letter}: "${matchedGroup.categoryTitle}".`
-          : `Chính xác! Đã nối xong Chủ đề ${letter}: "${matchedGroup.categoryTitle}".`,
+          ? copy.grid.matchedTarget(letter, matchedGroup.categoryTitle)
+          : copy.grid.matchedGroup(letter, matchedGroup.categoryTitle),
       });
       if (roomSnapshot?.phase === 'live') {
         reportRoomAttempt({
@@ -1797,7 +1798,7 @@ export function LobbyScreen({ onOpenRoom }: { onOpenRoom?: () => void } = {}) {
           mistakes: [
             {
               itemKey: `grid:${activeGrid.id}:${targetGroup.id}`,
-              label: `Bẫy ${targetGroup.categoryTitle} (${selectedGridWords.slice(0, 2).join(', ')})`,
+              label: copy.grid.trapLabel(targetGroup.categoryTitle, selectedGridWords.slice(0, 2).join(', ')),
             },
           ],
         });
@@ -1812,23 +1813,23 @@ export function LobbyScreen({ onOpenRoom }: { onOpenRoom?: () => void } = {}) {
       if (nextMistakes === 0) {
         setGridFeedback({
           tone: 'error',
-          text: 'Đã hết 4 lượt thử. Bạn có thể bấm "Xem đáp án" để mở cả 4 chủ đề hoặc "Chơi lại bàn này".',
+          text: copy.grid.outOfTries,
         });
       } else if (belongsToOther) {
         const otherLetter = String.fromCharCode(65 + belongsToOther.groupIdx);
         setGridFeedback({
           tone: 'close',
-          text: `Chủ đề ${targetLetter} mới khớp ${targetOverlap}/4 từ — nhưng 4 từ này đang trùng khớp với Chủ đề ${otherLetter}!`,
+          text: copy.grid.wrongTargetOverlap(targetLetter, targetOverlap, otherLetter),
         });
       } else if (targetOverlap === 3) {
         setGridFeedback({
           tone: 'close',
-          text: `Sát nút! Chủ đề ${targetLetter} (${targetGroup.categoryTitle}) đã khớp 3/4 từ — chỉ lệch 1 từ thôi.`,
+          text: copy.grid.nearTarget(targetLetter, targetGroup.categoryTitle),
         });
       } else {
         setGridFeedback({
           tone: 'error',
-          text: `Chưa khớp Chủ đề ${targetLetter} (${targetGroup.categoryTitle}): chỉ có ${targetOverlap}/4 từ thuộc chủ đề này.`,
+          text: copy.grid.missTarget(targetLetter, targetGroup.categoryTitle, targetOverlap),
         });
       }
       return;
@@ -1869,7 +1870,7 @@ export function LobbyScreen({ onOpenRoom }: { onOpenRoom?: () => void } = {}) {
         mistakes: [
           {
             itemKey: `grid:${activeGrid.id}:mix`,
-            label: `Lệch nhóm "${bestGroupTitle}"`,
+            label: copy.grid.missGroupTrap(bestGroupTitle),
           },
         ],
       });
@@ -1878,17 +1879,17 @@ export function LobbyScreen({ onOpenRoom }: { onOpenRoom?: () => void } = {}) {
     if (nextMistakes === 0) {
       setGridFeedback({
         tone: 'error',
-        text: 'Đã hết 4 lượt thử. Bạn có thể bấm "Xem đáp án" để đọc giải thích hoặc "Chơi lại bàn này".',
+        text: copy.grid.outOfTries,
       });
     } else if (bestOverlap === 3) {
       setGridFeedback({
         tone: 'close',
-        text: 'Chỉ thiếu 1 từ nữa thôi! (3/4 từ đang cùng một chủ đề)',
+        text: copy.grid.oneAway,
       });
     } else {
       setGridFeedback({
         tone: 'error',
-        text: `Chưa khớp cùng chủ đề nào (nhiều nhất mới trùng ${bestOverlap}/4 từ). Hãy chọn 1 Chủ đề A–D làm đích để dễ đối chiếu.`,
+        text: copy.grid.noMatch(bestOverlap),
       });
     }
   };
@@ -1910,7 +1911,7 @@ export function LobbyScreen({ onOpenRoom }: { onOpenRoom?: () => void } = {}) {
     setSelectedGridWords([targetGroup.words[0], targetGroup.words[1]]);
     setGridFeedback({
       tone: 'neutral',
-      text: `Gợi ý 2 từ thuộc Chủ đề ${letter} (${targetGroup.categoryTitle}). Hãy tìm 2 từ còn lại.`,
+      text: copy.grid.hintTwo(letter, targetGroup.categoryTitle),
     });
   };
 
@@ -1921,7 +1922,7 @@ export function LobbyScreen({ onOpenRoom }: { onOpenRoom?: () => void } = {}) {
     setSelectedThemeIdx(null);
     setGridFeedback({
       tone: 'neutral',
-      text: 'Đã mở toàn bộ 4 chủ đề kèm giải thích chi tiết.',
+      text: copy.grid.revealedAll,
     });
   };
 
@@ -1946,7 +1947,7 @@ export function LobbyScreen({ onOpenRoom }: { onOpenRoom?: () => void } = {}) {
     const canonical = activeTri.answer.trim().toUpperCase();
 
     if (!normalized) {
-      setTriFeedback('Hãy chọn một thẻ ứng viên hoặc nhập từ khóa vào ô trống.');
+      setTriFeedback(copy.tri.emptyInput);
       return;
     }
 
@@ -1966,8 +1967,8 @@ export function LobbyScreen({ onOpenRoom }: { onOpenRoom?: () => void } = {}) {
       }
       setTriFeedback(
         alreadySolved
-          ? `Chính xác: ${activeTri.answer} (${activeTri.ipa}).`
-          : `Chính xác: ${activeTri.answer} (${activeTri.ipa})! +80 điểm và +1 Chuỗi.`,
+          ? copy.tri.correctAlready(activeTri.answer, activeTri.ipa)
+          : copy.tri.correctFirst(activeTri.answer, activeTri.ipa),
       );
       if (!alreadySolved) {
         persistProgress((prev) => ({
@@ -2008,9 +2009,7 @@ export function LobbyScreen({ onOpenRoom }: { onOpenRoom?: () => void } = {}) {
       setWrongTriCandidates((prev) =>
         prev.includes(trimmed) ? prev : [...prev, trimmed],
       );
-      setTriFeedback(
-        `"${trimmed}" chưa khớp cả 3 ngữ cảnh. Thử đối chiếu nghĩa ở cả 3 câu nhé.`,
-      );
+      setTriFeedback(copy.tri.wrongInput(trimmed));
       if (roomSnapshot?.phase === 'live') {
         reportRoomAttempt({
           score: 10,
@@ -2019,7 +2018,7 @@ export function LobbyScreen({ onOpenRoom }: { onOpenRoom?: () => void } = {}) {
           mistakes: [
             {
               itemKey: `tri:${activeTri.id}:${trimmed.toLowerCase()}`,
-              label: `Nhầm "${trimmed}" thay vì "${activeTri.answer}"`,
+              label: copy.tri.wrongTrap(trimmed, activeTri.answer),
             },
           ],
         });
@@ -2073,11 +2072,11 @@ export function LobbyScreen({ onOpenRoom }: { onOpenRoom?: () => void } = {}) {
 
   const shareText = [
     `${SITE_CONFIG.name} (${activeTrack.label}) — ${SITE_CONFIG.url}`,
-    `Khoa: ${activeTrack.facultyTag}`,
-    `Đã giải: ${trackSolvedCount}/${trackTotalCount} | Chuỗi: ${progress.streak} | ${progress.score} điểm`,
-    `01 Thang từ: ${ladderGridRow}`,
-    `02 Chủ đề 4x4: ${connGridRow}`,
-    `03 Đa nghĩa: ${triGridRow}`,
+    `${activeTrack.facultyTag}`,
+    copy.modals.shareSummary(trackSolvedCount, trackTotalCount, progress.streak, progress.score),
+    copy.modals.shareLadderRow(ladderGridRow),
+    copy.modals.shareGridRow(connGridRow),
+    copy.modals.shareTriRow(triGridRow),
   ].join('\n');
 
   const todayRecord = todayDaily ? dailyProgress.history[todayDaily.dateKey] : undefined;
@@ -2108,10 +2107,10 @@ export function LobbyScreen({ onOpenRoom }: { onOpenRoom?: () => void } = {}) {
   };
 
   const modeTabs = [
-    { id: 'sculpt' as const, label: 'Nặn câu sống', Icon: ToHeStickIcon, featured: true },
-    { id: 'ladder' as const, label: 'Thang từ', Icon: ToHeStickIcon, featured: false },
-    { id: 'grid' as const, label: 'Nối chủ đề', Icon: ToHeDoughOrbitIcon, featured: false },
-    { id: 'tricontext' as const, label: 'Đa nghĩa', Icon: ToHeCarpIcon, featured: false },
+    { id: 'sculpt' as const, label: copy.modes.sculpt, Icon: ToHeStickIcon, featured: true },
+    { id: 'ladder' as const, label: copy.modes.ladder, Icon: ToHeStickIcon, featured: false },
+    { id: 'grid' as const, label: copy.modes.grid, Icon: ToHeDoughOrbitIcon, featured: false },
+    { id: 'tricontext' as const, label: copy.modes.tricontext, Icon: ToHeCarpIcon, featured: false },
   ];
 
   const previewTriWord =
@@ -2176,11 +2175,11 @@ export function LobbyScreen({ onOpenRoom }: { onOpenRoom?: () => void } = {}) {
           <div className="flex min-w-0 items-center gap-2">
             <Radio className="size-4 shrink-0 text-[#E11D48] animate-live-beacon" aria-hidden="true" />
             <span className="font-mono font-black text-[#9F1239]">
-              Phòng #{roomSnapshot.pin}
+              {copy.roomBanner.roomPin(roomSnapshot.pin)}
             </span>
             <span className="inline-flex items-center gap-1 rounded-full bg-white px-2 py-0.5 font-mono font-bold tabular-nums text-[#E11D48]">
               <Timer className="size-3.5" aria-hidden="true" />
-              Còn {liveRoomRemainingSec}s
+              {copy.roomBanner.remaining(liveRoomRemainingSec)}
             </span>
             <span className="hidden truncate font-semibold text-[#0F172A] sm:inline">
               {roomSnapshot.topic}
@@ -2196,7 +2195,7 @@ export function LobbyScreen({ onOpenRoom }: { onOpenRoom?: () => void } = {}) {
               className="inline-flex min-h-8 shrink-0 cursor-pointer items-center gap-1 rounded-full border border-[#E11D48] bg-white px-3 py-1 text-[11px] font-bold text-[#E11D48] transition-colors hover:bg-[#E11D48] hover:text-white"
             >
               <Trophy className="size-3.5" aria-hidden="true" />
-              <span>Bảng điểm &amp; Bẫy</span>
+              <span>{copy.roomBanner.scoreboardBtn}</span>
             </button>
           )}
         </div>
@@ -2235,10 +2234,10 @@ export function LobbyScreen({ onOpenRoom }: { onOpenRoom?: () => void } = {}) {
                 {activeTrack.facultyTag} · {activeFigurine.culturalMotif}
               </p>
               <p className="mt-0.5 text-[11px] text-[#475569] tabular-nums">
-                Đã giải <strong className="text-[#0F172A]">{trackSolvedCount}/{trackTotalCount}</strong>
-                {' · '}Chuỗi <strong className="text-[#0F172A]">{progress.streak}</strong>
+                {copy.stats.solvedLabel} <strong className="text-[#0F172A]">{trackSolvedCount}/{trackTotalCount}</strong>
+                {' · '}{copy.stats.streakLabel} <strong className="text-[#0F172A]">{progress.streak}</strong>
                 {' · '}
-                <strong className="text-[#1D4ED8]">{progress.score}đ</strong>
+                <strong className="text-[#1D4ED8]">{progress.score}{copy.stats.scoreUnit}</strong>
               </p>
             </div>
           </div>
@@ -2262,7 +2261,7 @@ export function LobbyScreen({ onOpenRoom }: { onOpenRoom?: () => void } = {}) {
                   ) : (
                     <Calendar className="size-3.5 text-[#E11D48]" aria-hidden="true" />
                   )}
-                  <span>Tò He Hôm Nay #{todayDaily.challengeNumber}</span>
+                  <span>{copy.stats.dailyBtn(todayDaily.challengeNumber)}</span>
                   {dailyProgress.streak > 0 && (
                     <span className="inline-flex items-center gap-0.5 rounded-full bg-white px-1.5 py-0.5 font-mono text-[10px] font-black text-[#D97706]">
                       <Flame className="size-3" aria-hidden="true" />
@@ -2277,8 +2276,8 @@ export function LobbyScreen({ onOpenRoom }: { onOpenRoom?: () => void } = {}) {
                       playButtonPress();
                       setDailyShareOpen(true);
                     }}
-                    title="Mở thẻ khoe Tò He Hôm Nay"
-                    aria-label="Mở thẻ khoe Tò He Hôm Nay"
+                    title={copy.stats.dailyCardAria}
+                    aria-label={copy.stats.dailyCardAria}
                     className="inline-flex size-9 cursor-pointer items-center justify-center rounded-full border border-[#A7F3D0] bg-[#ECFDF5] text-[#065F46] transition-colors hover:bg-[#DCFCE7]"
                   >
                     <Sparkles className="size-3.5" aria-hidden="true" />
@@ -2296,12 +2295,12 @@ export function LobbyScreen({ onOpenRoom }: { onOpenRoom?: () => void } = {}) {
               className="inline-flex min-h-9 cursor-pointer items-center gap-1.5 rounded-full border border-[#E2DFD5] bg-[#F7F5EE] px-3 py-1 text-xs font-bold text-[#0F172A] transition-colors hover:border-[#1D4ED8] hover:text-[#1D4ED8] focus-visible:outline-2 focus-visible:outline-[#1D4ED8]"
             >
               <Layers className="size-3.5 text-[#D97706]" aria-hidden="true" />
-              <span>Mẹt Tò He ({unlockedFacultyCount}/6)</span>
+              <span>{copy.stats.metBtn(unlockedFacultyCount)}</span>
             </button>
 
             {[
               {
-                label: 'Cách chơi',
+                label: copy.stats.howTo,
                 icon: HelpCircle,
                 open: () => {
                   playButtonPress();
@@ -2309,7 +2308,7 @@ export function LobbyScreen({ onOpenRoom }: { onOpenRoom?: () => void } = {}) {
                 },
               },
               {
-                label: 'Chia sẻ kết quả',
+                label: copy.stats.shareResult,
                 icon: Share2,
                 open: () => {
                   playButtonPress();
@@ -2333,7 +2332,7 @@ export function LobbyScreen({ onOpenRoom }: { onOpenRoom?: () => void } = {}) {
 
         {/* Compact 6-Faculty Figurine Selector Strip */}
         <nav
-          aria-label="Chọn ngôn ngữ chuyên ngành Festival"
+          aria-label={copy.nav.facultySelectAria}
           className="grid grid-cols-3 gap-1.5 sm:grid-cols-6"
         >
           {ULIS_FACULTY_TRACKS.map((track) => {
@@ -2387,12 +2386,12 @@ export function LobbyScreen({ onOpenRoom }: { onOpenRoom?: () => void } = {}) {
 
         {/* Mode Tabs & Puzzle Stepper */}
         <div
-          aria-label="Điều khiển chế độ chơi"
+          aria-label={copy.nav.modeControlsAria}
           className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between"
         >
           <div
             role="tablist"
-            aria-label="Chế độ chơi Tò He"
+            aria-label={copy.nav.modeTabsAria}
             className="grid w-full grid-cols-2 gap-1 rounded-xl bg-[#EFECE3] p-1 sm:w-auto sm:grid-cols-4 sm:min-w-[460px]"
           >
             {modeTabs.map((tab) => {
@@ -2431,7 +2430,7 @@ export function LobbyScreen({ onOpenRoom }: { onOpenRoom?: () => void } = {}) {
             <div className="flex items-center justify-between gap-2 text-xs text-[#475569] sm:justify-end">
               <span className="inline-flex items-center gap-1.5 rounded-full border border-[#FECDD3] bg-[#FFF1F2] px-3 py-1 font-semibold text-[#BE123C]">
                 <Sparkles className="size-3.5 shrink-0" aria-hidden="true" />
-                <span>Đột phá mới · Kéo 5 màu nặn câu đời thực</span>
+                <span>{copy.nav.breakthroughTag}</span>
               </span>
             </div>
           ) : (
@@ -2440,7 +2439,7 @@ export function LobbyScreen({ onOpenRoom }: { onOpenRoom?: () => void } = {}) {
               type="button"
               onClick={() => handleJumpStep(currentStepMeta.index - 1)}
               disabled={currentStepMeta.total <= 1}
-              aria-label="Câu trước"
+              aria-label={copy.nav.prevPuzzleAria}
               className={STEP_BTN}
             >
               <ChevronLeft className="size-4" aria-hidden="true" />
@@ -2452,16 +2451,16 @@ export function LobbyScreen({ onOpenRoom }: { onOpenRoom?: () => void } = {}) {
                 </span>
                 {' · '}{currentStepMeta.category}
                 {currentStepMeta.isSolved && (
-                  <span className="font-semibold text-[#065F46]"> · Xong</span>
+                  <span className="font-semibold text-[#065F46]"> · {copy.stats.solvedLabel}</span>
                 )}
               </p>
-              <div className="flex flex-wrap items-center justify-center gap-1" aria-label="Chọn nhanh câu đố">
+              <div className="flex flex-wrap items-center justify-center gap-1" aria-label={copy.nav.quickSelectAria}>
                 {currentStepMeta.ids.map((id, idx) => (
                   <button
                     key={id}
                     type="button"
                     onClick={() => handleJumpStep(idx)}
-                    aria-label={`Chuyển đến câu ${idx + 1}`}
+                    aria-label={copy.nav.jumpToPuzzleAria(idx + 1)}
                     aria-current={idx === currentStepMeta.index ? 'step' : undefined}
                     className={cn(
                       'h-1.5 cursor-pointer rounded-full transition-[width,background-color] duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1D4ED8]',
@@ -2479,7 +2478,7 @@ export function LobbyScreen({ onOpenRoom }: { onOpenRoom?: () => void } = {}) {
               type="button"
               onClick={() => handleJumpStep(currentStepMeta.index + 1)}
               disabled={currentStepMeta.total <= 1}
-              aria-label="Câu tiếp"
+              aria-label={copy.nav.nextPuzzleAria}
               className={STEP_BTN}
             >
               <ChevronRight className="size-4" aria-hidden="true" />
@@ -2522,9 +2521,9 @@ export function LobbyScreen({ onOpenRoom }: { onOpenRoom?: () => void } = {}) {
         />
       )}
 
-      {/* MODE 1: Thang từ */}
+      {/* MODE 1: Word Ladder */}
       {activeMode === 'ladder' && activeLadder && (
-        <section aria-label="Thang từ sắc thái A2 đến C2" className="grid grid-cols-1 gap-4 lg:grid-cols-12 lg:items-start">
+        <section aria-label={copy.ladder.sectionAria} className="grid grid-cols-1 gap-4 lg:grid-cols-12 lg:items-start">
           <div
             className={cn(
               'bento-card space-y-3 p-4 sm:p-5 lg:col-span-7',
@@ -2538,7 +2537,7 @@ export function LobbyScreen({ onOpenRoom }: { onOpenRoom?: () => void } = {}) {
                     {activeLadder.title}
                   </h1>
                   {isActivePuzzleVerified && (
-                    <ToHeSealStamp label="Đã thẩm định Festival" tone="emerald" />
+                    <ToHeSealStamp label={copy.ladder.verifiedStamp} tone="emerald" />
                   )}
                 </div>
                 <p className="text-xs text-[#475569]">{activeModeHint}</p>
@@ -2553,7 +2552,7 @@ export function LobbyScreen({ onOpenRoom }: { onOpenRoom?: () => void } = {}) {
                 )}
               >
                 {showQuickHints ? <Eye className="size-4" aria-hidden="true" /> : <EyeOff className="size-4" aria-hidden="true" />}
-                <span>Gợi ý nghĩa Việt</span>
+                <span>{copy.ladder.meaningHintBtn}</span>
               </button>
             </div>
 
@@ -2585,7 +2584,7 @@ export function LobbyScreen({ onOpenRoom }: { onOpenRoom?: () => void } = {}) {
                         <span className={cn('inline-flex rounded-md px-1.5 py-0.5 font-mono text-[11px] font-bold leading-none', CEFR_BADGE_CLASS[slotCefr])}>
                           {slotCefr}
                         </span>
-                        <span className="mt-1 hidden text-[11px] font-semibold text-[#475569] sm:block">{CEFR_ANCHOR_LABEL[slotCefr]}</span>
+                        <span className="mt-1 hidden text-[11px] font-semibold text-[#475569] sm:block">{copy.cefrLabels[slotCefr]}</span>
                       </div>
 
                       {!placedWord ? (
@@ -2594,7 +2593,7 @@ export function LobbyScreen({ onOpenRoom }: { onOpenRoom?: () => void } = {}) {
                           onClick={() => handleTapSlot(idx)}
                           className="min-h-11 flex-1 cursor-pointer touch-manipulation rounded-xl px-2 text-left text-xs font-medium text-[#64748B] hover:text-[#1D4ED8] focus-visible:outline-2 focus-visible:outline-[#1D4ED8]"
                         >
-                          {isSelected ? 'Chạm thẻ ở khay từ để đặt' : `Chọn ô ${slotCefr}`}
+                          {isSelected ? copy.slot.tapToPlace : copy.slot.selectSlot(slotCefr)}
                         </button>
                       ) : (
                         <>
@@ -2621,6 +2620,7 @@ export function LobbyScreen({ onOpenRoom }: { onOpenRoom?: () => void } = {}) {
                             isExact={isExact}
                             ladderRevealed={ladderRevealed}
                             trackId={activeTrackId}
+                            slotCopy={copy.slot}
                             onSwap={swapPlacedPositions}
                             onReturn={handleReturnWordToBank}
                           />
@@ -2655,10 +2655,10 @@ export function LobbyScreen({ onOpenRoom }: { onOpenRoom?: () => void } = {}) {
               <div className="min-w-0 flex-1 space-y-1.5">
                 <div className="flex flex-wrap items-center justify-between gap-1">
                   <p className="text-xs font-bold text-[#0F172A]">
-                    Nặn Tò He sắc thái ({placedCount}/5 bậc)
+                    {copy.ladder.sculptHeading(placedCount)}
                   </p>
                   {ladderRevealed && exactMatchedCount === 5 && (
-                    <ToHeSealStamp label="Đã Nặn" tone="crimson" />
+                    <ToHeSealStamp label={copy.ladder.sculptedStamp} tone="crimson" />
                   )}
                 </div>
                 <div className="grid grid-cols-5 gap-1">
@@ -2700,7 +2700,7 @@ export function LobbyScreen({ onOpenRoom }: { onOpenRoom?: () => void } = {}) {
                   })}
                 </div>
                 <p className="text-[10px] leading-tight text-[#475569]">
-                  Nặn trên que tre bằng 5 sắc màu thảo mộc (bột gạo, lá chàm, hoa hòe, quả gấc, lam cổ).
+                  {copy.ladder.clayCaption}
                 </p>
               </div>
             </div>
@@ -2708,10 +2708,10 @@ export function LobbyScreen({ onOpenRoom }: { onOpenRoom?: () => void } = {}) {
             {!ladderRevealed && (
               <div className="space-y-2">
                 <p className="text-xs font-bold uppercase tracking-wider text-[#475569]">
-                  Khay từ cần xếp ({bankWords.length})
+                  {copy.ladder.bankHeading(bankWords.length)}
                 </p>
                 {bankWords.length > 0 ? (
-                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-1" aria-label="Khay từ">
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-1" aria-label={copy.ladder.bankAria}>
                     {bankWords.map((word) => (
                       <div
                         key={word.word}
@@ -2738,8 +2738,8 @@ export function LobbyScreen({ onOpenRoom }: { onOpenRoom?: () => void } = {}) {
                             playTileTap();
                             speakInLanguage(word.word, activeTrackId);
                           }}
-                          aria-label={`Phát âm ${word.word}`}
-                          title="Nghe phát âm bản ngữ"
+                          aria-label={copy.slot.speakAria(word.word)}
+                          title={copy.slot.speakTitle}
                           className={cn(ICON_BTN, 'shrink-0 text-[#1D4ED8]')}
                         >
                           <Volume2 className="size-4" aria-hidden="true" />
@@ -2749,7 +2749,7 @@ export function LobbyScreen({ onOpenRoom }: { onOpenRoom?: () => void } = {}) {
                   </div>
                 ) : (
                   <p className="rounded-xl bg-[#F7F5EE] px-3 py-2.5 text-xs font-medium text-[#475569]">
-                    Đã xếp đủ 5 từ. Bấm &ldquo;Kiểm tra thứ tự&rdquo; bên dưới.
+                    {copy.ladder.readyHint}
                   </p>
                 )}
               </div>
@@ -2761,7 +2761,7 @@ export function LobbyScreen({ onOpenRoom }: { onOpenRoom?: () => void } = {}) {
 
             {ladderRevealed && (
               <p className="rounded-xl bg-[#EFF6FF] p-3 text-xs leading-relaxed text-[#334155]">
-                <strong className="text-[#1D4ED8]">Điểm rút ra: </strong>
+                <strong className="text-[#1D4ED8]">{copy.ladder.takeawayLabel}</strong>
                 {activeLadder.takeaway}
               </p>
             )}
@@ -2771,6 +2771,7 @@ export function LobbyScreen({ onOpenRoom }: { onOpenRoom?: () => void } = {}) {
                 puzzleId={activeLadder.id}
                 submittedChoice={feedbackByPuzzle[activeLadder.id]}
                 onSubmit={handleSubmitFeedbackPulse}
+                copy={copy.feedbackPulse}
               />
             )}
 
@@ -2785,7 +2786,7 @@ export function LobbyScreen({ onOpenRoom }: { onOpenRoom?: () => void } = {}) {
                     disabled={!allSlotsFilled}
                     className={cn(ACT_MAIN, 'w-full')}
                   >
-                    Kiểm tra thứ tự
+                    {copy.ladder.checkBtn}
                   </Button>
                   <div className="grid grid-cols-3 gap-2">
                     <Button
@@ -2797,7 +2798,7 @@ export function LobbyScreen({ onOpenRoom }: { onOpenRoom?: () => void } = {}) {
                       className={cn(ACT, 'px-2')}
                     >
                       <RotateCcw className="size-3.5" aria-hidden="true" />
-                      <span>Đặt lại</span>
+                      <span>{copy.ladder.resetBtn}</span>
                     </Button>
                     <Button
                       variant="outline"
@@ -2807,7 +2808,7 @@ export function LobbyScreen({ onOpenRoom }: { onOpenRoom?: () => void } = {}) {
                       }}
                       className={cn(ACT, 'px-2')}
                     >
-                      Gợi ý 1 bậc
+                      {copy.ladder.hintBtn}
                     </Button>
                     <Button
                       variant="secondary"
@@ -2817,7 +2818,7 @@ export function LobbyScreen({ onOpenRoom }: { onOpenRoom?: () => void } = {}) {
                       }}
                       className={cn(ACT, 'px-2')}
                     >
-                      Đáp án
+                      {copy.ladder.answerBtn}
                     </Button>
                   </div>
                 </>
@@ -2832,7 +2833,7 @@ export function LobbyScreen({ onOpenRoom }: { onOpenRoom?: () => void } = {}) {
                     className={ACT}
                   >
                     <RotateCcw className="size-3.5" aria-hidden="true" />
-                    <span>Chơi lại</span>
+                    <span>{copy.ladder.replayBtn}</span>
                   </Button>
                   <Button
                     onClick={() => {
@@ -2841,7 +2842,7 @@ export function LobbyScreen({ onOpenRoom }: { onOpenRoom?: () => void } = {}) {
                     }}
                     className={ACT_MAIN}
                   >
-                    <span>Câu tiếp</span>
+                    <span>{copy.ladder.nextBtn}</span>
                     <ArrowRight className="size-4" aria-hidden="true" />
                   </Button>
                 </div>
@@ -2851,22 +2852,22 @@ export function LobbyScreen({ onOpenRoom }: { onOpenRoom?: () => void } = {}) {
         </section>
       )}
 
-      {/* MODE 2: Nối chủ đề 4x4 */}
+      {/* MODE 2: Topic Grid 4x4 */}
       {activeMode === 'grid' && activeGrid && (
-        <section aria-label="Ghép nhóm 4 chủ đề và ma trận 16 từ" className="grid grid-cols-1 gap-4 lg:grid-cols-12 lg:items-start">
+        <section aria-label={copy.grid.sectionAria} className="grid grid-cols-1 gap-4 lg:grid-cols-12 lg:items-start">
           <div className="bento-card space-y-3 p-4 sm:p-5 lg:col-span-5">
             <div className="flex items-start justify-between gap-2">
               <div className="min-w-0 space-y-1">
                 <div className="flex flex-wrap items-center gap-2">
                   <h1 className="text-base font-bold tracking-tight text-[#0F172A] sm:text-lg">{activeGrid.title}</h1>
                   {isActivePuzzleVerified && (
-                    <ToHeSealStamp label="Đã thẩm định Festival" tone="emerald" />
+                    <ToHeSealStamp label={copy.grid.verifiedStamp} tone="emerald" />
                   )}
                 </div>
                 <p className="text-xs text-[#475569]">{activeModeHint}</p>
               </div>
               <p className="shrink-0 text-xs font-semibold text-[#475569] tabular-nums">
-                Thử <span className="font-mono font-bold text-[#E11D48]">{mistakesLeft}/4</span>
+                {copy.grid.triesLabel} <span className="font-mono font-bold text-[#E11D48]">{mistakesLeft}/4</span>
               </p>
             </div>
 
@@ -2925,6 +2926,7 @@ export function LobbyScreen({ onOpenRoom }: { onOpenRoom?: () => void } = {}) {
                 puzzleId={activeGrid.id}
                 submittedChoice={feedbackByPuzzle[activeGrid.id]}
                 onSubmit={handleSubmitFeedbackPulse}
+                copy={copy.feedbackPulse}
               />
             )}
 
@@ -2940,7 +2942,7 @@ export function LobbyScreen({ onOpenRoom }: { onOpenRoom?: () => void } = {}) {
                       disabled={selectedGridWords.length !== 4}
                       className={cn(ACT_MAIN, 'w-full tabular-nums')}
                     >
-                      Kiểm tra ({selectedGridWords.length}/4)
+                      {copy.grid.checkBtn(selectedGridWords.length)}
                     </Button>
                   ) : (
                     <Button
@@ -2951,7 +2953,7 @@ export function LobbyScreen({ onOpenRoom }: { onOpenRoom?: () => void } = {}) {
                       }}
                       className={cn(ACT_MAIN, 'w-full')}
                     >
-                      Xem đáp án
+                      {copy.grid.showAnswerBtn}
                     </Button>
                   )}
                   <div className="grid grid-cols-3 gap-2">
@@ -2964,7 +2966,7 @@ export function LobbyScreen({ onOpenRoom }: { onOpenRoom?: () => void } = {}) {
                       className={cn(ACT, 'px-2')}
                     >
                       <Shuffle className="size-3.5" aria-hidden="true" />
-                      <span>Xáo trộn</span>
+                      <span>{copy.grid.shuffleBtn}</span>
                     </Button>
                     <Button
                       variant="outline"
@@ -2976,7 +2978,7 @@ export function LobbyScreen({ onOpenRoom }: { onOpenRoom?: () => void } = {}) {
                       disabled={selectedGridWords.length === 0}
                       className={cn(ACT, 'px-2')}
                     >
-                      Bỏ chọn
+                      {copy.grid.deselectBtn}
                     </Button>
                     <Button
                       variant="outline"
@@ -2987,7 +2989,7 @@ export function LobbyScreen({ onOpenRoom }: { onOpenRoom?: () => void } = {}) {
                       disabled={mistakesLeft <= 0}
                       className={cn(ACT, 'px-2')}
                     >
-                      Gợi ý 2 từ
+                      {copy.grid.hintBtn}
                     </Button>
                   </div>
                 </>
@@ -3002,7 +3004,7 @@ export function LobbyScreen({ onOpenRoom }: { onOpenRoom?: () => void } = {}) {
                     className={ACT}
                   >
                     <RotateCcw className="size-3.5" aria-hidden="true" />
-                    <span>Chơi lại</span>
+                    <span>{copy.grid.replayBtn}</span>
                   </Button>
                   <Button
                     onClick={() => {
@@ -3011,7 +3013,7 @@ export function LobbyScreen({ onOpenRoom }: { onOpenRoom?: () => void } = {}) {
                     }}
                     className={ACT_MAIN}
                   >
-                    <span>Bàn tiếp</span>
+                    <span>{copy.grid.nextBoardBtn}</span>
                     <ArrowRight className="size-4" aria-hidden="true" />
                   </Button>
                 </div>
@@ -3021,7 +3023,7 @@ export function LobbyScreen({ onOpenRoom }: { onOpenRoom?: () => void } = {}) {
 
           <div className="bento-card p-4 sm:p-5 lg:col-span-7">
             <p className="mb-2.5 text-xs font-bold uppercase tracking-wider text-[#475569]">
-              Chọn 4 từ cùng chủ đề ({remainingGridWords.length} thẻ)
+              {copy.grid.pickFourHeading(remainingGridWords.length)}
             </p>
             {remainingGridWords.length > 0 ? (
               <div className={cn('grid grid-cols-4 gap-2 sm:gap-2.5 lg:gap-3', isGridShaking && 'animate-shake')}>
@@ -3045,22 +3047,22 @@ export function LobbyScreen({ onOpenRoom }: { onOpenRoom?: () => void } = {}) {
               </div>
             ) : (
               <p className="rounded-xl bg-[#ECFDF5] px-4 py-6 text-center text-sm font-semibold text-[#065F46]">
-                Đã giải xong cả 4 nhóm từ của bàn này!
+                {copy.grid.allSolvedMsg}
               </p>
             )}
           </div>
         </section>
       )}
 
-      {/* MODE 3: Đa nghĩa */}
+      {/* MODE 3: Tri-Context */}
       {activeMode === 'tricontext' && activeTri && (
-        <section aria-label="1 từ 3 ngữ cảnh" className="grid grid-cols-1 gap-4 lg:grid-cols-12 lg:items-start">
+        <section aria-label={copy.tri.sectionAria} className="grid grid-cols-1 gap-4 lg:grid-cols-12 lg:items-start">
           <div className="bento-card space-y-3 p-4 sm:p-5 lg:col-span-7">
             <div className="space-y-1">
               <div className="flex flex-wrap items-center gap-2">
-                <h1 className="text-base font-bold tracking-tight text-[#0F172A] sm:text-lg">Điền 1 từ phù hợp cho cả 3 ngữ cảnh</h1>
+                <h1 className="text-base font-bold tracking-tight text-[#0F172A] sm:text-lg">{copy.tri.heading}</h1>
                 {isActivePuzzleVerified && (
-                  <ToHeSealStamp label="Đã thẩm định Festival" tone="emerald" />
+                  <ToHeSealStamp label={copy.tri.verifiedStamp} tone="emerald" />
                 )}
               </div>
               <p className="text-xs text-[#475569]">{activeModeHint}</p>
@@ -3071,7 +3073,7 @@ export function LobbyScreen({ onOpenRoom }: { onOpenRoom?: () => void } = {}) {
                 const parts = item.sentenceWithBlank.split(/_{3,}/);
                 return (
                   <div key={`${item.domain}-${sIdx}`} className="rounded-xl bg-[#FCFBF7] p-3.5">
-                    <p className="text-[11px] font-bold text-[#1D4ED8]">Câu {sIdx + 1} · {item.domain}</p>
+                    <p className="text-[11px] font-bold text-[#1D4ED8]">{copy.tri.sentenceLabel(sIdx + 1, item.domain)}</p>
                     <p className="mt-1 text-sm font-medium leading-relaxed text-[#0F172A]">
                       {parts[0]}
                       <span
@@ -3092,7 +3094,7 @@ export function LobbyScreen({ onOpenRoom }: { onOpenRoom?: () => void } = {}) {
                     </p>
                     {triStatus !== 'idle' && (
                       <p className="mt-1.5 text-xs text-[#475569]">
-                        <strong className="text-[#0F172A]">Nghĩa trong câu: </strong>
+                        <strong className="text-[#0F172A]">{copy.tri.meaningLabel}</strong>
                         {item.meaningInContextVi}
                       </p>
                     )}
@@ -3105,14 +3107,14 @@ export function LobbyScreen({ onOpenRoom }: { onOpenRoom?: () => void } = {}) {
           <div className="bento-card space-y-3 p-4 sm:p-5 lg:col-span-5">
             {triShowHint && (
               <p className="rounded-xl bg-[#FFFBEB] px-3 py-2 text-xs text-[#92400E]">
-                <strong>Gợi ý ({activeTri.answer[0]}{'_'.repeat(Math.max(1, activeTri.answer.length - 1))}):</strong>{' '}
+                <strong>{copy.tri.hintLabel(`${activeTri.answer[0]}${'_'.repeat(Math.max(1, activeTri.answer.length - 1))}`)}</strong>{' '}
                 {activeTri.hintVi}
               </p>
             )}
 
             {triStatus === 'idle' && (
               <div className="space-y-2.5">
-                <p className="text-xs font-bold uppercase tracking-wider text-[#475569]">Chọn từ ứng viên</p>
+                <p className="text-xs font-bold uppercase tracking-wider text-[#475569]">{copy.tri.candidatesHeading}</p>
                 <div className={cn('grid grid-cols-2 gap-2', isTriShaking && 'animate-shake')}>
                   {activeTri.candidates.map((cand) => {
                     const isPicked = triInput.trim().toUpperCase() === cand.trim().toUpperCase();
@@ -3150,8 +3152,8 @@ export function LobbyScreen({ onOpenRoom }: { onOpenRoom?: () => void } = {}) {
                       submitTriGuess(triInput);
                     }
                   }}
-                  placeholder={`Hoặc gõ từ (${activeTri.answer.length} ký tự)...`}
-                  aria-label="Nhập từ khóa đáp án"
+                  placeholder={copy.tri.inputPlaceholder(activeTri.answer.length)}
+                  aria-label={copy.tri.inputAria}
                   className="font-mono"
                 />
               </div>
@@ -3171,7 +3173,7 @@ export function LobbyScreen({ onOpenRoom }: { onOpenRoom?: () => void } = {}) {
                   <button
                     type="button"
                     onClick={() => speakInLanguage(activeTri.answer, activeTrackId)}
-                    aria-label={`Phát âm ${activeTri.answer}`}
+                    aria-label={copy.tri.speakAria(activeTri.answer)}
                     className="inline-flex size-9 cursor-pointer items-center justify-center rounded-full bg-white text-[#1D4ED8] hover:bg-[#DBEAFE] focus-visible:outline-2 focus-visible:outline-[#1D4ED8]"
                   >
                     <Volume2 className="size-4" aria-hidden="true" />
@@ -3186,6 +3188,7 @@ export function LobbyScreen({ onOpenRoom }: { onOpenRoom?: () => void } = {}) {
                 puzzleId={activeTri.id}
                 submittedChoice={feedbackByPuzzle[activeTri.id]}
                 onSubmit={handleSubmitFeedbackPulse}
+                copy={copy.feedbackPulse}
               />
             )}
 
@@ -3199,7 +3202,7 @@ export function LobbyScreen({ onOpenRoom }: { onOpenRoom?: () => void } = {}) {
                     }}
                     className={cn(ACT_MAIN, 'w-full')}
                   >
-                    Kiểm tra đáp án
+                    {copy.tri.checkBtn}
                   </Button>
                   <div className="grid grid-cols-2 gap-2">
                     <Button
@@ -3210,7 +3213,7 @@ export function LobbyScreen({ onOpenRoom }: { onOpenRoom?: () => void } = {}) {
                       }}
                       className={ACT}
                     >
-                      {triShowHint ? 'Ẩn gợi ý' : 'Gợi ý'}
+                      {triShowHint ? copy.tri.hideHint : copy.tri.showHint}
                     </Button>
                     <Button
                       variant="secondary"
@@ -3218,11 +3221,11 @@ export function LobbyScreen({ onOpenRoom }: { onOpenRoom?: () => void } = {}) {
                         playButtonPress();
                         setTriInput(activeTri.answer);
                         setTriStatus('revealed');
-                        setTriFeedback(`Đáp án: ${activeTri.answer} (${activeTri.ipa}).`);
+                        setTriFeedback(copy.tri.revealFeedback(activeTri.answer, activeTri.ipa));
                       }}
                       className={ACT}
                     >
-                      Xem đáp án
+                      {copy.tri.revealBtn}
                     </Button>
                   </div>
                 </>
@@ -3236,7 +3239,7 @@ export function LobbyScreen({ onOpenRoom }: { onOpenRoom?: () => void } = {}) {
                     className={cn(ACT_MAIN, 'w-full')}
                   >
                     <Bot className="size-4" aria-hidden="true" />
-                    <span>Luyện hội thoại AI</span>
+                    <span>{copy.tri.aiParryBtn}</span>
                   </Button>
                   <Button
                     variant="outline"
@@ -3246,7 +3249,7 @@ export function LobbyScreen({ onOpenRoom }: { onOpenRoom?: () => void } = {}) {
                     }}
                     className={cn(ACT, 'w-full')}
                   >
-                    <span>Câu tiếp theo</span>
+                    <span>{copy.tri.nextBtn}</span>
                     <ArrowRight className="size-4" aria-hidden="true" />
                   </Button>
                 </div>
@@ -3256,23 +3259,22 @@ export function LobbyScreen({ onOpenRoom }: { onOpenRoom?: () => void } = {}) {
         </section>
       )}
 
-      {/* Craft Section Part 1: Mẹt Tò He 6 Khoa (Interactive Collectible Cabinet + Artisanal Hero Banner) */}
-      <section aria-label="Mẹt Tò He 6 Khoa Festival" className="clay-stage-card overflow-hidden">
+      {/* Craft Section Part 1: 6-Faculty Tò He Tray */}
+      <section aria-label={copy.craft.sectionAria} className="clay-stage-card overflow-hidden">
         <div className="grid grid-cols-1 items-center gap-4 border-b border-[#E2DFD5] bg-[#F7F5EE] md:grid-cols-12">
           <div className="space-y-2 p-4 sm:p-5 md:col-span-7">
             <div className="flex flex-wrap items-center gap-2">
               <span className="inline-flex items-center gap-1.5 rounded-full border border-[#E11D48]/30 bg-[#FFF1F2] px-2.5 py-0.5 font-mono text-[11px] font-bold text-[#BE123C]">
                 <Award className="size-3.5" aria-hidden="true" />
-                MẸT TÒ HE DÂN GIAN · {unlockedFacultyCount}/6 ĐÃ NẶN
+                {copy.craft.eyebrow(unlockedFacultyCount)}
               </span>
             </div>
             <h2 className="font-serif text-lg font-bold tracking-tight text-[#0F172A] sm:text-xl">
-              Mẹt Tò He 6 Khoa Festival — Giải 1 bài để nặn tượng từng khoa
+              {copy.craft.heading}
             </h2>
             <p className="text-xs leading-relaxed text-[#475569]">
-              Mỗi tượng Tò He gắn trên <strong>que tre</strong> và pha từ <strong>4 màu thực vật gốc</strong>{' '}
-              thảo mộc tự nhiên (bột gạo, lá chàm, hoa hòe, quả gấc, nhọ nồi). Mở khóa tượng nào là vào thẳng
-              hội thoại <strong>AI Parry</strong> của khoa đó.
+              {copy.craft.descPrefix}<strong>{copy.craft.descBamboo}</strong>{copy.craft.descMid}<strong>{copy.craft.descPigments}</strong>{' '}
+              {copy.craft.descSuffix}<strong>{copy.craft.descParry}</strong>{copy.craft.descEnd}
             </p>
           </div>
           <div className="relative h-44 w-full overflow-hidden md:col-span-5 md:h-48">
@@ -3283,7 +3285,7 @@ export function LobbyScreen({ onOpenRoom }: { onOpenRoom?: () => void } = {}) {
                 src={TOHE_HERO_ART.webp}
                 width={TOHE_HERO_ART.width}
                 height={TOHE_HERO_ART.height}
-                alt="Xưởng nặn Tò He thủ công dân gian với que tre và 4 màu thực vật gốc"
+                alt={copy.craft.heroAlt}
                 loading="lazy"
                 decoding="async"
                 className="h-full w-full object-cover"
@@ -3300,19 +3302,20 @@ export function LobbyScreen({ onOpenRoom }: { onOpenRoom?: () => void } = {}) {
           <MetToHeGrid
             progress={progress}
             onSculptFaculty={handleSculptFacultyFromMet}
+            copy={copy.metGrid}
           />
         </div>
       </section>
 
-      {/* Craft Section Part 2: Cúp Mẹt Tò He 6 Khoa Festival (Honest Live Telemetry) + Editorial Strip */}
-      <section aria-label="Cúp Mẹt Tò He và Điểm khác biệt" className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+      {/* Craft Section Part 2: Faculty Cup + Editorial Strip */}
+      <section aria-label={copy.craft.cupSectionAria} className="grid grid-cols-1 gap-4 lg:grid-cols-12">
         {/* Left: Live Faculty Cup */}
         <div className="bento-card flex flex-col justify-between space-y-3 p-4 sm:p-5 lg:col-span-5">
           <div className="space-y-3">
             <div className="flex items-center justify-between gap-2">
               <h2 className="flex items-center gap-1.5 text-sm font-bold tracking-tight text-[#0F172A] sm:text-base">
                 <Trophy className="size-4 text-[#D97706]" aria-hidden="true" />
-                <span>Cúp Mẹt Tò He 6 Khoa Festival</span>
+                <span>{copy.craft.cupHeading}</span>
               </h2>
               <span className="rounded-full bg-[#F7F5EE] px-2 py-0.5 font-mono text-[10px] font-bold text-[#475569]">
                 {liveTelemetry.online ? 'D1 Live' : 'Offline ready'}
@@ -3344,10 +3347,10 @@ export function LobbyScreen({ onOpenRoom }: { onOpenRoom?: () => void } = {}) {
                       </div>
                       <span className="shrink-0 font-mono text-[11px] font-semibold text-[#475569] tabular-nums">
                         {row.sessions > 0
-                          ? `${row.sessions} lượt · ${row.avgScore}đ TB${row.figurinesSculpted > 0 ? ` · ${row.figurinesSculpted} tượng` : ''}`
+                          ? copy.craft.rowTelemetry(row.sessions, row.avgScore, row.figurinesSculpted)
                           : row.localSolved > 0
-                            ? `${row.localSolved} câu (máy bạn)`
-                            : 'Chưa có lượt'}
+                            ? copy.craft.rowLocal(row.localSolved)
+                            : copy.craft.rowEmpty}
                       </span>
                     </div>
                     <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#EFECE3]">
@@ -3370,18 +3373,14 @@ export function LobbyScreen({ onOpenRoom }: { onOpenRoom?: () => void } = {}) {
           <div className="space-y-1 text-xs text-[#475569]">
             <p className="font-medium text-[#0F172A]">
               {liveTelemetry.totalSessions > 0
-                ? `Dữ liệu thực tế trực tiếp: ${liveTelemetry.totalSessions} phiên luyện tập${
-                    liveTelemetry.totalFeedback > 0
-                      ? ` và ${liveTelemetry.totalFeedback} góp ý người chơi`
-                      : ''
-                  }.`
-                : 'Chơi thử & góp ý nhanh trong 3 giây để cải thiện trải nghiệm.'}
+                ? copy.craft.liveData(liveTelemetry.totalSessions, liveTelemetry.totalFeedback)
+                : copy.craft.liveDataEmpty}
             </p>
             <Link
               href="/"
               className="inline-flex items-center gap-1 font-semibold text-[#1D4ED8] underline decoration-[#BFDBFE] underline-offset-2 hover:decoration-[#1D4ED8]"
             >
-              <span>Quay lại Tiệm Tò He Craft →</span>
+              <span>{copy.craft.backToCraftBtn}</span>
             </Link>
           </div>
         </div>
@@ -3390,23 +3389,10 @@ export function LobbyScreen({ onOpenRoom }: { onOpenRoom?: () => void } = {}) {
         <div className="bento-card flex flex-col justify-between space-y-3 p-4 sm:p-5 lg:col-span-7">
           <div className="space-y-3">
             <h2 className="text-sm font-bold tracking-tight text-[#0F172A] sm:text-base">
-              Vì sao Tò He khác app học từ thông thường?
+              {copy.craft.whyHeading}
             </h2>
             <div className="grid gap-2.5 md:grid-cols-3">
-              {[
-                {
-                  title: 'Học số lượng từ → Rèn sắc thái',
-                  body: 'App phổ thông dạy bạn nói ĐƯỢC. Tò He rèn cùng một ý nói theo 5 bậc độ trang trọng — để bạn nói ĐÚNG hoàn cảnh và không bị hiểu nhầm văn hóa.',
-                },
-                {
-                  title: 'AI chat tự do → Chấm theo rubric',
-                  body: 'Mỗi lượt được chấm bằng bộ ngữ dụng học chạy dưới 5ms, không cần mạng — dùng được ngay trong lớp wifi yếu. AI lớn chỉ hỗ trợ thêm khi có key.',
-                },
-                {
-                  title: 'Học một mình → Live Showdown',
-                  body: 'Giáo viên mở phòng trên máy chiếu, học sinh quét QR bằng điện thoại — bảng điểm và bản đồ bẫy sắc thái cập nhật qua Cloudflare D1.',
-                },
-              ].map((row) => (
+              {copy.craft.editorial.map((row) => (
                 <div key={row.title} className="rounded-xl border border-[#E2DFD5]/70 bg-[#FCFBF7] p-3.5">
                   <p className="text-xs font-bold text-[#1D4ED8]">{row.title}</p>
                   <p className="mt-1 text-xs leading-relaxed text-[#475569]">
@@ -3418,19 +3404,18 @@ export function LobbyScreen({ onOpenRoom }: { onOpenRoom?: () => void } = {}) {
           </div>
 
           <p className="rounded-xl bg-[#F7F5EE] px-3.5 py-2.5 text-xs text-[#475569]">
-            <strong className="text-[#0F172A]">Mẹo:</strong> Các từ khóa màu xanh dương đều chạm
-            được để mở định nghĩa nhanh. Bật loa ở từng thẻ từ để nghe phát âm bản ngữ 6 ngôn ngữ Festival.
+            <strong className="text-[#0F172A]">{copy.craft.tipLabel}</strong> {copy.craft.tipBody}
           </p>
         </div>
       </section>
 
       <footer className="space-y-2 pt-1 text-xs text-[var(--text-secondary)]">
-        {/* Liên kết phụ chỉ hiện trên mobile — header thu gọn không chứa chúng */}
-        <nav aria-label="Liên kết phụ (mobile)" className="flex flex-wrap items-center gap-x-4 gap-y-1 sm:hidden">
+        {/* Secondary mobile links */}
+        <nav aria-label={copy.craft.mobileNavAria} className="flex flex-wrap items-center gap-x-4 gap-y-1 sm:hidden">
           {[
-            { href: '/account', label: 'Tài khoản' },
-            { href: '/profiles', label: 'Hồ sơ' },
-            { href: '/stage', label: 'Mẹt Hội Trường' },
+            { href: '/account', label: copy.craft.mobileAccount },
+            { href: '/profiles', label: copy.craft.mobileProfiles },
+            { href: '/stage', label: copy.craft.mobileStage },
           ].map(({ href, label }) => (
             <Link key={href} href={href} className="font-semibold text-[#334155] underline decoration-[#CBD5E1] underline-offset-2 hover:text-[#1D4ED8]">
               {label}
@@ -3448,59 +3433,55 @@ export function LobbyScreen({ onOpenRoom }: { onOpenRoom?: () => void } = {}) {
             className="inline-flex min-h-9 cursor-pointer items-center gap-1.5 rounded-lg px-2 font-semibold text-[#334155] underline decoration-[#CBD5E1] underline-offset-2 hover:text-[#1D4ED8] focus-visible:outline-2 focus-visible:outline-[#1D4ED8]"
           >
             <PlusCircle className="size-3.5" aria-hidden="true" />
-            <span>Soạn kịch bản</span>
+            <span>{copy.craft.questStudioBtn}</span>
           </button>
         </div>
       </footer>
 
-      {/* Coach bar "Học nhanh 60 giây" — không chặn, người chơi vẫn bấm được trang */}
+      {/* 60-second quick guide coach bar */}
       {tutorialActive && tutorialStep !== null && (
         <div
           role="status"
-          aria-label="Hướng dẫn học nhanh"
+          aria-label={copy.tutorial.aria}
           className="fixed bottom-[max(0.75rem,env(safe-area-inset-bottom))] left-3 right-3 z-40 max-w-md sm:left-6 sm:right-auto"
         >
           <div className="bento-card border-[#1D4ED8]/40 p-4 shadow-lg">
             <div className="flex items-center justify-between gap-2">
               <p className="flex items-center gap-1.5 font-mono text-[11px] font-bold uppercase tracking-wider text-[#1D4ED8]">
                 <GraduationCap className="size-3.5 shrink-0" aria-hidden="true" />
-                <span>Học nhanh 60 giây · bước {tutorialStep + 1}/5</span>
+                <span>{copy.tutorial.stepBadge(tutorialStep + 1)}</span>
               </p>
               <button
                 type="button"
                 onClick={finishTutorial}
                 className="inline-flex min-h-8 cursor-pointer items-center rounded-lg px-2 text-xs font-semibold text-[#475569] hover:text-[#1D4ED8]"
               >
-                Bỏ qua
+                {copy.tutorial.skipBtn}
               </button>
             </div>
 
             <div className="mt-2 text-xs leading-relaxed text-[#0F172A]">
               {tutorialStep === 0 && (
-                <RichText text="Độ trang trọng (Register) = cùng một ý nhưng đổi cách nói tùy người nghe. Báo tin cho sếp ≠ báo tin cho bạn. Tò He rèn đúng kỹ năng khiến người có IELTS vẫn bị nhận xét 'hơi cộc lốc'." />
+                <RichText text={copy.tutorial.step0} />
               )}
               {tutorialStep === 1 && (
                 <span>
-                  Đây là <strong>khay từ</strong> — 5 cách nói cùng ý &ldquo;thông báo tin&rdquo;:{' '}
-                  <strong className="text-[#0F172A]">tell</strong> thân mật (A2) →{' '}
-                  <strong className="text-[#0F172A]">apprise</strong> trang trọng (C2). Nhiệm vụ của
-                  bạn: xếp mỗi từ vào đúng bậc của nó để tô màu tượng Tò He.
+                  {copy.tutorial.step1Prefix}<strong>{copy.tutorial.step1Mid}</strong>{copy.tutorial.step1Suffix}
                 </span>
               )}
               {tutorialStep === 2 && (
                 <span>
-                  Tôi đặt giúp <strong className="text-[#0F172A]">tell</strong> vào bậc A2 — thân mật
-                  nhất, dùng khi nói với bạn bè. Bấm &ldquo;Đến lượt bạn&rdquo; để tự tay xếp một từ.
+                  {copy.tutorial.step2Prefix}<strong className="text-[#0F172A]">tell</strong>{copy.tutorial.step2Suffix}
                 </span>
               )}
               {tutorialStep === 3 && (
-                <RichText text="Giờ bạn thử: chạm 1 từ ở khay → chạm ô trống để đặt. Ô chỉ ghi BẬC (A2…C2) chứ không ghi nghĩa — hãy suy theo ngữ cảnh. Mẹo: bật nút 'Gợi ý nghĩa Việt' ở góc trên." />
+                <RichText text={copy.tutorial.step3} />
               )}
               {tutorialStep === 4 && (
                 <span>
-                  Chuẩn! Xếp đủ 5 ô rồi bấm &ldquo;Kiểm tra thứ tự&rdquo; — đúng 5/5 ={' '}
-                  <strong className="text-[#059669]">+100 điểm + Chuỗi</strong> và mở khóa tượng Tò He
-                  trên Mẹt.
+                  {copy.tutorial.step4Prefix}
+                  <strong className="text-[#059669]">{copy.tutorial.step4Highlight}</strong>
+                  {copy.tutorial.step4Suffix}
                 </span>
               )}
             </div>
@@ -3520,12 +3501,12 @@ export function LobbyScreen({ onOpenRoom }: { onOpenRoom?: () => void } = {}) {
               <div className="flex items-center gap-1.5">
                 {tutorialStep > 0 && tutorialStep < 4 && (
                   <Button variant="outline" onClick={() => setTutorialStep((prev) => (prev ?? 1) - 1)} className="min-h-9 px-3 text-xs">
-                    Quay lại
+                    {copy.tutorial.backBtn}
                   </Button>
                 )}
                 {tutorialStep === 0 && (
                   <Button onClick={() => setTutorialStep(1)} className="min-h-9 px-4 text-xs">
-                    Bắt đầu 60 giây
+                    {copy.tutorial.startBtn}
                   </Button>
                 )}
                 {tutorialStep === 1 && (
@@ -3536,7 +3517,7 @@ export function LobbyScreen({ onOpenRoom }: { onOpenRoom?: () => void } = {}) {
                     }}
                     className="min-h-9 px-4 text-xs"
                   >
-                    Tiếp
+                    {copy.tutorial.nextBtn}
                   </Button>
                 )}
                 {tutorialStep === 2 && (
@@ -3546,12 +3527,12 @@ export function LobbyScreen({ onOpenRoom }: { onOpenRoom?: () => void } = {}) {
                     }}
                     className="min-h-9 px-4 text-xs"
                   >
-                    Đến lượt bạn
+                    {copy.tutorial.yourTurnBtn}
                   </Button>
                 )}
                 {tutorialStep === 4 && (
                   <Button onClick={finishTutorial} className="min-h-9 px-4 text-xs">
-                    Vào chơi!
+                    {copy.tutorial.playBtn}
                   </Button>
                 )}
               </div>
@@ -3560,21 +3541,21 @@ export function LobbyScreen({ onOpenRoom }: { onOpenRoom?: () => void } = {}) {
         </div>
       )}
 
-      {/* Mẹt Tò He Modal */}
+      {/* Tò He Tray Modal */}
       <Modal
         open={metModalOpen}
         onClose={() => setMetModalOpen(false)}
-        title={`Mẹt Tò He 6 Khoa Festival (${unlockedFacultyCount}/6 tượng đã nặn)`}
+        title={copy.modals.metTitle(unlockedFacultyCount)}
         size="max-w-4xl"
       >
         <div className="space-y-4">
           <p className="text-xs leading-relaxed text-[#475569]">
-            Hoàn thành tối thiểu 1 câu ở bất kỳ chế độ nào của một khoa để nặn xong tượng Tò He gắn
-            que tre với 4 màu thực vật thảo mộc (bột gạo, lá chàm, hoa hòe, quả gấc, nhọ nồi).
+            {copy.modals.metDesc}
           </p>
           <MetToHeGrid
             progress={progress}
             onSculptFaculty={handleSculptFacultyFromMet}
+            copy={copy.metGrid}
             compact
           />
         </div>
@@ -3586,8 +3567,8 @@ export function LobbyScreen({ onOpenRoom }: { onOpenRoom?: () => void } = {}) {
         onClose={() => setDailyShareOpen(false)}
         title={
           todayDaily
-            ? `Tò He Hôm Nay · Sắc thái #${todayDaily.challengeNumber}`
-            : 'Thẻ Tò He Hôm Nay'
+            ? copy.modals.dailyTitle(todayDaily.challengeNumber)
+            : copy.modals.dailyTitleFallback
         }
         size="max-w-md"
       >
@@ -3605,7 +3586,7 @@ export function LobbyScreen({ onOpenRoom }: { onOpenRoom?: () => void } = {}) {
                 />
               </div>
               <ToHeSealStamp
-                label={`Sắc thái #${todayDaily.challengeNumber} · ${todayDaily.facultyShortName}`}
+                label={copy.modals.dailySeal(todayDaily.challengeNumber, todayDaily.facultyShortName)}
                 tone="crimson"
                 className="mt-1"
               />
@@ -3624,9 +3605,9 @@ export function LobbyScreen({ onOpenRoom }: { onOpenRoom?: () => void } = {}) {
                 ))}
               </div>
               <p className="mt-2 text-xs font-semibold text-[#059669]">
-                5/5 chuẩn
+                {copy.modals.dailyPerfect}
                 {todayRecord ? ` · ${todayRecord.elapsedSec}s` : ''}
-                {dailyProgress.streak > 0 ? ` · Chuỗi ${dailyProgress.streak} ngày` : ''}
+                {dailyProgress.streak > 0 ? copy.modals.dailyStreak(dailyProgress.streak) : ''}
               </p>
             </div>
 
@@ -3636,25 +3617,25 @@ export function LobbyScreen({ onOpenRoom }: { onOpenRoom?: () => void } = {}) {
 
             <div className="flex items-center justify-end gap-2">
               <Button variant="outline" onClick={() => setDailyShareOpen(false)} className="min-h-10 text-xs">
-                Đóng
+                {copy.modals.closeBtn}
               </Button>
               <Button onClick={handleCopyDailyShare} className="min-h-10 text-xs">
                 {copiedDailyShare ? <Check className="size-3.5" aria-hidden="true" /> : <Copy className="size-3.5" aria-hidden="true" />}
-                <span>{copiedDailyShare ? 'Đã sao chép thẻ' : 'Sao chép khoe bạn'}</span>
+                <span>{copiedDailyShare ? copy.modals.copiedCard : copy.modals.copyCard}</span>
               </Button>
             </div>
           </div>
         )}
       </Modal>
 
-      <Modal open={howToOpen} onClose={() => setHowToOpen(false)} title="Cách chơi Tò He" size="max-w-md">
+      <Modal open={howToOpen} onClose={() => setHowToOpen(false)} title={copy.modals.howToTitle} size="max-w-md">
         <ol className="space-y-2 text-xs leading-relaxed text-[#334155]">
-          <li><strong className="text-[#0F172A]">Thang từ:</strong> chạm thẻ ở khay để xếp vào 5 bậc từ thân mật (A2) đến trang trọng (C2), đồng thời nặn tượng Tò He từ bột gạo lên sắc thái chuẩn.</li>
-          <li><strong className="text-[#0F172A]">Nối chủ đề:</strong> chọn chủ đề A·B·C·D làm đích hoặc chọn thẳng 4 từ cùng nhóm. Tối đa 4 lượt thử sai.</li>
-          <li><strong className="text-[#0F172A]">Đa nghĩa:</strong> chọn từ khớp cả 3 ngữ cảnh, sau đó luyện hội thoại AI Parry.</li>
+          <li><strong className="text-[#0F172A]">{copy.modals.howToLadderTitle}</strong> {copy.modals.howToLadderBody}</li>
+          <li><strong className="text-[#0F172A]">{copy.modals.howToGridTitle}</strong> {copy.modals.howToGridBody}</li>
+          <li><strong className="text-[#0F172A]">{copy.modals.howToTriTitle}</strong> {copy.modals.howToTriBody}</li>
         </ol>
         <p className="mt-3 rounded-xl bg-[#F7F5EE] p-3 text-xs leading-relaxed text-[#334155]">
-          <RichText text="Tò He rèn ngữ dụng: nói đúng hoàn cảnh, giữ thể diện và chọn đúng register. Các từ khóa màu xanh trong app đều bấm được để xem giải thích." />
+          <RichText text={copy.modals.howToFooter} />
         </p>
         <div className="mt-4 flex flex-wrap items-center justify-end gap-2">
           <Button
@@ -3664,19 +3645,19 @@ export function LobbyScreen({ onOpenRoom }: { onOpenRoom?: () => void } = {}) {
             }}
             className="min-h-10 text-xs"
           >
-            Học nhanh 60 giây
+            {copy.modals.howToTutorialBtn}
           </Button>
-          <Button variant="outline" onClick={() => setHowToOpen(false)} className="min-h-10 text-xs">Đã hiểu</Button>
+          <Button variant="outline" onClick={() => setHowToOpen(false)} className="min-h-10 text-xs">{copy.modals.gotItBtn}</Button>
         </div>
       </Modal>
 
-      <Modal open={shareOpen} onClose={() => setShareOpen(false)} title="Chia sẻ kết quả Tò He" size="max-w-md">
+      <Modal open={shareOpen} onClose={() => setShareOpen(false)} title={copy.modals.shareTitle} size="max-w-md">
         <pre className="whitespace-pre-wrap rounded-xl bg-[#F7F5EE] p-3 font-mono text-xs leading-relaxed text-[#0F172A]">{shareText}</pre>
         <div className="mt-4 flex items-center justify-end gap-2">
-          <Button variant="outline" onClick={() => setShareOpen(false)} className="min-h-10 text-xs">Đóng</Button>
+          <Button variant="outline" onClick={() => setShareOpen(false)} className="min-h-10 text-xs">{copy.modals.closeBtn}</Button>
           <Button onClick={handleCopyShare} className="min-h-10 text-xs">
             {copiedShare ? <Check className="size-3.5" aria-hidden="true" /> : <Copy className="size-3.5" aria-hidden="true" />}
-            <span>{copiedShare ? 'Đã sao chép' : 'Sao chép kết quả'}</span>
+            <span>{copiedShare ? copy.modals.copiedShare : copy.modals.copyShare}</span>
           </Button>
         </div>
       </Modal>

@@ -53,24 +53,10 @@ import {
   playVictoryCelebration,
 } from '@/lib/audioFeedback';
 import { useProfileHydrate, useProfileStore, shownName } from '@/store/profile-store';
+import { getRoomCopy, type RoomCopy } from '@/i18n/room';
+import { useGameLang } from '@/i18n/types';
+import { inferSpeechLang } from '@/lib/speech';
 import { cn } from '@/lib/utils';
-
-const FACULTY_LABEL: Record<string, string> = {
-  EN: 'Khoa Anh',
-  KR: 'Khoa Hàn',
-  JP: 'Khoa Nhật',
-  FR: 'Khoa Pháp',
-  CN: 'Khoa Trung',
-  RU: 'Khoa Nga',
-  UET: 'UET Liên ngành',
-  CNN: 'THPT CNN Ngoại ngữ',
-};
-
-const MODE_OPTIONS: Array<{ id: RoomGameMode; label: string }> = [
-  { id: 'ladder', label: 'Thang từ' },
-  { id: 'grid', label: '4×4' },
-  { id: 'tricontext', label: 'Đa nghĩa' },
-];
 
 const DURATION_OPTIONS = [45, 60, 90] as const;
 const JOIN_FOUND_TIMEOUT_MS = 4500;
@@ -83,18 +69,14 @@ function readWindowOrigin(): string {
 }
 
 function inferTrackFromFaculty(label: string): FacultyTrackId {
-  const raw = label.trim().toLowerCase();
-  if (raw.includes('kr') || raw.includes('hàn') || raw.includes('han')) return 'kr';
-  if (raw.includes('jp') || raw.includes('nhật') || raw.includes('nhat')) return 'jp';
-  if (raw.includes('fr') || raw.includes('pháp') || raw.includes('phap')) return 'fr';
-  if (raw.includes('cn') || raw.includes('trung')) return 'cn';
-  if (raw.includes('ru') || raw.includes('nga')) return 'ru';
-  return 'en';
+  const detected = inferSpeechLang(label);
+  return detected === 'vi' ? 'en' : detected;
 }
 
 function getPuzzleOptions(
   faculty: FacultyTrackId,
   mode: RoomGameMode,
+  copy: RoomCopy,
 ): Array<{ id: string; label: string }> {
   const track = ULIS_FACULTY_TRACKS.find((t) => t.id === faculty) ?? ULIS_FACULTY_TRACKS[0];
   if (mode === 'ladder') {
@@ -111,19 +93,17 @@ function getPuzzleOptions(
   }
   return track.tricontexts.map((p) => ({
     id: p.id,
-    label: `${p.indexCode}. Đa nghĩa · ${p.sentences[0]?.domain ?? '3 ngữ cảnh'}`,
+    label: copy.triLabel(p.indexCode, p.sentences[0]?.domain ?? '3 contexts'),
   }));
 }
 
-function getModeLabel(mode: RoomGameMode): string {
-  if (mode === 'grid') return 'Nối chủ đề 4×4';
-  if (mode === 'tricontext') return 'Đa nghĩa 3 ngữ cảnh';
-  return 'Thang từ A2→C2';
+function getModeLabel(mode: RoomGameMode, copy: RoomCopy): string {
+  return copy.modeLabels[mode] ?? copy.modeLabels.ladder;
 }
 
-/* ------------------------------- QR thật ------------------------------- */
+/* ------------------------------- QR Matrix ------------------------------- */
 
-function QrMatrix({ value, size = 160 }: { value: string; size?: number }) {
+function QrMatrix({ value, size = 160, ariaLabel }: { value: string; size?: number; ariaLabel: string }) {
   const { path, modules } = useMemo(() => {
     const qr = encode(value, { border: 1, ecc: 'M' });
     let d = '';
@@ -138,7 +118,7 @@ function QrMatrix({ value, size = 160 }: { value: string; size?: number }) {
   return (
     <svg
       role="img"
-      aria-label="Mã QR tham gia phòng học"
+      aria-label={ariaLabel}
       viewBox={`0 0 ${modules} ${modules}`}
       width={size}
       height={size}
@@ -156,21 +136,21 @@ function newClientId(): string {
   return `t-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
 }
 
-function buildSelfFromProfile(): RoomSelf {
+function buildSelfFromProfile(copy: RoomCopy): RoomSelf {
   const profile = useProfileStore.getState().profile;
   if (profile) {
     return {
       id: newClientId(),
       name: shownName(profile),
-      faculty: FACULTY_LABEL[profile.faculty] ?? profile.faculty,
+      faculty: copy.faculties[profile.faculty as keyof RoomCopy['faculties']] ?? profile.faculty,
     };
   }
-  return { id: newClientId(), name: 'Khách', faculty: 'Khoa Anh' };
+  return { id: newClientId(), name: copy.guestName, faculty: copy.defaultFaculty };
 }
 
 /* ----------------------------- Entry ----------------------------- */
 
-function EntryScreen({ initialPin }: { initialPin: string }) {
+function EntryScreen({ initialPin, copy }: { initialPin: string; copy: RoomCopy }) {
   useProfileHydrate();
   const [pin, setPin] = useState(initialPin);
   const [error, setError] = useState<string | null>(null);
@@ -178,25 +158,24 @@ function EntryScreen({ initialPin }: { initialPin: string }) {
 
   const handleCreate = () => {
     playButtonPress();
-    createRoom(buildSelfFromProfile());
+    createRoom(buildSelfFromProfile(copy));
   };
 
   const handleJoin = () => {
     const normalized = pin.replace(/\D/g, '');
     if (normalized.length !== 6) {
-      setError('Mã PIN gồm 6 chữ số.');
+      setError(copy.pinError);
       return;
     }
     playButtonPress();
-    joinRoom(normalized, buildSelfFromProfile());
+    joinRoom(normalized, buildSelfFromProfile(copy));
   };
 
   return (
     <div className="space-y-4 p-1 sm:p-2">
       <div className="paper-craft-surface rounded-xl p-3.5 text-xs leading-relaxed text-[#475569]">
-        <strong className="text-[#0F172A]">Phòng lớp Live Showdown (PIN &amp; QR):</strong> Giảng viên
-        bật máy chiếu tạo phòng, cả lớp quét QR trên điện thoại qua relay Cloudflare D1 (tự động
-        chuyển BroadcastChannel khi demo offline).
+        <strong className="text-[#0F172A]">{copy.entry.introStrong}</strong>
+        {copy.entry.introRest}
       </div>
 
       <div className="grid gap-3 sm:grid-cols-2">
@@ -206,19 +185,19 @@ function EntryScreen({ initialPin }: { initialPin: string }) {
           className="tactile-tile flex flex-col items-start gap-1.5 rounded-xl p-4 text-left hover:border-[#E11D48]"
         >
           <span className="inline-flex items-center gap-1.5 font-mono text-[11px] font-bold uppercase tracking-wider text-[#E11D48]">
-            <Radio className="size-3.5" aria-hidden="true" /> Host · Máy chiếu
+            <Radio className="size-3.5" aria-hidden="true" /> {copy.entry.hostBadge}
           </span>
-          <span className="text-sm font-bold text-[#0F172A]">Tạo phòng lớp học mới</span>
+          <span className="text-sm font-bold text-[#0F172A]">{copy.entry.hostTitle}</span>
           <span className="text-xs text-[#475569]">
-            Chọn khoa, bài đố, chiếu QR 240px và theo dõi Bản đồ bẫy sắc thái trực tiếp.
+            {copy.entry.hostDesc}
           </span>
         </button>
 
         <div className="tactile-tile flex flex-col gap-2 rounded-xl p-4">
           <span className="inline-flex items-center gap-1.5 font-mono text-[11px] font-bold uppercase tracking-wider text-[#1D4ED8]">
-            <Users className="size-3.5" aria-hidden="true" /> Học viên · Tham gia
+            <Users className="size-3.5" aria-hidden="true" /> {copy.entry.studentBadge}
           </span>
-          <Field label="Mã PIN phòng học" srOnlyLabel>
+          <Field label={copy.entry.pinFieldLabel} srOnlyLabel>
             <Input
               value={pin}
               onChange={(e) => {
@@ -232,14 +211,14 @@ function EntryScreen({ initialPin }: { initialPin: string }) {
                 }
               }}
               inputMode="numeric"
-              placeholder="Nhập mã PIN (6 số)"
+              placeholder={copy.entry.pinPlaceholder}
               invalid={Boolean(error)}
               errorId={pinErrorId}
               className="text-center font-mono text-lg font-bold tracking-widest"
             />
           </Field>
           <Button onClick={handleJoin} className="min-h-10 w-full text-xs">
-            Vào phòng ngay
+            {copy.entry.joinBtn}
           </Button>
         </div>
       </div>
@@ -259,7 +238,7 @@ function EntryScreen({ initialPin }: { initialPin: string }) {
 
 /* ------------------ Side-by-Side Showdown Panels ------------------ */
 
-function ShowdownPanels({ snapshot }: { snapshot: RoomSnapshot }) {
+function ShowdownPanels({ snapshot, copy }: { snapshot: RoomSnapshot; copy: RoomCopy }) {
   const maxMistakeCount = snapshot.mistakes[0]?.count ?? 1;
   const topTrap = snapshot.mistakes[0];
 
@@ -270,17 +249,17 @@ function ShowdownPanels({ snapshot }: { snapshot: RoomSnapshot }) {
         <div className="flex items-center justify-between gap-2 border-b border-[#E2DFD5] pb-2">
           <p className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-[#1D4ED8]">
             <Trophy className="size-4" aria-hidden="true" />
-            <span>Bảng Xếp Hạng Trực Tiếp</span>
+            <span>{copy.showdown.leaderboardTitle}</span>
           </p>
           <span className="font-mono text-[11px] font-semibold text-[#64748B] tabular-nums">
-            {snapshot.scores.length}/{snapshot.members.length} đã nộp
+            {copy.showdown.submittedCount(snapshot.scores.length, snapshot.members.length)}
           </span>
         </div>
 
         <div className="space-y-2">
           {snapshot.scores.length === 0 ? (
             <p className="rounded-xl bg-[#F7F5EE] px-4 py-6 text-center text-xs text-[#475569]">
-              Chưa có người nộp điểm — các thành viên đang nặn sắc thái trên thiết bị của mình.
+              {copy.showdown.waitingScores}
             </p>
           ) : (
             snapshot.scores.map((entry, idx) => {
@@ -313,13 +292,13 @@ function ShowdownPanels({ snapshot }: { snapshot: RoomSnapshot }) {
                         <span className="truncate">{entry.name}</span>
                         {isSelf && (
                           <span className="rounded bg-[#1D4ED8] px-1 py-0.5 text-[9px] font-bold text-white">
-                            Bạn
+                            {copy.showdown.youBadge}
                           </span>
                         )}
                       </p>
                       <p className="truncate text-[10px] text-[#64748B]">
                         {entry.faculty}
-                        {entry.solved > 0 && ` · ${entry.solved} câu xong`}
+                        {entry.solved > 0 && copy.showdown.solvedCount(entry.solved)}
                         {typeof entry.elapsedMs === 'number' && entry.elapsedMs > 0
                           ? ` · ${(entry.elapsedMs / 1000).toFixed(1)}s`
                           : ''}
@@ -327,7 +306,7 @@ function ShowdownPanels({ snapshot }: { snapshot: RoomSnapshot }) {
                     </div>
                   </div>
                   <span className="shrink-0 font-mono text-sm font-black tabular-nums text-[#059669]">
-                    {entry.score}đ
+                    {entry.score}{copy.showdown.scoreUnit}
                   </span>
                 </div>
               );
@@ -342,7 +321,7 @@ function ShowdownPanels({ snapshot }: { snapshot: RoomSnapshot }) {
           <div className="flex items-center justify-between gap-2 border-b border-[#E2DFD5] pb-2">
             <p className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-[#E11D48]">
               <Flame className="size-4" aria-hidden="true" />
-              <span>Bản Đồ Bẫy Sắc Thái Của Lớp</span>
+              <span>{copy.showdown.heatmapTitle}</span>
             </p>
             <span className="font-mono text-[11px] font-semibold text-[#64748B]">
               Misconception Heatmap
@@ -352,7 +331,7 @@ function ShowdownPanels({ snapshot }: { snapshot: RoomSnapshot }) {
           {snapshot.mistakes.length === 0 ? (
             <div className="rounded-xl bg-[#F7F5EE] px-4 py-6 text-center text-xs text-[#475569]">
               <Sparkles className="mx-auto mb-1.5 size-5 text-[#059669]" aria-hidden="true" />
-              Chưa ghi nhận bẫy nhầm lẫn nào — cả lớp đang giữ vững độ chuẩn xác hoặc chưa kiểm tra đáp án.
+              {copy.showdown.noTraps}
             </div>
           ) : (
             <div className="space-y-2.5">
@@ -371,7 +350,7 @@ function ShowdownPanels({ snapshot }: { snapshot: RoomSnapshot }) {
                         {stat.label}
                       </span>
                       <span className="shrink-0 font-mono text-[11px] font-bold tabular-nums text-[#9F1239]">
-                        {stat.count} lượt vấp
+                        {copy.showdown.hitCount(stat.count)}
                       </span>
                     </div>
                     <div className="h-2.5 w-full overflow-hidden rounded-full bg-[#EFECE3]">
@@ -391,10 +370,10 @@ function ShowdownPanels({ snapshot }: { snapshot: RoomSnapshot }) {
           <p className="flex items-start gap-1.5 leading-relaxed">
             <AlertTriangle className="mt-0.5 size-3.5 shrink-0 text-[#D97706]" aria-hidden="true" />
             <span>
-              <strong>Gợi ý giảng viên: </strong>
+              <strong>{copy.showdown.teacherHintLabel}</strong>
               {topTrap
-                ? `Điểm nghẽn lớn nhất là "${topTrap.label}" (${topTrap.count} lượt lệch) — hãy dừng 30 giây phân tích cặp sắc thái này cho cả lớp.`
-                : 'Khi học viên nộp lượt kiểm tra, các cặp từ dễ nhầm nhất sẽ tự động nổi lên tại đây để thầy cô chốt bài ngay tại chỗ.'}
+                ? copy.showdown.topTrapHint(topTrap.label, topTrap.count)
+                : copy.showdown.defaultTeacherHint}
             </span>
           </p>
         </div>
@@ -409,10 +388,12 @@ function RoomScreen({
   onClose,
   projectorMode,
   onToggleProjector,
+  copy,
 }: {
   onClose: () => void;
   projectorMode: boolean;
   onToggleProjector: () => void;
+  copy: RoomCopy;
 }) {
   const snapshot = useSyncExternalStore(subscribeRoom, getRoomSnapshot, getServerRoomSnapshot);
   const [now, setNow] = useState(() => Date.now());
@@ -465,7 +446,12 @@ function RoomScreen({
   const activeFaculty = snapshot.faculty;
   const activeMode = snapshot.mode;
   const activeDuration = snapshot.durationSec || 60;
-  const puzzleOptions = getPuzzleOptions(activeFaculty, activeMode);
+  const puzzleOptions = getPuzzleOptions(activeFaculty, activeMode, copy);
+  const modeOptions: Array<{ id: RoomGameMode; label: string }> = [
+    { id: 'ladder', label: copy.modes.ladder },
+    { id: 'grid', label: copy.modes.grid },
+    { id: 'tricontext', label: copy.modes.tricontext },
+  ];
   const activePuzzleId =
     puzzleOptions.some((opt) => opt.id === snapshot.puzzleId)
       ? snapshot.puzzleId
@@ -508,20 +494,20 @@ function RoomScreen({
 
   const applyStageDemoPreset = () => {
     playToTeWhistle();
-    const jpOptions = getPuzzleOptions('jp', 'ladder');
+    const jpOptions = getPuzzleOptions('jp', 'ladder', copy);
     const target = jpOptions[0];
     hostConfigureRoom({
       faculty: 'jp',
       mode: 'ladder',
       puzzleId: target?.id ?? 'jp-ladder-thanks',
       durationSec: 60,
-      topic: target?.label ?? 'Thang kính ngữ khi cảm ơn (Keigo Cảm tạ)',
+      topic: target?.label ?? copy.defaultTopic,
     });
   };
 
   const handleSelectFaculty = (nextFaculty: FacultyTrackId) => {
     playThemeSelect();
-    const opts = getPuzzleOptions(nextFaculty, activeMode);
+    const opts = getPuzzleOptions(nextFaculty, activeMode, copy);
     const first = opts[0];
     hostConfigureRoom({
       faculty: nextFaculty,
@@ -532,7 +518,7 @@ function RoomScreen({
 
   const handleSelectMode = (nextMode: RoomGameMode) => {
     playThemeSelect();
-    const opts = getPuzzleOptions(activeFaculty, nextMode);
+    const opts = getPuzzleOptions(activeFaculty, nextMode, copy);
     const first = opts[0];
     hostConfigureRoom({
       mode: nextMode,
@@ -558,13 +544,13 @@ function RoomScreen({
       <div className="space-y-4 p-1 text-center sm:p-2">
         <WifiOff className="mx-auto size-10 text-[#9F1239]" aria-hidden="true" />
         <p className="text-sm font-bold text-[#0F172A]">
-          Không tìm thấy phòng PIN {snapshot.pin}.
+          {copy.notFound.title(snapshot.pin)}
         </p>
         <p className="text-xs leading-relaxed text-[#475569]">
-          Hãy kiểm tra lại mã PIN 6 số trên máy chiếu hoặc yêu cầu giảng viên giữ tab Host đang mở.
+          {copy.notFound.desc}
         </p>
         <Button variant="outline" onClick={handleLeaveOrClose} className="min-h-10 w-full text-xs">
-          Thử lại từ đầu
+          {copy.notFound.retryBtn}
         </Button>
       </div>
     );
@@ -572,7 +558,7 @@ function RoomScreen({
 
   return (
     <div className="space-y-4 p-1 sm:p-2">
-      {/* Header: PIN + vai trò + nút Chế độ Máy chiếu */}
+      {/* Header: PIN + role + Projector mode toggle */}
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E2DFD5] pb-3">
         <div className="flex items-center gap-3">
           <Radio
@@ -593,9 +579,7 @@ function RoomScreen({
               {snapshot.pin.slice(0, 3)}-{snapshot.pin.slice(3)}
             </p>
             <p className="text-[11px] text-[#475569]">
-              {isHost
-                ? 'Host · Điều phối vòng thi Live Showdown'
-                : 'Học viên · Đồng bộ tự động khi bắt đầu'}
+              {isHost ? copy.header.hostRole : copy.header.studentRole}
             </p>
           </div>
         </div>
@@ -604,9 +588,9 @@ function RoomScreen({
           {!snapshot.connected && (
             <span className="inline-flex items-center gap-1.5 rounded-lg border border-[#FECDD3] bg-[#FFF1F2] px-2.5 py-1 text-[11px] font-bold text-[#9F1239]">
               <WifiOff className="size-3.5" aria-hidden="true" />
-              Mất kết nối Host
+              {copy.header.hostLost}
               <button type="button" onClick={handleLeaveOrClose} className="ml-1 underline">
-                Rời phòng
+                {copy.header.leaveBtn}
               </button>
             </span>
           )}
@@ -626,7 +610,7 @@ function RoomScreen({
             )}
           >
             <Monitor className="size-3.5" aria-hidden="true" />
-            <span>Chế độ Máy chiếu</span>
+            <span>{copy.header.projectorBtn}</span>
             {projectorMode ? (
               <Minimize2 className="size-3.5" aria-hidden="true" />
             ) : (
@@ -636,12 +620,12 @@ function RoomScreen({
         </div>
       </div>
 
-      {/* Countdown đồng bộ */}
+      {/* Synced countdown */}
       {snapshot.phase === 'countdown' && countdownSeconds !== null && (
         <div className="flex flex-col items-center justify-center py-6 text-center">
           <ToHeArtifact trackId={activeFaculty} variant="stage" size={96} state="molding" />
           <span className="mt-2 text-xs font-bold uppercase tracking-widest text-[#1D4ED8]">
-            Chuẩn bị vào vòng thi · {activeFigurine.code} · {getModeLabel(activeMode)}
+            {copy.countdown.subtitle(activeFigurine.code, getModeLabel(activeMode, copy))}
           </span>
           <div className="mt-3 flex size-24 items-center justify-center rounded-full border-4 border-[#1D4ED8] bg-[#EFF6FF] font-mono text-5xl font-black text-[#1D4ED8]">
             {countdownSeconds}
@@ -650,7 +634,7 @@ function RoomScreen({
             {activePuzzleLabel} ({activeDuration}s)
           </p>
           <p className="mt-1 text-xs text-[#475569]">
-            Thiết bị học viên sẽ tự nhảy thẳng vào bài đố khi đồng hồ về 0.
+            {copy.countdown.desc}
           </p>
         </div>
       )}
@@ -671,7 +655,7 @@ function RoomScreen({
                 projectorMode ? 'lg:col-span-5' : 'sm:col-span-5',
               )}
             >
-              <QrMatrix value={joinUrl} size={projectorMode ? 240 : 164} />
+              <QrMatrix value={joinUrl} size={projectorMode ? 240 : 164} ariaLabel={copy.qrAria} />
               <div className="mt-3 flex items-center gap-2">
                 <ToHeArtifact trackId={activeFaculty} variant="thumb" size={projectorMode ? 52 : 36} />
                 <div className="text-left">
@@ -689,7 +673,7 @@ function RoomScreen({
                 className="mt-3 min-h-9 gap-1.5 px-3 py-1.5 text-xs font-semibold"
               >
                 {copied ? <Check className="size-3.5 text-[#059669]" /> : <ClipboardCopy className="size-3.5" />}
-                <span>{copied ? 'Đã sao chép link mời' : 'Sao chép link mời'}</span>
+                <span>{copied ? copy.lobby.copiedInvite : copy.lobby.copyInvite}</span>
               </Button>
             </div>
 
@@ -704,7 +688,7 @@ function RoomScreen({
                 <div className="space-y-3">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <span className="text-xs font-bold uppercase tracking-wider text-[#475569]">
-                      Thiết lập vòng đấu
+                      {copy.lobby.setupTitle}
                     </span>
                     <Button
                       variant="tohe"
@@ -712,13 +696,13 @@ function RoomScreen({
                       className="min-h-8 gap-1.5 rounded-full px-3 py-1 text-[11px]"
                     >
                       <Sparkles className="size-3.5" aria-hidden="true" />
-                      <span>Preset Demo Sân Khấu 60s (Khoa Nhật)</span>
+                      <span>{copy.lobby.demoPresetBtn}</span>
                     </Button>
                   </div>
 
-                  {/* Chọn Khoa */}
+                  {/* Select Faculty */}
                   <div>
-                    <p className="mb-1.5 text-[11px] font-bold text-[#475569]">1. Chọn Khoa Festival:</p>
+                    <p className="mb-1.5 text-[11px] font-bold text-[#475569]">{copy.lobby.stepFaculty}</p>
                     <div className="grid grid-cols-3 gap-1.5 sm:grid-cols-6">
                       {ULIS_FACULTY_TRACKS.map((track) => {
                         const selected = activeFaculty === track.id;
@@ -743,12 +727,12 @@ function RoomScreen({
                     </div>
                   </div>
 
-                  {/* Chọn Chế độ + Thời lượng */}
+                  {/* Select Mode + Duration */}
                   <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                     <div>
-                      <p className="mb-1 text-[11px] font-bold text-[#475569]">2. Chế độ:</p>
+                      <p className="mb-1 text-[11px] font-bold text-[#475569]">{copy.lobby.stepMode}</p>
                       <div className="grid grid-cols-3 gap-1 rounded-xl bg-[#EFECE3] p-1">
-                        {MODE_OPTIONS.map((opt) => (
+                        {modeOptions.map((opt) => (
                           <button
                             key={opt.id}
                             type="button"
@@ -768,7 +752,7 @@ function RoomScreen({
                     </div>
 
                     <div>
-                      <p className="mb-1 text-[11px] font-bold text-[#475569]">3. Thời lượng:</p>
+                      <p className="mb-1 text-[11px] font-bold text-[#475569]">{copy.lobby.stepDuration}</p>
                       <div className="grid grid-cols-3 gap-1 rounded-xl bg-[#EFECE3] p-1">
                         {DURATION_OPTIONS.map((sec) => (
                           <button
@@ -793,11 +777,11 @@ function RoomScreen({
                     </div>
                   </div>
 
-                  {/* Chọn Bài đố cụ thể */}
+                  {/* Select specific puzzle */}
                   <div>
-                    <p className="mb-1 text-[11px] font-bold text-[#475569]">4. Bài đố cụ thể:</p>
+                    <p className="mb-1 text-[11px] font-bold text-[#475569]">{copy.lobby.stepPuzzle}</p>
                     <Select
-                      aria-label="Chọn bài đố cho cả lớp"
+                      aria-label={copy.lobby.puzzleSelectAria}
                       value={activePuzzleId}
                       onChange={(e) => handleSelectPuzzle(e.target.value)}
                       className="min-h-10 text-xs font-semibold"
@@ -816,16 +800,16 @@ function RoomScreen({
                     <ToHeArtifact trackId={activeFaculty} variant="stage" size={64} />
                     <div className="min-w-0">
                       <p className="font-mono text-[11px] font-bold uppercase tracking-wider text-[#1D4ED8]">
-                        Thử thách Host đã chọn
+                        {copy.lobby.hostPickedTitle}
                       </p>
                       <p className="text-sm font-bold text-[#0F172A]">{activePuzzleLabel}</p>
                       <p className="text-xs text-[#475569]">
-                        {activeFigurine.code} · {getModeLabel(activeMode)} · {activeDuration} giây
+                        {copy.lobby.hostPickedMeta(activeFigurine.code, getModeLabel(activeMode, copy), activeDuration)}
                       </p>
                     </div>
                   </div>
                   <p className="rounded-xl bg-[#EFF6FF] px-3 py-2 text-xs font-medium text-[#1D4ED8]">
-                    Chờ Host bấm bắt đầu — màn hình sẽ tự động nhảy thẳng vào bài đố này.
+                    {copy.lobby.waitHost}
                   </p>
                 </div>
               )}
@@ -833,19 +817,19 @@ function RoomScreen({
               <div className="rounded-xl border border-[#059669]/30 bg-[#ECFDF5] p-3 text-xs text-[#065F46]">
                 <p className="flex items-center gap-1.5 font-bold">
                   <Users className="size-4" aria-hidden="true" />
-                  <span>Đã kết nối: {snapshot.members.length}/50 người thật</span>
+                  <span>{copy.lobby.connected(snapshot.members.length)}</span>
                 </p>
                 <p className="mt-0.5 text-[11px] text-[#047857]">
-                  Mỗi người chọn sai/đúng sẽ đồng bộ ngay lên Bảng xếp hạng &amp; Bản đồ bẫy sắc thái.
+                  {copy.lobby.syncDesc}
                 </p>
               </div>
             </div>
           </div>
 
-          {/* Roster thật */}
+          {/* Live Roster */}
           <div>
             <p className="mb-2 text-xs font-bold uppercase tracking-wider text-[#475569]">
-              Học viên trong phòng ({snapshot.members.length}/50)
+              {copy.lobby.rosterHeading(snapshot.members.length)}
             </p>
             <div
               className={cn(
@@ -890,16 +874,16 @@ function RoomScreen({
                 className="min-h-11 flex-1 gap-2"
               >
                 <Play className="size-4 fill-current" aria-hidden="true" />
-                <span>Bắt đầu vòng thi ({activeDuration}s)</span>
+                <span>{copy.lobby.startBtn(activeDuration)}</span>
               </Button>
             ) : (
               <Button variant="outline" onClick={handleLeaveOrClose} className="min-h-11 flex-1 gap-2">
                 <LogOut className="size-4" aria-hidden="true" />
-                <span>Rời phòng</span>
+                <span>{copy.lobby.leaveBtn}</span>
               </Button>
             )}
             <Button variant="outline" onClick={onClose} className="min-h-11 px-4 text-xs">
-              Thu nhỏ
+              {copy.lobby.minimizeBtn}
             </Button>
           </div>
         </div>
@@ -914,7 +898,7 @@ function RoomScreen({
               <div>
                 <p className="font-bold text-[#0F172A]">{activePuzzleLabel}</p>
                 <p className="text-[11px] text-[#1D4ED8]">
-                  {activeFigurine.code} · {getModeLabel(activeMode)} · Đang thi trực tiếp
+                  {copy.live.statusMeta(activeFigurine.code, getModeLabel(activeMode, copy))}
                 </p>
               </div>
             </div>
@@ -924,7 +908,7 @@ function RoomScreen({
             </span>
           </div>
 
-          <ShowdownPanels snapshot={snapshot} />
+          <ShowdownPanels snapshot={snapshot} copy={copy} />
 
           <div className="flex flex-wrap gap-2">
             {isHost ? (
@@ -936,12 +920,12 @@ function RoomScreen({
                 className="min-h-11 flex-1 gap-2"
               >
                 <Trophy className="size-4" aria-hidden="true" />
-                <span>Chốt sổ &amp; công bố kết quả</span>
+                <span>{copy.live.finishBtn}</span>
               </Button>
             ) : (
               <Button onClick={onClose} className="min-h-11 flex-1 gap-2">
                 <Play className="size-4 fill-current" aria-hidden="true" />
-                <span>Quay lại bài thi</span>
+                <span>{copy.live.backToPuzzleBtn}</span>
               </Button>
             )}
           </div>
@@ -955,53 +939,53 @@ function RoomScreen({
             <div className="flex items-center gap-3">
               <ToHeArtifact trackId={activeFaculty} variant="stage" size={84} state="celebrate" />
               <div className="text-left">
-                <ToHeSealStamp label="Hoàn tất" tone="crimson" />
+                <ToHeSealStamp label={copy.ended.stamp} tone="crimson" />
                 <h4 className="mt-1.5 font-serif text-xl font-bold text-[#0F172A]">
-                  Tổng kết Live Showdown!
+                  {copy.ended.title}
                 </h4>
                 <p className="text-xs text-[#475569]">
-                  {snapshot.scores.length} người đã nộp kết quả · {activePuzzleLabel}
+                  {copy.ended.summary(snapshot.scores.length, activePuzzleLabel)}
                 </p>
               </div>
             </div>
 
             <div className="mt-3 w-full rounded-xl border border-[#FDE68A] bg-[#FFFBEB] p-3">
               <span className="text-[11px] font-bold uppercase tracking-wider text-[#92400E]">
-                Quán quân vòng thi
+                {copy.ended.championLabel}
               </span>
               <p className="mt-0.5 flex items-center justify-center gap-2 font-serif text-lg font-bold text-[#0F172A]">
                 <Crown className="size-5 text-[#D97706]" aria-hidden="true" />
-                <span>{topEntry?.name ?? 'Chưa có bài nộp'}</span>
+                <span>{topEntry?.name ?? copy.ended.noSubmissions}</span>
                 {topEntry && (
                   <span className="font-mono text-sm font-black tabular-nums text-[#D97706]">
-                    {topEntry.score}đ
+                    {topEntry.score}{copy.showdown.scoreUnit}
                   </span>
                 )}
               </p>
               {selfEntry && topEntry && selfEntry.id === topEntry.id && (
                 <p className="mt-0.5 text-xs font-semibold text-[#047857]">
-                  Chính bạn dẫn đầu lớp ở vòng này!
+                  {copy.ended.youLead}
                 </p>
               )}
             </div>
           </div>
 
-          <ShowdownPanels snapshot={snapshot} />
+          <ShowdownPanels snapshot={snapshot} copy={copy} />
 
           {isHost ? (
             <div className="flex gap-2">
               <Button variant="outline" onClick={hostResetRound} className="min-h-11 flex-1 gap-1.5 text-xs">
                 <RotateCcw className="size-3.5" aria-hidden="true" />
-                <span>Mở vòng mới</span>
+                <span>{copy.ended.newRoundBtn}</span>
               </Button>
               <Button onClick={handleLeaveOrClose} className="min-h-11 flex-1 text-xs">
-                Đóng phòng
+                {copy.ended.closeRoomBtn}
               </Button>
             </div>
           ) : (
             <Button variant="outline" onClick={handleLeaveOrClose} className="min-h-11 w-full gap-1.5 text-xs">
               <LogOut className="size-3.5" aria-hidden="true" />
-              <span>Rời phòng</span>
+              <span>{copy.ended.leaveBtn}</span>
             </Button>
           )}
         </div>
@@ -1019,36 +1003,39 @@ export function MultiplayerRoomModal({
 }: {
   open: boolean;
   onClose: () => void;
-  /** PIN đọc từ URL (?pin=...) — tự điền và vào phòng luôn. */
+  /** PIN parsed from URL (?pin=...) — auto-fills and joins room immediately. */
   autoPin?: string;
 }) {
+  const uiLang = useGameLang();
+  const copy = getRoomCopy(uiLang);
   const snapshot = useSyncExternalStore(subscribeRoom, getRoomSnapshot, getServerRoomSnapshot);
   const autoJoinRef = useRef(false);
   const [projectorMode, setProjectorMode] = useState(false);
 
-  /* Link mời (?pin=...) mở tab mới → tự vào phòng một lần duy nhất. */
+  /* Invite link (?pin=...) opens in new tab -> auto-join once. */
   useEffect(() => {
     if (open && autoPin && !snapshot && !autoJoinRef.current) {
       autoJoinRef.current = true;
-      joinRoom(autoPin, buildSelfFromProfile());
+      joinRoom(autoPin, buildSelfFromProfile(copy));
     }
-  }, [open, autoPin, snapshot]);
+  }, [open, autoPin, snapshot, copy]);
 
   return (
     <Modal
       open={open}
       onClose={onClose}
       size={projectorMode && snapshot ? 'max-w-5xl' : 'max-w-3xl'}
-      title="Phòng học Tò He · Live Showdown (PIN & QR)"
+      title={copy.modalTitle}
     >
       {snapshot ? (
         <RoomScreen
           onClose={onClose}
           projectorMode={projectorMode}
           onToggleProjector={() => setProjectorMode((prev) => !prev)}
+          copy={copy}
         />
       ) : (
-        <EntryScreen initialPin={autoPin} />
+        <EntryScreen initialPin={autoPin} copy={copy} />
       )}
     </Modal>
   );

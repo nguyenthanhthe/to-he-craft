@@ -10,6 +10,8 @@ import type {
   SelectHTMLAttributes,
   TextareaHTMLAttributes,
 } from 'react';
+import { getShellCopy } from '@/i18n/shell';
+import { useGameLang } from '@/i18n/types';
 import { cn } from '@/lib/utils';
 
 /* ------------------------------- Button ------------------------------- */
@@ -120,13 +122,15 @@ export function Meter({
   label: string;
   icon?: ReactNode;
 }) {
+  const lang = useGameLang();
+  const shellCopy = getShellCopy(lang);
   const pct = Math.max(0, Math.min(100, (value / max) * 100));
   const warning = value <= 25;
   const statusText = warning
-    ? 'Cần điều chỉnh'
+    ? shellCopy.meterNeedsWork
     : value >= 70
-      ? 'Tốt'
-      : 'Ổn định';
+      ? shellCopy.meterGood
+      : shellCopy.meterSteady;
 
   return (
     <div className="min-w-0 flex-1">
@@ -169,6 +173,8 @@ export function Modal({
   size?: string;
   title?: string;
 }) {
+  const lang = useGameLang();
+  const shellCopy = getShellCopy(lang);
   const dialogRef = useRef<HTMLDialogElement>(null);
 
   useEffect(() => {
@@ -236,7 +242,7 @@ export function Modal({
         <button
           type="button"
           onClick={() => dialogRef.current?.close()}
-          aria-label="Đóng"
+          aria-label={shellCopy.closeLabel}
           className="inline-flex h-11 w-11 cursor-pointer touch-manipulation items-center justify-center rounded-xl border border-[#E2DFD5] bg-white text-[#475569] transition-colors duration-150 hover:border-[#1D4ED8] hover:text-[#1D4ED8] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1D4ED8]"
         >
           <X className="h-4 w-4" />

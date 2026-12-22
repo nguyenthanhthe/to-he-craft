@@ -23,7 +23,6 @@ import {
 } from 'react';
 import {
   ArrowLeft,
-  Globe,
   Maximize2,
   Minimize2,
   Radio,
@@ -77,7 +76,8 @@ import {
   subscribeLocalWall,
   type WallEntry,
 } from '@/atelier/lib/wallChannel';
-import { useAtelierStore } from '@/atelier/store/atelier-store';
+import { useToHeGameStore } from '@/game/store/game-ui-store';
+import { LanguageSwitcher } from '@/components/LanguageSwitcher';
 import { ToHeStickIcon } from '@/components/icons/ToHeAnimatedIcons';
 import { playButtonPress } from '@/lib/audioFeedback';
 import { buildWallJoinUrl, ROUTES } from '@/lib/routes';
@@ -160,8 +160,7 @@ export function StageWallView() {
   const origin = useSyncExternalStore(emptySubscribe, readOrigin, () => 'https://tohe-ulis.pages.dev');
   const initialCode = useSyncExternalStore(emptySubscribe, readInitialWallCode, () => 'ULIS26');
 
-  const locale = useAtelierStore((s) => s.locale);
-  const toggleLocale = useAtelierStore((s) => s.toggleLocale);
+  const locale = useToHeGameStore((s) => s.lang);
   const copy = getAtelierCopy(locale);
 
   const [customCode, setCustomCode] = useState<string | null>(null);
@@ -1075,12 +1074,8 @@ export function StageWallView() {
                 )}
               >
                 {spotlightFresh
-                  ? locale === 'vi'
-                    ? 'Vừa cắm mẹt!'
-                    : 'Just Planted!'
-                  : locale === 'vi'
-                    ? 'Mới nhất'
-                    : 'Latest'}
+                  ? copy.stageJustPlanted
+                  : copy.stageLatest}
               </span>
             </div>
           );
@@ -1148,9 +1143,7 @@ export function StageWallView() {
             >
               <span>
                 {filledSectors >= 6
-                  ? locale === 'vi'
-                    ? 'Đủ 6 sắc màu!'
-                    : 'All 6 Colors!'
+                  ? copy.stageAllSixColors
                   : `00:${String(challengeSecs).padStart(2, '0')}`}
               </span>
               <span>{filledSectors}/6 Festival</span>
@@ -1202,9 +1195,7 @@ export function StageWallView() {
           <span>
             {challengeRunning
               ? `${challengeSecs}s (${filledSectors}/6)`
-              : locale === 'vi'
-                ? 'Thử thách 60s'
-                : '60s Challenge'}
+              : copy.stageChallenge60s}
           </span>
         </button>
 
@@ -1243,20 +1234,12 @@ export function StageWallView() {
           <span>{copy.stageClearTray}</span>
         </button>
 
-        <button
-          type="button"
-          onClick={toggleLocale}
-          aria-label={locale === 'vi' ? 'Switch to English' : 'Chuyển sang Tiếng Việt'}
-          className="teak-btn inline-flex min-h-10 items-center justify-center gap-1 rounded-xl px-2.5 font-mono text-xs font-bold text-[#FDBA49]"
-        >
-          <Globe className="size-3.5" aria-hidden="true" />
-          <span>{locale === 'vi' ? 'VI | EN' : 'EN | VI'}</span>
-        </button>
+        <LanguageSwitcher variant="dark" className="min-h-10 rounded-xl border-[#C89F65]/40 bg-[#2E1E15] text-[#FDBA49]" />
 
         <button
           type="button"
           onClick={handleToggleFullscreen}
-          aria-label={locale === 'vi' ? 'Toàn màn hình' : 'Toggle Fullscreen'}
+          aria-label={copy.stageFullscreenAria}
           className="teak-btn inline-flex min-h-10 min-w-10 items-center justify-center rounded-xl text-[#FFDDAF]"
         >
           {fullscreen ? (

@@ -21,7 +21,10 @@ import {
   type FacultyTrackId,
 } from '@/data/ulisMultilangData';
 import { ToHeSealStamp } from '@/components/ToHeArtifact';
+import { LanguageSwitcher } from '@/components/LanguageSwitcher';
 import { Badge, Button, Field, Input } from '@/components/ui';
+import { getReviewCopy, type ReviewCopy } from '@/i18n/review';
+import { useGameLang } from '@/i18n/types';
 import { cn } from '@/lib/utils';
 
 type ReviewStatus = 'approved' | 'needs_edit';
@@ -73,43 +76,46 @@ function downloadJson(filename: string, data: unknown): void {
   URL.revokeObjectURL(url);
 }
 
-function buildMarkdown(track: (typeof ULIS_FACULTY_TRACKS)[number]): string {
+function buildMarkdown(
+  track: (typeof ULIS_FACULTY_TRACKS)[number],
+  copy: ReviewCopy,
+): string {
   const lines: string[] = [];
-  lines.push(`# Soát nội dung — ${track.label} (${track.facultyTag})`);
+  lines.push(copy.mdHeader(track.label, track.facultyTag));
   lines.push('');
 
-  lines.push('## Thang từ (ladders)');
+  lines.push(copy.mdLadders);
   for (const ladder of track.ladders) {
     lines.push(`### ${ladder.title} — id: ${ladder.id}`);
     for (const word of ladder.orderedWords) {
       lines.push(
-        `- [${word.level}] ${word.word} (${word.pos ?? ''} ${word.ipa ?? ''}) — nghĩa: ${word.meaningVi} — ví dụ: ${word.example}`,
+        `- [${word.level}] ${word.word} (${word.pos ?? ''} ${word.ipa ?? ''}) — ${copy.mdMeaning}: ${word.meaningVi} — ${copy.mdExample}: ${word.example}`,
       );
     }
-    lines.push(`- Điểm rút ra: ${ladder.takeaway}`);
+    lines.push(`- ${copy.mdTakeaway}: ${ladder.takeaway}`);
     lines.push('');
   }
 
-  lines.push('## Nối chủ đề 4×4 (grids)');
+  lines.push(copy.mdGrids);
   for (const grid of track.grids) {
     lines.push(`### ${grid.title} — id: ${grid.id}`);
     for (const group of grid.groups) {
       lines.push(`- ${group.categoryTitle} (${group.difficultyTier}): ${group.words.join(' · ')}`);
-      lines.push(`  - Giải thích: ${group.explanationVi}`);
+      lines.push(`  - ${copy.mdExplanation}: ${group.explanationVi}`);
     }
     lines.push('');
   }
 
-  lines.push('## Đa nghĩa 3 ngữ cảnh (tricontexts)');
+  lines.push(copy.mdTris);
   for (const tri of track.tricontexts) {
     lines.push(`### ${tri.answer} (${tri.ipa}) — id: ${tri.id}`);
     for (const sentence of tri.sentences) {
       lines.push(`- [${sentence.domain}] ${sentence.sentenceWithBlank}`);
-      lines.push(`  - Nghĩa trong câu: ${sentence.meaningInContextVi}`);
+      lines.push(`  - ${copy.mdMeaningInContext}: ${sentence.meaningInContextVi}`);
     }
-    lines.push(`- Ứng viên: ${tri.candidates.join(' · ')}`);
-    lines.push(`- Ghi chú: ${tri.lexicalNote}`);
-    lines.push(`- Quest luyện tập: ${tri.practiceQuestId}`);
+    lines.push(`- ${copy.mdCandidates}: ${tri.candidates.join(' · ')}`);
+    lines.push(`- ${copy.mdNote}: ${tri.lexicalNote}`);
+    lines.push(`- ${copy.mdPracticeQuest}: ${tri.practiceQuestId}`);
     lines.push('');
   }
 
@@ -137,6 +143,7 @@ function createLocalReviewRecord(
 
 interface AuditToolbarProps {
   itemId: string;
+  copy: ReviewCopy;
   existing?: MentorReviewRecord;
   isBusy: boolean;
   isEditing: boolean;
@@ -149,6 +156,7 @@ interface AuditToolbarProps {
 }
 
 function AuditToolbar({
+  copy,
   existing,
   isBusy,
   isEditing,
@@ -164,15 +172,15 @@ function AuditToolbar({
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2">
           {existing?.status === 'approved' ? (
-            <ToHeSealStamp label="Đã thẩm định Festival" tone="emerald" />
+            <ToHeSealStamp label={copy.sealApproved} tone="emerald" />
           ) : existing?.status === 'needs_edit' ? (
             <Badge className="border-[#FDE68A] bg-[#FFFBEB] text-[#92400E]">
               <AlertCircle className="size-3.5 shrink-0 text-[#D97706]" aria-hidden="true" />
-              <span>Cần chỉnh sửa</span>
+              <span>{copy.badgeNeedsEdit}</span>
             </Badge>
           ) : (
             <Badge className="border-[#E2DFD5] bg-[#F7F5EE] text-[#475569]">
-              Chờ thẩm định
+              {copy.badgePending}
             </Badge>
           )}
           {existing && (
@@ -191,7 +199,7 @@ function AuditToolbar({
             className="min-h-9 rounded-lg px-2.5 py-1 text-xs"
           >
             <CheckCircle2 className="size-3.5 shrink-0" aria-hidden="true" />
-            <span>Đã thẩm định chuẩn</span>
+            <span>{copy.btnApprove}</span>
           </Button>
           <Button
             variant="outline"
@@ -200,28 +208,28 @@ function AuditToolbar({
             className="min-h-9 rounded-lg px-2.5 py-1 text-xs"
           >
             <MessageSquarePlus className="size-3.5 shrink-0" aria-hidden="true" />
-            <span>Góp ý chỉnh sửa</span>
+            <span>{copy.btnSuggestEdit}</span>
           </Button>
         </div>
       </div>
 
       {existing?.status === 'needs_edit' && existing.note && !isEditing && (
         <p className="rounded-lg border border-[#FDE68A] bg-[#FFFBEB] px-3 py-2 text-xs text-[#92400E]">
-          <strong>Góp ý Mentor:</strong> {existing.note}
+          <strong>{copy.mentorNotePrefix}</strong> {existing.note}
         </p>
       )}
 
       {isEditing && (
         <div className="flex flex-col gap-2 rounded-xl border border-[#CBD5E1] bg-[#F7F5EE] p-3 sm:flex-row sm:items-center">
           <Field
-            label="Ghi chú điểm cần chỉnh sửa"
+            label={copy.editNoteFieldLabel}
             srOnlyLabel
             className="flex-1"
           >
             <Input
               value={draftNote}
               onChange={(e) => onDraftNoteChange(e.target.value)}
-              placeholder="Ghi chú điểm cần chỉnh sửa (ngữ nghĩa, IPA, ví dụ câu)..."
+              placeholder={copy.editNotePlaceholder}
               className="min-h-10 bg-white text-xs"
             />
           </Field>
@@ -232,14 +240,14 @@ function AuditToolbar({
               onClick={onSubmitEdit}
               className="min-h-10 rounded-lg px-3 py-1.5 text-xs"
             >
-              Gửi góp ý
+              {copy.btnSubmitEdit}
             </Button>
             <Button
               variant="ghost"
               onClick={onCancelEdit}
               className="min-h-10 rounded-lg px-2.5 py-1.5 text-xs"
             >
-              Hủy
+              {copy.btnCancel}
             </Button>
           </div>
         </div>
@@ -249,12 +257,14 @@ function AuditToolbar({
 }
 
 export default function ReviewPage() {
+  const lang = useGameLang();
+  const copy = getReviewCopy(lang);
   const [trackId, setTrackId] = useState<FacultyTrackId>('en');
   const [viewMode, setViewMode] = useState<'audit' | 'markdown'>('audit');
   const [copied, setCopied] = useState(false);
 
-  const [reviewerName, setReviewerName] = useState('Giảng viên Festival');
-  const [reviewerUnit, setReviewerUnit] = useState('Khoa Ngôn ngữ Festival');
+  const [reviewerName, setReviewerName] = useState(copy.defaultReviewerName);
+  const [reviewerUnit, setReviewerUnit] = useState(copy.defaultReviewerUnit);
   const [passcode, setPasscode] = useState('Tò He Craft');
 
   const [reviews, setReviews] = useState<Record<string, MentorReviewRecord>>({});
@@ -368,21 +378,21 @@ export default function ReviewPage() {
     if (cleanName.length < 2) {
       setFeedbackBanner({
         tone: 'error',
-        message: 'Vui lòng nhập Tên Giảng viên / Mentor (ít nhất 2 ký tự) trước khi thẩm định.',
+        message: copy.errReviewerName,
       });
       return;
     }
     if (!passcode.trim()) {
       setFeedbackBanner({
         tone: 'error',
-        message: 'Vui lòng nhập Mã duyệt Mentor (mặc định Tò He Craft).',
+        message: copy.errPasscodeEmpty,
       });
       return;
     }
     if (status === 'needs_edit' && !noteText.trim()) {
       setFeedbackBanner({
         tone: 'warning',
-        message: 'Nhập ngắn gọn nội dung cần chỉnh sửa trước khi gửi góp ý.',
+        message: copy.warnEmptyNote,
       });
       return;
     }
@@ -408,7 +418,7 @@ export default function ReviewPage() {
       if (res.status === 401) {
         setFeedbackBanner({
           tone: 'error',
-          message: 'Mã duyệt Mentor không chính xác (401). Kiểm tra lại Mã duyệt (mặc định Tò He Craft).',
+          message: copy.errPasscodeInvalid,
         });
         setSavingItemId(null);
         return;
@@ -442,8 +452,8 @@ export default function ReviewPage() {
         tone: 'success',
         message:
           status === 'approved'
-            ? `Đã đóng dấu thẩm định chuẩn D1 cho mục ${itemId}.`
-            : `Đã ghi nhận góp ý chỉnh sửa lên D1 cho mục ${itemId}.`,
+            ? copy.successApproved(itemId)
+            : copy.successNeedsEdit(itemId),
       });
     } catch {
       const offlineRecord = createLocalReviewRecord(
@@ -466,7 +476,7 @@ export default function ReviewPage() {
       setDraftNote('');
       setFeedbackBanner({
         tone: 'warning',
-        message: 'Chưa kết nối được Cloudflare D1 — bản thẩm định đã lưu tạm trên trình duyệt.',
+        message: copy.warnOfflineSaved,
       });
     } finally {
       setSavingItemId(null);
@@ -493,7 +503,10 @@ export default function ReviewPage() {
     return ids.filter((id) => reviews[id]?.status === 'approved').length;
   }, [track, reviews]);
 
-  const markdown = useMemo(() => buildMarkdown(track), [track]);
+  const markdown = useMemo(
+    () => buildMarkdown(track, getReviewCopy(lang)),
+    [track, lang],
+  );
 
   const stats = useMemo(
     () => ({
@@ -509,6 +522,7 @@ export default function ReviewPage() {
     return (
       <AuditToolbar
         itemId={itemId}
+        copy={copy}
         existing={existing}
         isBusy={savingItemId === itemId}
         isEditing={editingNoteId === itemId}
@@ -542,7 +556,7 @@ export default function ReviewPage() {
               <div className="flex flex-wrap items-center gap-2">
                 <span className="inline-flex items-center gap-1.5 rounded-lg border border-[#BFDBFE] bg-[#EFF6FF] px-2.5 py-1 font-mono text-[11px] font-bold uppercase tracking-wider text-[#1D4ED8]">
                   <ShieldCheck className="size-3.5 shrink-0" aria-hidden="true" />
-                  <span>Cổng Thẩm Định Mentor Festival</span>
+                  <span>{copy.portalBadge}</span>
                 </span>
                 <Badge
                   className={
@@ -562,60 +576,63 @@ export default function ReviewPage() {
                   )}
                   <span>
                     {syncState === 'd1'
-                      ? 'Đồng bộ Cloudflare D1'
+                      ? copy.syncD1
                       : syncState === 'loading'
-                        ? 'Đang tải thẩm định...'
-                        : 'Chế độ cục bộ'}
+                        ? copy.syncLoading
+                        : copy.syncLocal}
                   </span>
                 </Badge>
               </div>
               <h1 className="mt-2 font-serif text-xl font-bold tracking-tight sm:text-2xl">
-                Kiểm duyệt học liệu 6 Khoa Ngôn ngữ (Thang từ · 4×4 · Đa nghĩa)
+                {copy.pageTitle}
               </h1>
               <p className="mt-1 text-sm text-[#475569]">
-                Giảng viên và Mentor Festival rà soát trực tiếp từng mục nội dung, đóng dấu{' '}
-                <strong className="text-[var(--accent-emerald)]">Đã thẩm định chuẩn</strong> hoặc gửi{' '}
-                <strong className="text-[#92400E]">Góp ý chỉnh sửa</strong> lưu trực tiếp lên Cloudflare D1.
+                {copy.pageDescLead}
+                <strong className="text-[var(--accent-emerald)]">{copy.pageDescApproved}</strong>
+                {copy.pageDescOr}
+                <strong className="text-[#92400E]">{copy.pageDescNeedsEdit}</strong>
+                {copy.pageDescTail}
               </p>
             </div>
-            <div className="flex shrink-0 flex-wrap gap-2">
+            <div className="flex shrink-0 flex-wrap items-center gap-2">
+              <LanguageSwitcher />
               <Button
                 variant="outline"
                 className="min-h-10 px-3 py-2 text-xs"
                 onClick={handleRefreshReviews}
               >
                 <RefreshCw className="size-3.5 shrink-0" aria-hidden="true" />
-                <span>Làm mới</span>
+                <span>{copy.refreshBtn}</span>
               </Button>
               <Link
                 href="/study"
                 className="tactile-btn min-h-10 rounded-xl border border-[#E2DFD5] border-b-[#CBD5E1] bg-white px-3 py-2 text-xs font-semibold hover:border-[#1D4ED8] hover:text-[#1D4ED8]"
               >
-                Phòng học thuật
+                {copy.studyLabBtn}
               </Link>
               <Link
                 href="/"
                 className="tactile-btn min-h-10 rounded-xl border border-[#E11D48]/40 border-b-[#9F1239] bg-[#FFF1F2] px-3 py-2 text-xs font-semibold text-[var(--accent-tohe)] hover:bg-[#FFE4E6]"
               >
-                Tiệm Tò He
+                {copy.homeBtn}
               </Link>
             </div>
           </div>
         </header>
 
         {/* Mentor Bar */}
-        <section aria-label="Thông tin Giảng viên thẩm định" className="bento-card p-4 sm:p-5">
+        <section aria-label={copy.mentorSectionAria} className="bento-card p-4 sm:p-5">
           <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
             <p className="text-xs font-bold uppercase tracking-wider text-[#1D4ED8]">
-              Hồ sơ Mentor &amp; Mã duyệt chuyên môn
+              {copy.mentorSectionHeading}
             </p>
             <div className="flex flex-wrap items-center gap-2">
               <Badge className="border-[#A7F3D0] bg-[#ECFDF5] font-mono tabular-nums text-[#065F46]">
-                Đã thẩm định chuẩn: {approvedCount}/{totalCurriculumItems} mục
+                {copy.approvedSummary(approvedCount, totalCurriculumItems)}
               </Badge>
               {needsEditCount > 0 && (
                 <Badge className="border-[#FDE68A] bg-[#FFFBEB] font-mono tabular-nums text-[#92400E]">
-                  Cần chỉnh sửa: {needsEditCount}
+                  {copy.needsEditSummary(needsEditCount)}
                 </Badge>
               )}
             </div>
@@ -623,33 +640,33 @@ export default function ReviewPage() {
 
           <div className="grid gap-3 sm:grid-cols-3">
             <label className="block space-y-1 text-xs font-semibold text-[#0F172A]">
-              <span>Tên Giảng viên / Mentor</span>
+              <span>{copy.reviewerNameLabel}</span>
               <Input
                 value={reviewerName}
                 onChange={(e) => setReviewerName(e.target.value)}
-                placeholder="VD: TS. Nguyễn Lan Anh"
+                placeholder={copy.reviewerNamePlaceholder}
                 maxLength={50}
               />
             </label>
             <label className="block space-y-1 text-xs font-semibold text-[#0F172A]">
-              <span>Khoa / Đơn vị</span>
+              <span>{copy.reviewerUnitLabel}</span>
               <Input
                 value={reviewerUnit}
                 onChange={(e) => setReviewerUnit(e.target.value)}
-                placeholder="VD: Khoa Tiếng Anh Festival"
+                placeholder={copy.reviewerUnitPlaceholder}
                 maxLength={50}
               />
             </label>
             <label className="block space-y-1 text-xs font-semibold text-[#0F172A]">
               <span className="inline-flex items-center gap-1">
                 <KeyRound className="size-3.5 text-[#1D4ED8]" aria-hidden="true" />
-                <span>Mã duyệt Giảng viên / Mentor</span>
+                <span>{copy.passcodeLabel}</span>
               </span>
               <Input
                 type="password"
                 value={passcode}
                 onChange={(e) => setPasscode(e.target.value)}
-                placeholder="Nhập mã thẩm định nội bộ…"
+                placeholder={copy.passcodePlaceholder}
                 maxLength={32}
               />
             </label>
@@ -673,7 +690,7 @@ export default function ReviewPage() {
         </section>
 
         {/* Track selector */}
-        <nav aria-label="Chọn khoa" className="flex flex-wrap gap-1.5">
+        <nav aria-label={copy.trackNavAria} className="flex flex-wrap gap-1.5">
           {ULIS_FACULTY_TRACKS.map((entry) => (
             <button
               key={entry.id}
@@ -699,10 +716,10 @@ export default function ReviewPage() {
         <div className="bento-card flex flex-wrap items-center justify-between gap-3 p-4">
           <div className="flex flex-wrap items-center gap-2 text-xs font-semibold text-[#475569]">
             <span>
-              {stats.ladders} thang từ · {stats.grids} bàn 4×4 · {stats.tris} câu đa nghĩa
+              {copy.statsSummary(stats.ladders, stats.grids, stats.tris)}
             </span>
             <Badge className="border-[#BFDBFE] bg-[#EFF6FF] font-mono tabular-nums text-[#1D4ED8]">
-              Khoa này: {trackApprovedCount}/{stats.ladders + stats.grids + stats.tris} đã chuẩn
+              {copy.trackApprovedBadge(trackApprovedCount, stats.ladders + stats.grids + stats.tris)}
             </Badge>
           </div>
           <div className="flex flex-wrap gap-2">
@@ -712,7 +729,7 @@ export default function ReviewPage() {
               className="min-h-9 gap-1.5 px-3 text-xs"
             >
               <FileText className="size-3.5" aria-hidden="true" />
-              <span>{viewMode === 'audit' ? 'Xem Markdown phẳng' : 'Chế độ Thẩm định'}</span>
+              <span>{viewMode === 'audit' ? copy.viewMarkdownBtn : copy.viewAuditBtn}</span>
             </Button>
             <Button
               variant="outline"
@@ -729,7 +746,7 @@ export default function ReviewPage() {
               ) : (
                 <Copy className="size-3.5" aria-hidden="true" />
               )}
-              <span>{copied ? 'Đã sao chép Markdown' : 'Sao chép Markdown'}</span>
+              <span>{copied ? copy.copiedMarkdownBtn : copy.copyMarkdownBtn}</span>
             </Button>
             <Button
               variant="outline"
@@ -737,7 +754,7 @@ export default function ReviewPage() {
               className="min-h-9 gap-1.5 px-3 text-xs"
             >
               <Download className="size-3.5" aria-hidden="true" />
-              <span>Tải JSON</span>
+              <span>{copy.downloadJsonBtn}</span>
             </Button>
           </div>
         </div>
@@ -753,7 +770,7 @@ export default function ReviewPage() {
             {/* Section 1: Ladders */}
             <section className="space-y-3">
               <h2 className="font-serif text-lg font-bold text-[#0F172A]">
-                1. Thang từ sắc thái A2→C2 ({track.ladders.length} bài)
+                {copy.secLaddersHeading(track.ladders.length)}
               </h2>
               {track.ladders.map((ladder) => (
                 <article key={ladder.id} className="bento-card p-4 sm:p-5">
@@ -790,7 +807,7 @@ export default function ReviewPage() {
                     ))}
                   </div>
                   <p className="mt-2.5 text-xs text-[#475569]">
-                    <strong className="text-[#0F172A]">Điểm rút ra:</strong> {ladder.takeaway}
+                    <strong className="text-[#0F172A]">{copy.takeawayLabel}</strong> {ladder.takeaway}
                   </p>
                   {renderAuditToolbar(ladder.id)}
                 </article>
@@ -800,7 +817,7 @@ export default function ReviewPage() {
             {/* Section 2: 4x4 Grids */}
             <section className="space-y-3">
               <h2 className="font-serif text-lg font-bold text-[#0F172A]">
-                2. Bàn Nối chủ đề 4×4 ({track.grids.length} bàn)
+                {copy.secGridsHeading(track.grids.length)}
               </h2>
               {track.grids.map((grid) => (
                 <article key={grid.id} className="bento-card p-4 sm:p-5">
@@ -845,21 +862,21 @@ export default function ReviewPage() {
             {/* Section 3: Tri-Context */}
             <section className="space-y-3">
               <h2 className="font-serif text-lg font-bold text-[#0F172A]">
-                3. Đa nghĩa 3 ngữ cảnh ({track.tricontexts.length} câu)
+                {copy.secTriHeading(track.tricontexts.length)}
               </h2>
               {track.tricontexts.map((tri) => (
                 <article key={tri.id} className="bento-card p-4 sm:p-5">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div>
                       <span className="font-mono text-[11px] font-bold text-[#1D4ED8]">
-                        {tri.id} · Đáp án: {tri.answer}
+                        {tri.id} · {copy.answerLabel} {tri.answer}
                       </span>
                       <h3 className="mt-0.5 text-sm font-bold text-[#0F172A] sm:text-base">
                         {tri.answer} <span className="font-mono text-xs text-[#475569]">{tri.ipa}</span>
                       </h3>
                     </div>
                     <span className="font-mono text-[11px] text-[#475569]">
-                      Ứng viên: {tri.candidates.join(' · ')}
+                      {copy.candidatesLabel} {tri.candidates.join(' · ')}
                     </span>
                   </div>
 
@@ -876,13 +893,13 @@ export default function ReviewPage() {
                           {s.sentenceWithBlank}
                         </p>
                         <p className="mt-1 text-[11px] text-[#475569]">
-                          Nghĩa: {s.meaningInContextVi}
+                          {copy.meaningLabel} {s.meaningInContextVi}
                         </p>
                       </div>
                     ))}
                   </div>
                   <p className="mt-2.5 text-xs text-[#475569]">
-                    <strong className="text-[#0F172A]">Ghi chú từ vựng:</strong> {tri.lexicalNote}
+                    <strong className="text-[#0F172A]">{copy.lexicalNoteLabel}</strong> {tri.lexicalNote}
                   </p>
                   {renderAuditToolbar(tri.id)}
                 </article>

@@ -8,7 +8,6 @@ import { create } from 'zustand';
 import { createJSONStorage, persist, type StateStorage } from 'zustand/middleware';
 import type { AtelierLangId, FigurineDNA } from '@/atelier/engine/figurineDna';
 import { parseFigurineDna } from '@/atelier/engine/figurineDna';
-import type { Locale } from '@/atelier/data/i18n';
 
 export interface UnlockedPhraseEntry {
   orderId: string;
@@ -31,7 +30,6 @@ export interface SavedFigurineItem {
 }
 
 interface AtelierState {
-  locale: Locale;
   completedOrderIds: string[];
   unlockedPhrases: UnlockedPhraseEntry[];
   savedCollection: SavedFigurineItem[];
@@ -39,8 +37,6 @@ interface AtelierState {
   onboardingSeen: boolean;
   hasHydrated: boolean;
   totalSculpted: number;
-  setLocale: (locale: Locale) => void;
-  toggleLocale: () => void;
   setMusicEnabled: (enabled: boolean) => void;
   markOnboardingSeen: () => void;
   setHasHydrated: (hydrated: boolean) => void;
@@ -95,7 +91,6 @@ export function createSafeWebStorage(): StateStorage {
 export const useAtelierStore = create<AtelierState>()(
   persist(
     (set) => ({
-      locale: 'vi',
       completedOrderIds: [],
       unlockedPhrases: [],
       savedCollection: [],
@@ -104,9 +99,6 @@ export const useAtelierStore = create<AtelierState>()(
       hasHydrated: false,
       totalSculpted: 0,
 
-      setLocale: (locale) => set({ locale }),
-      toggleLocale: () =>
-        set((s) => ({ locale: s.locale === 'vi' ? 'en' : 'vi' })),
       setMusicEnabled: (musicEnabled) => set({ musicEnabled }),
       markOnboardingSeen: () => set({ onboardingSeen: true }),
       setHasHydrated: (hasHydrated) => set({ hasHydrated }),
@@ -169,7 +161,6 @@ export const useAtelierStore = create<AtelierState>()(
       storage: createJSONStorage(createSafeWebStorage),
       version: 1,
       partialize: (state) => ({
-        locale: state.locale,
         completedOrderIds: state.completedOrderIds,
         unlockedPhrases: state.unlockedPhrases,
         savedCollection: state.savedCollection,

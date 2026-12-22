@@ -6,8 +6,11 @@ import { useRouter } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
 import type { ScenarioCampaign } from '@/types/game';
 import { BattleScreen } from '@/components/battle/BattleScreen';
+import { LanguageSwitcher } from '@/components/LanguageSwitcher';
 import { ResultScreen } from '@/components/result/ResultScreen';
 import { Button } from '@/components/ui';
+import { getPlayCopy } from '@/i18n/play';
+import { useGameLang } from '@/i18n/types';
 import {
   CUSTOM_QUEST_STORAGE_PREFIX,
   normalizeCustomQuestToCampaign,
@@ -30,6 +33,8 @@ interface QuestGetApiResponse {
 
 function PlayCampaignContent({ campaignId }: { campaignId: string }) {
   const router = useRouter();
+  const lang = useGameLang();
+  const copy = getPlayCopy(lang).campaign;
   const isCustomRoute = campaignId === 'custom';
 
   const screen = useGameStore((s) => s.screen);
@@ -41,7 +46,14 @@ function PlayCampaignContent({ campaignId }: { campaignId: string }) {
     'idle' | 'loading' | 'ready' | 'error'
   >(isCustomRoute ? 'loading' : 'ready');
   const [customQuest, setCustomQuest] = useState<ScenarioCampaign | null>(null);
-  const [customError, setCustomError] = useState<string | null>(null);
+  const [customErrorKey, setCustomErrorKey] = useState<
+    | { kind: 'missing-id' }
+    | { kind: 'not-found-remote'; id: string }
+    | { kind: 'load-remote' }
+    | { kind: 'invalid-format' }
+    | { kind: 'offline' }
+    | null
+  >(null);
 
   const initializedQuestIdRef = useRef<string | null>(null);
 
@@ -58,9 +70,7 @@ function PlayCampaignContent({ campaignId }: { campaignId: string }) {
       if (!customId) {
         if (!cancelled) {
           setCustomStatus('error');
-          setCustomError(
-            'Đường dẫn chưa có mã kịch bản (?id=...). Hãy mở hoặc xuất bản lại từ Quest Studio.',
-          );
+          setCustomErrorKey({ kind: 'missing-id' });
         }
         return;
       }
@@ -94,10 +104,10 @@ function PlayCampaignContent({ campaignId }: { campaignId: string }) {
         if (!res.ok) {
           if (!cancelled) {
             setCustomStatus('error');
-            setCustomError(
+            setCustomErrorKey(
               res.status === 404
-                ? `Không tìm thấy kịch bản mã “${customId}” trên máy chủ.`
-                : 'Không thể tải kịch bản tùy chỉnh từ máy chủ. Vui lòng thử lại.',
+                ? { kind: 'not-found-remote', id: customId }
+                : { kind: 'load-remote' },
             );
           }
           return;
@@ -112,7 +122,7 @@ function PlayCampaignContent({ campaignId }: { campaignId: string }) {
         if (!normalized) {
           if (!cancelled) {
             setCustomStatus('error');
-            setCustomError('Dữ liệu kịch bản chưa đúng định dạng 4 lượt hội thoại.');
+            setCustomErrorKey({ kind: 'invalid-format' });
           }
           return;
         }
@@ -132,9 +142,7 @@ function PlayCampaignContent({ campaignId }: { campaignId: string }) {
       } catch {
         if (!cancelled && !controller.signal.aborted) {
           setCustomStatus('error');
-          setCustomError(
-            'Không kết nối được tới máy chủ D1 và chưa có bản lưu tạm trên thiết bị này.',
-          );
+          setCustomErrorKey({ kind: 'offline' });
         }
       }
     }
@@ -169,6 +177,18 @@ function PlayCampaignContent({ campaignId }: { campaignId: string }) {
     }
   }, [screen, activeLandmarkId, quest, router]);
 
+  const customError = customErrorKey
+    ? customErrorKey.kind === 'missing-id'
+      ? copy.missingIdError
+      : customErrorKey.kind === 'not-found-remote'
+        ? copy.notFoundRemoteError(customErrorKey.id)
+        : customErrorKey.kind === 'load-remote'
+          ? copy.loadRemoteError
+          : customErrorKey.kind === 'invalid-format'
+            ? copy.invalidFormatError
+            : copy.offlineError
+    : null;
+
   if (isCustomRoute && customStatus === 'loading') {
     return (
       <div className="flex min-h-screen items-center justify-center bg-[#F7F5EE] px-4 text-[#0F172A]">
@@ -178,10 +198,10 @@ function PlayCampaignContent({ campaignId }: { campaignId: string }) {
             aria-hidden="true"
           />
           <p className="font-serif text-lg font-bold">
-            Đang mở kịch bản hội thoại tùy chỉnh
+            {copy.loadingTitle}
           </p>
           <p className="text-xs text-[#475569]">
-            Đang nạp 4 lượt đối thoại, sắc thái văn hóa và bộ chấm Hybrid AI…
+            {copy.loadingSubtitle}
           </p>
         </div>
       </div>
@@ -192,23 +212,25 @@ function PlayCampaignContent({ campaignId }: { campaignId: string }) {
     return (
       <div className="flex min-h-screen flex-col items-center justify-center bg-[#F7F5EE] px-4 py-10 text-[#0F172A]">
         <div className="bento-card w-full max-w-3xl p-6 sm:p-8">
-          <div className="inline-flex items-center gap-1.5 rounded-lg border border-[#E2DFD5] bg-[#F7F5EE] px-2.5 py-1 font-mono text-xs font-semibold text-[#1D4ED8]">
-            <Compass className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>Không tìm thấy nhiệm vụ hội thoại</span>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="inline-flex items-center gap-1.5 rounded-lg border border-[#E2DFD5] bg-[#F7F5EE] px-2.5 py-1 font-mono text-xs font-semibold text-[#1D4ED8]">
+              <Compass className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>{copy.notFoundBadge}</span>
+            </div>
+            <LanguageSwitcher />
           </div>
           <h1 className="mt-3 font-serif text-xl font-bold text-[#0F172A] sm:text-2xl">
             {isCustomRoute
-              ? 'Không thể mở kịch bản tùy chỉnh'
-              : `Chủ đề “${campaignId}” không tồn tại`}
+              ? copy.customErrorTitle
+              : copy.campaignNotFoundTitle(campaignId)}
           </h1>
           <p className="mt-1.5 text-sm text-[#475569]">
-            {customError ??
-              'Vui lòng chọn một trong các chiến dịch 6 Khoa Ngôn ngữ hoặc không gian thực hành tại khuôn viên Festival bên dưới:'}
+            {customError ?? copy.notFoundDefaultBody}
           </p>
 
           <div className="mt-5">
             <p className="mb-2 font-mono text-xs font-bold uppercase tracking-wider text-[#1D4ED8]">
-              Chiến dịch giao tiếp 6 Khoa Festival
+              {copy.campaignsHeading}
             </p>
             <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
               {SCENARIO_CAMPAIGNS.map((c, idx) => (
@@ -233,7 +255,7 @@ function PlayCampaignContent({ campaignId }: { campaignId: string }) {
 
           <div className="mt-5">
             <p className="mb-2 font-mono text-xs font-bold uppercase tracking-wider text-[#0F172A]">
-              6 Không gian giao tiếp tại Festival
+              {copy.landmarksHeading}
             </p>
             <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
               {LANDMARKS.map((l, idx) => (
@@ -262,13 +284,13 @@ function PlayCampaignContent({ campaignId }: { campaignId: string }) {
               onClick={() => router.push('/study')}
             >
               <ArrowLeft className="h-4 w-4" aria-hidden="true" />
-              <span>Quay về sảnh học thuật</span>
+              <span>{copy.backToStudy}</span>
             </Button>
             <Button
               variant="outline"
               onClick={() => router.push('/')}
             >
-              <span>Tiệm Tò He Toàn Cầu</span>
+              <span>{copy.homeAtelier}</span>
             </Button>
           </div>
         </div>
@@ -290,16 +312,19 @@ function PlayCampaignContent({ campaignId }: { campaignId: string }) {
               className="tactile-btn min-h-9 gap-1.5 rounded-xl border-[#E2DFD5] border-b-[#CBD5E1] bg-white px-3 py-1.5 text-xs font-semibold text-[#0F172A] hover:border-[#1D4ED8] hover:text-[#1D4ED8]"
             >
               <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>Quay về sảnh học thuật</span>
+              <span>{copy.backToStudy}</span>
             </button>
-            <button
-              type="button"
-              onClick={() => startQuest(quest.id)}
-              className="tactile-btn min-h-9 gap-1.5 rounded-xl border-[#1D4ED8] border-b-[#1E40AF] bg-white px-3 py-1.5 text-xs font-semibold text-[#1D4ED8] hover:bg-[#EFF6FF]"
-            >
-              <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>Trò chuyện lại</span>
-            </button>
+            <div className="flex items-center gap-2">
+              <LanguageSwitcher />
+              <button
+                type="button"
+                onClick={() => startQuest(quest.id)}
+                className="tactile-btn min-h-9 gap-1.5 rounded-xl border-[#1D4ED8] border-b-[#1E40AF] bg-white px-3 py-1.5 text-xs font-semibold text-[#1D4ED8] hover:bg-[#EFF6FF]"
+              >
+                <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>{copy.replayDialogue}</span>
+              </button>
+            </div>
           </div>
           <ResultScreen />
         </div>
