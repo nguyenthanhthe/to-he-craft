@@ -46,6 +46,15 @@ import {
   type AnchoredAccessoryId,
 } from '@/game/engine/accessoryAnchors';
 import { foldGain, mapVideoLandmarkToViewfinder } from '@/game/engine/foldMath';
+import {
+  COMB_TOOTH_OFFSETS,
+  computeCombNormal,
+  getBenchCursorClass,
+  isHoverReticleMode,
+  renderBenchHoverIndicator,
+  renderCombPreviewStroke,
+  resolveBenchCursorMode,
+} from '@/game/engine/benchOverlay';
 import { scoreSpokenMatch } from '@/game/audio/voiceCoach';
 import { getCulturalBridge } from '@/game/data/culturalBridges';
 import { getUiStrings, UI_STRINGS } from '@/game/data/uiStrings';
@@ -2631,4 +2640,217 @@ test('root layout stays store-free and each real entry point mounts StoreHydrato
       `src/app/${route}/layout.tsx must not add a second StoreHydrator mount`,
     );
   }
+});
+
+test('bench overlay: comb preview offsets 3 teeth perpendicular to drag at 0, 45, and 90 degrees', () => {
+  const createMockCtx = () => {
+    const segments: Array<{ x1: number; y1: number; x2: number; y2: number }> = [];
+    let curX = 0;
+    let curY = 0;
+    const ctx = {
+      strokeStyle: '',
+      fillStyle: '',
+      lineCap: 'butt',
+      lineWidth: 1,
+      save() {},
+      restore() {},
+      beginPath() {},
+      moveTo(x: number, y: number) {
+        curX = x;
+        curY = y;
+      },
+      lineTo(x: number, y: number) {
+        segments.push({ x1: curX, y1: curY, x2: x, y2: y });
+      },
+      stroke() {},
+      fill() {},
+      arc() {},
+      translate() {},
+      rotate() {},
+    } as unknown as CanvasRenderingContext2D;
+    return { ctx, segments };
+  };
+
+  assert.deepEqual([...COMB_TOOTH_OFFSETS], [-4, 0, 4]);
+
+  // 0 degrees (horizontal right)
+  {
+    const n = computeCombNormal(10, 20, 110, 20);
+    assert.ok(Math.abs(n.nx - 0) < 1e-6);
+    assert.ok(Math.abs(n.ny - 1) < 1e-6);
+    const { ctx, segments } = createMockCtx();
+    renderCombPreviewStroke(ctx, 10, 20, 110, 20);
+    assert.equal(segments.length, 3);
+    assert.deepEqual(
+      segments.map((s) => [s.x1, s.y1, s.x2, s.y2]),
+      [
+        [10, 16, 110, 16],
+        [10, 20, 110, 20],
+        [10, 24, 110, 24],
+      ],
+    );
+  }
+
+  // 90 degrees (vertical down) — must NOT collapse into one line
+  {
+    const n = computeCombNormal(50, 10, 50, 110);
+    assert.ok(Math.abs(n.nx - -1) < 1e-6);
+    assert.ok(Math.abs(n.ny - 0) < 1e-6);
+    const { ctx, segments } = createMockCtx();
+    renderCombPreviewStroke(ctx, 50, 10, 50, 110);
+    assert.equal(segments.length, 3);
+    assert.deepEqual(
+      segments.map((s) => [s.x1, s.y1, s.x2, s.y2]),
+      [
+        [54, 10, 54, 110],
+        [50, 10, 50, 110],
+        [46, 10, 46, 110],
+      ],
+    );
+  }
+
+  // 45 degrees (diagonal) — adjacent tooth spacing must remain exactly 4px
+  {
+    const { ctx, segments } = createMockCtx();
+    renderCombPreviewStroke(ctx, 0, 0, 100, 100);
+    assert.equal(segments.length, 3);
+    const d01 = Math.hypot(segments[1].x1 - segments[0].x1, segments[1].y1 - segments[0].y1);
+    const d12 = Math.hypot(segments[2].x1 - segments[1].x1, segments[2].y1 - segments[1].y1);
+    assert.ok(Math.abs(d01 - 4) < 1e-6, `expected 4px spacing, got ${d01}`);
+    assert.ok(Math.abs(d12 - 4) < 1e-6, `expected 4px spacing, got ${d12}`);
+  }
+
+  // Zero-length drag falls back cleanly to (0, 1) without NaN
+  {
+    const n = computeCombNormal(42, 42, 42, 42);
+    assert.deepEqual(n, { nx: 0, ny: 1 });
+  }
+});
+
+test('bench overlay: phase cursors and hover reticles match active crafting mode', () => {
+  assert.equal(
+    resolveBenchCursorMode({ phase: 'style', combActive: true, dyeReady: true, sculptActive: false }),
+    'carve',
+  );
+  assert.equal(
+    getBenchCursorClass({ interactive: true, phase: 'style', combActive: true, dyeReady: true, sculptActive: false }),
+    'cursor-crosshair',
+  );
+
+  assert.equal(
+    resolveBenchCursorMode({ phase: 'dye', combActive: false, dyeReady: true, sculptActive: false }),
+    'knead',
+  );
+  assert.equal(
+    getBenchCursorClass({ interactive: true, phase: 'dye', combActive: false, dyeReady: true, sculptActive: false }),
+    'cursor-pointer',
+  );
+  assert.equal(
+    getBenchCursorClass({ interactive: true, phase: 'dye', combActive: false, dyeReady: false, sculptActive: false }),
+    'cursor-default',
+  );
+
+  assert.equal(
+    resolveBenchCursorMode({ phase: 'sculpt', combActive: false, dyeReady: true, sculptActive: true }),
+    'sculpt',
+  );
+  assert.equal(
+    getBenchCursorClass({ interactive: true, phase: 'sculpt', combActive: false, dyeReady: true, sculptActive: true }),
+    'cursor-pointer',
+  );
+  assert.equal(
+    getBenchCursorClass({ interactive: true, phase: 'sculpt', combActive: false, dyeReady: true, sculptActive: false }),
+    'cursor-default',
+  );
+
+  assert.equal(
+    resolveBenchCursorMode({ phase: 'style', combActive: false, dyeReady: true, sculptActive: false }),
+    'orbit',
+  );
+  assert.equal(
+    getBenchCursorClass({ interactive: true, phase: 'style', combActive: false, dyeReady: true, sculptActive: false }),
+    'cursor-grab active:cursor-grabbing',
+  );
+  assert.equal(
+    getBenchCursorClass({ interactive: true, phase: 'serve', combActive: false, dyeReady: true, sculptActive: false }),
+    'cursor-grab active:cursor-grabbing',
+  );
+  assert.equal(
+    getBenchCursorClass({ interactive: false, phase: 'style', combActive: true, dyeReady: true, sculptActive: false }),
+    'pointer-events-none cursor-default',
+  );
+
+  assert.equal(isHoverReticleMode('carve'), true);
+  assert.equal(isHoverReticleMode('knead'), true);
+  assert.equal(isHoverReticleMode('sculpt'), true);
+  assert.equal(isHoverReticleMode('orbit'), false);
+  assert.equal(isHoverReticleMode('idle'), false);
+
+  const countDraws = (mode: ReturnType<typeof resolveBenchCursorMode>) => {
+    let strokes = 0;
+    let fills = 0;
+    const ctx = {
+      strokeStyle: '',
+      fillStyle: '',
+      lineCap: 'butt',
+      lineWidth: 1,
+      save() {},
+      restore() {},
+      beginPath() {},
+      moveTo() {},
+      lineTo() {},
+      arc() {},
+      translate() {},
+      rotate() {},
+      stroke() {
+        strokes += 1;
+      },
+      fill() {
+        fills += 1;
+      },
+    } as unknown as CanvasRenderingContext2D;
+    renderBenchHoverIndicator(ctx, { x: 80, y: 90, mode, pressing: false });
+    return { strokes, fills };
+  };
+
+  assert.ok(countDraws('carve').strokes >= 5, 'carve reticle should draw ring, spine, and 3 teeth');
+  assert.ok(countDraws('knead').strokes >= 2 && countDraws('knead').fills >= 2);
+  assert.ok(countDraws('sculpt').strokes >= 2 && countDraws('sculpt').fills >= 2);
+  assert.deepEqual(countDraws('orbit'), { strokes: 0, fills: 0 });
+  assert.deepEqual(countDraws('idle'), { strokes: 0, fills: 0 });
+});
+
+test('bench canvas & 3D scene contracts: hover lifecycle and persistent resting bamboo comb', () => {
+  const rootDir = process.cwd();
+  const benchSource = fs.readFileSync(
+    path.join(rootDir, 'src', 'game', 'components', 'GameBenchCanvas.tsx'),
+    'utf8',
+  );
+  const sceneSource = fs.readFileSync(
+    path.join(rootDir, 'src', 'game', 'engine', 'tohe3d', 'ToHe3DScene.ts'),
+    'utf8',
+  );
+
+  // Hover recorded before early !p.active return in handlePointerMove
+  const moveStart = benchSource.indexOf('const handlePointerMove');
+  const hoverAssign = benchSource.indexOf('hoverRef.current.active = true', moveStart);
+  const activeGuard = benchSource.indexOf('if (!p.active || p.id !== e.pointerId)', moveStart);
+  assert.ok(moveStart > 0 && hoverAssign > moveStart && hoverAssign < activeGuard);
+
+  // Hover cleared on pointer leave, pointer cancel, and touch pointer up
+  assert.ok(benchSource.includes('onPointerLeave={handlePointerLeave}'));
+  assert.ok(benchSource.includes("e.pointerType === 'touch' && hoverRef.current.active"));
+  assert.ok(benchSource.includes('renderCombPreviewStroke('));
+  assert.ok(benchSource.includes('renderBenchHoverIndicator('));
+
+  // Resting 3D bamboo comb lives in buildWorkbenchEnvironment (tableGroup), not buildDoughBenchGroup,
+  // and ToHe3DScene adds no THREE.Raycaster overhead.
+  const workbenchStart = sceneSource.indexOf('private buildWorkbenchEnvironment()');
+  const doughBenchStart = sceneSource.indexOf('private buildDoughBenchGroup(');
+  const combIndex = sceneSource.indexOf("comb.name = 'resting-bamboo-comb'");
+  assert.ok(
+    workbenchStart > 0 && combIndex > workbenchStart && combIndex < doughBenchStart,
+    'resting bamboo comb must be constructed inside buildWorkbenchEnvironment (tableGroup)',
+  );
+  assert.equal(sceneSource.includes('Raycaster'), false, 'ToHe3DScene must not add THREE.Raycaster');
 });

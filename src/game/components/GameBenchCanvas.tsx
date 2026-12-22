@@ -59,6 +59,13 @@ import {
   usesIllustratedBench,
   type BenchRendererState,
 } from '@/game/engine/benchRenderer';
+import {
+  getBenchCursorClass,
+  isHoverReticleMode,
+  renderBenchHoverIndicator,
+  renderCombPreviewStroke,
+  resolveBenchCursorMode,
+} from '@/game/engine/benchOverlay';
 import type {
   CraftPhase,
   FestivalTimeOfDay,
@@ -125,6 +132,7 @@ interface GameBenchCanvasProps {
 const KNEAD_GAIN = 0.4;
 const KNEAD_SAMPLE_PX = 6;
 const KNEAD_REPORT_MS = 120;
+const HOVER_REDUCED_MOTION_MS = 32;
 
 export function GameBenchCanvas({
   sounds,
@@ -192,6 +200,9 @@ export function GameBenchCanvas({
   const prevSnapKeyRef = useRef<string>(`${dna.baseId}:${dna.faceId}:${dna.accId}`);
   const rectRef = useRef<CanvasRect>({ x: 0, y: 0, w: 320, h: 320 });
   const wakeRef = useRef<(() => void) | null>(null);
+  const hoverRef = useRef({ active: false, x: 0, y: 0 });
+  const reducedMotionRef = useRef(false);
+  const lastHoverWakeRef = useRef(0);
 
   // 3D turntable & dough dent state
   const viewRef = useRef({
@@ -285,6 +296,7 @@ export function GameBenchCanvas({
           ptrRef.current.isCarving = false;
           ptrRef.current.isOrbiting = false;
           ptrRef.current.isKneading = false;
+          hoverRef.current.active = false;
           sculptDragRef.current = { active: false, samples: [], progress: 0, pointer: null };
           dragPreviewRef.current = null;
           if (require3D) stopLoopRef.current?.();
@@ -445,6 +457,7 @@ export function GameBenchCanvas({
       typeof window !== 'undefined' &&
       typeof window.matchMedia === 'function' &&
       window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    reducedMotionRef.current = reducedMotion;
 
     let rafId = 0;
     let lastTs = 0;
@@ -641,20 +654,10 @@ export function GameBenchCanvas({
         drawSculptGuidesOverlay(timeSec);
       }
 
-      // Live 3-tooth bamboo comb preview stroke in Style + Comb tab
+      // Live 3-tooth bamboo comb preview stroke in Style + Comb tab (perpendicular normal offset)
       const p = ptrRef.current;
       if (curPhase === 'style' && combRef.current && p.isCarving) {
-        ctx.save();
-        ctx.strokeStyle = 'rgba(28, 20, 13, 0.55)';
-        ctx.lineCap = 'round';
-        ctx.lineWidth = 2.4;
-        for (const offset of [-4, 0, 4]) {
-          ctx.beginPath();
-          ctx.moveTo(p.carveStartX, p.carveStartY + offset);
-          ctx.lineTo(p.carveCurX, p.carveCurY + offset);
-          ctx.stroke();
-        }
-        ctx.restore();
+        renderCombPreviewStroke(ctx, p.carveStartX, p.carveStartY, p.carveCurX, p.carveCurY);
       }
 
       renderPointerTrail(ctx, simRef.current, width, height);
@@ -665,6 +668,34 @@ export function GameBenchCanvas({
         rectRef.current.y + rectRef.current.h * 0.5,
         Math.min(rectRef.current.w, rectRef.current.h) * 0.42,
       );
+
+      // Lightweight 2D hover ring and bamboo comb nib indicator (works in both 3D WebGL and 2D fallback)
+      const hover = hoverRef.current;
+      if (hover.active) {
+        const hoverMode = resolveBenchCursorMode({
+          phase: curPhase,
+          combActive: combRef.current,
+          dyeReady: dyeReadyRef.current,
+          sculptActive: Boolean(curPhase === 'sculpt' && mascotPickedRef.current && sc && !sc.completed),
+        });
+        if (isHoverReticleMode(hoverMode)) {
+          let carveAngle: number | null = null;
+          if (hoverMode === 'carve' && p.isCarving) {
+            const cdx = p.carveCurX - p.carveStartX;
+            const cdy = p.carveCurY - p.carveStartY;
+            if (Math.hypot(cdx, cdy) >= 1e-4) {
+              carveAngle = Math.atan2(cdy, cdx);
+            }
+          }
+          renderBenchHoverIndicator(ctx, {
+            x: hover.x,
+            y: hover.y,
+            mode: hoverMode,
+            pressing: p.active,
+            carveAngle,
+          });
+        }
+      }
 
       if (!reducedMotion) {
         rafId = window.requestAnimationFrame(drawFrame);
@@ -728,6 +759,9 @@ export function GameBenchCanvas({
     if (e.pointerType === 'mouse' && e.button !== 0) return;
     sounds?.unlockAndStartBgm();
     const { x, y, w, h } = toLocal(e);
+    hoverRef.current.active = true;
+    hoverRef.current.x = x;
+    hoverRef.current.y = y;
     const curPhase = phaseRef.current;
 
     // 1. Tap the 3D crimson "tò te" whistle for a joyful two-note flute call!
@@ -787,9 +821,32 @@ export function GameBenchCanvas({
 
   const handlePointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
     if (require3DRef.current && rendererStateRef.current !== 'active') return;
-    const p = ptrRef.current;
-    if (!p.active || p.id !== e.pointerId) return;
     const { x, y, w, h } = toLocal(e);
+    hoverRef.current.active = true;
+    hoverRef.current.x = x;
+    hoverRef.current.y = y;
+    const p = ptrRef.current;
+    if (!p.active || p.id !== e.pointerId) {
+      const sc = sculptRef.current;
+      const hoverMode = resolveBenchCursorMode({
+        phase: phaseRef.current,
+        combActive: combRef.current,
+        dyeReady: dyeReadyRef.current,
+        sculptActive: Boolean(phaseRef.current === 'sculpt' && mascotPickedRef.current && sc && !sc.completed),
+      });
+      if (isHoverReticleMode(hoverMode)) {
+        if (!reducedMotionRef.current) {
+          wakeRef.current?.();
+        } else {
+          const now = performance.now();
+          if (now - lastHoverWakeRef.current >= HOVER_REDUCED_MOTION_MS) {
+            lastHoverWakeRef.current = now;
+            wakeRef.current?.();
+          }
+        }
+      }
+      return;
+    }
     const curPhase = phaseRef.current;
     const dx = x - p.lastX;
     const dy = y - p.lastY;
@@ -882,6 +939,10 @@ export function GameBenchCanvas({
   };
 
   const handlePointerUp = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (e.pointerType === 'touch' && hoverRef.current.active) {
+      hoverRef.current.active = false;
+      wakeRef.current?.();
+    }
     const p = ptrRef.current;
     if (!p.active || p.id !== e.pointerId) return;
     p.active = false;
@@ -952,8 +1013,13 @@ export function GameBenchCanvas({
 
   /** Dedicated cancel path: never commits grooves, sculpt strokes or flicks. */
   const handlePointerCancel = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    const hadHover = hoverRef.current.active;
+    hoverRef.current.active = false;
     const p = ptrRef.current;
-    if (p.id !== e.pointerId) return;
+    if (p.id !== e.pointerId) {
+      if (hadHover) wakeRef.current?.();
+      return;
+    }
     p.active = false;
     p.isCarving = false;
     p.isOrbiting = false;
@@ -965,6 +1031,13 @@ export function GameBenchCanvas({
     sculptDragRef.current = { active: false, samples: [], progress: 0, pointer: null };
     e.currentTarget.releasePointerCapture?.(e.pointerId);
     wakeRef.current?.();
+  };
+
+  const handlePointerLeave = () => {
+    if (hoverRef.current.active) {
+      hoverRef.current.active = false;
+      wakeRef.current?.();
+    }
   };
 
   const handleAutoKnead = () => {
@@ -987,7 +1060,9 @@ export function GameBenchCanvas({
   };
 
   const displayMix = mixTracker.tick === resetSimTick ? mixTracker.pct : dna.mix;
-  const sculptActive = phase === 'sculpt' && mascotPicked && sculptChallenge && !sculptChallenge.completed;
+  const sculptActive = Boolean(phase === 'sculpt' && mascotPicked && sculptChallenge && !sculptChallenge.completed);
+  const cursorMode = resolveBenchCursorMode({ phase, combActive, dyeReady, sculptActive });
+  const cursorClass = getBenchCursorClass({ interactive, phase, combActive, dyeReady, sculptActive });
 
   const pill =
     'pointer-events-none inline-flex min-w-0 items-center gap-1.5 rounded-full border border-[#DFD2B8] bg-[#FFFDF8]/95 px-3 py-1.5 text-[11px] font-bold text-[#1C140D] shadow-[0_2px_0_#CBB896]';
@@ -1018,13 +1093,15 @@ export function GameBenchCanvas({
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
         onPointerCancel={handlePointerCancel}
+        onPointerLeave={handlePointerLeave}
         onLostPointerCapture={(e) => {
           if (ptrRef.current.active && ptrRef.current.id === e.pointerId) handlePointerCancel(e);
         }}
         data-testid="bench-canvas"
+        data-cursor-mode={interactive ? cursorMode : 'disabled'}
         className={cn(
           'clay-canvas-surface relative z-10 block h-full w-full touch-none',
-          interactive ? 'cursor-grab active:cursor-grabbing' : 'pointer-events-none cursor-default',
+          cursorClass,
         )}
       />
 

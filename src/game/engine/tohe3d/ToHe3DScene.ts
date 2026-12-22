@@ -318,6 +318,30 @@ export class ToHe3DStudio {
       env.add(dye);
     }
 
+    // Real 3D wooden bamboo comb resting cleanly at back-right on the tray
+    // Attached to tableGroup so it remains visible across dye, sculpt, style, and serve phases
+    // (and stays hidden with the tray when rendering transparent AR/postcard cutouts).
+    const comb = new THREE.Group();
+    comb.name = 'resting-bamboo-comb';
+    comb.position.set(0.96, 0.16, -0.53);
+    comb.rotation.set(Math.PI * 0.48, 0.18, -0.58);
+    const spine = new THREE.Mesh(new THREE.CapsuleGeometry(0.08, 0.92, 8, 12), bambooMat);
+    spine.rotation.z = Math.PI * 0.5;
+    spine.position.y = 0.16;
+    comb.add(spine);
+    for (let i = -5; i <= 5; i += 1) {
+      const tooth = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.022, 0.34, 8), bambooMat);
+      tooth.position.set(i * 0.082, -0.02, 0);
+      comb.add(tooth);
+    }
+    comb.traverse((c) => {
+      if ((c as THREE.Mesh).isMesh) {
+        c.castShadow = true;
+        c.receiveShadow = true;
+      }
+    });
+    env.add(comb);
+
     return env;
   }
 
@@ -378,27 +402,6 @@ export class ToHe3DStudio {
       bumpMap: getClayBumpTexture(),
       bumpScale: 0.012,
     });
-
-    // Real 3D wooden bamboo comb resting cleanly at back-right on the tray
-    const comb = new THREE.Group();
-    comb.position.set(0.96, -0.24, -0.58);
-    comb.rotation.set(Math.PI * 0.48, 0.18, -0.58);
-    const spine = new THREE.Mesh(new THREE.CapsuleGeometry(0.08, 0.92, 8, 12), bambooMat);
-    spine.rotation.z = Math.PI * 0.5;
-    spine.position.y = 0.16;
-    comb.add(spine);
-    for (let i = -5; i <= 5; i += 1) {
-      const tooth = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.022, 0.34, 8), bambooMat);
-      tooth.position.set(i * 0.082, -0.02, 0);
-      comb.add(tooth);
-    }
-    comb.traverse((c) => {
-      if ((c as THREE.Mesh).isMesh) {
-        c.castShadow = true;
-        c.receiveShadow = true;
-      }
-    });
-    group.add(comb);
 
     // Real 3D bamboo skewer + crimson clay "tò te" whistle resting at lower-right on the tray
     const restStick = new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.052, 1.55, 14), bambooMat);
