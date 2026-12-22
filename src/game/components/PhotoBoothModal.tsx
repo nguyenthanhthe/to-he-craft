@@ -63,6 +63,31 @@ interface HandLandmarkerLike {
 
 const SNAP_W = 1080;
 const SNAP_H = 1350;
+const MEDIAPIPE_WASM_BASE_PATH = '/mediapipe/1.5.0/wasm';
+const HAND_LANDMARKER_MODEL_PATH = '/mediapipe/models/hand_landmarker-v1.task';
+const AR_LOAD_TIMEOUT_MS = 15_000;
+
+function raceWithAbort<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
+  if (signal.aborted) {
+    return Promise.reject(signal.reason ?? new DOMException('Aborted', 'AbortError'));
+  }
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => {
+      reject(signal.reason ?? new DOMException('Aborted', 'AbortError'));
+    };
+    signal.addEventListener('abort', onAbort, { once: true });
+    promise.then(
+      (value) => {
+        signal.removeEventListener('abort', onAbort);
+        resolve(value);
+      },
+      (err) => {
+        signal.removeEventListener('abort', onAbort);
+        reject(err);
+      },
+    );
+  });
+}
 
 export function PhotoBoothModal({
   open,
@@ -86,6 +111,7 @@ export function PhotoBoothModal({
   const [cameraState, setCameraState] = useState<'starting' | 'live' | 'fallback'>('starting');
   const [arEnabled, setArEnabled] = useState(false);
   const [arStatus, setArStatus] = useState<'idle' | 'loading' | 'tracking' | 'searching' | 'error'>('idle');
+  const [showArErrorToast, setShowArErrorToast] = useState(false);
   const [scale, setScale] = useState(0.95);
   const [tiltDeg, setTiltDeg] = useState(-6);
   const [snapshotUrl, setSnapshotUrl] = useState<string>('');
@@ -181,7 +207,18 @@ export function PhotoBoothModal({
     };
   }, [open, facingMode, stopCamera]);
 
-  // Lazy-load Google MediaPipe HandLandmarker ONLY when user activates AR Hand Tracking
+  // Auto-dismiss AR load error toast after 6 seconds or when modal closes
+  useEffect(() => {
+    if (!open) {
+      queueMicrotask(() => setShowArErrorToast(false));
+      return;
+    }
+    if (!showArErrorToast) return;
+    const timer = window.setTimeout(() => setShowArErrorToast(false), 6000);
+    return () => window.clearTimeout(timer);
+  }, [open, showArErrorToast]);
+
+  // Lazy-load self-hosted MediaPipe HandLandmarker ONLY when user activates AR Hand Tracking
   useEffect(() => {
     if (!open || !arEnabled || cameraState !== 'live') {
       if (!arEnabled) {
@@ -195,35 +232,89 @@ export function PhotoBoothModal({
       return;
     }
 
-    queueMicrotask(() => setArStatus('loading'));
+    const controller = new AbortController();
+    const timeoutId = window.setTimeout(() => {
+      controller.abort(new Error('AR hand tracking load timed out'));
+    }, AR_LOAD_TIMEOUT_MS);
+
+    queueMicrotask(() => {
+      if (!cancelled) {
+        setShowArErrorToast(false);
+        setArStatus('loading');
+      }
+    });
+
     void (async () => {
       try {
-        const vision = await import('@mediapipe/tasks-vision');
-        const fileset = await vision.FilesetResolver.forVisionTasks(
-          'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.22/wasm',
+        const [vision, modelRes] = await Promise.all([
+          raceWithAbort(import('@mediapipe/tasks-vision'), controller.signal),
+          fetch(HAND_LANDMARKER_MODEL_PATH, { signal: controller.signal }),
+        ]);
+        if (!modelRes.ok) {
+          throw new Error(`Failed to fetch hand_landmarker model: HTTP ${modelRes.status}`);
+        }
+        const modelBytes = new Uint8Array(
+          await raceWithAbort(modelRes.arrayBuffer(), controller.signal),
         );
-        const detector = await vision.HandLandmarker.createFromOptions(fileset, {
-          baseOptions: {
-            modelAssetPath:
-              'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task',
-            delegate: 'GPU',
-          },
-          runningMode: 'VIDEO',
-          numHands: 1,
-        });
-        if (cancelled) {
+        const fileset = await raceWithAbort(
+          vision.FilesetResolver.forVisionTasks(MEDIAPIPE_WASM_BASE_PATH),
+          controller.signal,
+        );
+
+        const createDetector = async (delegate: 'GPU' | 'CPU') => {
+          const pending = vision.HandLandmarker.createFromOptions(fileset, {
+            baseOptions: {
+              modelAssetBuffer: modelBytes.slice(),
+              delegate,
+            },
+            runningMode: 'VIDEO',
+            numHands: 1,
+          });
+          // Ensure any detector resolving after abort/cancel is closed so no WASM instance leaks
+          void pending.then(
+            (lateDetector) => {
+              if (cancelled || controller.signal.aborted) {
+                lateDetector.close?.();
+              }
+            },
+            () => {},
+          );
+          return raceWithAbort(pending, controller.signal);
+        };
+
+        let detector;
+        try {
+          detector = await createDetector('GPU');
+        } catch (gpuErr) {
+          if (cancelled || controller.signal.aborted) throw gpuErr;
+          console.warn(
+            '[PhotoBoothModal] GPU delegate unavailable for MediaPipe HandLandmarker; falling back to CPU:',
+            gpuErr,
+          );
+          detector = await createDetector('CPU');
+        }
+
+        if (cancelled || controller.signal.aborted) {
           detector.close?.();
           return;
         }
         landmarkerRef.current = detector as unknown as HandLandmarkerLike;
         setArStatus('searching');
-      } catch {
-        if (!cancelled) setArStatus('error');
+      } catch (err) {
+        if (cancelled) return;
+        console.warn('[PhotoBoothModal] Failed to initialize MediaPipe HandLandmarker:', err);
+        setArStatus('error');
+        setArEnabled(false);
+        setShowArErrorToast(true);
+      } finally {
+        window.clearTimeout(timeoutId);
       }
     })();
 
     return () => {
       cancelled = true;
+      window.clearTimeout(timeoutId);
+      controller.abort();
     };
   }, [open, arEnabled, cameraState]);
 
@@ -629,6 +720,23 @@ export function PhotoBoothModal({
                     </span>
                   )}
                 </div>
+
+                {showArErrorToast && (
+                  <div
+                    role="alert"
+                    className="absolute inset-x-2.5 bottom-2.5 flex items-center justify-between gap-2 rounded-xl border border-[#EFA79C] bg-[#FDECE9]/95 px-3 py-2 text-[11px] font-bold text-[#8F2217] shadow-[0_2px_8px_rgba(60,36,14,0.2)]"
+                  >
+                    <span>{ui.arLoadError}</span>
+                    <button
+                      type="button"
+                      onClick={() => setShowArErrorToast(false)}
+                      aria-label={ui.arCloseAria}
+                      className="inline-flex size-5 shrink-0 items-center justify-center rounded-full text-[#8F2217] hover:bg-[#FBE0DB]"
+                    >
+                      <X className="size-3.5" aria-hidden="true" />
+                    </button>
+                  </div>
+                )}
               </>
             )}
           </div>

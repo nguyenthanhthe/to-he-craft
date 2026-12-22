@@ -2632,3 +2632,67 @@ test('root layout stays store-free and each real entry point mounts StoreHydrato
     );
   }
 });
+
+test('mediapipe assets are self-hosted with immutable headers and localized arLoadError across all 7 locales', () => {
+  const rootDir = process.cwd();
+
+  // 1. All 7 locales define a non-empty localized arLoadError string
+  for (const lang of GAME_LANG_ORDER) {
+    const ui = getUiStrings(lang);
+    assert.equal(typeof ui.arLoadError, 'string', `UI_STRINGS.${lang}.arLoadError must be a string`);
+    assert.ok(ui.arLoadError.trim().length > 0, `UI_STRINGS.${lang}.arLoadError must be non-empty`);
+  }
+
+  // 2. public/_headers includes immutable cache headers for /mediapipe/*
+  const headersContent = fs.readFileSync(path.join(rootDir, 'public', '_headers'), 'utf8');
+  assert.match(
+    headersContent,
+    /\/mediapipe\/\*\r?\n\s+Cache-Control:\s*public,\s*max-age=31536000,\s*immutable/,
+    'public/_headers must configure immutable Cache-Control for /mediapipe/*',
+  );
+
+  // 3. PhotoBoothModal contains no third-party CDN URLs and uses version-matched same-origin /mediapipe/ paths
+  const photoBoothSource = fs.readFileSync(
+    path.join(rootDir, 'src', 'game', 'components', 'PhotoBoothModal.tsx'),
+    'utf8',
+  );
+  assert.equal(
+    photoBoothSource.includes('storage.googleapis.com'),
+    false,
+    'PhotoBoothModal.tsx must not reference storage.googleapis.com',
+  );
+  assert.equal(
+    photoBoothSource.includes('cdn.jsdelivr.net'),
+    false,
+    'PhotoBoothModal.tsx must not reference cdn.jsdelivr.net',
+  );
+
+  const lockJson = JSON.parse(
+    fs.readFileSync(path.join(rootDir, 'package-lock.json'), 'utf8'),
+  ) as { packages: Record<string, { version?: string }> };
+  const lockedMediapipeVersion =
+    lockJson.packages['node_modules/@mediapipe/tasks-vision']?.version;
+  assert.ok(lockedMediapipeVersion, 'package-lock.json must lock @mediapipe/tasks-vision');
+  assert.ok(
+    photoBoothSource.includes(`/mediapipe/${lockedMediapipeVersion}/wasm`),
+    `PhotoBoothModal.tsx must load WASM from /mediapipe/${lockedMediapipeVersion}/wasm`,
+  );
+  assert.ok(
+    photoBoothSource.includes('/mediapipe/models/hand_landmarker-v1.task'),
+    'PhotoBoothModal.tsx must load model from /mediapipe/models/hand_landmarker-v1.task',
+  );
+  assert.ok(
+    photoBoothSource.includes('AbortController'),
+    'PhotoBoothModal.tsx must guard AR asset fetch with AbortController',
+  );
+  assert.ok(
+    photoBoothSource.includes('modelAssetBuffer'),
+    'PhotoBoothModal.tsx must pass fetched model bytes via modelAssetBuffer',
+  );
+
+  // 4. Vendored hand_landmarker-v1.task exists under public/mediapipe/models/
+  const modelPath = path.join(rootDir, 'public', 'mediapipe', 'models', 'hand_landmarker-v1.task');
+  assert.equal(fs.existsSync(modelPath), true, 'public/mediapipe/models/hand_landmarker-v1.task must exist');
+  assert.ok(fs.statSync(modelPath).size > 1_000_000, 'vendored hand_landmarker-v1.task must be non-empty');
+});
+

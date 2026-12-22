@@ -17,6 +17,9 @@
 /.next/
 /out/
 
+# synced MediaPipe WASM binaries (copied from node_modules by scripts/sync-mediapipe-assets.mjs)
+/public/mediapipe/*/wasm/
+
 # production
 /build
 

@@ -11,8 +11,12 @@
     },
     "private": false,
     "scripts": {
+        "sync:mediapipe": "node scripts/sync-mediapipe-assets.mjs",
+        "predev": "node scripts/sync-mediapipe-assets.mjs",
         "dev": "next dev",
+        "prebuild": "node scripts/sync-mediapipe-assets.mjs",
         "build": "next build && node scripts/harden-out.mjs",
+        "prebuild:plain": "node scripts/sync-mediapipe-assets.mjs",
         "build:plain": "next build",
         "start": "next start",
         "lint": "eslint",
