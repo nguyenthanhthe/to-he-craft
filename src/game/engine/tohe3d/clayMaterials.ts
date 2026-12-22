@@ -5,13 +5,17 @@
  */
 import * as THREE from 'three';
 import type { FigurineDNA } from '@/atelier/engine/figurineDna';
-import { getPigmentMeta, mixPigments } from '@/atelier/engine/pigmentRecipes';
+import { getPigmentMeta, mixPigments, type PigmentId } from '@/atelier/engine/pigmentRecipes';
 import type { FestivalTimeOfDay } from '@/game/engine/craftLoopEngine';
 import {
   createClayShaderMaterial,
   getStudioEnvParams,
   updateClayMaterialAtmosphere,
 } from './clayShader';
+
+export const CLAY_PART_CHANNELS = ['primary', 'accent', 'crimson', 'jade'] as const;
+export type ClayPartChannel = (typeof CLAY_PART_CHANNELS)[number];
+export type ClayPartColors = Partial<Record<ClayPartChannel, PigmentId>>;
 
 export interface ClayMaterialSet {
   primary: THREE.ShaderMaterial;
@@ -40,6 +44,7 @@ let cachedBambooTex: THREE.CanvasTexture | null = null;
 let cachedWovenTrayTex: THREE.CanvasTexture | null = null;
 let cachedStrawTex: THREE.CanvasTexture | null = null;
 let cachedWoodTex: THREE.CanvasTexture | null = null;
+let cachedContactShadowTex: THREE.CanvasTexture | null = null;
 const cachedStudioEnvTex: Partial<Record<FestivalTimeOfDay, THREE.CanvasTexture>> = {};
 
 function createCanvas2D(w: number, h: number): { canvas: HTMLCanvasElement; ctx: CanvasRenderingContext2D | null } | null {
@@ -136,6 +141,7 @@ export function getBambooTexture(): THREE.CanvasTexture | null {
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
+  tex.anisotropy = 4;
   cachedBambooTex = tex;
   return tex;
 }
@@ -216,6 +222,7 @@ export function getStrawWeaveTexture(): THREE.CanvasTexture | null {
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.ClampToEdgeWrapping;
   tex.repeat.set(3, 1);
+  tex.anisotropy = 4;
   cachedStrawTex = tex;
   return tex;
 }
@@ -246,7 +253,34 @@ export function getWoodTableTexture(): THREE.CanvasTexture | null {
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
   tex.repeat.set(2, 2);
+  tex.anisotropy = 4;
   cachedWoodTex = tex;
+  return tex;
+}
+
+/**
+ * Soft radial contact-occlusion texture placed beneath the dough mound and
+ * bamboo skewer base so sculpted forms feel physically grounded on the woven tray.
+ */
+export function getContactShadowTexture(): THREE.CanvasTexture | null {
+  if (cachedContactShadowTex) return cachedContactShadowTex;
+  const size = 256;
+  const pair = createCanvas2D(size, size);
+  if (!pair) return null;
+  const { canvas, ctx } = pair;
+  if (ctx) {
+    const half = size * 0.5;
+    const grad = ctx.createRadialGradient(half, half, size * 0.05, half, half, half);
+    grad.addColorStop(0, 'rgba(38, 20, 6, 0.44)');
+    grad.addColorStop(0.38, 'rgba(46, 24, 8, 0.28)');
+    grad.addColorStop(0.72, 'rgba(54, 28, 10, 0.09)');
+    grad.addColorStop(1, 'rgba(54, 28, 10, 0)');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, size, size);
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  cachedContactShadowTex = tex;
   return tex;
 }
 
@@ -331,8 +365,8 @@ export function getStudioEnvironmentTexture(
 ): THREE.CanvasTexture | null {
   const cached = cachedStudioEnvTex[timeOfDay];
   if (cached) return cached;
-  const w = 256;
-  const h = 128;
+  const w = 512;
+  const h = 256;
   const pair = createCanvas2D(w, h);
   if (!pair) return null;
   const { canvas, ctx } = pair;
@@ -340,13 +374,22 @@ export function getStudioEnvironmentTexture(
   if (ctx) {
     const grad = ctx.createLinearGradient(0, 0, 0, h);
     grad.addColorStop(0, env.skyColor);
-    grad.addColorStop(0.48, env.horizonColor);
+    grad.addColorStop(0.46, env.horizonColor);
     grad.addColorStop(1, env.groundColor);
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, w, h);
 
+    // Overhead studio softbox strip for crisp specular catchlights on glazed clay & sesame eyes
+    ctx.save();
+    ctx.fillStyle = `${env.keyColor}cc`;
+    ctx.filter = 'blur(10px)';
+    ctx.fillRect(w * 0.16, h * 0.11, w * 0.26, h * 0.14);
+    ctx.fillStyle = '#FFFFFFaa';
+    ctx.fillRect(w * 0.20, h * 0.14, w * 0.16, h * 0.06);
+    ctx.restore();
+
     // Overhead warm studio softbox key window
-    const keyGrad = ctx.createRadialGradient(w * 0.28, h * 0.24, 4, w * 0.28, h * 0.24, w * 0.24);
+    const keyGrad = ctx.createRadialGradient(w * 0.28, h * 0.24, 6, w * 0.28, h * 0.24, w * 0.24);
     keyGrad.addColorStop(0, env.keyColor);
     keyGrad.addColorStop(0.55, `${env.keyColor}88`);
     keyGrad.addColorStop(1, 'rgba(255,255,255,0)');
@@ -354,11 +397,18 @@ export function getStudioEnvironmentTexture(
     ctx.fillRect(0, 0, w, h);
 
     // Warm back rim softbox
-    const rimGrad = ctx.createRadialGradient(w * 0.76, h * 0.28, 4, w * 0.76, h * 0.28, w * 0.22);
+    const rimGrad = ctx.createRadialGradient(w * 0.76, h * 0.28, 6, w * 0.76, h * 0.28, w * 0.22);
     rimGrad.addColorStop(0, env.rimColor);
     rimGrad.addColorStop(0.5, `${env.rimColor}77`);
     rimGrad.addColorStop(1, 'rgba(255,255,255,0)');
     ctx.fillStyle = rimGrad;
+    ctx.fillRect(0, 0, w, h);
+
+    // Subtle warm bounce card from the woven bamboo tray below
+    const bounceGrad = ctx.createRadialGradient(w * 0.5, h * 0.84, 8, w * 0.5, h * 0.84, w * 0.34);
+    bounceGrad.addColorStop(0, `${env.horizonColor}55`);
+    bounceGrad.addColorStop(1, 'rgba(255,255,255,0)');
+    ctx.fillStyle = bounceGrad;
     ctx.fillRect(0, 0, w, h);
   }
 
@@ -438,6 +488,182 @@ export function syncDoughClayMaterial(
   u.uClearcoatRoughness.value = glaze ? 0.11 : 0.42;
 }
 
+interface ResolvedClayPalette {
+  p1Hex: string;
+  colorB: THREE.Color;
+  blendHex: string;
+  blendShadowHex: string;
+  blendRimHex: string;
+  mixRatio: number;
+  primaryCol: THREE.Color;
+  primaryShadow: THREE.Color;
+  primaryRim: THREE.Color;
+  primaryMarble: number;
+  accentCol: THREE.Color;
+  accentShadow: THREE.Color;
+  accentRim: THREE.Color;
+  accentMarble: number;
+  crimsonCol: THREE.Color;
+  crimsonShadow: THREE.Color;
+  crimsonRim: THREE.Color;
+  jadeCol: THREE.Color;
+  jadeShadow: THREE.Color;
+  jadeRim: THREE.Color;
+}
+
+function resolveClayPalette(
+  dna: FigurineDNA,
+  partColors?: ClayPartColors,
+): ResolvedClayPalette {
+  const mixRatio = Math.max(0, Math.min(1, dna.mix / 100));
+  const p1Meta = getPigmentMeta(dna.p1);
+  const p2Meta = getPigmentMeta(dna.p2);
+  const blend = mixPigments(dna.p1, dna.p2, mixRatio);
+
+  const colorB = dna.p1 === dna.p2
+    ? new THREE.Color(p1Meta.hex).lerp(new THREE.Color(p1Meta.highlightHex), 0.22)
+    : new THREE.Color(p2Meta.hex);
+
+  const primaryOverride = partColors?.primary ? getPigmentMeta(partColors.primary) : null;
+  const primaryCol = new THREE.Color(primaryOverride ? primaryOverride.hex : blend.hex);
+  const primaryShadow = new THREE.Color(primaryOverride ? primaryOverride.shadowHex : blend.shadowHex);
+  const primaryRim = new THREE.Color(primaryOverride ? primaryOverride.highlightHex : blend.rimHex);
+  const primaryMarble = primaryOverride ? 0.14 : 1.0;
+
+  const accentOverride = partColors?.accent ? getPigmentMeta(partColors.accent) : null;
+  const accentCol = new THREE.Color(
+    accentOverride
+      ? accentOverride.hex
+      : dna.p1 !== dna.p2
+        ? blend.highlightHex
+        : p2Meta.highlightHex,
+  );
+  if (!accentOverride) {
+    if (accentCol.getHSL({ h: 0, s: 0, l: 0 }).l < 0.35) {
+      accentCol.lerp(new THREE.Color('#FFF1D6'), 0.48);
+    }
+    if (
+      Math.abs(primaryCol.r - accentCol.r) +
+        Math.abs(primaryCol.g - accentCol.g) +
+        Math.abs(primaryCol.b - accentCol.b) <
+      0.22
+    ) {
+      accentCol.lerp(new THREE.Color('#FFE4AE'), 0.55);
+    }
+  }
+  const accentShadow = new THREE.Color(accentOverride ? accentOverride.shadowHex : blend.shadowHex);
+  const accentRim = new THREE.Color(accentOverride ? accentOverride.highlightHex : blend.rimHex);
+  const accentMarble = accentOverride ? 0.10 : 0.34;
+
+  const crimsonOverride = partColors?.crimson ? getPigmentMeta(partColors.crimson) : null;
+  const crimsonCol = new THREE.Color(crimsonOverride ? crimsonOverride.hex : '#D63228');
+  const crimsonShadow = new THREE.Color(crimsonOverride ? crimsonOverride.shadowHex : '#8A1510');
+  const crimsonRim = new THREE.Color(crimsonOverride ? crimsonOverride.highlightHex : '#FF9888');
+
+  const jadeOverride = partColors?.jade ? getPigmentMeta(partColors.jade) : null;
+  const jadeCol = new THREE.Color(jadeOverride ? jadeOverride.hex : '#2D9A61');
+  const jadeShadow = new THREE.Color(jadeOverride ? jadeOverride.shadowHex : '#145C36');
+  const jadeRim = new THREE.Color(jadeOverride ? jadeOverride.highlightHex : '#8EE8B8');
+
+  return {
+    p1Hex: p1Meta.hex,
+    colorB,
+    blendHex: blend.hex,
+    blendShadowHex: blend.shadowHex,
+    blendRimHex: blend.rimHex,
+    mixRatio,
+    primaryCol,
+    primaryShadow,
+    primaryRim,
+    primaryMarble,
+    accentCol,
+    accentShadow,
+    accentRim,
+    accentMarble,
+    crimsonCol,
+    crimsonShadow,
+    crimsonRim,
+    jadeCol,
+    jadeShadow,
+    jadeRim,
+  };
+}
+
+function updateClaySwatchUniforms(
+  mat: THREE.ShaderMaterial,
+  palette: ResolvedClayPalette,
+  seed: number,
+  glaze: boolean,
+  swatchColor: THREE.ColorRepresentation,
+  shadowColor: THREE.ColorRepresentation,
+  rimColor: THREE.ColorRepresentation,
+  roughOffset: number,
+  marbleStrength: number,
+): void {
+  const clayRough = glaze ? 0.28 : 0.54;
+  const u = mat.uniforms;
+  (u.uSwatchColor.value as THREE.Color).set(swatchColor);
+  (u.uColorA.value as THREE.Color).set(palette.p1Hex);
+  (u.uColorB.value as THREE.Color).copy(palette.colorB);
+  (u.uBlendColor.value as THREE.Color).set(palette.blendHex);
+  (u.uShadowColor.value as THREE.Color).set(shadowColor);
+  (u.uRimColor.value as THREE.Color).set(rimColor);
+  u.uMix.value = palette.mixRatio;
+  u.uSeed.value = seed >>> 0;
+  u.uMarbleStrength.value = marbleStrength;
+  u.uRoughness.value = Math.max(0.14, Math.min(0.85, clayRough + roughOffset));
+  u.uGlaze.value = glaze ? 1.0 : 0.0;
+  u.uClearcoat.value = glaze ? 0.82 : 0.14;
+  u.uClearcoatRoughness.value = glaze ? 0.11 : 0.42;
+}
+
+/**
+ * Update an existing `ClayMaterialSet` in place when pigments, glaze, or multi-dough
+ * part-paint overrides change — zero geometry or shader reallocation!
+ */
+export function syncClayMaterials(
+  mats: ClayMaterialSet,
+  dna: FigurineDNA,
+  glaze = false,
+  partColors?: ClayPartColors,
+): void {
+  const pal = resolveClayPalette(dna, partColors);
+  mats.primaryColor.copy(pal.primaryCol);
+
+  updateClaySwatchUniforms(
+    mats.primary, pal, dna.seed, glaze,
+    pal.primaryCol, pal.primaryShadow, pal.primaryRim, 0, pal.primaryMarble,
+  );
+  updateClaySwatchUniforms(
+    mats.accent, pal, dna.seed, glaze,
+    pal.accentCol, pal.accentShadow, pal.accentRim, -0.02, pal.accentMarble,
+  );
+  updateClaySwatchUniforms(
+    mats.cream, pal, dna.seed, glaze,
+    '#FFF5E2', '#D8C5A2', '#FFFDF4', 0.04, 0.06,
+  );
+  updateClaySwatchUniforms(
+    mats.blush, pal, dna.seed, glaze,
+    '#F27885', '#B84252', '#FFC2C9', 0.08, 0.06,
+  );
+  updateClaySwatchUniforms(
+    mats.crimson, pal, dna.seed, glaze,
+    pal.crimsonCol, pal.crimsonShadow, pal.crimsonRim, -0.03, 0.06,
+  );
+  updateClaySwatchUniforms(
+    mats.jade, pal, dna.seed, glaze,
+    pal.jadeCol, pal.jadeShadow, pal.jadeRim, 0.0, 0.06,
+  );
+  updateClaySwatchUniforms(
+    mats.navy, pal, dna.seed, glaze,
+    '#243354', '#0F182D', '#6C84B8', 0.06, 0.05,
+  );
+  updateClaySwatchUniforms(
+    mats.charcoal, pal, dna.seed, glaze,
+    '#2B2626', '#120F0F', '#6B6262', 0.06, 0.04,
+  );
+}
+
 /**
  * Derive a lively, multi-tone hand-sculpted Tò He clay palette from `FigurineDNA`.
  * All 8 clay swatches use the dedicated custom GLSL rice-dough shader with unclamped
@@ -448,30 +674,10 @@ export function createClayMaterials(
   dna: FigurineDNA,
   glaze = false,
   timeOfDay: FestivalTimeOfDay = 'morning',
+  partColors?: ClayPartColors,
 ): ClayMaterialSet {
   const bump = getClayBumpTexture();
-  const mixRatio = Math.max(0, Math.min(1, dna.mix / 100));
-  const p1Meta = getPigmentMeta(dna.p1);
-  const p2Meta = getPigmentMeta(dna.p2);
-  const blend = mixPigments(dna.p1, dna.p2, mixRatio);
-
-  const primaryCol = new THREE.Color(blend.hex);
-  const colorB = dna.p1 === dna.p2
-    ? new THREE.Color(p1Meta.hex).lerp(new THREE.Color(p1Meta.highlightHex), 0.22)
-    : new THREE.Color(p2Meta.hex);
-
-  // Warm, readable accent color: blend highlight or second pigment lifted cleanly
-  const accentCol = new THREE.Color(
-    dna.p1 !== dna.p2 ? blend.highlightHex : p2Meta.highlightHex,
-  );
-  if (accentCol.getHSL({ h: 0, s: 0, l: 0 }).l < 0.35) {
-    accentCol.lerp(new THREE.Color('#FFF1D6'), 0.48);
-  }
-  // Ensure clear tonal separation between primary & accent
-  if (Math.abs(primaryCol.r - accentCol.r) + Math.abs(primaryCol.g - accentCol.g) + Math.abs(primaryCol.b - accentCol.b) < 0.22) {
-    accentCol.lerp(new THREE.Color('#FFE4AE'), 0.55);
-  }
-
+  const pal = resolveClayPalette(dna, partColors);
   const clayRough = glaze ? 0.28 : 0.54;
 
   const makeClay = (
@@ -483,12 +689,12 @@ export function createClayMaterials(
   ) =>
     createClayShaderMaterial({
       swatchColor,
-      colorA: p1Meta.hex,
-      colorB,
-      blendColor: blend.hex,
-      shadowColor: shadowOverride ?? blend.shadowHex,
-      rimColor: rimOverride ?? blend.rimHex,
-      mixRatio,
+      colorA: pal.p1Hex,
+      colorB: pal.colorB,
+      blendColor: pal.blendHex,
+      shadowColor: shadowOverride ?? pal.blendShadowHex,
+      rimColor: rimOverride ?? pal.blendRimHex,
+      mixRatio: pal.mixRatio,
       seed: dna.seed,
       marbleStrength,
       roughness: Math.max(0.14, Math.min(0.85, clayRough + roughOffset)),
@@ -496,12 +702,12 @@ export function createClayMaterials(
       timeOfDay,
     });
 
-  const primary = makeClay(primaryCol, 0, 1.0);
-  const accent = makeClay(accentCol, -0.02, 0.34);
+  const primary = makeClay(pal.primaryCol, 0, pal.primaryMarble, pal.primaryShadow, pal.primaryRim);
+  const accent = makeClay(pal.accentCol, -0.02, pal.accentMarble, pal.accentShadow, pal.accentRim);
   const cream = makeClay('#FFF5E2', 0.04, 0.06, '#D8C5A2', '#FFFDF4');
   const blush = makeClay('#F27885', 0.08, 0.06, '#B84252', '#FFC2C9');
-  const crimson = makeClay('#D63228', -0.03, 0.06, '#8A1510', '#FF9888');
-  const jade = makeClay('#2D9A61', 0.0, 0.06, '#145C36', '#8EE8B8');
+  const crimson = makeClay(pal.crimsonCol, -0.03, 0.06, pal.crimsonShadow, pal.crimsonRim);
+  const jade = makeClay(pal.jadeCol, 0.0, 0.06, pal.jadeShadow, pal.jadeRim);
   const navy = makeClay('#243354', 0.06, 0.05, '#0F182D', '#6C84B8');
   const charcoal = makeClay('#2B2626', 0.06, 0.04, '#120F0F', '#6B6262');
 
@@ -593,7 +799,7 @@ export function createClayMaterials(
     wood,
     fur,
     paper,
-    primaryColor: primaryCol,
+    primaryColor: pal.primaryCol,
     clayMaterials,
     applyAtmosphere: (atmo: FestivalTimeOfDay) => {
       for (const m of clayMaterials) {

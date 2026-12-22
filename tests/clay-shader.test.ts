@@ -11,8 +11,16 @@ import { mixPigments } from '@/atelier/engine/pigmentRecipes';
 import {
   createClayMaterials,
   createDoughClayMaterial,
+  getContactShadowTexture,
+  syncClayMaterials,
   syncDoughClayMaterial,
 } from '@/game/engine/tohe3d/clayMaterials';
+import {
+  MAX_STUDIO_KEEPSAKES,
+  deleteStudioKeepsake,
+  loadStudioKeepsakes,
+  saveStudioKeepsake,
+} from '@/studio/studioKeepsakes';
 import { isClayShaderMaterial } from '@/game/engine/tohe3d/clayShader';
 import {
   initDoughThickness,
@@ -265,4 +273,61 @@ test('phase 1 dough: custom clay shader & dynamic vertex thickness update during
     geo.dispose();
     doughMat.dispose();
   }
+});
+
+test('clay materials: syncClayMaterials updates part colors and glaze in-place without rebuilding shaders', () => {
+  const dna = createDefaultDna({ p1: 'gac', p2: 'hoe', mix: 80, seed: 7 });
+  const mats = createClayMaterials(dna, false, 'morning');
+  const primaryRef = mats.primary;
+  const accentRef = mats.accent;
+
+  try {
+    syncClayMaterials(mats, dna, true, { primary: 'cham', accent: 'hoe' });
+    assert.equal(mats.primary, primaryRef, 'primary ShaderMaterial instance must be reused in-place');
+    assert.equal(mats.accent, accentRef, 'accent ShaderMaterial instance must be reused in-place');
+    assert.equal(mats.primary.uniforms.uGlaze.value, 1.0);
+
+    const actualPrimary = mats.primary.uniforms.uSwatchColor.value as THREE.Color;
+    const actualAccent = mats.accent.uniforms.uSwatchColor.value as THREE.Color;
+    assert.ok(actualPrimary.b > actualPrimary.r, 'cham indigo primary should be blue-dominant');
+    assert.ok(actualAccent.r > actualAccent.b && actualAccent.g > actualAccent.b, 'hoe turmeric accent should be warm yellow');
+
+    const contactTex = getContactShadowTexture();
+    assert.ok(contactTex === null || contactTex instanceof THREE.Texture);
+  } finally {
+    mats.dispose();
+  }
+});
+
+test('studio keepsakes: saves, caps at MAX_STUDIO_KEEPSAKES, and deletes cleanly', () => {
+  const map = new Map<string, string>();
+  const fakeStorage = {
+    getItem: (k: string) => map.get(k) ?? null,
+    setItem: (k: string, v: string) => {
+      map.set(k, v);
+    },
+    removeItem: (k: string) => {
+      map.delete(k);
+    },
+    clear: () => map.clear(),
+    key: (i: number) => Array.from(map.keys())[i] ?? null,
+    get length() {
+      return map.size;
+    },
+  } as Storage;
+
+  assert.deepEqual(loadStudioKeepsakes(fakeStorage), []);
+  for (let i = 0; i < MAX_STUDIO_KEEPSAKES + 3; i += 1) {
+    saveStudioKeepsake(
+      { id: `k-${i}`, baseId: 'carp', createdAt: 1000 + i, dataUrl: `data:image/webp;base64,AA${i}` },
+      fakeStorage,
+    );
+  }
+  const loaded = loadStudioKeepsakes(fakeStorage);
+  assert.equal(loaded.length, MAX_STUDIO_KEEPSAKES);
+  assert.equal(loaded[0].id, `k-${MAX_STUDIO_KEEPSAKES + 2}`);
+
+  const afterDelete = deleteStudioKeepsake(loaded[0].id, fakeStorage);
+  assert.equal(afterDelete.length, MAX_STUDIO_KEEPSAKES - 1);
+  assert.equal(afterDelete.some((item) => item.id === loaded[0].id), false);
 });
