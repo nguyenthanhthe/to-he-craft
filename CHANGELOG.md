@@ -2,6 +2,21 @@
 
 All notable milestones and upgrades to **Tò He Studio** are documented in this file.
 
+## Milestone 11 — Deep Silhouette, Smooth Clay Neck Fillets & Folk Anatomical Sculpting Across All 10 Vietnamese Figurines
+- Added a reusable hand-pinched `addNeckFillet` (`LatheGeometry` with baked thick `aThickness`) in `src/game/engine/tohe3d/mascots3d.ts` to eliminate hard sphere-to-torso seams across all jointed Vietnamese folk figurines.
+- Completed a deep proportion, silhouette, and signature folk detail sculpting pass across all **10 Vietnamese folk figurines** in `src/game/engine/tohe3d/mascots3d.ts`:
+  - **Carp (`carp`)**: sculpted crescent gill covers (`carp-gill`), golden forehead fortune pearl (`carp-forehead-pearl`), and golden tail-peduncle clay band (`carp-tail-band`).
+  - **Lotus (`lotus`)**: jade stem-calyx collar (`clay-neck-fillet`) and 10-piece golden stamen halo (`lotus-stamen`).
+  - **Dragon (`dragon`)**: smooth neck fillet, sculpted folk nostrils (`dragon-nostril`), 6 layered Lý/Trần cheek/nape mane tufts (`dragon-mane`), and golden paw claw-pads.
+  - **Cat (`cat`)**: smooth neck fillet, golden auspicious forehead mark (`cat-forehead-mark`), and rosy toe-bean paw pad (`cat-paw-pad`) on the raised beckoning paw.
+  - **Dragonfly (`dragonfly`)**: smooth neck fillet, curled golden antennae (`dragonfly-antenna`), and golden upper wing-spar ribs (`dragonfly-wing-rib`).
+  - **Rabbit (`rabbit`)**: smooth neck fillet, festive Mid-Autumn crimson ribbon collar (`rabbit-collar`), and sculpted seated hind feet (`rabbit-foot`).
+  - **Phoenix (`phoenix`)**: tapered graceful neck fillet, 6 scalloped golden neck-ruffle feathers (`phoenix-ruffle`), and secondary accent wing plumage (`phoenix-wing-secondary`).
+  - **Buffalo (`buffalo`)**: smooth neck fillet, sculpted nostrils (`buffalo-nostril`), charcoal hoof caps (`buffalo-hoof`), and curved buffalo tail with tufted charcoal tip (`buffalo-tail`).
+  - **Chú Tễu (`teu`)**: smooth cream neck fillet, festive golden neckline collar trim (`teu-collar`), and seated folk slipper feet (`teu-foot`).
+  - **Monkey King (`monkey`)**: smooth neck fillet, golden shoulder pauldrons (`monkey-pauldron`), trailing crimson circlet ribbons (`monkey-circlet-ribbon`), and curled agile tail (`monkey-tail`).
+- Added Milestone 11 unit test in `tests/clay-shader.test.ts` validating `aThickness` and all signature sculpted parts across all 10 `FOLK_BASE_IDS` (92/92 tests passing).
+
 ## Milestone 10 — Soulful 3D Figurine Faces, Illustrated Folkloric Intro, Tactile Cozy Game Order UI & Automated Web QA Gate
 - Authored `docs/SPEC_3D_SOUL_AND_INTRO.md` establishing the 3D figurine soul & sharpness specification and the Milestones 10–12 roadmap.
 - Upgraded `addClayFace` (`src/game/engine/tohe3d/mascots3d.ts`) across all **22 figurines** with multi-layered soulful eyes (warm amber lower iris crescent, primary + secondary specular catchlights, sculpted upper eyelid rim), expressive eyebrows tailored to all 4 `FaceId`s (`smile`, `proud`, `wink`, `awe`), upturned wink lash flicks, and sculpted mouths with corner dimples and lip warmth.

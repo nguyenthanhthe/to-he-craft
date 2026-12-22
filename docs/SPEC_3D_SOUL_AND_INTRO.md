@@ -1,6 +1,6 @@
 # Specification: 3D Figurine Soul, Studio Rendering Sharpness & Illustrated Folkloric Intro
 
-> **Status:** Active (Milestone 10 in execution; Milestones 11–12 queued)  
+> **Status:** Active (Milestones 10–11 complete; Milestone 12 queued)  
 > **Owner Directive:** *"Tạo hình 3D chuẩn chỉnh, đúng nhân vật, có hồn và sắc nét; Intro mang phong cách minh họa dân gian ấm áp như `docs/showcase/landing-v6.png` (KHÔNG pixel-art, KHÔNG bàn tay người thật), có luồng ánh sáng uốn lượn bay vào Tò He để thổi hồn."*
 
 ---
@@ -73,11 +73,11 @@ Previously, `addClayFace` rendered flat black spheres with a single white dot an
 
 ## 4. Multi-Milestone Execution Plan
 
-- **Milestone 10 (Immediate Execution):**
+- **Milestone 10 (Completed):**
   - Core 3D Soul & Sharpness Engine (`addClayFace` layered soulful eyes/eyelids/brows/mouths for all 22 figurines, `webglQuality.ts` `2048`/`1024` crisp shadows, `ToHe3DScene.ts` tight studio shadow frustum & 3-point lighting, `clayShader.ts` crisp contour & softbox polish).
   - Illustrated Folkloric `CraftFilm` v2 (`src/studio/CraftFilm.tsx` + `src/studio/studio.css`) with 4-act Motion choreography and swirling Breath-of-Life light stream.
   - Full unit test coverage, `CHANGELOG.md`, `docs/VERIFICATION.md`, direct commit to `main`, CI + Cloudflare Pages `tohe-ulis` live verification.
-- **Milestone 11 (Next):**
-  - Deep silhouette, proportion, and smooth part-joint sculpting pass across the **10 Vietnamese folk figurines** (`src/game/engine/tohe3d/mascots3d.ts`: dragon, lion, phoenix, carp, lotus, buffalo, rooster, rabbit, tễu, buffalo-boy) — adding tapered neck/collar fillets, layered plumage/scales/manes, and per-character facial framing offsets.
-- **Milestone 12 (Following):**
+- **Milestone 11 (Completed):**
+  - Deep silhouette, proportion, and smooth part-joint sculpting pass (`addNeckFillet` + signature anatomical folk details) across all **10 Vietnamese folk figurines** (`src/game/engine/tohe3d/mascots3d.ts`: carp, lotus, dragon, cat, dragonfly, rabbit, phoenix, buffalo, teu, monkey), verified by `tests/clay-shader.test.ts` (92/92 tests).
+- **Milestone 12 (Next):**
   - Deep proportion & joint sculpting pass across the **12 international & legendary figurines** (`src/game/engine/tohe3d/worldMascots3d.ts`) + expanded procedural clay finishes (`celadon_porcelain`, `lacquer_vermilion`) and turntable keepsake studio lighting polish.
