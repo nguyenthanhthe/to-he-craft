@@ -114,6 +114,12 @@ import {
 } from '@/atelier/engine/clayPhysics';
 import { getSpeechLocale, inferSpeechLang } from '@/lib/speech';
 import {
+  ensureCanvasFontsReady,
+  formatCanvasFont,
+  getScriptFontVariables,
+  resolveCanvasFontStacks,
+} from '@/lib/scriptFonts';
+import {
   GUEST_ORDERS,
   evaluateOrderHandover,
 } from '@/atelier/data/guestOrders';
@@ -2632,3 +2638,69 @@ test('root layout stays store-free and each real entry point mounts StoreHydrato
     );
   }
 });
+
+test('scriptFonts resolves language-to-variable stacks and degrades cleanly without getComputedStyle', async () => {
+  // 1. All 7 supported game languages map to expected primary CSS variables.
+  assert.equal(getScriptFontVariables('en').sans[0], '--font-latin-sans');
+  assert.equal(getScriptFontVariables('fr').display[0], '--font-latin-display');
+  assert.equal(getScriptFontVariables('vi').mono[0], '--font-latin-mono');
+  assert.equal(getScriptFontVariables('ru').sans[0], '--font-cyrillic-sans');
+  assert.equal(getScriptFontVariables('ru').display[0], '--font-cyrillic-display');
+  assert.equal(getScriptFontVariables('kr').sans[0], '--font-kr');
+  assert.equal(getScriptFontVariables('jp').sans[0], '--font-jp');
+  assert.equal(getScriptFontVariables('cn').sans[0], '--font-sc');
+
+  // 2. Hashed next/font/google family names are resolved in script-first order and deduplicated.
+  const mockCssVars: Record<string, string> = {
+    '--font-latin-sans': '"__Plus_Jakarta_Sans_a1", "__Plus_Jakarta_Sans_Fallback_a1"',
+    '--font-latin-display': '"__Fraunces_b2", "__Fraunces_Fallback_b2"',
+    '--font-latin-mono': '"__JetBrains_Mono_c3", "__JetBrains_Mono_Fallback_c3"',
+    '--font-cyrillic-sans': '"__Manrope_d4", "__Manrope_Fallback_d4"',
+    '--font-cyrillic-display': '"__Lora_e5", "__Lora_Fallback_e5"',
+    '--font-kr': '"__Noto_Sans_KR_f6", "__Noto_Sans_KR_Fallback_f6"',
+    '--font-jp': '"__Noto_Sans_JP_g7", "__Noto_Sans_JP_Fallback_g7"',
+    '--font-sc': '"__Noto_Sans_SC_h8", "__Noto_Sans_SC_Fallback_h8"',
+  };
+  const readMockVar = (name: string) => mockCssVars[name] ?? '';
+
+  const ruStacks = resolveCanvasFontStacks('ru', readMockVar);
+  assert.ok(ruStacks.sans.startsWith('"__Manrope_d4"'), `ru sans: ${ruStacks.sans}`);
+  assert.ok(ruStacks.display.startsWith('"__Lora_e5"'), `ru display: ${ruStacks.display}`);
+  assert.ok(ruStacks.mono.startsWith('"__JetBrains_Mono_c3"'), `ru mono: ${ruStacks.mono}`);
+
+  const krStacks = resolveCanvasFontStacks('kr', readMockVar);
+  assert.ok(krStacks.sans.startsWith('"__Noto_Sans_KR_f6"'), `kr sans: ${krStacks.sans}`);
+  assert.ok(krStacks.display.startsWith('"__Noto_Sans_KR_f6"'), `kr display: ${krStacks.display}`);
+  assert.ok(
+    krStacks.mono.includes('"__JetBrains_Mono_c3"') && krStacks.mono.includes('"__Noto_Sans_KR_f6"'),
+    `kr mono should pair JetBrains Mono + Noto Sans KR: ${krStacks.mono}`,
+  );
+
+  const jpStacks = resolveCanvasFontStacks('jp', readMockVar);
+  assert.ok(jpStacks.sans.startsWith('"__Noto_Sans_JP_g7"'), `jp sans: ${jpStacks.sans}`);
+
+  const cnStacks = resolveCanvasFontStacks('cn', readMockVar);
+  assert.ok(cnStacks.sans.startsWith('"__Noto_Sans_SC_h8"'), `cn sans: ${cnStacks.sans}`);
+
+  // 3. Fallback when getComputedStyle is unavailable (Node/headless) or returns empty/unresolved var().
+  for (const lang of GAME_LANG_ORDER) {
+    const noDomStacks = resolveCanvasFontStacks(lang);
+    assert.ok(noDomStacks.sans.includes('sans-serif'), `${lang} sans fallback: ${noDomStacks.sans}`);
+    assert.ok(noDomStacks.mono.includes('monospace'), `${lang} mono fallback: ${noDomStacks.mono}`);
+    assert.equal(noDomStacks.sans.includes('var('), false);
+
+    const unresolvedStacks = resolveCanvasFontStacks(lang, () => 'var(--font-missing)');
+    assert.equal(unresolvedStacks.sans.includes('var('), false);
+    assert.ok(unresolvedStacks.sans.includes('sans-serif'));
+  }
+
+  // 4. formatCanvasFont produces valid Canvas ctx.font shorthand.
+  assert.equal(
+    formatCanvasFont(700, 40, ruStacks.sans),
+    `700 40px ${ruStacks.sans}`,
+  );
+
+  // 5. ensureCanvasFontsReady resolves cleanly without throwing in Node (no document.fonts).
+  await assert.doesNotReject(() => ensureCanvasFontsReady('kr', 50, '안녕하세요'));
+});
+

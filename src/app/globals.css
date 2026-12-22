@@ -44,6 +44,32 @@ html {
   /* Khóa kép chống iOS Safari áp dark appearance cho trang. */
   color-scheme: light;
   background-color: #F7F5EE;
+  --font-sans: var(--font-latin-sans);
+  --font-display: var(--font-latin-display);
+  --font-mono: var(--font-latin-mono);
+}
+
+html[lang="ru"] {
+  --font-sans: var(--font-cyrillic-sans), var(--font-latin-sans);
+  --font-display: var(--font-cyrillic-display), var(--font-latin-display);
+}
+
+html[lang="ko"] {
+  --font-sans: var(--font-kr), var(--font-latin-sans);
+  --font-display: var(--font-kr), var(--font-latin-display);
+  --font-mono: var(--font-latin-mono), var(--font-kr);
+}
+
+html[lang="ja"] {
+  --font-sans: var(--font-jp), var(--font-latin-sans);
+  --font-display: var(--font-jp), var(--font-latin-display);
+  --font-mono: var(--font-latin-mono), var(--font-jp);
+}
+
+html[lang="zh-CN"] {
+  --font-sans: var(--font-sc), var(--font-latin-sans);
+  --font-display: var(--font-sc), var(--font-latin-display);
+  --font-mono: var(--font-latin-mono), var(--font-sc);
 }
 
 html,

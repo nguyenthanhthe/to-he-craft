@@ -40,6 +40,11 @@ import { playGameSfx } from '@/game/audio/soundEngine';
 import type { GameLangId } from '@/game/data/lexicon';
 import { getUiStrings } from '@/game/data/uiStrings';
 import type { GlossLang } from '@/game/store/game-ui-store';
+import {
+  ensureCanvasFontsReady,
+  formatCanvasFont,
+  resolveCanvasFontStacks,
+} from '@/lib/scriptFonts';
 import { cn } from '@/lib/utils';
 
 export interface PhotoBoothModalProps {
@@ -112,16 +117,17 @@ export function PhotoBoothModal({
     arEnabledRef.current = arEnabled;
   }, [arEnabled]);
 
-  // Preload fallback village backdrop + clay figurine & accessory sprites
+  // Preload fallback village backdrop, clay figurine & accessory sprites, and script Canvas fonts
   useEffect(() => {
     if (!open) return;
     void ensureFigurineSpritesReady(dna, 1200);
+    void ensureCanvasFontsReady(lang, 1200, `${nativeLine} ${shownGloss}`);
     if (typeof Image !== 'undefined' && !fallbackBgRef.current) {
       const img = new Image();
       img.src = '/game-art/landing-village.webp';
       fallbackBgRef.current = img;
     }
-  }, [open, dna]);
+  }, [open, dna, lang, nativeLine, shownGloss]);
 
   const stopCamera = useCallback(() => {
     if (streamRef.current) {
@@ -304,6 +310,8 @@ export function PhotoBoothModal({
       ctx.restore();
 
       // 3. Red "TÒ HE · CRAFT" folk chop seal in top-right corner
+      const fonts = resolveCanvasFontStacks(lang);
+      const sealFonts = resolveCanvasFontStacks('vi');
       const sealSize = Math.round(w * 0.13);
       const sx = w - sealSize * 0.78;
       const sy = sealSize * 0.85;
@@ -320,9 +328,9 @@ export function PhotoBoothModal({
       ctx.fillStyle = '#FFF5EE';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.font = `700 ${Math.round(sealSize * 0.21)}px "Fraunces", Georgia, serif`;
+      ctx.font = formatCanvasFont(700, Math.round(sealSize * 0.21), sealFonts.display);
       ctx.fillText('TÒ HE', 0, -sealSize * 0.13);
-      ctx.font = `700 ${Math.round(sealSize * 0.17)}px "JetBrains Mono", monospace`;
+      ctx.font = formatCanvasFont(700, Math.round(sealSize * 0.17), sealFonts.mono);
       ctx.fillStyle = '#FFE7C2';
       ctx.fillText('CRAFT', 0, sealSize * 0.16);
       ctx.restore();
@@ -342,7 +350,7 @@ export function PhotoBoothModal({
       ctx.fillStyle = '#1C140D';
       ctx.textAlign = 'left';
       ctx.textBaseline = 'middle';
-      ctx.font = `700 ${Math.round(w * 0.036)}px "Plus Jakarta Sans", system-ui, sans-serif`;
+      ctx.font = formatCanvasFont(700, Math.round(w * 0.036), fonts.sans);
       ctx.fillText(
         `“${nativeLine}”`,
         pad + Math.round(w * 0.035),
@@ -351,13 +359,13 @@ export function PhotoBoothModal({
       );
       if (shownGloss) {
         ctx.fillStyle = '#5B4A3A';
-        ctx.font = `600 ${Math.round(w * 0.024)}px "Plus Jakarta Sans", system-ui, sans-serif`;
+        ctx.font = formatCanvasFont(600, Math.round(w * 0.024), fonts.sans);
         ctx.fillText(shownGloss, pad + Math.round(w * 0.035), barY + barH * 0.72, w - pad * 2 - Math.round(w * 0.07));
       }
 
       ctx.restore();
     },
-    [cameraState, dna, facingMode, shownGloss, nativeLine],
+    [cameraState, dna, facingMode, lang, shownGloss, nativeLine],
   );
 
   // Live 30-60fps viewfinder render loop + optional MediaPipe HandLandmarker tracking
@@ -493,6 +501,8 @@ export function PhotoBoothModal({
     playGameSfx('sfx-whistle-tote', 0.72);
     const gen = captureGenRef.current + 1;
     captureGenRef.current = gen;
+    await ensureCanvasFontsReady(lang, 1200, `${nativeLine} ${shownGloss}`);
+    if (captureGenRef.current !== gen) return;
     const off = document.createElement('canvas');
     off.width = SNAP_W;
     off.height = SNAP_H;

@@ -16,6 +16,12 @@ import { GAME_LANG_PROFILES, getMixedWord, type GameLangId } from '@/game/data/l
 import { getUiStrings } from '@/game/data/uiStrings';
 import { getUiStringsV6 } from '@/game/data/uiStringsV6';
 import type { GlossLang } from '@/game/store/game-ui-store';
+import {
+  ensureCanvasFontsReady,
+  formatCanvasFont,
+  resolveCanvasFontStacks,
+  type CanvasFontStacks,
+} from '@/lib/scriptFonts';
 
 export interface PostcardPayload {
   dna: FigurineDNA;
@@ -196,7 +202,13 @@ function wrapCanvasText(
   return wrapTextByWidth(text, maxWidth, maxLines, (s) => ctx.measureText(s).width);
 }
 
-function drawFolkSeal(ctx: CanvasRenderingContext2D, x: number, y: number, size: number): void {
+function drawFolkSeal(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  size: number,
+  sealFonts: CanvasFontStacks,
+): void {
   ctx.save();
   ctx.translate(x, y);
   ctx.rotate(-0.08);
@@ -218,9 +230,9 @@ function drawFolkSeal(ctx: CanvasRenderingContext2D, x: number, y: number, size:
   ctx.fillStyle = '#C93B2B';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.font = '700 22px "Fraunces", Georgia, serif';
+  ctx.font = formatCanvasFont(700, 22, sealFonts.display);
   ctx.fillText('TÒ HE', 0, -14);
-  ctx.font = '700 18px "JetBrains Mono", monospace';
+  ctx.font = formatCanvasFont(700, 18, sealFonts.mono);
   ctx.fillText('CRAFT', 0, 16);
   ctx.restore();
 }
@@ -247,19 +259,24 @@ export async function renderPostcardImage(
     return { blob: null, dataUrl: '' };
   }
 
-  // Wait for Next.js Google fonts with a bounded 1.2s cap so offline / slow venue Wi-Fi never hangs export.
-  if ('fonts' in document && document.fonts?.ready) {
-    try {
-      await Promise.race([
-        document.fonts.ready,
-        new Promise<void>((resolve) => {
-          window.setTimeout(resolve, 1200);
-        }),
-      ]);
-    } catch {
-      // Proceed gracefully if font API rejects in headless/restricted contexts.
-    }
-  }
+  const labels = resolvePostcardLabels(payload);
+  const effectiveLang: GameLangId =
+    payload.lang ?? payload.dna.lang ?? (payload.locale === 'vi' ? 'vi' : 'en');
+  const sampleText = [
+    labels.eyebrow,
+    labels.title,
+    labels.subtitle,
+    ...labels.swatches,
+    payload.nativeLine,
+    payload.romanization,
+    labels.gloss,
+    labels.footer,
+  ]
+    .filter(Boolean)
+    .join(' ');
+
+  // Wait for Next.js self-hosted script fonts with a bounded 1.2s cap so offline / slow venue Wi-Fi never hangs export.
+  await ensureCanvasFontsReady(effectiveLang, 1200, sampleText);
 
   // Ensure Nano Banana clay body, clay prop & workbench WebP sprites are decoded before drawing.
   await ensureFigurineSpritesReady(payload.dna, 1200);
@@ -270,7 +287,8 @@ export async function renderPostcardImage(
   const ctx = canvas.getContext('2d');
   if (!ctx) return { blob: null, dataUrl: '' };
 
-  const labels = resolvePostcardLabels(payload);
+  const fonts = resolveCanvasFontStacks(effectiveLang);
+  const sealFonts = resolveCanvasFontStacks('vi');
 
   // 1. Warm handmade Dó paper outer card
   ctx.fillStyle = '#FAF6EE';
@@ -285,7 +303,7 @@ export async function renderPostcardImage(
 
   // Top editorial eyebrow strip
   ctx.fillStyle = '#B22F21';
-  ctx.font = '700 22px "JetBrains Mono", ui-monospace, monospace';
+  ctx.font = formatCanvasFont(700, 22, fonts.mono);
   ctx.textAlign = 'left';
   ctx.fillText(labels.eyebrow, 78, 98, CARD_W - 360);
 
@@ -338,7 +356,7 @@ export async function renderPostcardImage(
   ctx.stroke();
 
   // Red artist chop seal anchored on lower-right corner of bamboo frame
-  drawFolkSeal(ctx, stageX + stageW - 92, stageY + stageH - 86, 126);
+  drawFolkSeal(ctx, stageX + stageW - 92, stageY + stageH - 86, 126, sealFonts);
 
   // 3. Natural botanical pigment swatches & title
   const p1 = getPigmentMeta(payload.dna.p1);
@@ -348,11 +366,11 @@ export async function renderPostcardImage(
   const infoY = 895;
   ctx.textAlign = 'left';
   ctx.fillStyle = '#1C140D';
-  ctx.font = '700 46px "Fraunces", Georgia, serif';
+  ctx.font = formatCanvasFont(700, 46, fonts.display);
   ctx.fillText(labels.title, 78, infoY, CARD_W - 156);
 
   ctx.fillStyle = '#5B4A3A';
-  ctx.font = '600 24px "Plus Jakarta Sans", system-ui, sans-serif';
+  ctx.font = formatCanvasFont(600, 24, fonts.sans);
   ctx.fillText(labels.subtitle, 78, infoY + 38, CARD_W - 156);
 
   // Swatch pills (p1 + p2 -> blend), auto-sizing font if 3 labels are wide
@@ -363,14 +381,14 @@ export async function renderPostcardImage(
     { hex: blend.hex, label: labels.swatches[2] },
   ];
   let swatchFontPx = 20;
-  ctx.font = `600 ${swatchFontPx}px "Plus Jakarta Sans", system-ui, sans-serif`;
+  ctx.font = formatCanvasFont(600, swatchFontPx, fonts.sans);
   const estTotalW = dots.reduce(
     (sum, d, idx) => sum + 58 + ctx.measureText(d.label).width + (idx < dots.length - 1 ? 26 : 0),
     0,
   );
   if (estTotalW > CARD_W - 156) {
     swatchFontPx = 17;
-    ctx.font = `600 ${swatchFontPx}px "Plus Jakarta Sans", system-ui, sans-serif`;
+    ctx.font = formatCanvasFont(600, swatchFontPx, fonts.sans);
   }
   let cursorX = 78;
   for (let i = 0; i < dots.length; i += 1) {
@@ -384,7 +402,7 @@ export async function renderPostcardImage(
     ctx.stroke();
 
     ctx.fillStyle = '#3F3024';
-    ctx.font = `600 ${swatchFontPx}px "Plus Jakarta Sans", system-ui, sans-serif`;
+    ctx.font = formatCanvasFont(600, swatchFontPx, fonts.sans);
     ctx.fillText(d.label, cursorX + 38, swatchY + 6);
     const labelW = ctx.measureText(d.label).width;
     cursorX += 52 + labelW;
@@ -420,12 +438,12 @@ export async function renderPostcardImage(
   const quotedNative = `“${payload.nativeLine}”`;
   let nativeFontPx = 40;
   let nativeLineH = 49;
-  ctx.font = `700 ${nativeFontPx}px "Plus Jakarta Sans", system-ui, sans-serif`;
+  ctx.font = formatCanvasFont(700, nativeFontPx, fonts.sans);
   let nativeLines = wrapCanvasText(ctx, quotedNative, textMaxW, 2);
   if (nativeLines.length >= 2) {
     nativeFontPx = 34;
     nativeLineH = 42;
-    ctx.font = `700 ${nativeFontPx}px "Plus Jakarta Sans", system-ui, sans-serif`;
+    ctx.font = formatCanvasFont(700, nativeFontPx, fonts.sans);
     nativeLines = wrapCanvasText(ctx, quotedNative, textMaxW, 2);
   }
 
@@ -433,13 +451,13 @@ export async function renderPostcardImage(
   let romLineH = 31;
   let romLines: string[] = [];
   if (payload.romanization) {
-    ctx.font = `600 ${romFontPx}px "JetBrains Mono", ui-monospace, monospace`;
+    ctx.font = formatCanvasFont(600, romFontPx, fonts.mono);
     if (ctx.measureText(payload.romanization).width <= textMaxW) {
       romLines = [payload.romanization];
     } else {
       romFontPx = 21;
       romLineH = 27;
-      ctx.font = `600 ${romFontPx}px "JetBrains Mono", ui-monospace, monospace`;
+      ctx.font = formatCanvasFont(600, romFontPx, fonts.mono);
       romLines = wrapCanvasText(ctx, payload.romanization, textMaxW, 2);
     }
   }
@@ -452,7 +470,7 @@ export async function renderPostcardImage(
     glossFontPx = 22;
     glossLineH = 29;
   }
-  ctx.font = `500 ${glossFontPx}px "Plus Jakarta Sans", system-ui, sans-serif`;
+  ctx.font = formatCanvasFont(500, glossFontPx, fonts.sans);
   const glossLines = gloss ? wrapCanvasText(ctx, gloss, textMaxW, 2) : [];
 
   const gapAfterNative = romLines.length > 0 ? (isDense ? 10 : 14) : 16;
@@ -469,7 +487,7 @@ export async function renderPostcardImage(
   ctx.textAlign = 'left';
 
   ctx.fillStyle = '#1C140D';
-  ctx.font = `700 ${nativeFontPx}px "Plus Jakarta Sans", system-ui, sans-serif`;
+  ctx.font = formatCanvasFont(700, nativeFontPx, fonts.sans);
   nativeLines.forEach((line, idx) => {
     ctx.fillText(line, textX, cursorY + idx * nativeLineH);
   });
@@ -478,7 +496,7 @@ export async function renderPostcardImage(
   if (romLines.length > 0) {
     cursorY += gapAfterNative;
     ctx.fillStyle = '#916033';
-    ctx.font = `600 ${romFontPx}px "JetBrains Mono", ui-monospace, monospace`;
+    ctx.font = formatCanvasFont(600, romFontPx, fonts.mono);
     romLines.forEach((line, idx) => {
       ctx.fillText(line, textX, cursorY + idx * romLineH);
     });
@@ -488,7 +506,7 @@ export async function renderPostcardImage(
   }
 
   ctx.fillStyle = '#5B4A3A';
-  ctx.font = `500 ${glossFontPx}px "Plus Jakarta Sans", system-ui, sans-serif`;
+  ctx.font = formatCanvasFont(500, glossFontPx, fonts.sans);
   glossLines.forEach((line, idx) => {
     ctx.fillText(line, textX, cursorY + idx * glossLineH);
   });
@@ -498,7 +516,7 @@ export async function renderPostcardImage(
 
   // Footer colophon (optionally includes Cultural Bridge title)
   ctx.fillStyle = '#7A5428';
-  ctx.font = '600 18px "JetBrains Mono", ui-monospace, monospace';
+  ctx.font = formatCanvasFont(600, 18, fonts.mono);
   ctx.textAlign = 'center';
   ctx.fillText(labels.footer, CARD_W / 2, CARD_H - 64, CARD_W - 140);
 
