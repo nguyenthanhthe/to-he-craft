@@ -12,6 +12,7 @@ import {
 import {
   ensureMobileAudioUnlock,
   getGameAudioState,
+  playGameSfx,
   resetGameAudioForTest,
   setGameBgmEnabled,
   setGameMuted,
@@ -410,6 +411,37 @@ test('tactile friction synth: start/update/stop lifecycle, idle decay, and mute/
     assert.equal(hiddenFilter.disconnected, true);
   } finally {
     stopAllGameAudio();
+    restoreDoc();
+    restoreWin();
+  }
+});
+
+test('glaze sound: throttle rapid taps, silence pending notes, ignore background gestures', () => {
+  const ctx = new MockAudioContext();
+  const doc = { hidden: false };
+  const restoreDoc = setGlobalProp('document', doc);
+  const restoreWin = setGlobalProp('window', {
+    AudioContext: function () { return ctx; },
+    localStorage: { getItem: () => 'false' },
+  });
+  try {
+    resetGameAudioForTest();
+    playGameSfx('sfx-glaze', .55, 900);
+    playGameSfx('sfx-glaze', .55, 900);
+    assert.equal(ctx.oscillators.length, 10);
+    for (const note of ctx.oscillators) {
+      assert.ok(note.stoppedAt && note.stoppedAt < ctx.currentTime + 1.5);
+    }
+    const output = ctx.oscillators[0].connectedTo[0].connectedTo[0];
+    setGameMuted(true, false);
+    assert.equal(output.disconnected, true);
+    playGameSfx('sfx-glaze');
+    setGameMuted(false, false);
+    doc.hidden = true;
+    playGameSfx('sfx-glaze');
+    assert.equal(ctx.oscillators.length, 10);
+  } finally {
+    resetGameAudioForTest();
     restoreDoc();
     restoreWin();
   }

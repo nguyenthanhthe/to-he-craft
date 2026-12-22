@@ -12,7 +12,9 @@ import {
 export function StudioLangToggle({
   lang,
   onChange,
+  buttonRef,
 }: {
+  buttonRef?: React.Ref<HTMLButtonElement>;
   lang: StudioLang;
   onChange: (lang: StudioLang) => void;
 }) {
@@ -60,6 +62,7 @@ export function StudioLangToggle({
         type="button"
         className={open ? 'stitch-lang-btn is-open' : 'stitch-lang-btn'}
         aria-label={`${copy.languageLabel}: ${STUDIO_LANG_META[lang].nativeLabel}`}
+        ref={buttonRef}
         aria-haspopup="listbox"
         aria-expanded={open}
         aria-controls={menuId}

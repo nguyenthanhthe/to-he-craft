@@ -10,6 +10,8 @@
  *    physically attached 3D accessories + 3D carved comb grooves + interactive 360° turntable!
  */
 import * as THREE from 'three';
+import { awakeningPose } from '../awakening';
+import { GlazeLight } from './glazeLight';
 import { createDefaultDna, type AccessoryId, type FigurineDNA, type GrooveStroke } from '@/atelier/engine/figurineDna';
 import type { CraftPhase, FestivalTimeOfDay } from '@/game/engine/craftLoopEngine';
 import {
@@ -281,7 +283,8 @@ export class ToHe3DStudio {
   private surfaceReticle: THREE.Group;
   private reticleOuterMat: THREE.MeshBasicMaterial;
   private reticleInnerMat: THREE.MeshBasicMaterial;
-  private particlePoints: THREE.Points;
+  private particlePoints: THREE.Points<THREE.BufferGeometry, THREE.PointsMaterial>;
+  private readonly glazeLight = new GlazeLight();
   private particlePositions: Float32Array;
   private particleSeeds: Float32Array;
   private lanternPropsGroup: THREE.Group;
@@ -346,10 +349,7 @@ export class ToHe3DStudio {
       powerPreference: 'high-performance',
     });
     this.renderer.shadowMap.enabled = true;
-    this.renderer.shadowMap.type =
-      this.qualityProfile.shadowFilter === 'pcf'
-        ? THREE.PCFShadowMap
-        : THREE.PCFSoftShadowMap;
+    this.renderer.shadowMap.type = THREE.PCFShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.08;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -379,7 +379,7 @@ export class ToHe3DStudio {
     this.keyLight.shadow.camera.bottom = -2.05;
     this.keyLight.shadow.bias = -0.00022;
     this.keyLight.shadow.normalBias = 0.018;
-    this.keyLight.shadow.radius = 1.8;
+    this.keyLight.shadow.radius = this.qualityProfile.shadowFilter === 'pcf-soft' ? 1.8 : 1;
     this.scene.add(this.keyLight);
 
     this.fillLight = new THREE.DirectionalLight('#FFE4B8', 0.72);
@@ -452,6 +452,7 @@ export class ToHe3DStudio {
     this.figurinePivot = new THREE.Group();
     this.figurinePivot.position.set(0, 0.34, 0.15);
     this.stageRoot.add(this.figurinePivot);
+    this.stageRoot.add(this.glazeLight.points);
 
     // Persistent child groups decoupling deformable clay scaling from rigid props & sesame eyes
     this.clayBodyGroup = new THREE.Group();
@@ -541,7 +542,17 @@ export class ToHe3DStudio {
     }
     const pGeo = new THREE.BufferGeometry();
     pGeo.setAttribute('position', new THREE.BufferAttribute(this.particlePositions, 3));
+    // A single shared alpha falloff keeps small motes soft even at low mobile DPR.
+    const rgba = new Uint8Array(32 * 32 * 4).fill(255);
+    for (let i = 0; i < 32 * 32; i++) {
+      const radius = Math.hypot(i % 32 - 15.5, Math.floor(i / 32) - 15.5) / 16;
+      rgba[4 * i + 3] = Math.round(255 * Math.exp(-5 * radius * radius));
+    }
+    const glow = new THREE.DataTexture(rgba, 32, 32);
+    glow.magFilter = glow.minFilter = THREE.LinearFilter;
+    glow.needsUpdate = true;
     const pMat = new THREE.PointsMaterial({
+      map: glow,
       color: '#FFF3C4',
       size: 0.085,
       transparent: true,
@@ -842,15 +853,15 @@ export class ToHe3DStudio {
 
     if (timeOfDay === 'morning') {
       this.scene.environmentIntensity = 0.92;
-      this.renderer.toneMappingExposure = 1.07;
+      this.renderer.toneMappingExposure = .94;
       this.hemiLight.color.set('#FFF9EE');
       this.hemiLight.groundColor.set('#CCA268');
-      this.hemiLight.intensity = 1.25;
+      this.hemiLight.intensity = .92;
       this.keyLight.color.set('#FFF6E5');
       this.keyLight.intensity = 2.05;
       this.keyLight.position.set(-3.0, 5.4, 4.4);
       this.fillLight.color.set('#FFE9C4');
-      this.fillLight.intensity = 0.78;
+      this.fillLight.intensity = .52;
       this.rimLight.color.set('#FFF2D6');
       this.rimLight.intensity = 0.55;
       this.lanternPropsGroup.visible = false;
@@ -888,7 +899,7 @@ export class ToHe3DStudio {
       this.rimLight.intensity = 0.78;
       this.lanternPropsGroup.visible = true;
       pMat.color.set('#FFE175');
-      pMat.size = 0.105;
+      pMat.size = 0.17;
     }
   }
 
@@ -1433,6 +1444,10 @@ export class ToHe3DStudio {
     if (this.disposed) return;
     this.applyAtmosphere(state.timeOfDay);
 
+    const progress = this.glazeLight.update(state.glaze, state.phase === 'style' && !state.reducedMotion,
+      timeSec, this.renderer.getPixelRatio());
+    const awakened = awakeningPose(state.studioBaseId ?? state.dna.baseId,
+      state.pointerDown || state.combActive || state.brushActive || state.paintActive ? 0 : progress);
     const isDoughView = state.phase === 'dye';
     const isMorphingSculpt = state.phase === 'sculpt' && state.sculptStep < 2;
 
@@ -1441,8 +1456,9 @@ export class ToHe3DStudio {
     const targetCamY = isDoughView ? 3.25 : 1.15;
     const targetCamZ = (isDoughView ? 4.45 : 5.75) / zoom;
     const targetLookY = isDoughView ? -1.18 : 0.05;
-    this.camera.position.y += (targetCamY - this.camera.position.y) * 0.14;
-    this.camera.position.z += (targetCamZ - this.camera.position.z) * 0.14;
+    const easing = state.reducedMotion ? 1 : 0.14;
+    this.camera.position.y += (targetCamY - this.camera.position.y) * easing;
+    this.camera.position.z += (targetCamZ - this.camera.position.z) * easing;
     this.camera.lookAt(0, targetLookY, 0);
 
     // Subtle warm breathing on the pooled lantern PointLight at night
@@ -1629,7 +1645,7 @@ export class ToHe3DStudio {
         eyeNode.group.scale.setScalar(Math.max(0.01, eyeFactor));
       }
 
-      const lift = Math.abs(Math.sin(state.bounce * Math.PI)) * 0.20 + state.flickOffset * 2.2;
+      const lift = awakened.lift + Math.abs(Math.sin(state.bounce * Math.PI)) * 0.20 + state.flickOffset * 2.2;
       this.figurinePivot.position.y = 0.34 + lift;
       const shadowScale = Math.max(0.55, 1 - Math.max(0, lift) * 0.45);
       this.figurineContactShadow.scale.setScalar(shadowScale);
@@ -1639,9 +1655,9 @@ export class ToHe3DStudio {
       // Hold figurine steady while the bamboo comb or clay brush is active so strokes align 1:1 with the pointer
       const sculptToolSteady = state.phase === 'style' && (state.combActive || Boolean(state.brushActive));
       const idleSway = sculptToolSteady ? 0 : Math.sin(timeSec * 1.9) * 0.055;
-      this.figurinePivot.rotation.y = state.yaw + idleSway;
+      this.figurinePivot.rotation.y = state.yaw + idleSway + awakened.turn;
       this.figurinePivot.rotation.x = state.pitch;
-      this.figurinePivot.rotation.z = sculptToolSteady ? 0 : Math.sin(timeSec * 1.3) * 0.024;
+      this.figurinePivot.rotation.z = sculptToolSteady ? 0 : Math.sin(timeSec * 1.3) * 0.024 + awakened.lean;
 
       // Whistle pulse & gentle lantern sway
       if (this.activeSkewer) {
@@ -1899,6 +1915,7 @@ export class ToHe3DStudio {
     this.disposed = true;
     this.activeClayMats?.dispose();
     for (const tex of Object.values(this.bgTextures)) tex?.dispose();
+    this.particlePoints.material.map?.dispose();
     this.doughMat.dispose();
     disposeObjectTree(this.scene);
     this.renderer.dispose();

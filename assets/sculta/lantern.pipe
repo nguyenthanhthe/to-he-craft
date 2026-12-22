@@ -1,0 +1,13 @@
+silk = sphere(0.48, segs=32, rings=20) | scale(1,1,1.1) | mat("vermilion", color=(0.85,0.045,0.012), roughness=0.64)
+_rib = torus(0.481,0.008,segs=36,rings=6) | scale(1,1.1,1) | rot(90,0,0) | mat("reed",color=(0.36,0.055,0.01))
+ribs = _rib | radial(7,r=0,axis=z)
+_cap = cyl(0.21,0.085,segs=24) | bevel(all,0.012) | mat("lacquer",color=(0.18,0.036,0.012))
+crown = _cap | move(0,0,0.51)
+base = _cap | move(0,0,-0.51)
+_gold = cyl(0.215,0.018,segs=24) | mat("brass",color=(1,0.55,0.08),metallic=0.5)
+upper = _gold | move(0,0,0.535)
+lower = _gold | move(0,0,-0.535)
+knot = sphere(0.068,segs=12) | move(0,0,-0.61) | mat("amber",color=(0.96,0.41,0.045))
+tassel = cyl(0.045,0.32,segs=16) | move(0,0,-0.82) | mat("thread",color=(0.78,0.025,0.008))
+loop = torus(0.08,0.013,segs=20,rings=6) | rot(90,0,0) | move(0,0,0.61) | mat("loop",color=(0.42,0.14,0.026))
+

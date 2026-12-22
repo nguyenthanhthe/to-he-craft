@@ -169,34 +169,36 @@ def run_viewport_qa(page: Page, url: str, vp_name: str, errors: list[str]) -> No
     page.on("console", on_console)
     page.on("pageerror", lambda err: page_errors.append(str(err)))
 
-    # 1. Intro / CraftFilm screen
-    page.goto(url, wait_until="networkidle")
+    # Automatic Stitch opening, including the shelf detail and wide finale.
+    page.goto(url, wait_until="domcontentloaded")
     page.wait_for_selector(".stitch-film", timeout=10_000)
-    page.wait_for_timeout(450)
+    for index, name in enumerate(("village", "artisan", "trays", "hands", "artisan"), 1):
+        frame = f'.stitch-frame:not(.stitch-frame-staged)[data-shot="{index}"] img'
+        page.wait_for_function(
+            """([selector, name]) => {
+              const image = document.querySelector(selector);
+              if (!image || !image.naturalWidth || !image.src.endsWith('/art/stitch-' + name + '.avif')) return false;
+              const r = image.closest(".stitch-frame").getBoundingClientRect();
+              return r.left <= 1 && r.top <= 1 && r.right >= innerWidth - 1 && r.bottom >= innerHeight - 1;
+            }""", arg=[frame, name], timeout=6000)
+        if index == 5:
+            page.wait_for_selector(".village-light #toheLifeHalo", state="attached", timeout=1000)
+            check_common_invariants(page, f"{vp_name}:intro", errors)
+        page.wait_for_timeout(1450 if index == 5 else 560)
+        page.screenshot(path=str(SCREENSHOT_DIR / f"qa-frame-{index}-{vp_name}.png"))
 
-    intro_checks = page.evaluate(
-        """() => {
-          const film = document.querySelector('.stitch-film');
-          const hasSvg = Boolean(film && film.querySelector('svg.stitch-film-svg'));
-          const imgCount = film ? film.querySelectorAll('img').length : 0;
-          return { hasSvg, imgCount };
-        }"""
-    )
-    if not intro_checks["hasSvg"]:
-        errors.append(f"[{vp_name}:intro] Missing illustrated SVG (.stitch-film-svg) in CraftFilm")
-    if intro_checks["imgCount"] > 0:
-        errors.append(f"[{vp_name}:intro] Found {intro_checks['imgCount']} <img> element(s) inside CraftFilm (expected pure illustration)")
 
-    check_common_invariants(page, f"{vp_name}:intro", errors)
-    page.screenshot(path=str(SCREENSHOT_DIR / f"qa-intro-{vp_name}.png"), full_page=False)
-
-    # 2. Modes Picker screen
-    page.click(".stitch-film")
+    # Verify automatic completion and tap-to-skip on replay.
+    page.wait_for_selector(".village-replay", timeout=8000)
+    page.click(".village-replay")
+    page.click(".stitch-film-hud")
     page.wait_for_selector(".stitch-modes", timeout=10_000)
     page.wait_for_timeout(300)
 
     check_common_invariants(page, f"{vp_name}:modes", errors)
     check_container_bounds(page, ".stitch-modes", f"{vp_name}:modes", errors)
+
+    check_container_bounds(page, ".stitch-modes-top", f"{vp_name}:toolbar", errors)
 
     # Test custom language popover opens with 12 options and stays inside viewport
     page.click(".stitch-lang-btn")
@@ -235,7 +237,7 @@ def run_viewport_qa(page: Page, url: str, vp_name: str, errors: list[str]) -> No
         page.wait_for_timeout(150)
 
     # 3. Order & Mode Selection screen (Challenge mode)
-    page.click(".stitch-choices button:first-child")
+    page.click(".stitch-orders")
     page.wait_for_selector(".stitch-ticket", timeout=10_000)
     page.wait_for_timeout(350)
 
@@ -302,6 +304,7 @@ def run_viewport_qa(page: Page, url: str, vp_name: str, errors: list[str]) -> No
 
 
 def main() -> int:
+    SCREENSHOT_DIR.mkdir(parents=True, exist_ok=True)
     if not DESIGN_DOC.is_file():
         print(f"ERROR: Locked DESIGN.md not found at {DESIGN_DOC}.", file=sys.stderr)
         return 1
@@ -313,7 +316,7 @@ def main() -> int:
     url = f"http://127.0.0.1:{port}/"
     errors: list[str] = []
 
-    chrome_path = "/usr/bin/google-chrome"
+    chrome_path = os.environ.get("QA_CHROME", "/usr/bin/google-chrome")
     launch_kwargs: dict[str, Any] = {
         "headless": True,
         "args": [
@@ -349,7 +352,7 @@ def main() -> int:
         return 1
 
     print("WEB UI QA GATE PASSED (DESIGN.md locked, desktop 1440x900 & mobile 390x844)")
-    print(f"Screenshots written to {SCREENSHOT_DIR}/qa-{{intro,modes,order-modal,studio,shop,codex}}-{{desktop,mobile}}.png")
+    print(f"Screenshots written to {SCREENSHOT_DIR}/qa-{{frame-1..4,modes,order-modal,studio,shop,codex}}-{{desktop,mobile}}.png")
     return 0
 
 

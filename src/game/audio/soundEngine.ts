@@ -1,5 +1,8 @@
 'use client';
 
+import { awakeningNotes } from '../engine/awakening';
+import type { StudioBaseId } from '@/studio/worldCatalog';
+
 /**
  * Bulletproof Studio Web Audio Engine (`soundEngine.ts`).
  *
@@ -14,10 +17,11 @@
  *     uses fresh `tohe_v4_muted` storage key, and supports `forceUnmute` on explicit speaker taps.
  *  5. Keeps Howler.js as seamless BGM streaming fallback & `speechSynthesis` strictly as offline fallback.
  */
-import { Howl, Howler } from 'howler';
+import { Howl } from 'howler';
 import type { StudioLang } from '@/studio/copy';
 
 export type GameSfxId =
+  | 'sfx-glaze'
   | 'sfx-clay-squish'
   | 'sfx-clay-pop'
   | 'sfx-comb-carve'
@@ -56,6 +60,8 @@ let bgmPlaying = false;
 let bgmHowlFallback: Howl | null = null;
 
 let activeVoiceSource: AudioBufferSourceNode | null = null;
+let htmlVoice: HTMLAudioElement | null = null;
+let bgmRequested = false;
 let voiceSeq = 0;
 let duckTimer: number | null = null;
 
@@ -183,17 +189,15 @@ async function loadAudioBuffer(url: string): Promise<AudioBuffer | null> {
 function playHtmlVoiceFallback(url: string): void {
   try {
     const el = new Audio(url);
+    htmlVoice = el;
     el.volume = 1;
-    el.onended = () => restoreBgmGain();
-    el.onerror = () => {
+    const finish = () => {
+      if (htmlVoice !== el) return;
+      htmlVoice = null;
       restoreBgmGain();
     };
-    const p = el.play();
-    if (p && typeof p.catch === 'function') {
-      p.catch(() => {
-        restoreBgmGain();
-      });
-    }
+    el.onended = el.onerror = finish;
+    void el.play().catch(finish);
   } catch {
     restoreBgmGain();
   }
@@ -464,6 +468,10 @@ export function stopTactileDrag(): void {
 
 function stopActiveVoice(): void {
   voiceSeq += 1;
+  if (htmlVoice) {
+    htmlVoice.pause();
+    htmlVoice = null;
+  }
   if (activeVoiceSource) {
     try {
       activeVoiceSource.onended = null;
@@ -531,7 +539,9 @@ function unbindGestureUnlockListeners(): void {
   }
 }
 
-function handleFirstUserGesture(): void {
+function handleFirstUserGesture(event: Event): void {
+  // The toggle owns its gesture. Capture-phase unlock would invert its first click.
+  if (event.target instanceof Element && event.target.closest('[data-audio-toggle]')) return;
   if (muted) {
     unbindGestureUnlockListeners();
     return;
@@ -557,8 +567,13 @@ export function ensureMobileAudioUnlock(): void {
   }
 }
 
+function inBackground(): boolean {
+  return typeof document !== 'undefined' && (document.hidden ||
+    (typeof document.hasFocus === 'function' && !document.hasFocus()));
+}
+
 function startHowlerBgmFallback(): void {
-  if (muted || !bgmWanted) return;
+  if (muted || !bgmWanted || !bgmRequested || bgmSource || inBackground()) return;
   try {
     if (!bgmHowlFallback) {
       bgmHowlFallback = new Howl({
@@ -576,10 +591,12 @@ function startHowlerBgmFallback(): void {
 }
 
 function startBgmBuffer(): void {
+  if (!bgmRequested || inBackground()) return;
   const ctx = getAudioContext();
   if (!ctx || !bgmGain || !bgmBuffer || muted || !bgmWanted) return;
   if (bgmSource) return;
   if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+  bgmHowlFallback?.stop();
   try {
     const src = ctx.createBufferSource();
     src.buffer = bgmBuffer;
@@ -597,9 +614,22 @@ function startBgmBuffer(): void {
   }
 }
 
-function pauseForBackground(): void {
+// Detach even scheduled notes and pending decodes. They must never replay after
+// a quick mute/unmute cycle or after returning from another Android activity.
+function silenceEffects(): void {
   stopTactileVoiceImmediate();
+  lastPlayAt.clear();
+  if (!sfxGain || !audioCtx || !masterGain) return;
+  sfxGain.disconnect();
+  sfxGain = audioCtx.createGain();
+  sfxGain.gain.value = .9;
+  sfxGain.connect(masterGain);
+}
+
+function pauseForBackground(): void {
+  silenceEffects();
   stopActiveVoice();
+  restoreBgmGain();
   if (audioCtx && (audioCtx.state as string) === 'running') {
     void audioCtx.suspend().catch(() => {});
   }
@@ -611,26 +641,23 @@ function pauseForBackground(): void {
 }
 
 function resumeFromForeground(): void {
-  if (muted || !bgmWanted) return;
+  if (muted || inBackground()) return;
   if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+  const resumeMusic = () => {
+    if (muted || !bgmWanted || !bgmRequested || bgmSource || inBackground()) return;
+    if (bgmBuffer) startBgmBuffer();
+    else if (!bgmLoading) startHowlerBgmFallback();
+  };
   if (audioCtx && isContextResumable(audioCtx)) {
     void audioCtx
       .resume()
-      .then(() => {
-        if (!muted && bgmWanted && !bgmSource && bgmBuffer) {
-          startBgmBuffer();
-        }
-      })
+      .then(resumeMusic)
       .catch(() => {
         // iOS Safari may require a fresh tap after returning from background
         ensureMobileAudioUnlock();
       });
-  } else if (bgmPlaying && !bgmSource && bgmBuffer) {
-    startBgmBuffer();
-  } else if (bgmPlaying && bgmHowlFallback && !bgmHowlFallback.playing()) {
-    try {
-      bgmHowlFallback.play();
-    } catch {}
+  } else {
+    resumeMusic();
   }
 }
 
@@ -646,7 +673,6 @@ export function hydrateGameAudioPrefs(): { muted: boolean; bgm: boolean } {
       muted = false;
       bgmWanted = true;
     }
-    Howler.mute(muted);
 
     if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
       document.addEventListener('visibilitychange', () => {
@@ -659,6 +685,7 @@ export function hydrateGameAudioPrefs(): { muted: boolean; bgm: boolean } {
     }
     if (typeof window.addEventListener === 'function') {
       window.addEventListener('pagehide', pauseForBackground);
+      window.addEventListener('blur', pauseForBackground);
       window.addEventListener('pageshow', resumeFromForeground);
       window.addEventListener('focus', resumeFromForeground);
     }
@@ -680,12 +707,21 @@ export function getGameAudioState(): { muted: boolean; bgm: boolean } {
   return { muted, bgm: bgmWanted };
 }
 
+export function isMusicRequested(): boolean {
+  return bgmRequested && !muted && bgmWanted;
+}
+
 /** Call inside any user gesture to unlock Web Audio & smoothly start cozy Đàn Tranh village BGM. */
 export function unlockAndStartBgm(): void {
   if (typeof window === 'undefined') return;
   hydrateGameAudioPrefs();
+  if (muted || inBackground()) return;
   const ctx = unlockContextSync();
-  if (muted || !bgmWanted) return;
+  if (!bgmWanted) return;
+  if (!bgmRequested) {
+    bgmRequested = true;
+    notify();
+  }
 
   if (!ctx) {
     startHowlerBgmFallback();
@@ -693,7 +729,7 @@ export function unlockAndStartBgm(): void {
   }
 
   const startWhenRunning = () => {
-    if (muted || !bgmWanted) return;
+    if (muted || !bgmWanted || !bgmRequested || ctx !== audioCtx) return;
     if (bgmSource) return;
     if (bgmBuffer) {
       startBgmBuffer();
@@ -702,10 +738,11 @@ export function unlockAndStartBgm(): void {
     if (bgmLoading) return;
     bgmLoading = true;
     void loadAudioBuffer(BGM_URL).then((buf) => {
+      if (ctx !== audioCtx) return;
       bgmLoading = false;
       if (buf) {
         bgmBuffer = buf;
-        if (!muted && bgmWanted && (typeof document === 'undefined' || document.visibilityState !== 'hidden')) {
+        if (isMusicRequested() && !inBackground()) {
           if (isContextResumable(ctx)) {
             void ctx
               .resume()
@@ -735,19 +772,6 @@ export function unlockAndStartBgm(): void {
       .catch(() => {
         ensureMobileAudioUnlock();
       });
-    // Kick off BGM fetch/decode in parallel so it is ready immediately on resume
-    if (!bgmBuffer && !bgmLoading) {
-      bgmLoading = true;
-      void loadAudioBuffer(BGM_URL).then((buf) => {
-        bgmLoading = false;
-        if (buf) {
-          bgmBuffer = buf;
-          if ((ctx.state as string) === 'running' && !muted && bgmWanted) {
-            startBgmBuffer();
-          }
-        }
-      });
-    }
     return;
   }
 
@@ -755,11 +779,12 @@ export function unlockAndStartBgm(): void {
 }
 
 export function stopAllGameAudio(): void {
+  bgmRequested = false;
   if (duckTimer !== null && typeof window !== 'undefined') {
     window.clearTimeout(duckTimer);
     duckTimer = null;
   }
-  stopTactileVoiceImmediate();
+  silenceEffects();
   stopActiveVoice();
   stopBgmNodes();
   bgmPlaying = false;
@@ -776,6 +801,8 @@ export function resetGameAudioForTest(): void {
   voiceGain = null;
   sfxGain = null;
   bgmBuffer = null;
+  bufferCache.clear();
+  inflightLoads.clear();
   bgmLoading = false;
   bgmHowlFallback = null;
   pinkNoiseBufferCache = null;
@@ -790,7 +817,7 @@ export function resetGameAudioForTest(): void {
  */
 export function setGameMuted(nextMuted: boolean, persist = true): void {
   muted = nextMuted;
-  Howler.mute(muted);
+  bgmHowlFallback?.mute(muted);
   if (persist && typeof window !== 'undefined') {
     try {
       window.localStorage.setItem(MUTE_KEY, String(nextMuted));
@@ -802,10 +829,7 @@ export function setGameMuted(nextMuted: boolean, persist = true): void {
     masterGain.gain.setValueAtTime(muted ? 0 : 1, now);
   }
   if (muted) {
-    stopTactileVoiceImmediate();
-    stopActiveVoice();
-    stopBgmNodes();
-    bgmPlaying = false;
+    stopAllGameAudio();
   } else {
     unlockContextSync();
     if (bgmWanted) unlockAndStartBgm();
@@ -824,6 +848,7 @@ export function setGameBgmEnabled(nextBgm: boolean): void {
     if (muted) setGameMuted(false);
     unlockAndStartBgm();
   } else {
+    bgmRequested = false;
     bgmPlaying = false;
     stopBgmNodes();
   }
@@ -833,12 +858,33 @@ export function setGameBgmEnabled(nextBgm: boolean): void {
 function playSynthSfx(
   ctx: AudioContext,
   dest: GainNode,
-  id: 'sfx-sculpt-pop' | 'sfx-acc-snap' | 'sfx-coin-chime' | 'sfx-fever-up',
+  id: 'sfx-glaze' | 'sfx-sculpt-pop' | 'sfx-acc-snap' | 'sfx-coin-chime' | 'sfx-fever-up',
   volume: number,
+  figurine: StudioBaseId = 'carp',
 ): void {
   const vol = Math.max(0.05, Math.min(1, volume));
   const t0 = ctx.currentTime + 0.005;
   try {
+    if (id === 'sfx-glaze') {
+      // A short D pentatonic phrase. The bright overtone decays before the string.
+      for (const [delay, hz] of awakeningNotes(figurine)) {
+        const start = t0 + delay;
+        for (const [ratio, amplitude, decay] of [[1, .26, .72], [2.01, .09, .19]]) {
+          const note = ctx.createOscillator();
+          const envelope = ctx.createGain();
+          note.type = 'sine';
+          note.frequency.setValueAtTime(hz * ratio, start);
+          envelope.gain.setValueAtTime(0, start);
+          envelope.gain.linearRampToValueAtTime(vol * amplitude, start + .009);
+          envelope.gain.exponentialRampToValueAtTime(.0001, start + decay);
+          note.connect(envelope);
+          envelope.connect(dest);
+          note.start(start);
+          note.stop(start + decay + .01);
+        }
+      }
+      return;
+    }
     if (id === 'sfx-sculpt-pop') {
       // Soft elastic clay-shaping bubble pop
       const osc = ctx.createOscillator();
@@ -949,40 +995,42 @@ function playSynthSfx(
   } catch {}
 }
 
-export function playGameSfx(id: GameSfxId, volume = 0.65, minGapMs = 65): void {
+export function playGameSfx(id: GameSfxId, volume = 0.65, minGapMs = 65, figurine?: StudioBaseId): void {
   if (typeof window === 'undefined') return;
   hydrateGameAudioPrefs();
-  if (muted) return;
+  if (muted || inBackground()) return;
 
   const now = performance.now();
-  const prev = lastPlayAt.get(id) ?? 0;
-  if (now - prev < minGapMs) return;
+  const prev = lastPlayAt.get(id);
+  if (prev !== undefined && now - prev < minGapMs) return;
   lastPlayAt.set(id, now);
 
   const ctx = unlockContextSync();
   if (!ctx || !sfxGain) return;
 
   if (
+    id === 'sfx-glaze' ||
     id === 'sfx-sculpt-pop' ||
     id === 'sfx-acc-snap' ||
     id === 'sfx-coin-chime' ||
     id === 'sfx-fever-up'
   ) {
-    playSynthSfx(ctx, sfxGain, id, volume);
+    playSynthSfx(ctx, sfxGain, id, volume, figurine);
     return;
   }
 
   const url = `/audio/sfx/${id}.mp3`;
+  const output = sfxGain;
 
   const playBuf = (buf: AudioBuffer) => {
-    if (muted || !sfxGain) return;
+    if (muted || output !== sfxGain || lastPlayAt.get(id) !== now) return;
     try {
       const src = ctx.createBufferSource();
       const g = ctx.createGain();
       g.gain.value = Math.max(0.05, Math.min(1, volume));
       src.buffer = buf;
       src.connect(g);
-      g.connect(sfxGain);
+      g.connect(output);
       src.start(0);
     } catch {}
   };

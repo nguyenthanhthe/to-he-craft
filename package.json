@@ -20,7 +20,9 @@
         "check:stitch": "node scripts/optimize-stitch.mjs --check",
         "check:stitch:exact": "node scripts/optimize-stitch.mjs --check-bit-exact",
         "test": "node scripts/run-atelier-tests.mjs",
-        "verify:ui": "python3 scripts/verify-web-ui.py"
+        "verify:ui": "python3 scripts/verify-web-ui.py",
+        "stitch:loop": "node scripts/stitch-loop.mjs",
+        "art:lantern": "node scripts/build-lantern.mjs"
     },
     "dependencies": {
         "@mediapipe/tasks-vision": "^1.5.0",
@@ -46,6 +48,7 @@
         "@types/react-dom": "^19",
         "eslint": "^9",
         "eslint-config-next": "16.4.6",
+        "sculta-3d": "0.4.7",
         "tailwindcss": "4.3.3",
         "typescript": "^5"
     }

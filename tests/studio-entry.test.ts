@@ -4,6 +4,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import sharp from 'sharp';
+import { Scene } from 'three';
+import { travelPose } from '@/studio/boothTravel';
+import { awakeningNotes, awakeningPose } from '@/game/engine/awakening';
+import { FOLK_BASE_IDS } from '@/atelier/engine/figurineDna';
+import { WORLD_BASE_IDS } from '@/studio/worldCatalog';
+import { modelKit, soulShot } from '@/studio/soulShot';
 import { resolveStudioEntry } from '@/studio/entry';
 import {
   getStudioLangDir,
@@ -183,17 +189,23 @@ test('stitch delivery: offline decoded fidelity and byte budgets hold', async ()
   assert.ok(derivativeBytes.all < sourceBytes.all);
 });
 
-test('stitch delivery: CraftFilm renders illustrated 4-act folkloric Breath-of-Life intro without WebGL or photos', () => {
+test('stitch delivery: CraftFilm animates four Stitch paintings across five shots with Motion and no WebGL', async () => {
   const source = fs.readFileSync(path.join(repoRoot, 'src', 'studio', 'CraftFilm.tsx'), 'utf8');
-  assert.ok(source.includes("'village-clay'"));
-  assert.ok(source.includes("'artisan-sculpt'"));
-  assert.ok(source.includes("'spirit-stream'"));
-  assert.ok(source.includes("'breath-of-life'"));
+  for (const frame of ['village', 'trays', 'hands', 'artisan']) {
+    assert.ok(source.includes(`file: '${frame}'`));
+    const file = path.join(repoRoot, 'public', 'art', `stitch-${frame}.avif`);
+    const meta = await sharp(file).metadata();
+    assert.equal(meta.width, 1376);
+    assert.equal(meta.height, 768);
+    assert.ok(fs.statSync(file).size < 200000);
+  }
+  assert.equal(source.match(/file: 'artisan'/g)?.length, 2);
+  assert.ok(source.includes('image.decode()'));
   assert.ok(source.includes('toheSpiritGrad'), 'CraftFilm must render the swirling golden light stream');
   assert.ok(source.includes('toheLifeHalo'), 'CraftFilm must render the breath-of-life bloom halo');
   assert.ok(source.includes('unlockAndStartBgm'), 'CraftFilm skip gesture must unlock mobile Web Audio');
   assert.equal(/from ['"]three['"]|ToHe3DScene|WebGLRenderer/i.test(source), false, 'CraftFilm must remain WebGL-free');
-  assert.equal(/\/stitch\/.+\.(jpe?g|avif|png)/i.test(source), false, 'CraftFilm must not load photo stock frames');
+  assert.equal(source.includes('/stitch/shot_'), false);
   assert.equal(/image-rendering:\s*pixelated/i.test(source), false, 'CraftFilm must not use pixel-art');
   const manifest = readStitchManifest();
   for (const asset of manifest.assets) {
@@ -546,4 +558,50 @@ test('studio motion & audio: CraftFilm uses AnimatePresence with hydration-safe 
   const workshop = fs.readFileSync(path.join(repoRoot, 'src', 'studio', 'StudioWorkshop.tsx'), 'utf8');
   assert.equal(workshop.includes('sounds={null}'), false, 'StudioWorkshop must wire real sound engine callbacks');
   assert.ok(workshop.includes('StudioAudioToggle'));
+});
+
+
+test('cinematic hand places the dough eye before withdrawing and the rooster blinks', () => {
+  const pose = soulShot(new Scene(), modelKit());
+  const before = pose(7.199);
+  assert.equal(before.eye.visible, false);
+  assert.ok(before.touch.distanceTo(before.target) < 0.001);
+  const contact = pose(7.2);
+  assert.equal(contact.eye.visible, true);
+  assert.ok(contact.touch.distanceTo(contact.target) < 0.00001);
+  const released = pose(9);
+  assert.ok(released.touch.distanceTo(released.target) > 0.4);
+  assert.ok(pose(12.05).eye.scale.y < 0.1);
+  assert.ok(Math.abs(pose(13).eye.scale.y - 1) < 1e-6);
+});
+
+test('counter camera follows a reversible monotonic path with stable endpoints', () => {
+  let last = travelPose(0, false);
+  assert.equal(last.approach, 0);
+  assert.equal(last.opacity, 1);
+  for (let i = 1; i <= 64; i++) {
+    const next = travelPose(i / 64, false);
+    assert.deepEqual(next, travelPose(1 - i / 64, true));
+    assert.ok(next.approach >= last.approach && next.opacity <= last.opacity && next.zoom >= last.zoom);
+    last = next;
+  }
+  assert.equal(last.approach, 1);
+  assert.equal(last.opacity, 0);
+  assert.equal(last.zoom, 1);
+});
+
+test('all figurines have distinct five-note awakenings that settle without changing the saved pose', () => {
+  const ids = [...FOLK_BASE_IDS, ...WORLD_BASE_IDS];
+  const notes = new Set<string>();
+  for (const id of ids) {
+    const phrase = awakeningNotes(id);
+    assert.equal(phrase.length, 5);
+    assert.ok(phrase.every(([delay, hz]) => delay >= 0 && delay < 1 && hz > 0));
+    notes.add(JSON.stringify(phrase));
+    const rest = { turn: 0, lift: 0, lean: 0 };
+    assert.deepEqual(awakeningPose(id, 0), rest);
+    assert.ok(awakeningPose(id, .5).lift > 0);
+    assert.deepEqual(awakeningPose(id, 1), rest);
+  }
+  assert.equal(notes.size, ids.length);
 });

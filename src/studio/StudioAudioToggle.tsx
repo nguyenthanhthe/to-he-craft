@@ -4,7 +4,7 @@ import { useSyncExternalStore } from 'react';
 import { Volume2, VolumeX } from 'lucide-react';
 import {
   getGameAudioState,
-  hydrateGameAudioPrefs,
+  isMusicRequested,
   setGameBgmEnabled,
   setGameMuted,
   subscribeGameAudio,
@@ -12,20 +12,15 @@ import {
 } from '@/game/audio/soundEngine';
 import { STUDIO_COPY, type StudioLang } from './copy';
 
-function getAudioSnapshot(): boolean {
-  const state = hydrateGameAudioPrefs();
-  return !state.muted && state.bgm;
-}
-
 function getServerAudioSnapshot(): boolean {
-  return true;
+  return false;
 }
 
-export function StudioAudioToggle({ lang }: { lang: StudioLang }) {
+export function StudioAudioToggle({ lang, buttonRef }: { lang: StudioLang; buttonRef?: React.Ref<HTMLButtonElement> }) {
   const copy = STUDIO_COPY[lang];
   const soundActive = useSyncExternalStore(
     subscribeGameAudio,
-    getAudioSnapshot,
+    isMusicRequested,
     getServerAudioSnapshot,
   );
 
@@ -34,17 +29,19 @@ export function StudioAudioToggle({ lang }: { lang: StudioLang }) {
       setGameMuted(true, true);
     } else {
       const current = getGameAudioState();
-      setGameMuted(false, true);
+      if (current.muted) setGameMuted(false, true);
       if (!current.bgm) {
         setGameBgmEnabled(true);
       }
-      unlockAndStartBgm();
+      if (!isMusicRequested()) unlockAndStartBgm();
     }
   }
 
   return (
     <button
       type="button"
+      ref={buttonRef}
+      data-audio-toggle=""
       className="stitch-audio-toggle"
       aria-pressed={soundActive}
       aria-label={soundActive ? copy.soundOn : copy.soundOff}
@@ -52,7 +49,7 @@ export function StudioAudioToggle({ lang }: { lang: StudioLang }) {
       onClick={handleToggle}
     >
       {soundActive ? <Volume2 size={16} aria-hidden="true" /> : <VolumeX size={16} aria-hidden="true" />}
-      <span>{soundActive ? copy.soundOnShort : copy.soundOffShort}</span>
+      <span>{soundActive ? copy.soundOnShort : lang === 'vi' ? 'Bật âm thanh' : lang === 'en' ? 'Sound on' : copy.soundOffShort}</span>
     </button>
   );
 }

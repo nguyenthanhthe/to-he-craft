@@ -17,6 +17,7 @@ import {
   type ClaySculptOp,
 } from '../src/game/engine/tohe3d/clayBrushEngine';
 import { canIncrementallyCarveGrooves } from '../src/game/engine/tohe3d/ToHe3DScene';
+import { GlazeLight } from '../src/game/engine/tohe3d/glazeLight';
 import {
   MAX_DNA_V2_BYTES,
   createDefaultDna,
@@ -230,6 +231,43 @@ test('Studio keepsake snapshot and share token round-trip sculptOps and reject i
 
   // Tampered wire payload with invalid op tuple must be rejected
   assert.equal(sanitizeClaySculptOps([[99, 0, 0, 0, 200, 100, 0]]).length, 0);
+});
+
+test('glaze light: only a fresh glaze animates and the trail is bounded', () => {
+  const light = new GlazeLight();
+  light.update(true, true, 0, 1);
+  assert.equal(light.points.visible, false, 'opening an already glazed figurine');
+  light.update(false, true, 1, 1);
+  light.update(true, true, 2, 1);
+  assert.equal(light.points.visible, true);
+  light.update(true, true, 3.5, 1);
+  assert.equal(light.points.visible, false);
+  light.update(false, false, 4, 1);
+  light.update(true, false, 5, 1);
+  assert.equal(light.points.visible, false, 'reduced motion');
+  light.points.geometry.dispose();
+  (light.points.material as THREE.Material).dispose();
+});
+
+test('share links preserve all 64 brush ops, solid colour and marbling angle', () => {
+  const ops: ClaySculptOp[] = Array.from({ length: MAX_SCULPT_OPS }, (_, i) =>
+    [i % 4, 255, i, 0, 210, 254, i % 2]);
+  const snapshot: StudioKeepsakeSnapshot = {
+    v: 1, dna: { ...createDefaultDna(), v: 2, ops }, studioBaseId: 'carp',
+    studioAccId: 'none', glaze: true, partColors: { primary: 'gac' },
+    light: 'lantern', activeFinish: null, solidPrimary: true, swirlAngle: 4.75,
+    sculptOps: ops,
+  };
+  const restored = decodeStudioSharePayload(encodeStudioSharePayload(snapshot));
+  assert.deepEqual(restored?.sculptOps, ops);
+  assert.deepEqual(restored?.dna.ops, ops);
+  assert.equal(restored?.swirlAngle, 4.75);
+  assert.equal(restored?.solidPrimary, true);
+  const legacy = { v: 1, d: createDefaultDna(), b: 'carp', a: 'none', o: [ops[0]] };
+  const decode = (obj: unknown) => decodeStudioSharePayload(Buffer.from(JSON.stringify(obj)).toString('base64url'));
+  assert.deepEqual(decode(legacy)?.sculptOps, legacy.o);
+  assert.equal(decode({ ...legacy, w: 9 }), null);
+  assert.equal(decode({ ...legacy, o: 'AQ==' }), null);
 });
 
 test('surfaceCursorMath and 12-language sculptBrushCopy support brushActive mode', () => {

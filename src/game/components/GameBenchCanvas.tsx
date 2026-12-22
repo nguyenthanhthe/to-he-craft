@@ -108,6 +108,7 @@ interface GameBenchCanvasProps {
   normalizedFolds?: boolean;
   phase: CraftPhase;
   dyeReady: boolean;
+  manualOnly?: boolean;
   dna: FigurineDNA;
   lang: StudioLang;
   timeOfDay: FestivalTimeOfDay;
@@ -162,6 +163,7 @@ export function GameBenchCanvas({
   normalizedFolds = false,
   phase,
   dyeReady,
+  manualOnly = false,
   dna,
   lang,
   timeOfDay,
@@ -260,6 +262,8 @@ export function GameBenchCanvas({
   const wakeRef = useRef<(() => void) | null>(null);
 
   // 3D turntable, camera zoom & dough dent state
+  const spin = useRef<{ yaw: number; start: number } | null>(null);
+  const [stepRotation, setStepRotation] = useState(false);
   const viewRef = useRef({
     yaw: 0.14,
     yawVel: 0,
@@ -464,6 +468,7 @@ export function GameBenchCanvas({
 
   useEffect(() => {
     phaseRef.current = phase;
+    spin.current = null;
     launchRef.current = { offset: 0, vel: 0 };
     sculptDragRef.current = { active: false, samples: [], progress: 0, pointer: null };
     if (phase === 'style') {
@@ -588,10 +593,8 @@ export function GameBenchCanvas({
     const ctx = overlay.getContext('2d');
     if (!ctx) return;
 
-    const reducedMotion =
-      typeof window !== 'undefined' &&
-      typeof window.matchMedia === 'function' &&
-      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const motionQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
+    let reducedMotion = motionQuery.matches;
 
     let rafId = 0;
     let lastTs = 0;
@@ -700,6 +703,13 @@ export function GameBenchCanvas({
         running = false;
         return;
       }
+      // Hold the first complete frame during the counter camera move. On
+      // software WebGL, running both render loops can starve the compositor.
+      const travelling = !!container.closest('[data-trip]');
+      if (travelling && glCanvasRef.current?.dataset.painted) {
+        rafId = window.requestAnimationFrame(drawFrame);
+        return;
+      }
       const dt = lastTs === 0 ? 0.016 : Math.min(0.033, Math.max(0.004, (ts - lastTs) / 1000));
       lastTs = ts;
       const timeSec = reducedMotion ? 0 : ts / 1000;
@@ -709,7 +719,14 @@ export function GameBenchCanvas({
 
       const v = viewRef.current;
       v.dentStrength = Math.max(0, v.dentStrength - dt * 3.8);
-      if (!ptrRef.current.isOrbiting) {
+      if (spin.current) {
+        const t = Math.max(0, Math.min(1, (ts - spin.current.start) / 1850));
+        v.yaw = spin.current.yaw + Math.PI * 2 * t * t * (3 - 2 * t);
+        if (t === 1) {
+          v.yaw = spin.current.yaw;
+          spin.current = null;
+        }
+      } else if (!ptrRef.current.isOrbiting && !reducedMotion) {
         v.yaw += v.yawVel * dt;
         v.yawVel *= Math.exp(-3.4 * dt);
         // Gentle elastic settle toward flattering 3/4 showcase when idle & near front
@@ -771,7 +788,7 @@ export function GameBenchCanvas({
             strokeDirX: hv.strokeDirX,
             strokeDirY: hv.strokeDirY,
             isOrbiting: p.isOrbiting,
-            reducedMotion,
+            reducedMotion: reducedMotion || travelling,
             zoom: v.zoom,
             partColors: partColorsRef.current,
             studioBaseId: studioBaseIdRef.current,
@@ -779,6 +796,8 @@ export function GameBenchCanvas({
           },
           timeSec,
         );
+        const surface = glCanvasRef.current;
+        if (surface && !surface.dataset.painted) surface.dataset.painted = 'true';
         const nextOverClay = studioRef.current.hasSurfaceHit();
         if (nextOverClay !== overClay3DRef.current) {
           overClay3DRef.current = nextOverClay;
@@ -908,12 +927,25 @@ export function GameBenchCanvas({
     ro.observe(container);
 
     const onVis = () => {
-      if (!document.hidden) wake();
+      if (document.hidden) {
+        spin.current = null;
+        stop();
+      } else wake();
     };
+    const updateMotion = () => {
+      reducedMotion = motionQuery.matches;
+      setStepRotation(reducedMotion);
+      spin.current = null;
+      viewRef.current.yawVel = 0;
+      wake();
+    };
+    updateMotion();
+    motionQuery.addEventListener('change', updateMotion);
     document.addEventListener('visibilitychange', onVis);
 
     return () => {
       ro.disconnect();
+      motionQuery.removeEventListener('change', updateMotion);
       document.removeEventListener('visibilitychange', onVis);
       stop();
       wakeRef.current = null;
@@ -931,6 +963,7 @@ export function GameBenchCanvas({
   const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
     if (require3DRef.current && rendererStateRef.current !== 'active') return;
     if (e.pointerType === 'mouse' && e.button !== 0) return;
+    spin.current = null;
     sounds?.unlockAndStartBgm();
     const { x, y, w, h } = toLocal(e);
     const curPhase = phaseRef.current;
@@ -1275,7 +1308,12 @@ export function GameBenchCanvas({
         for (let i = 1; i < samples.length; i += 1) {
           pathLen += Math.hypot(samples[i].x - samples[i - 1].x, samples[i].y - samples[i - 1].y);
         }
-        if (score.complete) onSculptStroke?.(score.accuracy);
+        // The short tail guide fits within a fingertip. Require travel as
+        // well as coverage, otherwise a stationary tap can finish that step.
+        if (manualOnly) {
+          const guided = pathLen >= 18 && (score.complete || (score.coverage >= .5 && score.progress >= .45));
+          onSculptStroke?.(guided ? score.accuracy : 0);
+        } else if (score.complete) onSculptStroke?.(score.accuracy);
         else if (pathLen > 24) onSculptStroke?.(0);
       }
       wakeRef.current?.();
@@ -1451,7 +1489,9 @@ export function GameBenchCanvas({
   const handleSpin360 = () => {
     if (require3DRef.current && rendererStateRef.current !== 'active') return;
     sounds?.playGameSfx('sfx-bamboo-tap', 0.45);
-    viewRef.current.yawVel = 4.6;
+    viewRef.current.yawVel = 0;
+    if (stepRotation) viewRef.current.yaw += Math.PI / 2;
+    else spin.current = { yaw: viewRef.current.yaw, start: performance.now() };
     wakeRef.current?.();
   };
 
@@ -1505,11 +1545,11 @@ export function GameBenchCanvas({
         <button
           type="button"
           onClick={handleSpin360}
-          aria-label="360°"
+          aria-label={stepRotation ? '90°' : '360°'}
           className="teak-btn absolute right-2.5 top-2.5 z-20 inline-flex min-h-8 items-center gap-1 rounded-full px-2.5 font-mono text-[10px] font-extrabold"
         >
           <RotateCw className="size-3.5 text-[#916033]" aria-hidden="true" />
-          <span>360°</span>
+          <span>{stepRotation ? '90°' : '360°'}</span>
         </button>
       )}
 
@@ -1524,7 +1564,7 @@ export function GameBenchCanvas({
               <Hand className="size-3.5 shrink-0 text-[#916033]" aria-hidden="true" />
               <span className="truncate">{displayMix >= 80 ? benchCopy.doughReadyHint : benchCopy.kneadSwirlCta}</span>
             </span>
-            <button
+            {!manualOnly && <button
               type="button"
               data-testid="quick-knead-btn"
               onClick={handleAutoKnead}
@@ -1532,7 +1572,7 @@ export function GameBenchCanvas({
             >
               <Wand2 className="size-4" aria-hidden="true" />
               <span>{benchCopy.quickKneadBtn}</span>
-            </button>
+            </button>}
           </div>
         ) : (
           <div className={cn(pill, 'absolute bottom-2.5 left-1/2 z-20 max-w-[92%] -translate-x-1/2')}>

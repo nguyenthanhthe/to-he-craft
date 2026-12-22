@@ -30,6 +30,8 @@ export interface StudioKeepsakeSnapshot {
   studioAccId: StudioAccessoryId;
   partColors: ClayPartColors;
   glaze: boolean;
+  solidPrimary?: boolean;
+  swirlAngle?: number;
   light: FestivalTimeOfDay;
   activeFinish: StudioFinishId | null;
   /** Optional quantized 3D clay brush sculpt ops (replayed deterministically on reopen/share/export). */
@@ -121,6 +123,9 @@ export function sanitizeKeepsakeSnapshot(raw: unknown): StudioKeepsakeSnapshot |
     studioAccId,
     partColors: sanitizePartColors(obj.partColors),
     glaze: Boolean(obj.glaze),
+    ...(obj.solidPrimary === true ? { solidPrimary: true } : {}),
+    ...(typeof obj.swirlAngle === 'number' && obj.swirlAngle > 0 && obj.swirlAngle <= 2 * Math.PI
+      ? { swirlAngle: obj.swirlAngle } : {}),
     light,
     activeFinish,
     ...(sculptOps.length > 0 ? { sculptOps } : {}),
@@ -287,7 +292,9 @@ interface CompactShareWire {
   g?: 1;
   l?: FestivalTimeOfDay;
   f?: StudioFinishId;
-  o?: ClaySculptOp[];
+  o?: string;
+  s?: 1;
+  w?: number;
 }
 
 /**
@@ -301,7 +308,7 @@ export function encodeStudioSharePayload(snapshot: StudioKeepsakeSnapshot): stri
   }
   const wire: CompactShareWire = {
     v: 1,
-    d: clean.dna,
+    d: { ...clean.dna },
     b: clean.studioBaseId,
     a: clean.studioAccId,
   };
@@ -309,23 +316,19 @@ export function encodeStudioSharePayload(snapshot: StudioKeepsakeSnapshot): stri
   if (clean.glaze) wire.g = 1;
   if (clean.light !== 'morning') wire.l = clean.light;
   if (clean.activeFinish) wire.f = clean.activeFinish;
-  if (clean.sculptOps && clean.sculptOps.length > 0) wire.o = clean.sculptOps;
-
-  let encoded = toBase64Url(JSON.stringify(wire));
-  if (encoded.length > MAX_SHARE_TOKEN_LENGTH && wire.o && wire.o.length > 0) {
-    // Trim trailing brush ops gracefully if a dense sculpt approaches URL cap
-    let ops = [...wire.o];
-    while (ops.length > 0 && encoded.length > MAX_SHARE_TOKEN_LENGTH) {
-      ops = ops.slice(0, Math.max(0, ops.length - 4));
-      if (ops.length > 0) wire.o = ops;
-      else delete wire.o;
-      encoded = toBase64Url(JSON.stringify(wire));
-    }
+  if (clean.solidPrimary) wire.s = 1;
+  if (clean.swirlAngle) wire.w = clean.swirlAngle;
+  if (clean.sculptOps?.length) {
+    // Each validated stroke is seven bytes. Store once, without dropping late strokes.
+    delete wire.d.ops;
+    wire.o = btoa(String.fromCharCode(...clean.sculptOps.flat()));
   }
+  const encoded = toBase64Url(JSON.stringify(wire));
+  if (encoded.length > MAX_SHARE_TOKEN_LENGTH) throw new RangeError('Share payload too large');
   return encoded;
 }
 
-const ALLOWED_WIRE_KEYS = new Set(['v', 'd', 'b', 'a', 'c', 'g', 'l', 'f', 'o']);
+const ALLOWED_WIRE_KEYS = new Set(['v', 'd', 'b', 'a', 'c', 'g', 'l', 'f', 'o', 's', 'w']);
 
 /**
  * Strictly decode and validate a shared figurine token.
@@ -388,6 +391,19 @@ export function decodeStudioSharePayload(token: string): StudioKeepsakeSnapshot 
   }
 
   let sculptOps: ClaySculptOp[] | undefined;
+  if (obj.s !== undefined && obj.s !== 1) return null;
+  if (obj.w !== undefined && (typeof obj.w !== 'number' || !(obj.w >= 0 && obj.w <= 2 * Math.PI))) return null;
+  if (typeof obj.o === 'string') {
+    let bytes: string;
+    try {
+      bytes = atob(obj.o);
+    } catch {
+      return null;
+    }
+    if (!bytes.length || bytes.length % 7 || bytes.length > MAX_SCULPT_OPS * 7) return null;
+    obj.o = Array.from({ length: bytes.length / 7 }, (_, i) =>
+      Array.from(bytes.slice(i * 7, i * 7 + 7), c => c.charCodeAt(0)));
+  }
   if (obj.o !== undefined) {
     if (!Array.isArray(obj.o) || obj.o.length > MAX_SCULPT_OPS) return null;
     const validated: ClaySculptOp[] = [];
@@ -402,10 +418,12 @@ export function decodeStudioSharePayload(token: string): StudioKeepsakeSnapshot 
 
   return {
     v: 1,
-    dna: dnaCheck.dna,
+    dna: sculptOps && dnaCheck.dna.v === 2 ? { ...dnaCheck.dna, ops: sculptOps } : dnaCheck.dna,
     studioBaseId: obj.b as StudioBaseId,
     studioAccId: obj.a as StudioAccessoryId,
     partColors,
+    ...(obj.s === 1 ? { solidPrimary: true } : {}),
+    ...(typeof obj.w === 'number' ? { swirlAngle: obj.w } : {}),
     glaze,
     light,
     activeFinish,

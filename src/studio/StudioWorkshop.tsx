@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import {
   ArrowLeft,
   BookOpen,
@@ -19,6 +19,7 @@ import {
   Target,
   Timer,
   Trash2,
+  Volume2,
   Zap,
 } from 'lucide-react';
 import { GameBenchCanvas } from '@/game/components/GameBenchCanvas';
@@ -52,6 +53,9 @@ import {
 } from '@/game/engine/craftSession';
 import {
   playGameSfx,
+  getGameAudioState,
+  playNativeVoice,
+  subscribeGameAudio,
   startTactileDrag,
   stopTactileDrag,
   unlockAndStartBgm,
@@ -132,6 +136,7 @@ type Props = {
   onFestivalChange?: (id: StudioFestivalId) => void;
   initialSnapshot?: StudioKeepsakeSnapshot | null;
   readOnlyViewer?: boolean;
+  startInShop?: boolean;
   onRemixSnapshot?: (snapshot: StudioKeepsakeSnapshot) => void;
 };
 
@@ -160,9 +165,11 @@ export default function StudioWorkshop({
   onFestivalChange,
   initialSnapshot = null,
   readOnlyViewer = false,
+  startInShop = false,
   onRemixSnapshot,
 }: Props) {
   const copy = STUDIO_COPY[lang];
+  const muted = useSyncExternalStore(subscribeGameAudio, () => getGameAudioState().muted, () => false);
   const brushCopy = getSculptBrushCopy(lang);
   const codexUi = getCodexUi(lang);
   const challengeUi = getChallengeModeUi(lang);
@@ -174,7 +181,7 @@ export default function StudioWorkshop({
   );
   const [lastReward, setLastReward] = useState<OrderRewardBreakdown | null>(null);
   const [lastModeBonus, setLastModeBonus] = useState<ChallengeModeBonusResult | null>(null);
-  const [shopOpen, setShopOpen] = useState(false);
+  const [shopOpen, setShopOpen] = useState(startInShop);
   const [codexOpen, setCodexOpen] = useState(false);
   const [shopTab, setShopTab] = useState<ShopItemKind>('base');
   const [activeFinish, setActiveFinish] = useState<StudioFinishId | null>(
@@ -204,9 +211,9 @@ export default function StudioWorkshop({
   );
   const [paintMode, setPaintMode] = useState(false);
   const [activePaintPigment, setActivePaintPigment] = useState<PigmentId>('gac');
-  const [solidPrimary, setSolidPrimary] = useState(false);
+  const [solidPrimary, setSolidPrimary] = useState(initialSnapshot?.solidPrimary ?? false);
   const [glaze, setGlaze] = useState(() => initialSnapshot?.glaze ?? false);
-  const [swirlAngle, setSwirlAngle] = useState(0);
+  const [swirlAngle, setSwirlAngle] = useState(initialSnapshot?.swirlAngle ?? 0);
   const [light, setLight] = useState<FestivalTimeOfDay>(() =>
     initialSnapshot
       ? initialSnapshot.light
@@ -240,6 +247,7 @@ export default function StudioWorkshop({
   const rendererFailed = rendererState === 'unavailable' || rendererState === 'context-lost';
   const clockRunning = running && rendererReady;
   const { dna } = session;
+  const activeBaseId: StudioBaseId = session.mode === 'free' ? studioBaseId : dna.baseId;
 
   const showNotice = useCallback((message: string, durationMs = 2600) => {
     setKeepsakeNotice(message);
@@ -279,8 +287,30 @@ export default function StudioWorkshop({
   const handleRendererState = useCallback((next: BenchRendererState) => {
     setRendererState(next);
     const nowMs = performance.now();
+    if (document.hidden || !document.hasFocus()) {
+      setSession((s) => advanceCraftSession(s, { type: 'pause', nowMs }));
+      return;
+    }
     setSession((s) => applyCraftRendererState(s, next, nowMs));
   }, [setSession]);
+
+  useEffect(() => {
+    if (mode !== 'orders') return;
+    const onVisibility = () => {
+      const nowMs = performance.now();
+      const type = document.hidden || !document.hasFocus() ? 'pause' : 'resume';
+      if (type === 'resume' && !rendererReady) return;
+      setSession((s) => advanceCraftSession(s, { type, nowMs }));
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('blur', onVisibility);
+    window.addEventListener('focus', onVisibility);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('blur', onVisibility);
+      window.removeEventListener('focus', onVisibility);
+    };
+  }, [mode, rendererReady]);
 
   useEffect(() => {
     if (!clockRunning) return;
@@ -311,6 +341,7 @@ export default function StudioWorkshop({
   function stroke(accuracy: number) {
     const result = recordSculptStroke(sculpt, accuracy);
     setSculpt(result.next);
+    if (result.stepJustCompleted) playGameSfx(result.finishedNow ? 'sfx-sculpt-pop' : 'sfx-clay-pop', .42);
     if (result.finishedNow) setPhase('style');
   }
 
@@ -393,6 +424,7 @@ export default function StudioWorkshop({
   }
 
   function handleEquipBase(nextBase: StudioBaseId) {
+    playGameSfx('sfx-sculpt-pop', .32);
     setStudioBaseId(nextBase);
     setSculptHistory([]);
     if (isWorldBaseId(nextBase)) {
@@ -408,6 +440,7 @@ export default function StudioWorkshop({
   }
 
   function handleEquipAccessory(nextAcc: StudioAccessoryId) {
+    playGameSfx('sfx-acc-snap', .33);
     setStudioAccId(nextAcc);
     if (!isWorldAccessoryId(nextAcc)) {
       edit({ accId: nextAcc });
@@ -420,7 +453,7 @@ export default function StudioWorkshop({
     if (finishId === 'festival_gold') {
       setLight('golden');
     }
-    playGameSfx('sfx-clay-pop');
+    playGameSfx('sfx-glaze', .55, 900, activeBaseId);
   }
 
   function handleUnlockShopItem(kind: ShopItemKind, id: string, price: number) {
@@ -692,7 +725,6 @@ export default function StudioWorkshop({
   const remaining = countdownMs(session);
   const free = session.mode === 'free';
   const hasPartOverrides = Object.keys(partColors).length > 0;
-  const activeBaseId: StudioBaseId = free ? studioBaseId : dna.baseId;
   const activeAccId: StudioAccessoryId = free ? studioAccId : dna.accId;
   const activeBaseMeta = getStudioFigurineMeta(activeBaseId);
   const activeAccMeta = getStudioAccessoryMeta(activeAccId);
@@ -715,12 +747,17 @@ export default function StudioWorkshop({
   }
 
   function buildCurrentSnapshot(): StudioKeepsakeSnapshot {
+    // History is authoritative, including after undoing every stroke on a reopened piece.
+    const currentDna = { ...dna, lang };
+    delete currentDna.ops;
     return {
       v: 1,
-      dna: sculptOps.length > 0 ? { ...dna, v: 2, ops: sculptOps, lang } : { ...dna, lang },
+      dna: sculptOps.length > 0 ? { ...currentDna, v: 2, ops: sculptOps } : currentDna,
       studioBaseId: activeBaseId,
       studioAccId: activeAccId,
       partColors: { ...partColors },
+      solidPrimary,
+      swirlAngle,
       glaze,
       light,
       activeFinish,
@@ -773,7 +810,8 @@ export default function StudioWorkshop({
     setBrushMode(false);
     setSculptHistory(snap.sculptOps?.length ? [snap.sculptOps.slice(0, MAX_SCULPT_OPS)] : []);
     setPaintMode(false);
-    setSolidPrimary(false);
+    setSolidPrimary(snap.solidPrimary ?? false);
+    setSwirlAngle(snap.swirlAngle ?? 0);
     playGameSfx('sfx-clay-pop');
     showNotice(copy.keepsakeReopenedToast);
   }
@@ -791,8 +829,11 @@ export default function StudioWorkshop({
         input.style.opacity = '0';
         document.body.appendChild(input);
         input.select();
-        document.execCommand('copy');
-        document.body.removeChild(input);
+        try {
+          if (!document.execCommand('copy')) throw new Error('Copy unavailable');
+        } finally {
+          input.remove();
+        }
       }
       playGameSfx('sfx-coin-chime');
       showNotice(copy.shareLinkCopied);
@@ -844,6 +885,8 @@ export default function StudioWorkshop({
               timeOfDay={light}
               glaze={glaze}
               activeFinish={activeFinish}
+              solidPrimary={solidPrimary}
+              swirlAngle={swirlAngle}
               combActive={false}
               sculptOps={sculptOps}
               sculptChallenge={null}
@@ -1010,6 +1053,24 @@ export default function StudioWorkshop({
             rendererRetryTick={rendererRetryTick}
             onRendererStateChange={handleRendererState}
           />
+          {phase === 'style' && (
+            <button
+              type="button"
+              className="stitch-glaze"
+              disabled={!rendererReady}
+              aria-pressed={glaze}
+              onClick={() => {
+                setGlaze(!glaze);
+                if (glaze) {
+                  setActiveFinish(null);
+                  playGameSfx('sfx-bamboo-tap', .25);
+                } else playGameSfx('sfx-glaze', .55, 900, activeBaseId);
+              }}
+            >
+              <Sparkles size={16} aria-hidden="true" />
+              {copy.glaze}
+            </button>
+          )}
         </div>
         <button
           type="button"
@@ -1134,6 +1195,18 @@ export default function StudioWorkshop({
                   {lang === 'vi' ? activeBaseMeta.countryVi : activeBaseMeta.countryEn}:
                 </strong>{' '}
                 {lang === 'vi' ? activeBaseMeta.meaningVi : activeBaseMeta.meaningEn}
+                {!isWorldBaseId(activeBaseId) && (
+                  <button
+                    type="button"
+                    className="stitch-pronounce"
+                    disabled={muted}
+                    aria-label={`${lang === 'vi' ? 'Nghe tên tiếng Việt' : 'Hear in Vietnamese'}: ${activeBaseMeta.nameVi}`}
+                    onClick={() => playNativeVoice('vi', `base_${activeBaseId}`, activeBaseMeta.nameVi)}
+                  >
+                    <Volume2 size={15} aria-hidden="true" />
+                    <span lang="vi">{activeBaseMeta.nameVi}</span>
+                  </button>
+                )}
               </p>
             </>
           )}
@@ -1263,6 +1336,7 @@ export default function StudioWorkshop({
                 {free && (
                   <button
                     type="button"
+                    className="stitch-brush-toggle"
                     aria-pressed={brushMode}
                     onClick={() => {
                       const nextBrush = !brushMode;
@@ -1303,17 +1377,6 @@ export default function StudioWorkshop({
                   }}
                 >
                   {carving ? copy.rotate : copy.carve}
-                </button>
-                <button
-                  type="button"
-                  aria-pressed={glaze}
-                  onClick={() => {
-                    const nextGlaze = !glaze;
-                    setGlaze(nextGlaze);
-                    if (!nextGlaze) setActiveFinish(null);
-                  }}
-                >
-                  {copy.glaze}
                 </button>
               </div>
               {free && brushMode && (

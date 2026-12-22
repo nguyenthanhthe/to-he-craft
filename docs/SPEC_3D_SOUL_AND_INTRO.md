@@ -1,7 +1,7 @@
 # Specification: 3D Figurine Soul, Studio Rendering Sharpness & Illustrated Folkloric Intro
 
-> **Status:** Active (Milestones 10–14 complete; Milestone 15 queued)  
-> **Owner Directive:** *"Tạo hình 3D chuẩn chỉnh, đúng nhân vật, có hồn và sắc nét; Intro mang phong cách minh họa dân gian ấm áp như `docs/showcase/landing-v6.png` (KHÔNG pixel-art, KHÔNG bàn tay người thật), có luồng ánh sáng uốn lượn bay vào Tò He để thổi hồn."*
+> **Status:** Historical notes. The current opening in CraftFilm uses four Stitch paintings across five automatic shots. See [CINEMATIC-PLAN.md](CINEMATIC-PLAN.md) for the active six stages.
+> **Earlier directive:** *"Tạo hình 3D chuẩn chỉnh, đúng nhân vật, có hồn và sắc nét; Intro mang phong cách minh họa dân gian ấm áp như `docs/showcase/landing-v6.png` (KHÔNG pixel-art, KHÔNG bàn tay người thật), có luồng ánh sáng uốn lượn bay vào Tò He để thổi hồn."*
 
 ---
 
@@ -54,20 +54,22 @@ Previously, `addClayFace` rendered flat black spheres with a single white dot an
 
 ## 3. Track B — Illustrated Folkloric `CraftFilm` Intro (`src/studio/CraftFilm.tsx`)
 
-### 3.1 Hard Constraints
-- **NO pixel-art.** Warm, hand-illustrated Vietnamese folkloric vector artwork matching `docs/showcase/landing-v6.png`.
+### 3.1 Earlier constraints (superseded by CINEMATIC-PLAN.md)
+- **NO pixel-art.** Warm, hand-illustrated Vietnamese folkloric paper-cut artwork matching `docs/showcase/landing-v6.png`.
 - **NO real human hands or photographic stock frames.**
 - **NO WebGL / Three.js imports** in `CraftFilm.tsx` (keeps initial load instant and lightweight).
 - **Wordless visual storytelling** (only the accessible skip pill & 4-act progress indicator).
-- **Accessible & responsive:** honors `prefers-reduced-motion`, full portrait & landscape framing, keyboard (`Escape` / `Enter` / `Space`) & tap-anywhere skip that unlocks mobile Web Audio BGM.
+- **Accessible & responsive:** honors `prefers-reduced-motion`, full portrait & landscape framing, keyboard (`Escape` / `Enter` / `Space`) & dedicated skip button that unlocks mobile Web Audio BGM.
 
 ### 3.2 Four-Act "Breath of Life" Motion Choreography (`framer-motion`)
 | Act | ID | Duration | Visual Narrative |
 | --- | --- | --- | --- |
-| **1** | `village-clay` | `1550ms` | Warm sunset village eaves, swaying crimson silk lanterns, misty bamboo hills, and the woven `mẹt tre` tray holding 5 vibrant botanical clay dough mounds & bamboo skewer. |
-| **2** | `artisan-sculpt` | `1850ms` | Stylized illustrated folk artisan silhouette & bamboo shaping comb gently sculpting the rice-dough form atop the skewer as warm clay ribbons & golden motes rise. |
-| **3** | `spirit-stream` | `2050ms` | A luminous golden-vermilion stream of light (animated SVG path stroke + glowing halo + trailing firefly sparks) swirls gracefully around the sculpted Tò He figurine. |
-| **4** | `breath-of-life` | `2350ms` | The glowing light stream spirals into the figurine's heart and eyes — a warm sun-gold aura blooms, the Tò He's dual-catchlight eyes open alive with rosy cheeks, and it gives a joyful spring bounce before smoothly opening the Studio. |
+| **1** | `village` | `1450ms` | A village gate beside a lotus pond opens the story. |
+| **2** | `trays` | `1550ms` | Woven trays hold rice dough sorted by colour. |
+| **3** | `hands` | `2050ms` | Illustrated hands work red dough on the bamboo mat. |
+| **4** | `artisan` | `3750ms` | A moving line of light reaches the rooster in the artisan's hands. A soft glow expands and fades. |
+
+See [Stitch Loop](STITCH_LOOP.md) for the four original illustrations and the delivery files. Motion crossfades the decoded AVIFs. The light uses an SVG overlay anchored at the same focal point as the portrait crop.
 
 ---
 

@@ -1,10 +1,11 @@
 'use client';
 
-import { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import dynamic from 'next/dynamic';
-import { ArrowRight, BookOpen, Hand, RotateCcw, Timer } from 'lucide-react';
+import { ArrowRight, BookOpen, Film, Hand, RotateCcw, Timer } from 'lucide-react';
 import type { CraftSession } from '@/game/engine/craftSession';
-import { ensureMobileAudioUnlock, hydrateGameAudioPrefs, unlockAndStartBgm } from '@/game/audio/soundEngine';
+import { ensureMobileAudioUnlock, hydrateGameAudioPrefs, playGameSfx, unlockAndStartBgm } from '@/game/audio/soundEngine';
+import { moveBetweenScenes, type Destination, type Travel } from './boothTravel';
 import { CraftFilm } from './CraftFilm';
 import { getStudioLangDir, isStudioLang, STUDIO_COPY, type StudioLang } from './copy';
 import {
@@ -30,8 +31,18 @@ const STUDIO_LANG_STORAGE_KEY = 'tohe_studio_lang_v1';
 
 const StudioLanguageContext = createContext<StudioLang>('vi');
 
-// No Three.js download or graphics context until the player chooses a mode or opens a shared figurine.
+// Keep the Three.js workshop out of the illustrated opening.
 const StudioWorkshop = dynamic(() => import('./StudioWorkshop'), {
+  ssr: false,
+  loading: () => <StudioLoading />,
+});
+
+const CarpDemo = dynamic(() => import('./CarpDemo'), {
+  ssr: false,
+  loading: () => <StudioLoading />,
+});
+
+const Booth = dynamic(() => import('./Booth'), {
   ssr: false,
   loading: () => <StudioLoading />,
 });
@@ -41,7 +52,7 @@ function StudioLoading() {
   return <p role="status" className="stitch-status">{STUDIO_COPY[lang].loadingWorkshop}</p>;
 }
 
-type Scene = 'film' | 'modes' | 'viewer' | CraftSession['mode'];
+type Scene = 'film' | 'modes' | 'viewer' | 'carp' | CraftSession['mode'];
 
 function clearShareParamFromUrl() {
   if (typeof window === 'undefined') return;
@@ -59,6 +70,13 @@ function clearShareParamFromUrl() {
 export function StudioApp() {
   const [lang, setLangState] = useState<StudioLang>('vi');
   const [festival, setFestivalState] = useState<StudioFestivalId>('default');
+  const [booth, setBooth] = useState(false);
+  const stage = useRef<HTMLElement>(null);
+  const origin = useRef<Destination>('tray');
+  const [trip, setTrip] = useState<Travel | null>(null);
+  const [shopEntry, setShopEntry] = useState(false);
+  const radio = useRef<HTMLButtonElement>(null);
+  const globe = useRef<HTMLButtonElement>(null);
   const [codexOpen, setCodexOpen] = useState(false);
   const [scene, setScene] = useState<Scene>('film');
   const [activeSnapshot, setActiveSnapshot] = useState<StudioKeepsakeSnapshot | null>(null);
@@ -82,8 +100,29 @@ export function StudioApp() {
     clearShareParamFromUrl();
     setActiveSnapshot(null);
     setSavedKeepsakes(loadStudioKeepsakes());
+    setShopEntry(false);
     setScene('modes');
   }, []);
+
+  useEffect(() => {
+    if (!trip || !stage.current) return;
+    return moveBetweenScenes(stage.current, trip, () => {
+      if (trip.returning) finish();
+      setTrip(null);
+    });
+  }, [trip, finish]);
+
+  function depart(target: Destination) {
+    origin.current = target;
+    if (!matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      setTrip({ target, returning: false });
+    }
+  }
+
+  function backToMenu() {
+    if (!booth || matchMedia('(prefers-reduced-motion: reduce)').matches) return finish();
+    setTrip({ target: origin.current, returning: true });
+  }
 
   useEffect(() => {
     const dir = getStudioLangDir(lang);
@@ -124,9 +163,10 @@ export function StudioApp() {
     };
   }, []);
 
-  const enterMode = useCallback((nextMode: CraftSession['mode']) => {
+  const enterMode = useCallback((nextMode: 'carp' | CraftSession['mode']) => {
     unlockAndStartBgm();
     setActiveSnapshot(null);
+    playGameSfx('sfx-bamboo-tap', 0.32);
     setScene(nextMode);
     if (typeof window !== 'undefined') window.scrollTo(0, 0);
   }, []);
@@ -149,33 +189,72 @@ export function StudioApp() {
   const codexUi = getCodexUi(lang);
 
   if (scene === 'film') {
-    return <CraftFilm onFinish={finish} skipLabel={copy.skipFilm} />;
+    return (
+      <>
+        <CraftFilm lang={lang} onFinish={finish} skipLabel={copy.skipFilm} />
+        <div className="film-sound">
+          <StudioAudioToggle lang={lang} />
+        </div>
+      </>
+    );
   }
 
   return (
-    <main className="stitch-studio" lang={lang} dir={getStudioLangDir(lang)} data-festival={festival}>
-      {scene === 'modes' ? (
+    <main ref={stage} data-trip={trip ? trip.returning ? 'out' : 'in' : undefined}
+      inert={!!trip} aria-busy={!!trip} className="stitch-studio" data-scene={scene} data-booth={booth && scene === 'modes'} lang={lang} dir={getStudioLangDir(lang)} data-festival={festival}>
+      {scene === 'modes' && (
+        <div className="stitch-modes-top">
+          <StudioLangToggle buttonRef={globe} lang={lang} onChange={setLang} />
+          <StudioAudioToggle buttonRef={radio} lang={lang} />
+          <button
+            type="button"
+            className="stitch-shop-trigger stitch-codex-trigger"
+            aria-label={codexUi.buttonLabel}
+            onClick={() => setCodexOpen(true)}
+          >
+            <BookOpen size={15} aria-hidden="true" />
+            <span>{codexUi.buttonLabel}</span>
+          </button>
+        </div>
+      )}
+      {scene === 'modes' && (
+          <StudioCodexModal
+            open={codexOpen}
+            lang={lang}
+            activeFestival={festival}
+            onSelectFestival={setFestival}
+            onClose={() => setCodexOpen(false)}
+          />
+      )}
+      {booth && (
+        <div className="booth-layer" inert={scene !== 'modes'}>
+          <StudioLanguageContext.Provider value={lang}>
+            <Booth lang={lang} works={savedKeepsakes} onOpen={item => { depart('shelf'); openSavedKeepsake(item); }}
+              actions={{
+                back: () => setBooth(false),
+                tray: () => { depart('tray'); enterMode(lang === 'vi' || lang === 'en' ? 'carp' : 'orders'); },
+                free: () => { depart('tray'); enterMode('free'); },
+                orders: () => { depart('orders'); enterMode('orders'); },
+                book: () => setCodexOpen(true),
+                chest: () => { depart('chest'); setShopEntry(true); enterMode('free'); },
+                radio: () => radio.current?.click(),
+                globe: () => globe.current?.click(),
+              }} />
+          </StudioLanguageContext.Provider>
+        </div>
+      )}
+      {scene === 'modes' ? booth ? null : (
         <section className="stitch-modes" aria-labelledby="craft-title">
-          <div className="stitch-modes-top">
-            <StudioLangToggle lang={lang} onChange={setLang} />
-            <StudioAudioToggle lang={lang} />
-            <button
-              type="button"
-              className="stitch-shop-trigger stitch-codex-trigger"
-              onClick={() => setCodexOpen(true)}
-            >
-              <BookOpen size={15} aria-hidden="true" />
-              <span>{codexUi.buttonLabel}</span>
-            </button>
+          <div className="village-sign">
+            <p className="stitch-eyebrow">{lang === 'vi' ? 'Nghề nặn bột dân gian' : lang === 'en' ? 'Tò He Craft · Folk Art' : copy.studioBadge}</p>
+            <h1 id="craft-title">{copy.title}</h1>
           </div>
-          <p className="stitch-eyebrow">{copy.studioBadge}</p>
-          <h1 id="craft-title">{copy.title}</h1>
           <p className="stitch-tagline">{copy.tagline}</p>
           <div className="stitch-choices">
             <button type="button" aria-label={copy.challenge} aria-describedby="challenge-description"
-              onClick={() => enterMode('orders')}>
+              onClick={() => enterMode(lang === 'vi' || lang === 'en' ? 'carp' : 'orders')}>
               <Timer aria-hidden="true" />
-              <span>{copy.challenge}<small id="challenge-description">{copy.challengeDesc}</small></span>
+              <span>{copy.challenge}<small id="challenge-description">{lang === 'vi' ? 'Nặn cá chép đội nón lá · 60–90 giây' : lang === 'en' ? 'Shape a carp in a conical hat · 60–90 sec' : copy.challengeDesc}</small></span>
               <ArrowRight aria-hidden="true" />
             </button>
             <button type="button" aria-label={copy.free} aria-describedby="free-description"
@@ -185,6 +264,24 @@ export function StudioApp() {
               <ArrowRight aria-hidden="true" />
             </button>
           </div>
+          {(lang === 'vi' || lang === 'en') && (
+            <button type="button" className="stitch-orders" onClick={() => enterMode('orders')}>
+              {lang === 'vi' ? 'Đơn hàng tính giờ' : 'Timed orders'}
+            </button>
+          )}
+          <button type="button" className="visit-booth" onClick={() => {
+            setBooth(true);
+            window.scrollTo(0, 0);
+          }}>
+            {lang === 'vi' ? 'Ghé gian hàng' : 'Visit the stall'}
+          </button>
+          <button type="button" className="village-replay" onClick={() => {
+            unlockAndStartBgm();
+            setScene('film');
+          }}>
+            <Film size={16} aria-hidden="true" />
+            {copy.replayFilm}
+          </button>
           {savedKeepsakes.length > 0 && (
             <div className="stitch-modes-keepsakes">
               <span className="stitch-keepsakes-label">
@@ -212,24 +309,22 @@ export function StudioApp() {
               </div>
             </div>
           )}
-          <StudioCodexModal
-            open={codexOpen}
-            lang={lang}
-            activeFestival={festival}
-            onSelectFestival={setFestival}
-            onClose={() => setCodexOpen(false)}
-          />
         </section>
+      ) : scene === 'carp' ? (
+        <StudioLanguageContext.Provider value={lang}>
+          <CarpDemo lang={lang} onLangChange={setLang} onBack={backToMenu} />
+        </StudioLanguageContext.Provider>
       ) : (
         <StudioLanguageContext.Provider value={lang}>
           <StudioWorkshop
             key={scene === 'viewer' ? 'viewer' : activeSnapshot ? `reopen-${activeSnapshot.studioBaseId}-${activeSnapshot.dna.seed}` : scene}
             mode={scene === 'viewer' ? 'free' : scene}
-            onBack={finish}
+            onBack={backToMenu}
             lang={lang}
             onLangChange={setLang}
             festival={festival}
             onFestivalChange={setFestival}
+            startInShop={shopEntry}
             initialSnapshot={activeSnapshot}
             readOnlyViewer={scene === 'viewer'}
             onRemixSnapshot={remixSharedSnapshot}

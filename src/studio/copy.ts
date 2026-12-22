@@ -71,6 +71,7 @@ export interface StudioCopy {
   challengeDesc: string;
   free: string;
   freeDesc: string;
+  replayFilm: string;
   skipFilm: string;
   soundOn: string;
   soundOff: string;
@@ -185,12 +186,13 @@ export const STUDIO_COPY: Record<StudioLang, StudioCopy> = {
   vi: {
     title: 'Tò He',
     studioBadge: 'Studio',
-    tagline: 'Nặn Tò He bột gạo Việt Nam',
+    tagline: 'Từ bột gạo, nặn nên tuổi thơ',
     languageLabel: 'Ngôn ngữ',
     challenge: 'Thử thách',
     challengeDesc: 'Hoàn thành một đơn hàng trong 60 giây.',
     free: 'Tự do',
-    freeDesc: 'Sáng tạo theo nhịp của riêng bạn.',
+    freeDesc: 'Chọn màu, vê bột, nặn theo ý thích.',
+    replayFilm: 'Xem lại phim',
     skipFilm: 'Bỏ qua đoạn mở đầu',
     soundOn: 'Tắt nhạc nền và âm thanh',
     soundOff: 'Bật nhạc nền và âm thanh',
@@ -341,6 +343,7 @@ export const STUDIO_COPY: Record<StudioLang, StudioCopy> = {
     challengeDesc: 'Fill an order in 60 seconds.',
     free: 'Free',
     freeDesc: 'Create at your own pace.',
+    replayFilm: 'Replay intro',
     skipFilm: 'Skip opening',
     soundOn: 'Mute music and sound effects',
     soundOff: 'Enable music and sound effects',

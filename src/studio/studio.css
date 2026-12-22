@@ -7,19 +7,68 @@
   border: none;
   overflow: hidden;
   background: radial-gradient(circle at 50% 42%, #f8be74 0%, #c86d37 58%, #3c1e10 100%);
-  cursor: pointer;
+  isolation: isolate;
   touch-action: manipulation;
   -webkit-tap-highlight-color: transparent;
 }
 
-.stitch-film-stage,
-.stitch-film-svg {
+.film-sound {
+  position: fixed;
+  top: max(.9rem, env(safe-area-inset-top));
+  right: max(.9rem, env(safe-area-inset-right));
+  z-index: 4;
+}
+.film-sound button {
+  display: flex;
+  align-items: center;
+  gap: .4rem;
+  min-height: 44px;
+  padding: .5rem .85rem;
+  border-radius: 2rem;
+  border: 1px solid #e5ba75;
+  color: #ffedc4;
+  font-size: .82rem;
+  font-weight: 700;
+  background: #2d170de0;
+  cursor: pointer;
+}
+.stitch-frame, .stitch-frame img {
   position: absolute;
   inset: 0;
   width: 100%;
   height: 100%;
-  display: block;
+  object-fit: cover;
   pointer-events: none;
+}
+
+.stitch-frame-staged { visibility: hidden; }
+.stitch-frame { overflow: hidden; background-size: cover; background-position: center; }
+.stitch-frame::before {
+  content: ''; position: absolute; inset: -6%;
+  background: inherit; filter: blur(19px) brightness(.68) saturate(.85);
+}
+.film-painting {
+  position: absolute;
+  width: max(100vw, min(179.167dvh, 151vw));
+  aspect-ratio: 1376 / 768;
+  left: 50%; top: 50%; translate: -50% -50%;
+}
+@media (max-aspect-ratio: 3/2) {
+  .film-painting {
+    mask-image: linear-gradient(transparent, black 9%, black 91%, transparent);
+  }
+}
+@media (orientation: portrait) {
+  .film-painting { width: min(137dvh, 278vw); }
+  .stitch-frame[data-shot="1"] .film-painting { left: 75%; }
+  .stitch-frame[data-shot="2"] .film-painting { left: 69%; width: 151vw; }
+  .stitch-frame[data-shot="5"] .film-painting { left: 38%; }
+}
+.village-light {
+  position: absolute;
+  left: 56%; top: 56%; width: 56%;
+  transform: translate(-50%, -50%);
+  mix-blend-mode: screen;
 }
 
 .stitch-film-hud {
@@ -39,8 +88,11 @@
   color: #fff6e4;
   font: 600 0.75rem/1 var(--font-sans), sans-serif;
   letter-spacing: 0.04em;
-  pointer-events: none;
-  z-index: 3;
+  cursor: pointer;
+  min-height: 44px;
+  width: max-content;
+  max-width: 94vw;
+  z-index: 10;
 }
 
 .stitch-film-dots {
@@ -111,58 +163,109 @@
   font-weight: 600;
 }
 
+.stitch-studio[data-scene] {
+  position: relative;
+  background: linear-gradient(#27110678, #37190947 52%, #240d056b),
+    #593221 url('/game-art/landing-village.webp') center / cover no-repeat;
+  box-shadow: inset 0 0 8vw #210e0770;
+  padding: clamp(12px, 2.5vw, 36px);
+}
+
+.stitch-studio[data-scene="modes"] { padding-block: 5rem 3rem; align-content: center; }
 .stitch-modes {
-  width: min(100%, 28rem);
-  padding: 2rem .75rem;
+  width: min(100%, 23rem);
   text-align: center;
+  color: #fff2cc;
 }
 
 .stitch-modes-top {
+  position: absolute;
+  inset-block-start: max(1rem, env(safe-area-inset-top));
+  inset-inline-end: 2vw;
   display: flex;
-  justify-content: center;
   align-items: center;
-  gap: .5rem;
-  margin-bottom: 1rem;
+  gap: .45rem;
+  max-width: 96%;
+}
+
+.stitch-modes-top .stitch-lang-icon, .stitch-modes-top .stitch-lang-caret { color: inherit; }
+
+.stitch-studio .stitch-modes-top button:not(.stitch-lang-option),
+.stitch-modes :is(.village-replay, .stitch-orders, .visit-booth) {
+  background: linear-gradient(#50301f, #2c170e);
+  color: #ffe3a0;
+  border: 1px solid #ae7f48;
+  border-radius: .65rem;
+  box-shadow: 0 3px #211009, 0 6px 14px #27150955;
+  min-height: 40px;
+  padding: .5rem .85rem;
+  display: inline-flex;
+  align-items: center;
+  gap: .4rem;
+  font-size: .83rem;
+  font-weight: 700;
+}
+
+.village-sign {
+  display: inline-block;
+  padding: .95rem 2rem .8rem;
+  background: repeating-linear-gradient(3deg, #16090112 0 1px, transparent 2px 5px),
+    linear-gradient(105deg, #472917, #2f1912 52%, #422718);
+  border: 2px solid #9f703a;
+  border-radius: .9rem;
+  box-shadow: inset 0 0 0 4px #321b10, inset 0 0 0 5px #a5773d,
+    0 4px 0 #27120c, 0 9px 28px #23100699;
 }
 
 .stitch-eyebrow {
-  margin: 0 0 .35rem;
-  font-size: .78rem;
+  color: #ffcf80;
+  font-size: .73rem;
   font-weight: 800;
-  letter-spacing: .32em;
+  letter-spacing: .22em;
   text-transform: uppercase;
-  color: var(--red);
+  margin-bottom: .32rem;
 }
 
 .stitch-modes h1 {
   margin: 0;
-  font-size: clamp(5rem, 15vw, 8rem);
-  letter-spacing: -.065em;
-  line-height: 1;
-  color: var(--red);
-  text-shadow: 0 .025em #e5ae63;
+  font-size: clamp(3rem, min(10vw, 9vh), 5.25rem);
+  line-height: 1.1;
+  text-transform: uppercase;
+  text-shadow: 0 2px #976033, 0 5px 6px #170804;
 }
 
 .stitch-tagline {
-  margin: 1rem 0 clamp(2rem, 6vh, 4rem);
-  font-size: clamp(.7rem, 2.6vw, .8rem);
-  font-weight: 700;
-  letter-spacing: .14em;
-  text-transform: uppercase;
+  margin: 1.25rem auto 1.6rem;
+  font-weight: 800;
+  font-size: clamp(1rem, 2vw, 1.23rem);
+  color: #fff8dc;
+  text-shadow: 0 2px 3px #1a0700, 0 0 10px #210d00, 0 0 20px #311100;
+}
+
+.stitch-modes :is(.village-replay, .stitch-orders, .visit-booth) { margin-top: 1.2rem; }
+.stitch-modes-keepsakes { background: #341b11ed; border-radius: 1rem; padding: .8rem; }
+.stitch-modes-top .stitch-lang-popover { color: var(--ink); }
+[dir="rtl"] .stitch-choices svg:last-child { transform: scaleX(-1); }
+
+@media (max-width: 560px) {
+  .stitch-studio[data-scene] { background-position: 16% center; }
+  .stitch-modes-top { inset-inline: 2vw; justify-content: center; }
+  .stitch-modes-top :is(.stitch-audio-toggle,.stitch-codex-trigger) span { display: none; }
+  .stitch-modes { width: min(92%, 22rem); }
 }
 
 .stitch-choices {
   display: grid;
-  gap: 1.25rem;
+  gap: .9rem;
 }
 
 .stitch-choices button {
   display: flex;
   align-items: center;
   gap: clamp(.75rem, 3vw, 1.25rem);
-  padding: 1.25rem clamp(1rem, 4vw, 1.6rem);
-  text-align: left;
-  border-radius: 1rem;
+  padding: .83rem 1.15rem;
+  text-align: start;
+  border-radius: .78rem;
   border: 1.5px solid #c6a063;
   color: var(--ink);
   background: linear-gradient(180deg, #faf0d8 0%, #eed9b0 100%);
@@ -176,11 +279,17 @@
   box-shadow: inset 0 1px 0 rgba(255, 232, 200, 0.35), 0 4px #6d2110, 0 10px 18px #6d330f1a;
 }
 
+.stitch-choices button:first-child {
+  background: linear-gradient(#e14b30, #af2416);
+  color: #fff9dc;
+  border-color: #ff9669;
+}
+
 .stitch-choices svg { flex: none; }
-.stitch-choices svg:last-child { margin-left: auto; width: 20px; }
-.stitch-choices span { font-size: 1.65rem; }
+.stitch-choices svg:last-child { margin-inline: auto 0; width: 20px; }
+.stitch-choices span { min-width: 0; overflow-wrap: anywhere; font-size: 1.38rem; }
 .stitch-choices small {
-  margin-top: .35rem;
+  margin-top: .16rem;
   display: block;
   font: 500 .82rem/1.45 var(--font-sans), sans-serif;
 }
@@ -431,9 +540,40 @@
 
 /* The canvas observer measures this area. Its pixel buffer must not size the grid. */
 .stitch-tray {
+  position: sticky;
+  top: max(8px, env(safe-area-inset-top));
+  z-index: 2;
+  align-self: start;
   display: flex;
   contain: size;
-  height: clamp(22rem, 50dvh, 30rem);
+  height: clamp(22rem, 76dvh, 42rem);
+  border-radius: 1rem;
+  background: #ecd5a5;
+  box-shadow: 0 6px 16px #55230520;
+}
+.stitch-tray .stitch-glaze {
+  position: absolute;
+  top: .65rem;
+  left: .65rem;
+  z-index: 21;
+  display: flex;
+  align-items: center;
+  gap: .35rem;
+  max-width: 58%;
+  min-height: 40px;
+  padding: .38rem .75rem;
+  font-size: .78rem;
+  font-weight: 800;
+  border-radius: 1.25rem;
+  background: #43251b;
+  color: #ffdf99;
+  border: 1px solid #d49646;
+  box-shadow: 0 2px 5px #44200944;
+}
+.stitch-tray .stitch-glaze[aria-pressed="true"] {
+  background: #ffda80;
+  color: #562110;
+  border-color: #9f5422;
 }
 .stitch-tools {
   display: grid;
@@ -548,6 +688,19 @@
   line-height: 1.4;
 }
 
+.stitch-heritage-note .stitch-pronounce {
+  display: flex;
+  align-items: center;
+  gap: .4rem;
+  margin-top: .45rem;
+  padding: .35rem .75rem;
+  width: fit-content;
+  min-height: 36px;
+  color: #7d2818;
+  background: #fff1cd;
+  border-radius: 2rem;
+}
+
 .stitch-part-palette {
   display: grid;
   gap: .45rem;
@@ -559,6 +712,7 @@
 
 .stitch-part-palette-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: .5rem;
@@ -579,11 +733,12 @@
 
 .stitch-part-tabs {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 4.6rem), 1fr));
   gap: .3rem;
 }
 
 .stitch-studio .stitch-part-tabs button {
+  overflow-wrap: anywhere;
   min-height: 32px;
   padding: .25rem .35rem;
   font-size: .72rem;
@@ -597,6 +752,7 @@
 }
 
 .stitch-studio .stitch-swatch {
+  background-image: none;
   width: 30px;
   height: 30px;
   min-height: 30px;
@@ -1086,15 +1242,21 @@
 }
 
 @media (max-width: 760px) {
+  .stitch-tools button, .stitch-modes-keepsake-chip { overflow-wrap: anywhere; }
+  .stitch-modes-keepsake-row { grid-template-columns: minmax(0, 1fr); }
+  .stitch-tools :is(button, select, input) { scroll-margin-top: calc(44dvh + 1.5rem); }
   .stitch-studio { padding: 1.1rem; align-content: start; }
   .stitch-workspace { grid-template-columns: minmax(0, 1fr); gap: .75rem; }
-  .stitch-tray { height: clamp(18rem, 48dvh, 26rem); }
+  .stitch-tray { height: clamp(15rem, 44dvh, 26rem); }
   .stitch-tools-toggle { display: inline-flex; }
   .stitch-tools { gap: .6rem; }
   .stitch-tools.is-collapsed-mobile { display: none; }
   .stitch-bench p { font-size: .9rem; }
   .stitch-bench header { flex-wrap: wrap; }
   .stitch-shop-grid { grid-template-columns: minmax(0, 1fr); padding-bottom: 1rem; }
+}
+@media (max-height: 500px) {
+  .stitch-tray { position: relative; top: auto; }
 }
 
 .stitch-studio[data-festival="tet"] {
@@ -1482,4 +1644,131 @@
   .stitch-challenge-modes {
     grid-template-columns: minmax(0, 1fr);
   }
+}
+
+/* Guided carp workshop */
+.carp-demo .stitch-tray { height: clamp(21rem, 64dvh, 36rem); }
+.carp-demo h2 { font: bold 1.45rem/1.25 var(--font-display), serif; color: #793417; }
+.carp-demo blockquote { margin: 0; padding-inline-start: 1rem; border-inline-start: 3px solid #bf772f; font: 1rem/1.6 var(--font-sans), sans-serif; }
+.carp-demo .stitch-action { display: flex; justify-content: center; align-items: center; gap: .55rem; min-height: 48px; }
+.carp-demo button:disabled { opacity: .55; cursor: default; }
+.carp-steps, .carp-colors { display: flex; gap: .4rem; }
+.carp-steps { margin-bottom: .9rem; }
+.carp-steps i { flex: 1; height: 5px; border-radius: 8px; background: #dcc5a3; }
+.carp-steps i[data-lit=true] { background: #af4223; }
+.carp-colors button { flex: 1; min-width: 0; }
+.carp-demo .carp-colors button { padding: .45rem .1rem; font-size: .8rem; }
+.carp-colors i { display: grid; place-items: center; width: 2.2rem; height: 2.1rem; margin: 0 auto .3rem;
+  color: white; border-radius: 55% 45% 48% 52%; box-shadow: inset 3px 4px 6px #fff5, inset -3px -5px 6px #4d1d0859, 0 3px 3px #61340e33; }
+@media (max-width: 760px) {
+  .carp-demo .stitch-tray { height: clamp(14rem, 41dvh, 24rem); }
+  .carp-demo .stitch-tools { gap: .65rem; }
+  .carp-demo header { gap: .35rem; }
+  .carp-demo header h1 { font-size: 1.15rem; }
+  .carp-demo blockquote { font-size: 1rem; line-height: 1.45; }
+}
+
+.stitch-modes .stitch-orders { margin-inline-end: .5rem; }
+.film-invitation {
+  position: absolute; inset: auto 0 0; z-index: 8; text-align: center;
+  padding: 3rem 1rem max(4.5rem, env(safe-area-inset-bottom) + 4rem);
+  background: linear-gradient(transparent, #311408ca);
+  font: 600 clamp(1.25rem, 3vw, 2.2rem)/1.3 var(--font-display), serif;
+  color: #fff5da; text-shadow: 0 2px 5px #351601;
+  pointer-events: none;
+}
+
+.village-cinema { display: block; width: 100%; height: 100%; pointer-events: none; }
+.film-invitation strong { display: block; font-size: 1.5em; color: #ffe09e; }
+
+.stitch-modes .visit-booth { margin-inline-end: .5rem; }
+.stitch-studio[data-booth=true] { padding-block: 4.8rem 1rem; }
+.stitch-studio[data-booth=true] .stitch-modes-top { z-index: 6; }
+.craft-booth {
+  width: min(100%, 59rem); color: #fff1c9; text-align: center;
+  border: 3px solid #663015; border-radius: 1.6rem;
+  background: linear-gradient(120deg, #572616f5, #30160eee);
+  box-shadow: inset 0 0 0 1px #e8ae59, 0 1rem 2rem #33100077;
+  padding: 1.25rem;
+}
+.craft-booth > p { font-size: .88rem; margin-block: .35rem .65rem; color: #f5d6a6; }
+.booth-counter {
+  position: relative; isolation: isolate;
+  display: grid; grid-template-columns: repeat(12,1fr); grid-auto-rows: clamp(10rem,26dvh,14rem);
+  background: repeating-linear-gradient(0deg,#87411e20 0 1px, transparent 2px 5px),
+    linear-gradient(#7c411f,#df9d54 49%,#68331a 50%,#a35a28 52%,#e7ad5f);
+  border-radius: .9rem; overflow: hidden;
+}
+.booth-counter canvas { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.booth-counter button {
+  position: relative; grid-column: span 3; display: grid; align-items: end; justify-items: center;
+  min-width: 0; padding: 0 0 .55rem; border: 0; background: none;
+}
+.booth-counter button:nth-last-child(-n+3) { grid-column: span 4; }
+.booth-counter button::before {
+  content: ''; position: absolute; inset: 53% 7% 19%; z-index: -1;
+  background: radial-gradient(ellipse, #4c1709a8, transparent 68%);
+}
+.booth-counter button span, .craft-booth footer button, .craft-booth dialog > button {
+  padding: .42rem .85rem; color: #ffebbc; font: 700 .88rem/1.2 var(--font-sans), sans-serif;
+  background: #532511; border: 1px solid #e8a453; border-radius: 1.4rem;
+  box-shadow: 0 3px 0 #341309;
+}
+.booth-counter button:is(:hover,:focus-visible) span, .booth-counter button[data-prop=tray] span {
+  background: #a02a11; color: white;
+}
+.booth-counter[data-fallback=true] button { align-items: center; }
+.craft-booth footer { display: flex; justify-content: center; gap: .75rem; margin-top: .8rem; }
+.craft-booth footer button { display: inline-flex; align-items: center; gap: .35rem; }
+.craft-booth dialog { margin: auto; padding: 1rem; border-radius: 1rem; color: var(--ink); background: var(--cream); max-width: min(92vw,34rem); }
+.craft-booth dialog::backdrop { background: #230c06b8; }
+.craft-booth dialog h2 { font: 700 1.3rem var(--font-display); margin-bottom: .65rem; }
+.booth-works { display: flex; flex-wrap: wrap; justify-content: center; gap: .5rem; margin-block: .8rem; }
+.booth-works img { width: 6rem; border-radius: .5rem; }
+@media (max-width: 640px) {
+  .craft-booth { padding: .7rem .4rem; }
+  .craft-booth h1 { font-size: 1.35rem; }
+  .booth-counter {
+    grid-template-columns: repeat(6,1fr); grid-auto-rows: clamp(7.1rem,19dvh,10rem);
+    background: repeating-linear-gradient(#7a3919, #d89a55 30%,#7a3919 33.333%);
+  }
+  .booth-counter button:nth-child(n) { grid-column: span 2; }
+  .booth-counter button:nth-last-child(-n+4) { grid-column: span 3; }
+  .booth-counter button span { font-size: .7rem; padding: .36rem .28rem; }
+}
+
+@media (max-width: 640px) and (max-height: 600px) {
+  .stitch-studio[data-booth=true] { padding-block: 4.2rem .5rem; }
+  .craft-booth { padding-block: .5rem; }
+  .craft-booth > p { margin-block: .2rem .4rem; }
+  .craft-booth footer { margin-top: .48rem; }
+  .booth-counter { grid-auto-rows: clamp(6.65rem, 19dvh, 7.1rem); }
+}
+
+/* Overlay the live counter until the destination has presented its first frame. */
+.booth-layer {
+  position: fixed; inset: 0; z-index: 4; overflow: auto;
+  display: grid; grid-template-columns: minmax(0,1fr); place-items: center;
+  padding: 4.8rem clamp(12px, 2.5vw, 36px) 1rem;
+  background: linear-gradient(#27110678, #37190947 52%, #240d056b),
+    #593221 url('/game-art/landing-village.webp') center / cover no-repeat;
+}
+@media (max-width: 640px) and (max-height: 600px) {
+  .booth-layer { padding-block: 4.2rem .5rem; }
+}
+.stitch-studio[data-trip] .booth-layer { z-index: 1000; overflow: hidden; will-change: opacity; }
+.stitch-studio[data-trip=out] .booth-layer { opacity: 0; }
+.stitch-studio[data-trip] .booth-counter button::before { opacity: .55; }
+
+.stitch-studio:not([data-scene=modes]):not([data-trip]) .booth-layer {
+  visibility: hidden; pointer-events: none;
+}
+.stitch-studio[data-trip=in] .booth-layer::after {
+  content: ''; position: fixed; inset: auto 40% 2.5dvh; height: 3px;
+  background: #ffe292; border-radius: 1rem; box-shadow: 0 0 .6rem #ffb000;
+  animation: counter-wait 1.2s ease-in-out .18s infinite alternate both;
+}
+@keyframes counter-wait {
+  from { opacity: 0; transform: scaleX(.1); }
+  to { opacity: 1; transform: scaleX(1); }
 }
