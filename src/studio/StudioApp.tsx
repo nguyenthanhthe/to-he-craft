@@ -4,11 +4,14 @@ import { createContext, useCallback, useContext, useEffect, useState } from 'rea
 import dynamic from 'next/dynamic';
 import { ArrowRight, Hand, Timer } from 'lucide-react';
 import type { CraftSession } from '@/game/engine/craftSession';
+import { createSafePrefetcher, scheduleIdlePrefetch } from '@/game/lib/prefetchIntent';
 import { CraftFilm } from './CraftFilm';
 import { STUDIO_COPY, type StudioLang } from './copy';
 import { StudioLangToggle } from './StudioLangToggle';
 
 const StudioLanguageContext = createContext<StudioLang>('vi');
+
+const prefetchStudioWorkshop = createSafePrefetcher(() => import('./StudioWorkshop'));
 
 // No Three.js download or graphics context until the player chooses a mode.
 const StudioWorkshop = dynamic(() => import('./StudioWorkshop'), {
@@ -32,6 +35,11 @@ export function StudioApp() {
     document.documentElement.lang = lang;
   }, [lang]);
 
+  useEffect(() => {
+    if (scene !== 'modes') return;
+    return scheduleIdlePrefetch(prefetchStudioWorkshop);
+  }, [scene]);
+
   const copy = STUDIO_COPY[lang];
 
   if (scene === 'film') {
@@ -50,12 +58,14 @@ export function StudioApp() {
           <p className="stitch-tagline">{copy.tagline}</p>
           <div className="stitch-choices">
             <button type="button" aria-label={copy.challenge} aria-describedby="challenge-description"
+              onPointerEnter={prefetchStudioWorkshop} onFocus={prefetchStudioWorkshop}
               onClick={() => setScene('orders')}>
               <Timer aria-hidden="true" />
               <span>{copy.challenge}<small id="challenge-description">{copy.challengeDesc}</small></span>
               <ArrowRight aria-hidden="true" />
             </button>
             <button type="button" aria-label={copy.free} aria-describedby="free-description"
+              onPointerEnter={prefetchStudioWorkshop} onFocus={prefetchStudioWorkshop}
               onClick={() => setScene('free')}>
               <Hand aria-hidden="true" />
               <span>{copy.free}<small id="free-description">{copy.freeDesc}</small></span>

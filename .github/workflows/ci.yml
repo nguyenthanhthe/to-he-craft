@@ -42,6 +42,7 @@ jobs:
         run: npm test
 
       # Full production static export; `next build` runs the TypeScript check
-      # and `scripts/harden-out.mjs` obfuscates chunks and fails on leaked secrets in out/.
-      - name: Production build and bundle secret scan
+      # and `scripts/harden-out.mjs` scans out/ for leaked secrets or obfuscated
+      # chunks and enforces the 250 KiB gzipped landing JS budget on out/index.html.
+      - name: Production build, secret scan, and bundle budget gate
         run: npm run build

@@ -27,7 +27,10 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .stitch-frame { transform: none !important; }
+  .stitch-frame {
+    transform: none !important;
+    transition: none !important;
+  }
 }
 
 .stitch-studio {

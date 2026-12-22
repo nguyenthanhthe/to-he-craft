@@ -1,7 +1,6 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import { motion, useReducedMotion } from 'framer-motion';
 
 // The pinch lands on the same central point as the kneading hand. Give the
 // two rooster shots a longer still tail before cutting away.
@@ -23,7 +22,6 @@ export function CraftFilm({
   onFinish: () => void;
   skipLabel: string;
 }) {
-  const reduced = useReducedMotion();
   const [active, setActive] = useState(-1);
   const staged = useRef<HTMLImageElement>(null);
 
@@ -71,15 +69,16 @@ export function CraftFilm({
         if (i !== active && i !== active + 1) return null;
         const playing = i === active;
         return (
-          <motion.span
+          <span
             key={shot.file}
             data-shot={i + 1}
             aria-hidden="true"
             className="stitch-frame"
-            style={{ visibility: playing || active < 0 ? 'visible' : 'hidden' }}
-            initial={false}
-            animate={{ scale: reduced ? 1 : playing ? shot.to : shot.from }}
-            transition={{ duration: reduced ? 0 : shot.move, ease: 'easeOut' }}
+            style={{
+              visibility: playing || active < 0 ? 'visible' : 'hidden',
+              transform: `scale(${playing ? shot.to : shot.from})`,
+              transition: `transform ${shot.move}s ease-out`,
+            }}
           >
             <picture>
               <source media="(orientation: portrait)" srcSet={src(i, true)} />
@@ -87,7 +86,7 @@ export function CraftFilm({
               <img ref={playing ? null : staged} src={src(i, false)} alt="" draggable={false}
                 fetchPriority={i === 0 ? 'high' : 'auto'} onError={onFinish} />
             </picture>
-          </motion.span>
+          </span>
         );
       })}
     </button>

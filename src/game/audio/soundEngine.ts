@@ -14,9 +14,11 @@
  *     uses fresh `tohe_v4_muted` storage key, and supports `forceUnmute` on explicit speaker taps.
  *  5. Keeps Howler.js as seamless BGM streaming fallback & `speechSynthesis` strictly as offline fallback.
  */
-import { Howl, Howler } from 'howler';
+import type { Howl } from 'howler';
 import type { GameLangId } from '@/game/data/lexicon';
 import { speakInLanguage } from '@/lib/speech';
+
+type HowlerModule = typeof import('howler');
 
 export type GameSfxId =
   | 'sfx-clay-squish'
@@ -53,6 +55,31 @@ let bgmBuffer: AudioBuffer | null = null;
 let bgmLoading = false;
 let bgmPlaying = false;
 let bgmHowlFallback: Howl | null = null;
+let howlerModule: HowlerModule | null = null;
+let howlerLoadPromise: Promise<HowlerModule | null> | null = null;
+
+function loadHowler(): Promise<HowlerModule | null> {
+  if (howlerModule) return Promise.resolve(howlerModule);
+  if (howlerLoadPromise) return howlerLoadPromise;
+  howlerLoadPromise = import('howler')
+    .then((mod) => {
+      howlerModule = mod;
+      mod.Howler.mute(muted);
+      return mod;
+    })
+    .catch(() => {
+      howlerLoadPromise = null;
+      return null;
+    });
+  return howlerLoadPromise;
+}
+
+function syncHowlerMute(nextMuted: boolean): void {
+  if (!howlerModule) return;
+  try {
+    howlerModule.Howler.mute(nextMuted);
+  } catch {}
+}
 
 let activeVoiceSource: AudioBufferSourceNode | null = null;
 let voiceSeq = 0;
@@ -247,19 +274,30 @@ function startBgmBuffer(): void {
   }
 }
 
+/**
+ * Pure preference reader isolated from Web Audio / Howler initialization so
+ * landing hydration never touches AudioContext or downloads Howler.
+ */
+export function readStoredGameAudioPrefs(): { muted: boolean; bgm: boolean } {
+  if (typeof window === 'undefined') return { muted: false, bgm: true };
+  try {
+    const nextMuted = window.localStorage.getItem(MUTE_KEY) === 'true';
+    const savedBgm = window.localStorage.getItem(BGM_KEY);
+    const nextBgm = savedBgm === null ? true : savedBgm === 'true';
+    return { muted: nextMuted, bgm: nextBgm };
+  } catch {
+    return { muted: false, bgm: true };
+  }
+}
+
 export function hydrateGameAudioPrefs(): { muted: boolean; bgm: boolean } {
   if (typeof window === 'undefined') return { muted: false, bgm: true };
   if (!hydrated) {
     hydrated = true;
-    try {
-      muted = window.localStorage.getItem(MUTE_KEY) === 'true';
-      const savedBgm = window.localStorage.getItem(BGM_KEY);
-      bgmWanted = savedBgm === null ? true : savedBgm === 'true';
-    } catch {
-      muted = false;
-      bgmWanted = true;
-    }
-    Howler.mute(muted);
+    const prefs = readStoredGameAudioPrefs();
+    muted = prefs.muted;
+    bgmWanted = prefs.bgm;
+    syncHowlerMute(muted);
 
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState === 'hidden') {
@@ -278,6 +316,10 @@ export function hydrateGameAudioPrefs(): { muted: boolean; bgm: boolean } {
         }
         if (!bgmSource && bgmBuffer) {
           startBgmBuffer();
+        } else if (!audioCtx && bgmHowlFallback && !bgmHowlFallback.playing()) {
+          try {
+            bgmHowlFallback.play();
+          } catch {}
         }
       }
     });
@@ -304,19 +346,29 @@ export function unlockAndStartBgm(): void {
   if (muted || !bgmWanted) return;
 
   if (!ctx) {
-    // Fallback to Howler only on environments without Web Audio API
-    if (!bgmHowlFallback) {
-      bgmHowlFallback = new Howl({
-        src: [BGM_URL],
-        loop: true,
-        volume: BGM_BASE_VOL,
-        html5: true,
-      });
+    // Fallback to dynamically loaded Howler only on environments without Web Audio API
+    if (bgmHowlFallback) {
+      if (!bgmHowlFallback.playing()) {
+        bgmHowlFallback.play();
+        bgmPlaying = true;
+      }
+      return;
     }
-    if (!bgmHowlFallback.playing()) {
-      bgmHowlFallback.play();
-      bgmPlaying = true;
-    }
+    void loadHowler().then((mod) => {
+      if (!mod || muted || !bgmWanted || document.visibilityState === 'hidden') return;
+      if (!bgmHowlFallback) {
+        bgmHowlFallback = new mod.Howl({
+          src: [BGM_URL],
+          loop: true,
+          volume: BGM_BASE_VOL,
+          html5: true,
+        });
+      }
+      if (!bgmHowlFallback.playing()) {
+        bgmHowlFallback.play();
+        bgmPlaying = true;
+      }
+    });
     return;
   }
 
@@ -354,7 +406,7 @@ export function stopAllGameAudio(): void {
  */
 export function setGameMuted(nextMuted: boolean, persist = true): void {
   muted = nextMuted;
-  Howler.mute(muted);
+  syncHowlerMute(muted);
   if (persist && typeof window !== 'undefined') {
     try {
       window.localStorage.setItem(MUTE_KEY, String(nextMuted));

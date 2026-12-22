@@ -1,11 +1,17 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import './craft-session.test';
 import './studio-entry.test';
+import {
+  createSafePrefetcher,
+  isSaveDataEnabled,
+  scheduleIdlePrefetch,
+} from '@/game/lib/prefetchIntent';
 
 import {
   FOLK_ORDER_PRESETS,
@@ -2631,4 +2637,241 @@ test('root layout stays store-free and each real entry point mounts StoreHydrato
       `src/app/${route}/layout.tsx must not add a second StoreHydrator mount`,
     );
   }
+});
+
+test('test_harden_out_bundle_budget_gate_and_obfuscation_guard', () => {
+  const repoRoot = process.cwd();
+  const hardenScript = path.join(repoRoot, 'scripts', 'harden-out.mjs');
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'tohe-budget-test-'));
+
+  try {
+    const chunksDir = path.join(tmpRoot, 'out', '_next', 'static', 'chunks');
+    fs.mkdirSync(chunksDir, { recursive: true });
+
+    // Small modern chunk + large nomodule polyfill (nomodule must be excluded from modern budget)
+    const modernSmall = path.join(chunksDir, 'landing-small.js');
+    fs.writeFileSync(modernSmall, 'export const shell = "To He lightweight shell";\n', 'utf8');
+
+    const nomoduleBig = path.join(chunksDir, 'polyfills-nomodule.js');
+    // ~300 KiB of high-entropy base64 string (>250 KiB gzipped)
+    const highEntropy300k = crypto.randomBytes(280 * 1024).toString('base64');
+    fs.writeFileSync(nomoduleBig, `window.__poly = "${highEntropy300k}";\n`, 'utf8');
+
+    const indexHtml = path.join(tmpRoot, 'out', 'index.html');
+    fs.writeFileSync(
+      indexHtml,
+      [
+        '<!doctype html><html><head>',
+        '<script nomodule src="/_next/static/chunks/polyfills-nomodule.js"></script>',
+        '<script src="/_next/static/chunks/landing-small.js" async></script>',
+        '</head><body></body></html>',
+      ].join(''),
+      'utf8',
+    );
+
+    const passRun = spawnSync(process.execPath, [hardenScript], {
+      cwd: tmpRoot,
+      encoding: 'utf8',
+    });
+    assert.equal(
+      passRun.status,
+      0,
+      `Expected within-budget fixture to pass, stderr: ${passRun.stderr}`,
+    );
+    assert.match(passRun.stdout, /landing modern JS \(1 chunks in out\/index\.html\)/i);
+    assert.match(passRun.stdout, /250 KiB budget/i);
+
+    // Now reference an incompressible >250 KiB modern chunk in out/index.html -> must fail
+    const modernOversize = path.join(chunksDir, 'heavy-modern.js');
+    fs.writeFileSync(modernOversize, `export const blob = "${highEntropy300k}";\n`, 'utf8');
+    fs.writeFileSync(
+      indexHtml,
+      [
+        '<!doctype html><html><head>',
+        '<script src="/_next/static/chunks/landing-small.js"></script>',
+        '<script src="/_next/static/chunks/heavy-modern.js"></script>',
+        '</head><body></body></html>',
+      ].join(''),
+      'utf8',
+    );
+
+    const overBudgetRun = spawnSync(process.execPath, [hardenScript], {
+      cwd: tmpRoot,
+      encoding: 'utf8',
+    });
+    assert.notEqual(
+      overBudgetRun.status,
+      0,
+      'Expected harden-out to fail when modern JS exceeds 250 KiB gzipped',
+    );
+    assert.match(overBudgetRun.stderr, /BUNDLE BUDGET EXCEEDED/i);
+
+    // Replace oversize chunk with a small obfuscated chunk -> must fail obfuscation guard
+    fs.rmSync(modernOversize);
+    fs.writeFileSync(
+      modernSmall,
+      'const _0x1a2b=1,_0x3c4d=2,_0x5e6f=3,_0x7a8b=4,_0x9c0d=5,_0xabcd=6;\n',
+      'utf8',
+    );
+    fs.writeFileSync(
+      indexHtml,
+      '<!doctype html><html><head><script src="/_next/static/chunks/landing-small.js"></script></head><body></body></html>',
+      'utf8',
+    );
+
+    const obfRun = spawnSync(process.execPath, [hardenScript], {
+      cwd: tmpRoot,
+      encoding: 'utf8',
+    });
+    assert.notEqual(obfRun.status, 0, 'Expected harden-out to fail on obfuscated chunks');
+    assert.match(obfRun.stderr, /OBFUSCATED JS CHUNKS DETECTED/i);
+  } finally {
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+});
+
+test('test_idle_and_intent_prefetcher_respects_save_data_and_deduplicates', async () => {
+  assert.equal(isSaveDataEnabled({ connection: { saveData: true } }), true);
+  assert.equal(isSaveDataEnabled({ connection: { saveData: false } }), false);
+  assert.equal(isSaveDataEnabled({}), false);
+
+  // Save-Data enabled skips prefetch completely
+  let saveDataCalls = 0;
+  const saveDataPrefetch = createSafePrefetcher(
+    async () => {
+      saveDataCalls += 1;
+    },
+    { getNavigator: () => ({ connection: { saveData: true } }) },
+  );
+  saveDataPrefetch();
+  assert.equal(saveDataCalls, 0);
+
+  // Deduplicates concurrent & subsequent calls, and retries after silent failure
+  let attempts = 0;
+  const flakyPrefetch = createSafePrefetcher(
+    async () => {
+      attempts += 1;
+      if (attempts === 1) throw new Error('offline');
+    },
+    { getNavigator: () => ({ connection: { saveData: false } }) },
+  );
+  flakyPrefetch();
+  flakyPrefetch(); // deduplicated while in-flight
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(attempts, 1, 'concurrent calls must deduplicate');
+
+  // After failure caught silently, a later intent can retry and then lock as loaded
+  flakyPrefetch();
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(attempts, 2);
+  flakyPrefetch();
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(attempts, 2, 'loaded prefetcher must not re-invoke loader');
+
+  // scheduleIdlePrefetch uses requestIdleCallback when available and cancels cleanly
+  let idleCallback: (() => void) | null = null;
+  let cancelledId = -1;
+  let triggered = 0;
+  const cancelIdle = scheduleIdlePrefetch(
+    () => {
+      triggered += 1;
+    },
+    {
+      nav: { connection: { saveData: false } },
+      win: {
+        requestIdleCallback: (cb) => {
+          idleCallback = cb;
+          return 42;
+        },
+        cancelIdleCallback: (id) => {
+          cancelledId = id;
+        },
+        setTimeout: globalThis.setTimeout,
+        clearTimeout: globalThis.clearTimeout,
+      },
+    },
+  );
+  assert.ok(idleCallback, 'expected requestIdleCallback to be scheduled');
+  cancelIdle();
+  assert.equal(cancelledId, 42);
+  assert.equal(triggered, 0);
+
+  // Fallback timer fires when requestIdleCallback is unavailable
+  let fallbackCb: (() => void) | null = null;
+  scheduleIdlePrefetch(
+    () => {
+      triggered += 1;
+    },
+    {
+      nav: { connection: { saveData: false } },
+      win: {
+        setTimeout: (cb) => {
+          fallbackCb = cb;
+          return 7 as unknown as ReturnType<typeof setTimeout>;
+        },
+        clearTimeout: () => {},
+      },
+    },
+  );
+  assert.ok(fallbackCb, 'expected fallback timer to be scheduled');
+  (fallbackCb as () => void)();
+  assert.equal(triggered, 1);
+
+  // scheduleIdlePrefetch is a no-op when Save-Data is true
+  let scheduledUnderSaveData = false;
+  scheduleIdlePrefetch(
+    () => {
+      triggered += 1;
+    },
+    {
+      nav: { connection: { saveData: true } },
+      win: {
+        requestIdleCallback: () => {
+          scheduledUnderSaveData = true;
+          return 1;
+        },
+        setTimeout: () => {
+          scheduledUnderSaveData = true;
+          return 1 as unknown as ReturnType<typeof setTimeout>;
+        },
+        clearTimeout: () => {},
+      },
+    },
+  );
+  assert.equal(scheduledUnderSaveData, false);
+});
+
+test('test_landing_shell_code_splitting_css_motion_and_deferred_howler_contracts', () => {
+  const rootDir = process.cwd();
+  const read = (rel: string) => fs.readFileSync(path.join(rootDir, ...rel.split('/')), 'utf8');
+
+  const landing = read('src/game/components/LandingScreen.tsx');
+  assert.equal(landing.includes('framer-motion'), false, 'LandingScreen must not import framer-motion');
+  assert.ok(landing.includes('scheduleIdlePrefetch('));
+  assert.ok(landing.includes("import('./GameStallScreen')"));
+  assert.ok(landing.includes('onPointerEnter={prefetchGameStall}'));
+  assert.ok(landing.includes('onFocus={prefetchGameStall}'));
+
+  const craftFilm = read('src/studio/CraftFilm.tsx');
+  assert.equal(craftFilm.includes('framer-motion'), false, 'CraftFilm must not import framer-motion');
+
+  const soundEngine = read('src/game/audio/soundEngine.ts');
+  assert.doesNotMatch(soundEngine, /^import\s+\{[^}]*\}\s+from\s+['"]howler['"]/m);
+  assert.ok(soundEngine.includes("import('howler')"));
+
+  const gameRoot = read('src/game/components/ToHeGameRoot.tsx');
+  for (const modName of [
+    './GameStallScreen',
+    './CollectionAlbumDialog',
+    '@/atelier/components/PostcardModal',
+    './PhotoBoothModal',
+    './PhrasebookModal',
+    './FeedbackModal',
+  ]) {
+    assert.ok(
+      gameRoot.includes(`import('${modName}')`),
+      `ToHeGameRoot must dynamically import ${modName}`,
+    );
+  }
+  assert.equal((gameRoot.match(/ssr:\s*false/g) ?? []).length >= 6, true);
 });

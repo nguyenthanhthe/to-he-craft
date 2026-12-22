@@ -7,7 +7,7 @@
  * warm Dó paper menu card, honey bamboo chips and a vermilion lacquer Play CTA.
  * Every visible string comes from `getUiStrings(lang)` / `getUiStringsV6(lang)`.
  */
-import { motion, useReducedMotion } from 'framer-motion';
+import { useEffect, type CSSProperties } from 'react';
 import {
   Award,
   BookMarked,
@@ -39,7 +39,10 @@ import {
   playNativeVoice,
   unlockAndStartBgm,
 } from '@/game/audio/soundEngine';
+import { createSafePrefetcher, scheduleIdlePrefetch } from '@/game/lib/prefetchIntent';
 import { cn } from '@/lib/utils';
+
+const prefetchGameStall = createSafePrefetcher(() => import('./GameStallScreen'));
 
 export interface LandingScreenProps {
   lang: GameLangId;
@@ -88,12 +91,15 @@ export function LandingScreen({
   onOpenPhrasebook,
   onOpenFeedback,
 }: LandingScreenProps) {
-  const prefersReduced = useReducedMotion();
   const ui = getUiStrings(lang);
   const ui6 = getUiStringsV6(lang);
   const rank = getArtisanRank(coins);
   const activeProfile = GAME_LANG_PROFILES[lang];
   const todayKey = new Date().toISOString().slice(5, 10);
+
+  useEffect(() => {
+    return scheduleIdlePrefetch(prefetchGameStall);
+  }, []);
 
   const glossLabel =
     glossLang === 'vi'
@@ -149,21 +155,29 @@ export function LandingScreen({
         }}
       />
 
-      {/* 3. Sunlit flour motes */}
-      {!prefersReduced && (
-        <div className="pointer-events-none fixed inset-0 overflow-hidden" aria-hidden="true">
-          {MOTES.map((m, i) => (
-            <motion.span
-              key={i}
-              initial={{ opacity: 0.3, y: 0 }}
-              animate={{ opacity: [0.25, 0.85, 0.25], y: [-6, -26, -6], x: [0, i % 2 === 0 ? 8 : -8, 0] }}
-              transition={{ duration: 5 + i * 0.6, repeat: Infinity, ease: 'easeInOut', delay: i * 0.4 }}
-              className="absolute rounded-full bg-[#FFF3D6] shadow-[0_0_10px_rgba(255,226,160,0.9)]"
-              style={{ left: m.left, top: m.top, width: m.size, height: m.size }}
-            />
-          ))}
-        </div>
-      )}
+      {/* 3. Sunlit flour motes (hidden via CSS when prefers-reduced-motion: reduce) */}
+      <div
+        className="landing-motes pointer-events-none fixed inset-0 overflow-hidden"
+        aria-hidden="true"
+      >
+        {MOTES.map((m, i) => (
+          <span
+            key={i}
+            className="landing-mote absolute rounded-full bg-[#FFF3D6] shadow-[0_0_10px_rgba(255,226,160,0.9)]"
+            style={
+              {
+                left: m.left,
+                top: m.top,
+                width: m.size,
+                height: m.size,
+                '--mote-dx': i % 2 === 0 ? '8px' : '-8px',
+                '--mote-dur': `${5 + i * 0.6}s`,
+                '--mote-delay': `${i * 0.4}s`,
+              } as CSSProperties
+            }
+          />
+        ))}
+      </div>
 
       <div className="relative z-10 flex min-h-full flex-col">
         {/* 4. Top utility bar */}
@@ -243,11 +257,8 @@ export function LandingScreen({
 
         {/* 5. Menu card — right column on desktop so the stall art stays visible */}
         <main className="flex flex-1 items-end justify-center px-3 pb-4 sm:px-6 lg:items-center lg:justify-end lg:pb-8 lg:pr-[5vw]">
-          <motion.div
-            initial={prefersReduced ? false : { opacity: 0, y: 18 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.5, ease: [0.22, 1, 0.36, 1] }}
-            className="paper-card lantern-crest relative w-full max-w-[468px] rounded-[28px] px-5 pb-5 pt-6 sm:px-7 sm:pb-6 sm:pt-7"
+          <div
+            className="paper-card lantern-crest landing-card-enter relative w-full max-w-[468px] rounded-[28px] px-5 pb-5 pt-6 sm:px-7 sm:pb-6 sm:pt-7"
           >
             {/* Bamboo binding strip */}
             <div
@@ -337,6 +348,8 @@ export function LandingScreen({
               type="button"
               data-testid="landing-play-btn"
               onClick={handlePlay}
+              onPointerEnter={prefetchGameStall}
+              onFocus={prefetchGameStall}
               className="lacquer-btn mt-5 inline-flex min-h-[60px] w-full items-center justify-center gap-3 rounded-2xl px-8 font-serif text-2xl font-extrabold tracking-wide"
             >
               <Play className="size-6 fill-current" aria-hidden="true" />
@@ -351,6 +364,7 @@ export function LandingScreen({
                 iconClass="bg-[#FDE3D4] text-[#C2410C] ring-[#F4B58F]"
                 title={ui6.rushCta}
                 sub={bestRushScore > 0 ? `${ui6.rushBestLabel} ${bestRushScore}` : ui6.rushMatchHint}
+                onIntent={prefetchGameStall}
                 onClick={() => {
                   unlockAndStartBgm();
                   playGameSfx('sfx-whistle-tote', 0.72);
@@ -374,6 +388,7 @@ export function LandingScreen({
                 title={ui6.dailyCta}
                 sub={dailyCompletedToday ? ui6.dailyDoneBadge : ui6.dailyTitle(todayKey)}
                 done={dailyCompletedToday}
+                onIntent={prefetchGameStall}
                 onClick={() => {
                   unlockAndStartBgm();
                   playGameSfx('sfx-clay-pop', 0.7);
@@ -386,6 +401,7 @@ export function LandingScreen({
                 iconClass="bg-[#F7E2B8] text-[#916033] ring-[#D7A764]"
                 title={ui.freeSculptCta}
                 sub={ui.pillClay}
+                onIntent={prefetchGameStall}
                 onClick={() => {
                   unlockAndStartBgm();
                   playGameSfx('sfx-clay-pop', 0.7);
@@ -397,7 +413,7 @@ export function LandingScreen({
             <p className="mt-3.5 text-center text-[11px] font-medium text-[#5B4A3A]">
               {ui6.heritageFootnote}
             </p>
-          </motion.div>
+          </div>
         </main>
       </div>
     </div>
@@ -411,6 +427,7 @@ function ModeCard({
   title,
   sub,
   done = false,
+  onIntent,
   onClick,
 }: {
   testId: string;
@@ -419,6 +436,7 @@ function ModeCard({
   title: string;
   sub: string;
   done?: boolean;
+  onIntent?: () => void;
   onClick: () => void;
 }) {
   return (
@@ -426,6 +444,8 @@ function ModeCard({
       type="button"
       data-testid={testId}
       onClick={onClick}
+      onPointerEnter={onIntent}
+      onFocus={onIntent}
       className="teak-btn group relative flex min-h-[92px] min-w-0 flex-col items-center justify-start gap-1.5 rounded-2xl px-1.5 pb-2 pt-2.5 text-center"
     >
       <span className={cn('inline-flex size-9 items-center justify-center rounded-full ring-1', iconClass)}>
