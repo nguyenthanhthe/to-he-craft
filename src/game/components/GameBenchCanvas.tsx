@@ -63,6 +63,7 @@ import {
 import type { ClayPartColors } from '@/game/engine/tohe3d/clayMaterials';
 import {
   computeTangentStrokeOffsets,
+  projectCanvasToCanonicalUv,
   resolveBenchCursorClass,
   shouldPerformSurfaceRaycast,
 } from '@/game/engine/tohe3d/surfaceCursorMath';
@@ -78,6 +79,7 @@ import type {
   SculptChallengeState,
 } from '@/game/engine/craftLoopEngine';
 import { STUDIO_COPY, type StudioLang } from '@/studio/copy';
+import type { StudioFinishId } from '@/studio/studioEconomy';
 import type { StudioAccessoryId, StudioBaseId } from '@/studio/worldCatalog';
 import { triggerHaptic } from '@/game/audio/haptics';
 import { cn } from '@/lib/utils';
@@ -110,6 +112,8 @@ interface GameBenchCanvasProps {
   timeOfDay: FestivalTimeOfDay;
   combActive: boolean;
   glaze?: boolean;
+  activeFinish?: StudioFinishId | null;
+  swirlAngle?: number;
   partColors?: ClayPartColors;
   studioBaseId?: StudioBaseId;
   studioAccId?: StudioAccessoryId;
@@ -151,6 +155,8 @@ export function GameBenchCanvas({
   timeOfDay,
   combActive,
   glaze = false,
+  activeFinish = null,
+  swirlAngle,
   partColors,
   studioBaseId,
   studioAccId,
@@ -196,6 +202,8 @@ export function GameBenchCanvas({
   const timeOfDayRef = useRef<FestivalTimeOfDay>(timeOfDay);
   const combRef = useRef<boolean>(combActive);
   const glazeRef = useRef<boolean>(glaze);
+  const activeFinishRef = useRef<StudioFinishId | null>(activeFinish);
+  const swirlAngleOverrideRef = useRef<number | undefined>(swirlAngle);
   const partColorsRef = useRef<ClayPartColors | undefined>(partColors);
   const studioBaseIdRef = useRef<StudioBaseId | undefined>(studioBaseId);
   const studioAccIdRef = useRef<StudioAccessoryId | undefined>(studioAccId);
@@ -428,12 +436,14 @@ export function GameBenchCanvas({
     timeOfDayRef.current = timeOfDay;
     combRef.current = combActive;
     glazeRef.current = glaze;
+    activeFinishRef.current = activeFinish;
+    swirlAngleOverrideRef.current = swirlAngle;
     partColorsRef.current = partColors;
     mascotPickedRef.current = mascotPicked;
     sculptRef.current = sculptChallenge;
     showSocketRef.current = showSocketForAcc;
     wakeRef.current?.();
-  }, [combActive, dyeReady, glaze, mascotPicked, partColors, sculptChallenge, showSocketForAcc, timeOfDay]);
+  }, [activeFinish, combActive, dyeReady, glaze, mascotPicked, partColors, sculptChallenge, showSocketForAcc, swirlAngle, timeOfDay]);
 
   useEffect(() => {
     if (resetSimTick === 0) return;
@@ -655,7 +665,9 @@ export function GameBenchCanvas({
         if (Math.abs(v.yawVel) < 0.08 && Math.abs(v.yaw) < 0.35) {
           v.yaw += (0.14 - v.yaw) * Math.min(1, dt * 1.6);
         }
-        v.pitch += (0 - v.pitch) * Math.min(1, dt * 3.0);
+        if (phaseRef.current !== 'style') {
+          v.pitch += (0 - v.pitch) * Math.min(1, dt * 3.0);
+        }
       }
 
       if (launchRef.current.offset !== 0 || launchRef.current.vel !== 0) {
@@ -677,7 +689,8 @@ export function GameBenchCanvas({
             dna: curDna,
             timeOfDay: atmo,
             glaze: glazeRef.current,
-            swirlAngle: simRef.current.swirlAngle,
+            activeFinish: activeFinishRef.current,
+            swirlAngle: swirlAngleOverrideRef.current ?? simRef.current.swirlAngle,
             dentX: v.dentX,
             dentY: v.dentY,
             dentStrength: v.dentStrength,
@@ -1104,7 +1117,7 @@ export function GameBenchCanvas({
       // Smooth 360° interactive 3D turntable rotation!
       viewRef.current.yaw += (dx / Math.max(1, w)) * 5.2;
       viewRef.current.yawVel = (dx / Math.max(1, w)) * 18;
-      viewRef.current.pitch = Math.max(-0.28, Math.min(0.28, viewRef.current.pitch + (dy / Math.max(1, h)) * 1.4));
+      viewRef.current.pitch = Math.max(-0.5, Math.min(0.5, viewRef.current.pitch + (dy / Math.max(1, h)) * 1.4));
     }
 
     p.lastX = x;
@@ -1176,16 +1189,26 @@ export function GameBenchCanvas({
             y / safeH,
           );
           if (hit) {
-            // Convert canvas drag endpoints into aspect-independent canonical 1:1 camera [0..1] coords
-            const u0 = 0.5 + (p.carveStartX - safeW * 0.5) / safeH;
-            const v0 = p.carveStartY / safeH;
-            const u1 = 0.5 + (x - safeW * 0.5) / safeH;
-            const v1 = y / safeH;
+            // Convert canvas drag endpoints into aspect- & zoom-independent canonical 1:1 camera [0..1] coords
+            const startUv = projectCanvasToCanonicalUv(
+              p.carveStartX,
+              p.carveStartY,
+              safeW,
+              safeH,
+              viewRef.current.zoom,
+            );
+            const endUv = projectCanvasToCanonicalUv(
+              x,
+              y,
+              safeW,
+              safeH,
+              viewRef.current.zoom,
+            );
             const stroke = normalizeGrooveStroke(
-              u0,
-              v0,
-              u1,
-              v1,
+              startUv.u,
+              startUv.v,
+              endUv.u,
+              endUv.v,
               viewRef.current.yaw,
               viewRef.current.pitch,
             );
