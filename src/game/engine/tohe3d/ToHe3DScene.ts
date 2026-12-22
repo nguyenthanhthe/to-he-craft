@@ -307,33 +307,33 @@ export class ToHe3DStudio {
     this.camera.position.set(0, 1.35, 6.2);
     this.camera.lookAt(0, -0.05, 0);
 
-    // 3-point warm studio lighting
-    this.hemiLight = new THREE.HemisphereLight('#FFF8EC', '#C89B62', 1.15);
+    // 3-point warm studio lighting (crisp key/rim separation + tight shadow frustum)
+    this.hemiLight = new THREE.HemisphereLight('#FFF8EC', '#C89B62', 1.08);
     this.scene.add(this.hemiLight);
 
-    this.keyLight = new THREE.DirectionalLight('#FFF5E0', 2.0);
-    this.keyLight.position.set(-3.2, 5.4, 4.4);
+    this.keyLight = new THREE.DirectionalLight('#FFF5E0', 2.15);
+    this.keyLight.position.set(-3.1, 5.5, 4.3);
     this.keyLight.castShadow = true;
     this.keyLight.shadow.mapSize.set(
       this.qualityProfile.shadowMapSize,
       this.qualityProfile.shadowMapSize,
     );
-    this.keyLight.shadow.camera.near = 1.2;
-    this.keyLight.shadow.camera.far = 14;
-    this.keyLight.shadow.camera.left = -2.5;
-    this.keyLight.shadow.camera.right = 2.5;
-    this.keyLight.shadow.camera.top = 2.5;
-    this.keyLight.shadow.camera.bottom = -2.5;
-    this.keyLight.shadow.bias = -0.0003;
-    this.keyLight.shadow.normalBias = 0.025;
-    this.keyLight.shadow.radius = 2.4;
+    this.keyLight.shadow.camera.near = 1.4;
+    this.keyLight.shadow.camera.far = 13;
+    this.keyLight.shadow.camera.left = -2.05;
+    this.keyLight.shadow.camera.right = 2.05;
+    this.keyLight.shadow.camera.top = 2.05;
+    this.keyLight.shadow.camera.bottom = -2.05;
+    this.keyLight.shadow.bias = -0.00022;
+    this.keyLight.shadow.normalBias = 0.018;
+    this.keyLight.shadow.radius = 1.8;
     this.scene.add(this.keyLight);
 
-    this.fillLight = new THREE.DirectionalLight('#FFE4B8', 0.75);
+    this.fillLight = new THREE.DirectionalLight('#FFE4B8', 0.72);
     this.fillLight.position.set(3.8, 2.2, 3.2);
     this.scene.add(this.fillLight);
 
-    this.rimLight = new THREE.DirectionalLight('#FFD89B', 0.65);
+    this.rimLight = new THREE.DirectionalLight('#FFD89B', 0.78);
     this.rimLight.position.set(0.5, 3.8, -4.2);
     this.scene.add(this.rimLight);
 
