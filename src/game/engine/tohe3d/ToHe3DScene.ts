@@ -17,11 +17,14 @@ import {
   createDoughClayMaterial,
   getBambooTexture,
   getClayBumpTexture,
+  getContactShadowTexture,
   getStudioEnvironmentTexture,
   getWoodTableTexture,
   getWovenTrayTexture,
+  syncClayMaterials,
   syncDoughClayMaterial,
   type ClayMaterialSet,
+  type ClayPartColors,
 } from './clayMaterials';
 import { isClayShaderMaterial, updateClayMaterialAtmosphere } from './clayShader';
 import { initDoughThickness, updateDoughThickness } from './clayThickness';
@@ -116,6 +119,10 @@ export interface Scene3DState {
   isOrbiting?: boolean;
   /** True when prefers-reduced-motion is enabled (snaps tool/reticle poses) */
   reducedMotion?: boolean;
+  /** Camera zoom factor (0.78..1.35, default 1.0) for pinch/wheel zoom */
+  zoom?: number;
+  /** Optional multi-dough clay channel overrides painted directly in Studio */
+  partColors?: ClayPartColors;
 }
 
 function disposeObjectTree(root: THREE.Object3D): void {
@@ -130,6 +137,11 @@ function disposeObjectTree(root: THREE.Object3D): void {
       }
     }
   });
+}
+
+function serializePartColorsKey(partColors?: ClayPartColors): string {
+  if (!partColors) return '';
+  return `${partColors.primary ?? ''},${partColors.accent ?? ''},${partColors.crimson ?? ''},${partColors.jade ?? ''}`;
 }
 
 export class ToHe3DStudio {
@@ -157,6 +169,7 @@ export class ToHe3DStudio {
   private doughWhistleRings: THREE.Mesh[];
   private bambooCombGroup: THREE.Group;
   private figurinePivot: THREE.Group;
+  private figurineContactShadow: THREE.Mesh;
   private clayBodyGroup: THREE.Group;
   private rigidPropsGroup: THREE.Group;
   private socketRing: THREE.Mesh;
@@ -167,6 +180,7 @@ export class ToHe3DStudio {
   private particlePositions: Float32Array;
   private particleSeeds: Float32Array;
   private lanternPropsGroup: THREE.Group;
+  private pooledLanternLight: THREE.PointLight | null = null;
 
   private activeClayMats: ClayMaterialSet | null = null;
   private activeSkewer: SkewerAssembly | null = null;
@@ -178,6 +192,9 @@ export class ToHe3DStudio {
   private activePreviewGroup: THREE.Group | null = null;
   private activePreviewKey = '';
   private lastModelKey = '';
+  private lastGeometryKey = '';
+  private lastAccessoryKey = '';
+  private lastMaterialKey = '';
   private lastAtmo: FestivalTimeOfDay | null = null;
   private bgTextures: Partial<Record<FestivalTimeOfDay, THREE.CanvasTexture>> = {};
   private readonly qualityProfile: WebGLQualityProfile;
@@ -244,13 +261,15 @@ export class ToHe3DStudio {
       this.qualityProfile.shadowMapSize,
       this.qualityProfile.shadowMapSize,
     );
-    this.keyLight.shadow.camera.near = 1;
-    this.keyLight.shadow.camera.far = 16;
-    this.keyLight.shadow.camera.left = -3.4;
-    this.keyLight.shadow.camera.right = 3.4;
-    this.keyLight.shadow.camera.top = 3.4;
-    this.keyLight.shadow.camera.bottom = -3.4;
-    this.keyLight.shadow.bias = -0.0005;
+    this.keyLight.shadow.camera.near = 1.2;
+    this.keyLight.shadow.camera.far = 14;
+    this.keyLight.shadow.camera.left = -2.5;
+    this.keyLight.shadow.camera.right = 2.5;
+    this.keyLight.shadow.camera.top = 2.5;
+    this.keyLight.shadow.camera.bottom = -2.5;
+    this.keyLight.shadow.bias = -0.0003;
+    this.keyLight.shadow.normalBias = 0.025;
+    this.keyLight.shadow.radius = 2.4;
     this.scene.add(this.keyLight);
 
     this.fillLight = new THREE.DirectionalLight('#FFE4B8', 0.75);
@@ -305,6 +324,19 @@ export class ToHe3DStudio {
     this.bambooCombGroup.position.copy(this.combRestPos);
     this.bambooCombGroup.quaternion.copy(this.combRestQuat);
     this.stageRoot.add(this.bambooCombGroup);
+
+    // Soft grounded contact shadow disc on the woven tray beneath the Phase 3/4 figurine
+    const contactMat = new THREE.MeshBasicMaterial({
+      map: getContactShadowTexture(),
+      transparent: true,
+      opacity: 0.72,
+      depthWrite: false,
+    });
+    this.figurineContactShadow = new THREE.Mesh(new THREE.PlaneGeometry(1.75, 1.75), contactMat);
+    this.figurineContactShadow.rotation.x = -Math.PI * 0.5;
+    this.figurineContactShadow.position.set(0, -1.655, 0.15);
+    this.figurineContactShadow.visible = false;
+    this.stageRoot.add(this.figurineContactShadow);
 
     // Phase 3/4 Figurine turntable pivot (unit scale for rotation & vertical bounce)
     this.figurinePivot = new THREE.Group();
@@ -484,10 +516,13 @@ export class ToHe3DStudio {
       const capBot = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.12, 0.05, 14), goldMat);
       capBot.position.y = -0.24;
       l.add(capBot);
-      const pt = new THREE.PointLight('#FFA640', 2.4, 7.5, 1.5);
-      l.add(pt);
       group.add(l);
     }
+    // Single pooled warm lantern PointLight shared by both silk lanterns to halve fragment light loops
+    const pooledLight = new THREE.PointLight('#FFA640', 3.0, 9.5, 1.4);
+    pooledLight.position.set(0, 1.85, -1.15);
+    group.add(pooledLight);
+    this.pooledLanternLight = pooledLight;
     group.visible = false;
     return group;
   }
@@ -502,6 +537,18 @@ export class ToHe3DStudio {
 
     doughMesh.position.set(-0.14, 0.18, 0.06);
     group.add(doughMesh);
+
+    // Grounded contact-occlusion shadow disc directly beneath the dough mound
+    const doughShadowMat = new THREE.MeshBasicMaterial({
+      map: getContactShadowTexture(),
+      transparent: true,
+      opacity: 0.78,
+      depthWrite: false,
+    });
+    const doughShadow = new THREE.Mesh(new THREE.PlaneGeometry(2.38, 2.24), doughShadowMat);
+    doughShadow.rotation.x = -Math.PI * 0.5;
+    doughShadow.position.set(-0.14, -0.325, 0.06);
+    group.add(doughShadow);
 
     const bambooMat = new THREE.MeshStandardMaterial({
       map: getBambooTexture(),
@@ -663,6 +710,8 @@ export class ToHe3DStudio {
     updateClayMaterialAtmosphere(this.doughMat, timeOfDay);
 
     if (timeOfDay === 'morning') {
+      this.scene.environmentIntensity = 0.92;
+      this.renderer.toneMappingExposure = 1.07;
       this.hemiLight.color.set('#FFF9EE');
       this.hemiLight.groundColor.set('#CCA268');
       this.hemiLight.intensity = 1.25;
@@ -677,6 +726,8 @@ export class ToHe3DStudio {
       pMat.color.set('#FFF8DF');
       pMat.size = 0.075;
     } else if (timeOfDay === 'golden') {
+      this.scene.environmentIntensity = 0.96;
+      this.renderer.toneMappingExposure = 1.08;
       this.hemiLight.color.set('#FFE4BA');
       this.hemiLight.groundColor.set('#B4773C');
       this.hemiLight.intensity = 1.12;
@@ -692,6 +743,8 @@ export class ToHe3DStudio {
       pMat.size = 0.11;
     } else {
       // Lantern Night: moody indigo backdrop with rich warm lantern pools lighting the bamboo & clay!
+      this.scene.environmentIntensity = 0.80;
+      this.renderer.toneMappingExposure = 1.12;
       this.hemiLight.color.set('#808AC4');
       this.hemiLight.groundColor.set('#7A4B24');
       this.hemiLight.intensity = 0.82;
@@ -708,58 +761,85 @@ export class ToHe3DStudio {
     }
   }
 
-  private syncFigurineModel(dna: FigurineDNA, glaze: boolean): void {
+  private syncFigurineModel(
+    dna: FigurineDNA,
+    glaze: boolean,
+    partColors?: ClayPartColors,
+  ): void {
     const groovesKey = dna.grooves.map((g) => g.join(',')).join(';');
     const squashKey = dna.grooves.length > 0 ? dna.squash : 0;
-    const key = `${dna.baseId}|${dna.p1}|${dna.p2}|${dna.mix}|${dna.seed}|${dna.faceId}|${dna.accId}|${glaze ? 1 : 0}|${squashKey}|${groovesKey}`;
-    if (key === this.lastModelKey) return;
-    this.lastModelKey = key;
+    const partKey = serializePartColorsKey(partColors);
 
-    // Clear previous clay body meshes cleanly
-    for (const c of [...this.clayBodyGroup.children]) {
-      this.clayBodyGroup.remove(c);
-      disposeObjectTree(c);
+    const materialKey = `${dna.p1}|${dna.p2}|${dna.mix}|${dna.seed}|${glaze ? 1 : 0}|${partKey}`;
+    const geometryKey = `${dna.baseId}|${dna.faceId}|${squashKey}|${groovesKey}`;
+    const accessoryKey = `${dna.accId}`;
+    const fullKey = `${geometryKey}|${accessoryKey}|${materialKey}`;
+    if (fullKey === this.lastModelKey) return;
+    this.lastModelKey = fullKey;
+
+    const needsInit = !this.activeClayMats;
+    const needsGeometry = needsInit || geometryKey !== this.lastGeometryKey;
+    const needsAccessory = needsInit || needsGeometry || accessoryKey !== this.lastAccessoryKey;
+    const needsMaterial = needsInit || materialKey !== this.lastMaterialKey;
+
+    if (needsInit) {
+      const mats = createClayMaterials(dna, glaze, this.lastAtmo ?? 'morning', partColors);
+      this.activeClayMats = mats;
+      const skewer = buildBambooSkewerAndWhistle(mats);
+      this.activeSkewer = skewer;
+      this.rigidPropsGroup.add(skewer.group);
+    } else if (needsMaterial && this.activeClayMats) {
+      syncClayMaterials(this.activeClayMats, dna, glaze, partColors);
+      if (this.lastAtmo) {
+        this.activeClayMats.applyAtmosphere(this.lastAtmo);
+      }
+    }
+    this.lastMaterialKey = materialKey;
+
+    const mats = this.activeClayMats!;
+
+    if (needsGeometry) {
+      // Clear previous clay body meshes & rigid eyes (keep skewer, socketRing, preview, and accessory if unchanged)
+      for (const c of [...this.clayBodyGroup.children]) {
+        this.clayBodyGroup.remove(c);
+        disposeObjectTree(c);
+      }
+      for (const eyeNode of this.activeRigidEyes) {
+        this.rigidPropsGroup.remove(eyeNode.group);
+        disposeObjectTree(eyeNode.group);
+      }
+      this.activeMascotGroup = null;
+      this.activeRigidEyes = [];
+
+      const mascot = buildMascot3D(dna.baseId, dna.faceId, mats);
+      this.activeSockets = mascot.sockets;
+      this.activeMascotGroup = mascot.group;
+
+      if (dna.grooves.length > 0) {
+        buildCarvedGrooves3D(dna.grooves, mascot.group, { squash: dna.squash });
+      }
+
+      this.clayBodyGroup.add(mascot.group);
+      this.activeRigidEyes = mascot.rigidEyes;
+      for (const eyeNode of mascot.rigidEyes) {
+        this.rigidPropsGroup.add(eyeNode.group);
+      }
+      this.lastGeometryKey = geometryKey;
     }
 
-    // Clear previous rigid prop meshes cleanly (keep socketRing & activePreviewGroup)
-    const rigidToRemove = this.rigidPropsGroup.children.filter(
-      (c) => c !== this.socketRing && c !== this.activePreviewGroup,
-    );
-    for (const c of rigidToRemove) {
-      this.rigidPropsGroup.remove(c);
-      disposeObjectTree(c);
-    }
-    this.activeClayMats?.dispose();
-    this.activeMascotGroup = null;
-    this.activeAccessoryGroup = null;
-    this.activeAccessoryId = dna.accId;
-    this.activeRigidEyes = [];
-
-    const mats = createClayMaterials(dna, glaze, this.lastAtmo ?? 'morning');
-    this.activeClayMats = mats;
-
-    const skewer = buildBambooSkewerAndWhistle(mats);
-    this.activeSkewer = skewer;
-    this.rigidPropsGroup.add(skewer.group);
-
-    const mascot = buildMascot3D(dna.baseId, dna.faceId, mats);
-    this.activeSockets = mascot.sockets;
-    this.activeMascotGroup = mascot.group;
-
-    if (dna.grooves.length > 0) {
-      buildCarvedGrooves3D(dna.grooves, mascot.group, { squash: dna.squash });
-    }
-
-    this.clayBodyGroup.add(mascot.group);
-    this.activeRigidEyes = mascot.rigidEyes;
-    for (const eyeNode of mascot.rigidEyes) {
-      this.rigidPropsGroup.add(eyeNode.group);
-    }
-
-    const acc = buildAccessory3D(dna.accId, mascot.sockets, mats);
-    if (acc) {
-      this.activeAccessoryGroup = acc;
-      this.rigidPropsGroup.add(acc);
+    if (needsAccessory && this.activeSockets) {
+      if (this.activeAccessoryGroup) {
+        this.rigidPropsGroup.remove(this.activeAccessoryGroup);
+        disposeObjectTree(this.activeAccessoryGroup);
+        this.activeAccessoryGroup = null;
+      }
+      this.activeAccessoryId = dna.accId;
+      const acc = buildAccessory3D(dna.accId, this.activeSockets, mats);
+      if (acc) {
+        this.activeAccessoryGroup = acc;
+        this.rigidPropsGroup.add(acc);
+      }
+      this.lastAccessoryKey = accessoryKey;
     }
   }
 
@@ -1009,13 +1089,19 @@ export class ToHe3DStudio {
     const isDoughView = state.phase === 'dye';
     const isMorphingSculpt = state.phase === 'sculpt' && state.sculptStep < 2;
 
-    // Smooth camera framing per phase
+    // Smooth camera framing per phase (with optional pinch/wheel zoom)
+    const zoom = Math.max(0.78, Math.min(1.35, state.zoom ?? 1));
     const targetCamY = isDoughView ? 3.25 : 1.15;
-    const targetCamZ = isDoughView ? 4.45 : 5.75;
+    const targetCamZ = (isDoughView ? 4.45 : 5.75) / zoom;
     const targetLookY = isDoughView ? -1.18 : 0.05;
     this.camera.position.y += (targetCamY - this.camera.position.y) * 0.14;
     this.camera.position.z += (targetCamZ - this.camera.position.z) * 0.14;
     this.camera.lookAt(0, targetLookY, 0);
+
+    // Subtle warm breathing on the pooled lantern PointLight at night
+    if (this.pooledLanternLight && this.lanternPropsGroup.visible) {
+      this.pooledLanternLight.intensity = 2.95 + Math.sin(timeSec * 3.1) * 0.18;
+    }
 
     // Update ambient motes / petals / fireflies
     for (let i = 0; i < this.particleSeeds.length / 3; i += 1) {
@@ -1033,6 +1119,7 @@ export class ToHe3DStudio {
     if (isDoughView) {
       this.doughGroup.visible = true;
       this.figurinePivot.visible = false;
+      this.figurineContactShadow.visible = false;
 
       // Update dynamic 3D domain-warped marbling shader uniforms on the 3D rice dough
       syncDoughClayMaterial(this.doughMat, state.dna, state.swirlAngle, state.glaze);
@@ -1099,7 +1186,8 @@ export class ToHe3DStudio {
     } else {
       this.doughGroup.visible = false;
       this.figurinePivot.visible = true;
-      this.syncFigurineModel(state.dna, state.glaze);
+      this.figurineContactShadow.visible = true;
+      this.syncFigurineModel(state.dna, state.glaze, state.partColors);
 
       // Smooth sculpt morph scale during Phase 2 before final step finishes
       const morphT = isMorphingSculpt
@@ -1131,8 +1219,12 @@ export class ToHe3DStudio {
         eyeNode.group.position.set(ex, ey, ez);
       }
 
-      this.figurinePivot.position.y =
-        0.34 + Math.abs(Math.sin(state.bounce * Math.PI)) * 0.20 + state.flickOffset * 2.2;
+      const lift = Math.abs(Math.sin(state.bounce * Math.PI)) * 0.20 + state.flickOffset * 2.2;
+      this.figurinePivot.position.y = 0.34 + lift;
+      const shadowScale = Math.max(0.55, 1 - Math.max(0, lift) * 0.45);
+      this.figurineContactShadow.scale.setScalar(shadowScale);
+      (this.figurineContactShadow.material as THREE.MeshBasicMaterial).opacity =
+        Math.max(0.24, 0.72 * shadowScale);
 
       const idleSway = Math.sin(timeSec * 1.9) * 0.055;
       this.figurinePivot.rotation.y = state.yaw + idleSway;

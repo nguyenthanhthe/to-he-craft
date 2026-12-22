@@ -60,6 +60,7 @@ import {
   resolveWebGLQualityProfile,
   type DragPreview3D,
 } from '@/game/engine/tohe3d/ToHe3DScene';
+import type { ClayPartColors } from '@/game/engine/tohe3d/clayMaterials';
 import {
   computeTangentStrokeOffsets,
   resolveBenchCursorClass,
@@ -108,6 +109,7 @@ interface GameBenchCanvasProps {
   timeOfDay: FestivalTimeOfDay;
   combActive: boolean;
   glaze?: boolean;
+  partColors?: ClayPartColors;
   allowFlickToPlant?: boolean;
   celebrationTick: number;
   popTick?: number;
@@ -127,6 +129,8 @@ interface GameBenchCanvasProps {
   /** Increment to remount the WebGL canvas after an unavailable/lost context. */
   rendererRetryTick?: number;
   onRendererStateChange?: (state: BenchRendererState) => void;
+  /** Registers an on-demand 3D snapshot capture callback for local Studio keepsakes. */
+  onRegisterSnapshot?: (capture: (() => string | null) | null) => void;
   className?: string;
 }
 
@@ -144,6 +148,7 @@ export function GameBenchCanvas({
   timeOfDay,
   combActive,
   glaze = false,
+  partColors,
   allowFlickToPlant = false,
   celebrationTick,
   popTick = 0,
@@ -161,6 +166,7 @@ export function GameBenchCanvas({
   require3D = false,
   rendererRetryTick = 0,
   onRendererStateChange,
+  onRegisterSnapshot,
   className,
 }: GameBenchCanvasProps) {
   const benchCopy = STUDIO_COPY[lang].bench;
@@ -185,6 +191,7 @@ export function GameBenchCanvas({
   const timeOfDayRef = useRef<FestivalTimeOfDay>(timeOfDay);
   const combRef = useRef<boolean>(combActive);
   const glazeRef = useRef<boolean>(glaze);
+  const partColorsRef = useRef<ClayPartColors | undefined>(partColors);
   const mascotPickedRef = useRef<boolean>(mascotPicked);
   const sculptRef = useRef<SculptChallengeState | null>(sculptChallenge);
   const showSocketRef = useRef<PropId | null>(showSocketForAcc);
@@ -192,6 +199,7 @@ export function GameBenchCanvas({
   const dragReleasedRef = useRef<AccDragState | null>(null);
   const onAccDropRef = useRef(onAccDrop);
   const onKneadMetricsRef = useRef(onKneadMetrics);
+  const onRegisterSnapshotRef = useRef(onRegisterSnapshot);
 
   const lastReportedMixRef = useRef<number>(dna.mix);
   const soundsRef = useRef(sounds);
@@ -201,15 +209,21 @@ export function GameBenchCanvas({
   const rectRef = useRef<CanvasRect>({ x: 0, y: 0, w: 320, h: 320 });
   const wakeRef = useRef<(() => void) | null>(null);
 
-  // 3D turntable & dough dent state
+  // 3D turntable, camera zoom & dough dent state
   const viewRef = useRef({
     yaw: 0.14,
     yawVel: 0,
     pitch: 0,
+    zoom: 1,
     dentX: 0,
     dentY: 0,
     dentStrength: 0,
   });
+
+  // Active multi-touch pointers for two-finger pinch-to-zoom in Style & Serve
+  const activePointersRef = useRef<Map<number, { x: number; y: number }>>(new Map());
+  const pinchStartDistRef = useRef<number>(0);
+  const pinchStartZoomRef = useRef<number>(1);
 
   const metricsRef = useRef<KneadMetrics>({
     totalArc: 0,
@@ -351,12 +365,24 @@ export function GameBenchCanvas({
           clampStudioDpr(window.devicePixelRatio || 1, studio.getQualityProfile()),
         );
       }
+      onRegisterSnapshotRef.current?.(() => studio.captureSnapshotDataUrl(512, 'image/webp', 0.88));
+    } else {
+      onRegisterSnapshotRef.current?.(null);
     }
     return () => {
+      onRegisterSnapshotRef.current?.(null);
       session.dispose();
       if (studioRef.current === studio) studioRef.current = null;
     };
   }, [require3D, rendererRetryTick]);
+
+  useEffect(() => {
+    onRegisterSnapshotRef.current = onRegisterSnapshot;
+    if (studioRef.current && rendererStateRef.current === 'active') {
+      const activeStudio = studioRef.current;
+      onRegisterSnapshot?.(() => activeStudio.captureSnapshotDataUrl(512, 'image/webp', 0.88));
+    }
+  }, [onRegisterSnapshot]);
 
   useEffect(() => {
     dnaRef.current = dna;
@@ -393,11 +419,12 @@ export function GameBenchCanvas({
     timeOfDayRef.current = timeOfDay;
     combRef.current = combActive;
     glazeRef.current = glaze;
+    partColorsRef.current = partColors;
     mascotPickedRef.current = mascotPicked;
     sculptRef.current = sculptChallenge;
     showSocketRef.current = showSocketForAcc;
     wakeRef.current?.();
-  }, [combActive, dyeReady, glaze, mascotPicked, sculptChallenge, showSocketForAcc, timeOfDay]);
+  }, [combActive, dyeReady, glaze, mascotPicked, partColors, sculptChallenge, showSocketForAcc, timeOfDay]);
 
   useEffect(() => {
     if (resetSimTick === 0) return;
@@ -412,7 +439,7 @@ export function GameBenchCanvas({
     lastReportedMixRef.current = resetMix;
     launchRef.current = { offset: 0, vel: 0 };
     whistlePulseRef.current = 0;
-    viewRef.current = { yaw: 0.14, yawVel: 0, pitch: 0, dentX: 0, dentY: 0, dentStrength: 0 };
+    viewRef.current = { yaw: 0.14, yawVel: 0, pitch: 0, zoom: 1, dentX: 0, dentY: 0, dentStrength: 0 };
     studioRef.current?.resetDoughShape();
     wakeRef.current?.();
   }, [resetSimTick]);
@@ -663,6 +690,8 @@ export function GameBenchCanvas({
             strokeDirY: hv.strokeDirY,
             isOrbiting: p.isOrbiting,
             reducedMotion,
+            zoom: v.zoom,
+            partColors: partColorsRef.current,
           },
           timeSec,
         );
@@ -822,6 +851,20 @@ export function GameBenchCanvas({
     const { x, y, w, h } = toLocal(e);
     const curPhase = phaseRef.current;
 
+    activePointersRef.current.set(e.pointerId, { x, y });
+    if (activePointersRef.current.size === 2 && (curPhase === 'style' || curPhase === 'serve')) {
+      const pts = [...activePointersRef.current.values()];
+      pinchStartDistRef.current = Math.max(12, Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y));
+      pinchStartZoomRef.current = viewRef.current.zoom;
+      ptrRef.current.active = false;
+      ptrRef.current.isCarving = false;
+      ptrRef.current.isOrbiting = false;
+      sounds?.stopTactileDrag?.();
+      e.currentTarget.setPointerCapture?.(e.pointerId);
+      wakeRef.current?.();
+      return;
+    }
+
     const hv = hoverRef.current;
     hv.over = true;
     hv.nx = x / Math.max(1, w);
@@ -902,6 +945,21 @@ export function GameBenchCanvas({
   const handlePointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
     if (require3DRef.current && rendererStateRef.current !== 'active') return;
     const { x, y, w, h } = toLocal(e);
+
+    if (activePointersRef.current.has(e.pointerId)) {
+      activePointersRef.current.set(e.pointerId, { x, y });
+      if (activePointersRef.current.size >= 2 && (phaseRef.current === 'style' || phaseRef.current === 'serve')) {
+        const pts = [...activePointersRef.current.values()];
+        const dist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+        if (pinchStartDistRef.current > 0) {
+          const nextZoom = pinchStartZoomRef.current * (dist / pinchStartDistRef.current);
+          viewRef.current.zoom = Math.max(0.78, Math.min(1.35, nextZoom));
+          wakeRef.current?.();
+        }
+        return;
+      }
+    }
+
     const hv = hoverRef.current;
     const hoverDx = x - hv.lastX;
     const hoverDy = y - hv.lastY;
@@ -1045,6 +1103,10 @@ export function GameBenchCanvas({
   };
 
   const handlePointerUp = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    activePointersRef.current.delete(e.pointerId);
+    if (activePointersRef.current.size < 2) {
+      pinchStartDistRef.current = 0;
+    }
     if (e.pointerType !== 'mouse') {
       hoverRef.current.over = false;
     }
@@ -1153,6 +1215,10 @@ export function GameBenchCanvas({
 
   /** Dedicated cancel path: never commits grooves, sculpt strokes or flicks. */
   const handlePointerCancel = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    activePointersRef.current.delete(e.pointerId);
+    if (activePointersRef.current.size < 2) {
+      pinchStartDistRef.current = 0;
+    }
     hoverRef.current.over = false;
     const p = ptrRef.current;
     if (p.id !== e.pointerId) {
@@ -1170,6 +1236,14 @@ export function GameBenchCanvas({
     }
     sculptDragRef.current = { active: false, samples: [], progress: 0, pointer: null };
     e.currentTarget.releasePointerCapture?.(e.pointerId);
+    wakeRef.current?.();
+  };
+
+  const handleWheel = (e: React.WheelEvent<HTMLCanvasElement>) => {
+    if (require3DRef.current && rendererStateRef.current !== 'active') return;
+    if (phaseRef.current !== 'style' && phaseRef.current !== 'serve') return;
+    const delta = -Math.sign(e.deltaY) * 0.06;
+    viewRef.current.zoom = Math.max(0.78, Math.min(1.35, viewRef.current.zoom + delta));
     wakeRef.current?.();
   };
 
@@ -1243,7 +1317,9 @@ export function GameBenchCanvas({
         onPointerUp={handlePointerUp}
         onPointerCancel={handlePointerCancel}
         onPointerLeave={handlePointerLeave}
+        onWheel={handleWheel}
         onLostPointerCapture={(e) => {
+          activePointersRef.current.delete(e.pointerId);
           if (ptrRef.current.active && ptrRef.current.id === e.pointerId) handlePointerCancel(e);
         }}
         data-testid="bench-canvas"
