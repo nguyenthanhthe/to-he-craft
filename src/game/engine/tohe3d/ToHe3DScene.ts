@@ -10,7 +10,7 @@
  *    physically attached 3D accessories + 3D carved comb grooves + interactive 360° turntable!
  */
 import * as THREE from 'three';
-import { createDefaultDna, type AccessoryId, type FigurineDNA } from '@/atelier/engine/figurineDna';
+import { createDefaultDna, type AccessoryId, type FigurineDNA, type GrooveStroke } from '@/atelier/engine/figurineDna';
 import type { CraftPhase, FestivalTimeOfDay } from '@/game/engine/craftLoopEngine';
 import {
   CLAY_PART_CHANNELS,
@@ -171,6 +171,30 @@ export interface Scene3DState {
   activeFinish?: StudioFinishId | null;
 }
 
+/**
+ * Returns the start index of newly appended comb grooves when `nextGrooves` is a
+ * strict prefix-extension of `prevGrooves` under a compatible `squash` value, or
+ * `-1` when a full mascot geometry rebuild is required (e.g., undo, clear, or squash change).
+ */
+export function canIncrementallyCarveGrooves(
+  prevGrooves: readonly GrooveStroke[],
+  nextGrooves: readonly GrooveStroke[],
+  prevSquash: number,
+  nextSquash: number,
+): number {
+  if (nextGrooves.length <= prevGrooves.length) return -1;
+  if (prevGrooves.length > 0 && prevSquash !== nextSquash) return -1;
+  for (let i = 0; i < prevGrooves.length; i += 1) {
+    const a = prevGrooves[i];
+    const b = nextGrooves[i];
+    if (a.length !== b.length) return -1;
+    for (let j = 0; j < a.length; j += 1) {
+      if (a[j] !== b[j]) return -1;
+    }
+  }
+  return prevGrooves.length;
+}
+
 export function collectClayMaterialSet(mats: ClayMaterialSet | null): Set<THREE.Material> {
   const shared = new Set<THREE.Material>();
   if (!mats) return shared;
@@ -276,6 +300,9 @@ export class ToHe3DStudio {
   private activePreviewKey = '';
   private lastModelKey = '';
   private lastGeometryKey = '';
+  private lastMascotCoreKey = '';
+  private lastAppliedGrooves: GrooveStroke[] = [];
+  private lastGrooveSquash = 0;
   private lastAccessoryKey = '';
   private lastMaterialKey = '';
   private lastAtmo: FestivalTimeOfDay | null = null;
@@ -887,6 +914,7 @@ export class ToHe3DStudio {
     const swirlKey = Math.round(swirlAngle * 100);
 
     const materialKey = `${dna.p1}|${dna.p2}|${dna.mix}|${dna.seed}|${glaze ? 1 : 0}|${finishKey}|${swirlKey}|${partKey}`;
+    const mascotCoreKey = `${effectiveBaseId}|${dna.faceId}|${opsKey}`;
     const baseGeometryKey = `${effectiveBaseId}|${dna.faceId}|${squashKey}|${groovesKey}`;
     const geometryKey = `${baseGeometryKey}|${opsKey}`;
     const accessoryKey = `${effectiveAccId}`;
@@ -901,9 +929,32 @@ export class ToHe3DStudio {
       this.liveAppliedOpsKey.length > 0 &&
       opsKey === this.liveAppliedOpsKey &&
       this.lastGeometryKey.startsWith(`${baseGeometryKey}|`);
-    const needsGeometry = needsInit || (!skipLiveOpsRebuild && geometryKey !== this.lastGeometryKey);
+
+    const coreMatchesCurrentMascot =
+      mascotCoreKey === this.lastMascotCoreKey ||
+      (this.liveAppliedOpsKey.length > 0 &&
+        opsKey === this.liveAppliedOpsKey &&
+        this.lastMascotCoreKey.startsWith(`${effectiveBaseId}|${dna.faceId}|`));
+
+    const incrementalGrooveStart =
+      !needsInit &&
+      !skipLiveOpsRebuild &&
+      this.activeMascotGroup !== null &&
+      coreMatchesCurrentMascot
+        ? canIncrementallyCarveGrooves(
+            this.lastAppliedGrooves,
+            dna.grooves,
+            this.lastGrooveSquash,
+            dna.squash,
+          )
+        : -1;
+
+    const needsGeometry =
+      needsInit ||
+      (!skipLiveOpsRebuild && incrementalGrooveStart < 0 && geometryKey !== this.lastGeometryKey);
     if (skipLiveOpsRebuild) {
       this.lastGeometryKey = geometryKey;
+      this.lastMascotCoreKey = mascotCoreKey;
     }
     const needsAccessory = needsInit || needsGeometry || accessoryKey !== this.lastAccessoryKey;
     const needsMaterial = needsInit || materialKey !== this.lastMaterialKey;
@@ -933,7 +984,17 @@ export class ToHe3DStudio {
     const mats = this.activeClayMats!;
     const sharedMats = collectClayMaterialSet(this.activeClayMats);
 
-    if (needsGeometry) {
+    if (incrementalGrooveStart >= 0 && this.activeMascotGroup) {
+      buildCarvedGrooves3D(
+        dna.grooves.slice(incrementalGrooveStart),
+        this.activeMascotGroup,
+        { squash: dna.squash },
+      );
+      this.lastAppliedGrooves = dna.grooves.map((g) => [...g] as GrooveStroke);
+      this.lastGrooveSquash = dna.squash;
+      this.lastMascotCoreKey = mascotCoreKey;
+      this.lastGeometryKey = geometryKey;
+    } else if (needsGeometry) {
       // Clear previous clay body meshes & rigid eyes (keep skewer, socketRing, preview, and accessory if unchanged)
       for (const c of [...this.clayBodyGroup.children]) {
         this.clayBodyGroup.remove(c);
@@ -971,6 +1032,9 @@ export class ToHe3DStudio {
       for (const eyeNode of mascot.rigidEyes) {
         this.rigidPropsGroup.add(eyeNode.group);
       }
+      this.lastMascotCoreKey = mascotCoreKey;
+      this.lastAppliedGrooves = dna.grooves.map((g) => [...g] as GrooveStroke);
+      this.lastGrooveSquash = dna.squash;
       this.lastGeometryKey = geometryKey;
     }
 
