@@ -14,7 +14,7 @@
  *     uses fresh `tohe_v4_muted` storage key, and supports `forceUnmute` on explicit speaker taps.
  *  5. Keeps Howler.js as seamless BGM streaming fallback & `speechSynthesis` strictly as offline fallback.
  */
-import { Howl, Howler } from 'howler';
+import type { Howl } from 'howler';
 import type { GameLangId } from '@/game/data/lexicon';
 import { speakInLanguage } from '@/lib/speech';
 
@@ -53,6 +53,9 @@ let bgmBuffer: AudioBuffer | null = null;
 let bgmLoading = false;
 let bgmPlaying = false;
 let bgmHowlFallback: Howl | null = null;
+let bgmHowlLoading = false;
+let bgmHowlGen = 0;
+let howlerGlobal: { mute: (muted: boolean) => unknown } | null = null;
 
 let activeVoiceSource: AudioBufferSourceNode | null = null;
 let voiceSeq = 0;
@@ -259,7 +262,7 @@ export function hydrateGameAudioPrefs(): { muted: boolean; bgm: boolean } {
       muted = false;
       bgmWanted = true;
     }
-    Howler.mute(muted);
+    howlerGlobal?.mute(muted);
 
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState === 'hidden') {
@@ -305,18 +308,40 @@ export function unlockAndStartBgm(): void {
 
   if (!ctx) {
     // Fallback to Howler only on environments without Web Audio API
-    if (!bgmHowlFallback) {
-      bgmHowlFallback = new Howl({
-        src: [BGM_URL],
-        loop: true,
-        volume: BGM_BASE_VOL,
-        html5: true,
+    if (bgmHowlFallback) {
+      if (!bgmHowlFallback.playing()) {
+        bgmHowlFallback.play();
+        bgmPlaying = true;
+      }
+      return;
+    }
+    if (bgmHowlLoading) return;
+    bgmHowlLoading = true;
+    const gen = ++bgmHowlGen;
+    void import('howler')
+      .then(({ Howl: HowlCtor, Howler: HowlerApi }) => {
+        bgmHowlLoading = false;
+        howlerGlobal = HowlerApi;
+        HowlerApi.mute(muted);
+        if (gen !== bgmHowlGen || muted || !bgmWanted || document.visibilityState === 'hidden') {
+          return;
+        }
+        if (!bgmHowlFallback) {
+          bgmHowlFallback = new HowlCtor({
+            src: [BGM_URL],
+            loop: true,
+            volume: BGM_BASE_VOL,
+            html5: true,
+          });
+        }
+        if (!bgmHowlFallback.playing()) {
+          bgmHowlFallback.play();
+          bgmPlaying = true;
+        }
+      })
+      .catch(() => {
+        bgmHowlLoading = false;
       });
-    }
-    if (!bgmHowlFallback.playing()) {
-      bgmHowlFallback.play();
-      bgmPlaying = true;
-    }
     return;
   }
 
@@ -343,6 +368,7 @@ export function stopAllGameAudio(): void {
     window.clearTimeout(duckTimer);
     duckTimer = null;
   }
+  bgmHowlGen += 1;
   stopActiveVoice();
   stopBgmNodes();
   bgmPlaying = false;
@@ -354,7 +380,7 @@ export function stopAllGameAudio(): void {
  */
 export function setGameMuted(nextMuted: boolean, persist = true): void {
   muted = nextMuted;
-  Howler.mute(muted);
+  howlerGlobal?.mute(muted);
   if (persist && typeof window !== 'undefined') {
     try {
       window.localStorage.setItem(MUTE_KEY, String(nextMuted));

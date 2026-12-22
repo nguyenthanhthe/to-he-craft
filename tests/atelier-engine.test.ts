@@ -2632,3 +2632,58 @@ test('root layout stays store-free and each real entry point mounts StoreHydrato
     );
   }
 });
+
+test('ToHeGameRoot and soundEngine keep gameplay, modals, album catalog, Three.js, and Howler behind dynamic boundaries', () => {
+  const rootDir = process.cwd();
+  const read = (rel: string) => fs.readFileSync(path.join(rootDir, rel), 'utf8');
+
+  const gameRoot = read('src/game/components/ToHeGameRoot.tsx');
+  const soundEngine = read('src/game/audio/soundEngine.ts');
+  const albumModal = read('src/game/components/CollectionAlbumModal.tsx');
+
+  // 1. ToHeGameRoot must use next/dynamic with ssr: false for GameStallScreen, CollectionAlbumModal, and all 4 modals.
+  assert.match(gameRoot, /import\s+dynamic\s+from\s+['"]next\/dynamic['"]/);
+  for (const lazyModule of [
+    './GameStallScreen',
+    './CollectionAlbumModal',
+    '@/atelier/components/PostcardModal',
+    './PhotoBoothModal',
+    './PhrasebookModal',
+    './FeedbackModal',
+  ]) {
+    const escaped = lazyModule.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    assert.match(
+      gameRoot,
+      new RegExp(`dynamic\\([\\s\\S]*?import\\(['"]${escaped}['"]\\)[\\s\\S]*?ssr:\\s*false`),
+      `ToHeGameRoot must lazy-load ${lazyModule} via next/dynamic with ssr: false`,
+    );
+  }
+
+  // 2. ToHeGameRoot must not statically import heavy runtime modules or album catalog helpers.
+  assert.doesNotMatch(gameRoot, /^import\s+\{[^}]*\bGameStallScreen\b/m);
+  assert.doesNotMatch(gameRoot, /^import\s+\{[^}]*\bPostcardModal\b/m);
+  assert.doesNotMatch(gameRoot, /^import\s+\{[^}]*\bPhotoBoothModal\b/m);
+  assert.doesNotMatch(gameRoot, /^import\s+\{[^}]*\bPhrasebookModal\b/m);
+  assert.doesNotMatch(gameRoot, /^import\s+\{[^}]*\bFeedbackModal\b/m);
+  assert.doesNotMatch(gameRoot, /atelierCatalog/);
+  assert.doesNotMatch(gameRoot, /pigmentRecipes/);
+  assert.doesNotMatch(gameRoot, /ToHe3DScene/);
+
+  // 3. Modals are conditionally rendered only when open.
+  assert.match(gameRoot, /\{albumOpen\s*&&\s*\(\s*<CollectionAlbumModal/);
+  assert.match(gameRoot, /\{albumPostcard\s*&&\s*\(\s*<PostcardModal/);
+  assert.match(gameRoot, /\{albumPhotoItem\s*&&\s*\(\s*<PhotoBoothModal/);
+  assert.match(gameRoot, /\{phrasebookOpen\s*&&\s*\(\s*<PhrasebookModal/);
+  assert.match(gameRoot, /\{feedbackOpen\s*&&\s*\(\s*<FeedbackModal/);
+
+  // 4. CollectionAlbumModal owns the extracted album dialog and catalog imports.
+  assert.match(albumModal, /tohe-album-title/);
+  assert.match(albumModal, /mixPigments/);
+  assert.match(albumModal, /FOLK_BASES/);
+  assert.match(albumModal, /CULTURAL_ACCESSORIES/);
+
+  // 5. soundEngine must only import howler dynamically on fallback (type-only static import allowed).
+  assert.doesNotMatch(soundEngine, /^import\s+(?!type\b).*from\s+['"]howler['"]/m);
+  assert.match(soundEngine, /import\(['"]howler['"]\)/);
+});
+
