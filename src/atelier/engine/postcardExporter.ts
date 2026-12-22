@@ -12,10 +12,20 @@ import {
   renderIllustratedWorkbench,
 } from '@/game/engine/claySpriteRenderer';
 import { renderToHe3DSnapshot } from '@/game/engine/tohe3d/ToHe3DScene';
+import type { ClayPartColors } from '@/game/engine/tohe3d/clayMaterials';
+import type { ClaySculptOp } from '@/game/engine/tohe3d/clayBrushEngine';
 import type { StudioLang } from '@/studio/copy';
+import type { StudioFinishId } from '@/studio/studioEconomy';
+import type { StudioAccessoryId, StudioBaseId } from '@/studio/worldCatalog';
 
 export interface PostcardPayload {
   dna: FigurineDNA;
+  studioBaseId?: StudioBaseId;
+  studioAccId?: StudioAccessoryId;
+  partColors?: ClayPartColors;
+  glaze?: boolean;
+  activeFinish?: StudioFinishId | null;
+  sculptOps?: ClaySculptOp[];
   titleVi: string;
   titleEn: string;
   nativeLine: string;
@@ -271,7 +281,17 @@ export async function renderPostcardImage(
   ctx.clip();
   ctx.translate(stageX, stageY);
   try {
-    const snap3d = renderToHe3DSnapshot(payload.dna, { size: 720, timeOfDay: 'morning', yaw: 0.14 });
+    const snap3d = renderToHe3DSnapshot(payload.dna, {
+      size: 720,
+      timeOfDay: 'morning',
+      yaw: 0.14,
+      glaze: payload.glaze,
+      studioBaseId: payload.studioBaseId,
+      studioAccId: payload.studioAccId,
+      partColors: payload.partColors,
+      activeFinish: payload.activeFinish,
+      sculptOps: payload.sculptOps ?? payload.dna.ops,
+    });
     if (snap3d) {
       const coverScale = Math.max(stageW / snap3d.width, stageH / snap3d.height);
       const dw = snap3d.width * coverScale;

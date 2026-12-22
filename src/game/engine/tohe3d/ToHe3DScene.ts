@@ -66,6 +66,15 @@ import {
   computeCombOrientationBasis,
   shouldPerformSurfaceRaycast,
 } from './surfaceCursorMath';
+import {
+  applyClayBrushToMeshes,
+  computeMeshHalfThicknessMap,
+  computePhase2SculptEmergence,
+  encodeClaySculptOp,
+  replayClaySculptOps,
+  type ClayBrushTool,
+  type ClaySculptOp,
+} from './clayBrushEngine';
 
 export { applyPlasticDoughStamp } from './doughPlasticity';
 export {
@@ -125,6 +134,14 @@ export interface Scene3DState {
   paintSwatchHex?: string;
   /** When true, primary part paint flattens marbling into a solid coat instead of preserving kneaded veins */
   solidPrimary?: boolean;
+  /** Direct 3D clay brush sculpting mode in Style phase */
+  brushActive?: boolean;
+  brushTool?: ClayBrushTool;
+  brushRadius?: number;
+  brushStrength?: number;
+  brushSymmetry?: boolean;
+  /** Persisted quantized 3D clay brush sculpt ops replayed on geometry rebuild */
+  sculptOps?: readonly ClaySculptOp[];
   /** Normalized canvas pointer hover coordinates (0..1) */
   pointerNx: number;
   pointerNy: number;
@@ -201,6 +218,8 @@ export class ToHe3DStudio {
   private figurineContactShadow: THREE.Mesh;
   private clayBodyGroup: THREE.Group;
   private rigidPropsGroup: THREE.Group;
+  private sculptBlankMesh: THREE.Mesh;
+  private sculptBlankBasePos: Float32Array;
   private socketRing: THREE.Mesh;
   private surfaceReticle: THREE.Group;
   private reticleOuterMat: THREE.MeshBasicMaterial;
@@ -215,6 +234,8 @@ export class ToHe3DStudio {
   private activeSkewer: SkewerAssembly | null = null;
   private activeSockets: MascotSockets | null = null;
   private activeMascotGroup: THREE.Group | null = null;
+  private activeHalfThicknessMap: Map<THREE.Mesh, number> | null = null;
+  private liveAppliedOpsKey = '';
   private activeAccessoryGroup: THREE.Group | null = null;
   private activeAccessoryId: StudioAccessoryId = 'none';
   private activeRigidEyes: RigidEyeNode[] = [];
@@ -380,6 +401,27 @@ export class ToHe3DStudio {
     this.rigidPropsGroup = new THREE.Group();
     this.rigidPropsGroup.name = 'rigid-props-group';
     this.figurinePivot.add(this.rigidPropsGroup);
+
+    // Phase 2 dyed clay blank mounted on the bamboo skewer; progressively melts into the emerging mascot
+    const blankGeo = new THREE.SphereGeometry(0.68, 28, 22);
+    const blankPos = blankGeo.attributes.position as THREE.BufferAttribute;
+    for (let i = 0; i < blankPos.count; i += 1) {
+      const bx = blankPos.getX(i);
+      const by = blankPos.getY(i);
+      const bz = blankPos.getZ(i);
+      // Soft pear-shaped hand-rolled rice-dough blank on the stick
+      const taper = 1 - Math.max(0, by) * 0.14;
+      blankPos.setXYZ(i, bx * taper, by * 1.12, bz * taper * 0.94);
+    }
+    blankGeo.computeVertexNormals();
+    this.sculptBlankBasePos = new Float32Array(blankPos.array);
+    this.sculptBlankMesh = new THREE.Mesh(blankGeo, this.doughMat);
+    this.sculptBlankMesh.name = 'phase2-sculpt-blank';
+    this.sculptBlankMesh.position.set(0, 0.08, 0);
+    this.sculptBlankMesh.castShadow = true;
+    this.sculptBlankMesh.receiveShadow = true;
+    this.sculptBlankMesh.visible = false;
+    this.figurinePivot.add(this.sculptBlankMesh);
 
     // Surface-aligned 3D brush reticle (world space)
     this.surfaceReticle = new THREE.Group();
@@ -799,9 +841,12 @@ export class ToHe3DStudio {
     activeFinish?: StudioFinishId | null,
     swirlAngle = 0,
     solidPrimary = false,
+    sculptOps?: readonly ClaySculptOp[],
   ): void {
     const effectiveBaseId: StudioBaseId = studioBaseId ?? dna.baseId;
     const effectiveAccId: StudioAccessoryId = studioAccId ?? dna.accId;
+    const effectiveOps = sculptOps && sculptOps.length > 0 ? sculptOps : (dna.ops ?? []);
+    const opsKey = effectiveOps.map((op) => op.join(',')).join(';');
     const groovesKey = dna.grooves.map((g) => g.join(',')).join(';');
     const squashKey = dna.grooves.length > 0 ? dna.squash : 0;
     const partKey = serializePartColorsKey(partColors, solidPrimary);
@@ -809,14 +854,24 @@ export class ToHe3DStudio {
     const swirlKey = Math.round(swirlAngle * 100);
 
     const materialKey = `${dna.p1}|${dna.p2}|${dna.mix}|${dna.seed}|${glaze ? 1 : 0}|${finishKey}|${swirlKey}|${partKey}`;
-    const geometryKey = `${effectiveBaseId}|${dna.faceId}|${squashKey}|${groovesKey}`;
+    const baseGeometryKey = `${effectiveBaseId}|${dna.faceId}|${squashKey}|${groovesKey}`;
+    const geometryKey = `${baseGeometryKey}|${opsKey}`;
     const accessoryKey = `${effectiveAccId}`;
     const fullKey = `${geometryKey}|${accessoryKey}|${materialKey}`;
     if (fullKey === this.lastModelKey) return;
     this.lastModelKey = fullKey;
 
     const needsInit = !this.activeClayMats;
-    const needsGeometry = needsInit || geometryKey !== this.lastGeometryKey;
+    const skipLiveOpsRebuild =
+      !needsInit &&
+      this.activeMascotGroup !== null &&
+      this.liveAppliedOpsKey.length > 0 &&
+      opsKey === this.liveAppliedOpsKey &&
+      this.lastGeometryKey.startsWith(`${baseGeometryKey}|`);
+    const needsGeometry = needsInit || (!skipLiveOpsRebuild && geometryKey !== this.lastGeometryKey);
+    if (skipLiveOpsRebuild) {
+      this.lastGeometryKey = geometryKey;
+    }
     const needsAccessory = needsInit || needsGeometry || accessoryKey !== this.lastAccessoryKey;
     const needsMaterial = needsInit || materialKey !== this.lastMaterialKey;
 
@@ -855,6 +910,7 @@ export class ToHe3DStudio {
         disposeObjectTree(eyeNode.group);
       }
       this.activeMascotGroup = null;
+      this.activeHalfThicknessMap = null;
       this.activeRigidEyes = [];
 
       const mascot = isWorldBaseId(effectiveBaseId)
@@ -863,11 +919,20 @@ export class ToHe3DStudio {
       this.activeSockets = mascot.sockets;
       this.activeMascotGroup = mascot.group;
 
+      this.clayBodyGroup.add(mascot.group);
+      if (effectiveOps.length > 0) {
+        replayClaySculptOps(mascot.group, effectiveOps);
+      }
+      this.activeHalfThicknessMap = computeMeshHalfThicknessMap(
+        getCarveableClayMeshes(mascot.group),
+        mascot.group,
+      );
+      this.liveAppliedOpsKey = opsKey;
+
       if (dna.grooves.length > 0) {
         buildCarvedGrooves3D(dna.grooves, mascot.group, { squash: dna.squash });
       }
 
-      this.clayBodyGroup.add(mascot.group);
       this.activeRigidEyes = mascot.rigidEyes;
       for (const eyeNode of mascot.rigidEyes) {
         this.rigidPropsGroup.add(eyeNode.group);
@@ -1122,7 +1187,7 @@ export class ToHe3DStudio {
     );
   }
 
-  /** Restore the 3D rice-dough mesh to its smooth initial mound shape. */
+  /** Restore the 3D rice-dough mesh and Phase 2 clay blank to their smooth initial shapes. */
   resetDoughShape(): void {
     if (this.disposed) return;
     this.doughPlasticPos.set(this.doughBasePos);
@@ -1130,6 +1195,128 @@ export class ToHe3DStudio {
     (posAttr.array as Float32Array).set(this.doughBasePos);
     posAttr.needsUpdate = true;
     this.doughMesh.geometry.computeVertexNormals();
+
+    const blankAttr = this.sculptBlankMesh.geometry.attributes.position as THREE.BufferAttribute;
+    (blankAttr.array as Float32Array).set(this.sculptBlankBasePos);
+    blankAttr.needsUpdate = true;
+    this.sculptBlankMesh.geometry.computeVertexNormals();
+  }
+
+  /**
+   * Raycast a normalized [0..1] canvas pointer onto the Phase 2 dyed clay blank and press a
+   * gentle sculptural dent into it as the figurine emerges underneath.
+   */
+  stampSculptBlank(nx: number, ny: number, strength = 0.09): boolean {
+    if (this.disposed || !this.sculptBlankMesh.visible) return false;
+    if (!Number.isFinite(nx) || !Number.isFinite(ny) || strength <= 0) return false;
+
+    this.camera.updateMatrixWorld();
+    this.figurinePivot.updateMatrixWorld(true);
+    this.rayNdc.set(nx * 2 - 1, 1 - ny * 2);
+    this.raycaster.setFromCamera(this.rayNdc, this.camera);
+
+    const hits = this.raycaster.intersectObject(this.sculptBlankMesh, false);
+    if (hits.length === 0) return false;
+
+    this.rayHitLocal.copy(hits[0].point);
+    this.sculptBlankMesh.worldToLocal(this.rayHitLocal);
+
+    const posAttr = this.sculptBlankMesh.geometry.attributes.position as THREE.BufferAttribute;
+    const arr = posAttr.array as Float32Array;
+    const radius = 0.34;
+    const r2 = radius * radius;
+    const cx = this.rayHitLocal.x;
+    const cy = this.rayHitLocal.y;
+    const cz = this.rayHitLocal.z;
+    let moved = false;
+
+    for (let i = 0; i < posAttr.count; i += 1) {
+      const idx = i * 3;
+      const vx = arr[idx];
+      const vy = arr[idx + 1];
+      const vz = arr[idx + 2];
+      const dx = vx - cx;
+      const dy = vy - cy;
+      const dz = vz - cz;
+      const d2 = dx * dx + dy * dy + dz * dz;
+      if (d2 >= r2) continue;
+      const w = Math.exp((-2.5 * d2) / r2);
+      const len = Math.hypot(vx, vy, vz) || 1;
+      const push = -strength * w * 0.45;
+      const nextX = vx + (vx / len) * push;
+      const nextY = vy + (vy / len) * push;
+      const nextZ = vz + (vz / len) * push;
+      // Clamp displacement relative to original blank so it never collapses through the skewer
+      const bx = this.sculptBlankBasePos[idx];
+      const by = this.sculptBlankBasePos[idx + 1];
+      const bz = this.sculptBlankBasePos[idx + 2];
+      const delta = Math.hypot(nextX - bx, nextY - by, nextZ - bz);
+      if (delta <= 0.18) {
+        arr[idx] = nextX;
+        arr[idx + 1] = nextY;
+        arr[idx + 2] = nextZ;
+        moved = true;
+      }
+    }
+
+    if (moved) {
+      posAttr.needsUpdate = true;
+      this.sculptBlankMesh.geometry.computeVertexNormals();
+    }
+    return moved;
+  }
+
+  /**
+   * Raycast a normalized [0..1] canvas coordinate onto the active mascot's carveable clay meshes,
+   * apply a live 3D sculpting brush stamp in mascot-local space, and return the compact quantized
+   * `ClaySculptOp` for undo/DNA v2/keepsake persistence.
+   */
+  applyClayBrushAt(
+    nx: number,
+    ny: number,
+    tool: ClayBrushTool,
+    radius: number,
+    strength: number,
+    symmetry: boolean,
+  ): ClaySculptOp | null {
+    if (this.disposed || !this.activeMascotGroup) return null;
+    if (!Number.isFinite(nx) || !Number.isFinite(ny)) return null;
+
+    const clayMeshes = getCarveableClayMeshes(this.activeMascotGroup);
+    if (clayMeshes.length === 0) return null;
+
+    this.camera.updateMatrixWorld();
+    this.figurinePivot.updateMatrixWorld(true);
+    this.rayNdc.set(nx * 2 - 1, 1 - ny * 2);
+    this.raycaster.setFromCamera(this.rayNdc, this.camera);
+
+    const hits = this.raycaster.intersectObjects(clayMeshes, false);
+    if (hits.length === 0) return null;
+
+    this.rayHitLocal.copy(hits[0].point);
+    this.activeMascotGroup.worldToLocal(this.rayHitLocal);
+
+    const op = encodeClaySculptOp({
+      tool,
+      x: this.rayHitLocal.x,
+      y: this.rayHitLocal.y,
+      z: this.rayHitLocal.z,
+      radius,
+      strength,
+      symmetry,
+    });
+
+    const halfThickness =
+      this.activeHalfThicknessMap ??
+      computeMeshHalfThicknessMap(clayMeshes, this.activeMascotGroup);
+    this.activeHalfThicknessMap = halfThickness;
+
+    const res = applyClayBrushToMeshes(this.activeMascotGroup, op, halfThickness);
+    if (res.displacedVertices === 0) return null;
+
+    const opStr = op.join(',');
+    this.liveAppliedOpsKey = this.liveAppliedOpsKey ? `${this.liveAppliedOpsKey};${opStr}` : opStr;
+    return op;
   }
 
   render(state: Scene3DState, timeSec: number): void {
@@ -1246,19 +1433,64 @@ export class ToHe3DStudio {
         state.activeFinish,
         state.swirlAngle,
         Boolean(state.solidPrimary),
+        state.sculptOps,
       );
 
-      // Smooth sculpt morph scale during Phase 2 before final step finishes
-      const morphT = isMorphingSculpt
-        ? Math.min(1, (state.sculptStep + state.sculptStrokeProgress * 0.85) / 2)
-        : 1;
-      const morphSX = isMorphingSculpt ? 1.18 - morphT * 0.18 : 1;
-      const morphSY = isMorphingSculpt ? 0.66 + morphT * 0.34 : 1;
+      // Phase 2 progressive clay-to-mascot emergence (replaces uniform whole-mascot scaling)
+      const emergence = isMorphingSculpt
+        ? computePhase2SculptEmergence(state.sculptStep, state.sculptStrokeProgress)
+        : null;
+
+      if (emergence && !emergence.complete) {
+        syncDoughClayMaterial(this.doughMat, state.dna, state.swirlAngle, state.glaze);
+        this.sculptBlankMesh.visible = emergence.blankOpacity > 0.02;
+        this.sculptBlankMesh.scale.set(
+          emergence.blankScale[0],
+          emergence.blankScale[1],
+          emergence.blankScale[2],
+        );
+        if (isClayShaderMaterial(this.doughMat) && this.doughMat.uniforms?.uOpacity) {
+          this.doughMat.uniforms.uOpacity.value = emergence.blankOpacity;
+        }
+        this.doughMat.transparent = emergence.blankOpacity < 0.99;
+
+        // Progressively emerge core body/head first (step 0), then extremities/wings/ears (step 1)
+        if (this.activeMascotGroup) {
+          const coreS = emergence.coreEmergence;
+          const detailS = emergence.detailEmergence;
+          for (const child of this.activeMascotGroup.children) {
+            const mesh = child as THREE.Mesh;
+            if (!mesh.userData.baseScale) {
+              mesh.userData.baseScale = mesh.scale.clone();
+            }
+            const baseS = mesh.userData.baseScale as THREE.Vector3;
+            const radialDist = Math.hypot(mesh.position.x, mesh.position.z);
+            const isDetail = radialDist > 0.28 || Math.abs(mesh.position.y) > 0.62;
+            const factor = isDetail ? detailS : coreS;
+            mesh.scale.set(baseS.x * factor, baseS.y * factor, baseS.z * factor);
+          }
+        }
+      } else {
+        this.sculptBlankMesh.visible = false;
+        if (isClayShaderMaterial(this.doughMat) && this.doughMat.uniforms?.uOpacity) {
+          this.doughMat.uniforms.uOpacity.value = 1;
+        }
+        this.doughMat.transparent = false;
+        if (this.activeMascotGroup) {
+          for (const child of this.activeMascotGroup.children) {
+            const baseS = child.userData.baseScale as THREE.Vector3 | undefined;
+            if (baseS) {
+              child.scale.copy(baseS);
+            }
+          }
+        }
+      }
+
       const clayScale = computeClayBodyScale({
         squash: state.dna.squash,
         bounce: state.bounce,
-        morphSX,
-        morphSY,
+        morphSX: 1,
+        morphSY: 1,
       });
 
       this.clayBodyGroup.scale.set(clayScale[0], clayScale[1], clayScale[2]);
@@ -1276,9 +1508,12 @@ export class ToHe3DStudio {
         );
         this.activeAccessoryGroup.position.set(ox, oy, oz);
       }
+      const eyeFactor = emergence ? emergence.eyeScale : 1;
       for (const eyeNode of this.activeRigidEyes) {
         const [ex, ey, ez] = computeScaledAnchorPosition(eyeNode.anchor, clayScale);
         eyeNode.group.position.set(ex, ey, ez);
+        eyeNode.group.visible = eyeFactor > 0.02;
+        eyeNode.group.scale.setScalar(Math.max(0.01, eyeFactor));
       }
 
       const lift = Math.abs(Math.sin(state.bounce * Math.PI)) * 0.20 + state.flickOffset * 2.2;
@@ -1288,12 +1523,12 @@ export class ToHe3DStudio {
       (this.figurineContactShadow.material as THREE.MeshBasicMaterial).opacity =
         Math.max(0.24, 0.72 * shadowScale);
 
-      // Hold figurine steady while the bamboo comb is active so carved grooves align exactly with the pointer
-      const carvingSteady = state.phase === 'style' && state.combActive;
-      const idleSway = carvingSteady ? 0 : Math.sin(timeSec * 1.9) * 0.055;
+      // Hold figurine steady while the bamboo comb or clay brush is active so strokes align 1:1 with the pointer
+      const sculptToolSteady = state.phase === 'style' && (state.combActive || Boolean(state.brushActive));
+      const idleSway = sculptToolSteady ? 0 : Math.sin(timeSec * 1.9) * 0.055;
       this.figurinePivot.rotation.y = state.yaw + idleSway;
       this.figurinePivot.rotation.x = state.pitch;
-      this.figurinePivot.rotation.z = carvingSteady ? 0 : Math.sin(timeSec * 1.3) * 0.024;
+      this.figurinePivot.rotation.z = sculptToolSteady ? 0 : Math.sin(timeSec * 1.3) * 0.024;
 
       // Whistle pulse & gentle lantern sway
       if (this.activeSkewer) {
@@ -1577,6 +1812,11 @@ export function renderToHe3DSnapshot(
     yaw?: number;
     transparentBg?: boolean;
     showSocketForAcc?: Exclude<AccessoryId, 'none'> | null;
+    studioBaseId?: StudioBaseId;
+    studioAccId?: StudioAccessoryId;
+    partColors?: ClayPartColors;
+    activeFinish?: StudioFinishId | null;
+    sculptOps?: readonly ClaySculptOp[];
   } = {},
 ): HTMLCanvasElement | null {
   if (typeof window === 'undefined' || typeof document === 'undefined') return null;
@@ -1632,6 +1872,11 @@ export function renderToHe3DSnapshot(
         showSocketForAcc: options.showSocketForAcc ?? null,
         dragPreviewAcc: null,
         combActive: false,
+        studioBaseId: options.studioBaseId,
+        studioAccId: options.studioAccId,
+        partColors: options.partColors,
+        activeFinish: options.activeFinish,
+        sculptOps: options.sculptOps ?? dna.ops,
         pointerNx: 0.5,
         pointerNy: 0.5,
         pointerOver: false,
