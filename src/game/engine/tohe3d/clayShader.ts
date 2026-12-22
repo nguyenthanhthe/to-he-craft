@@ -327,14 +327,14 @@ vec3 sampleStudioEnv(vec3 R, float roughness) {
     : mix(uEnvHorizonColor, uEnvGroundColor, pow(clamp(-dir.y, 0.0, 1.0), 0.75));
 
   // Overhead studio softbox key & back rim softbox, blurred cleanly by roughness
-  float keyFocus = mix(28.0, 3.2, roughness);
-  float rimFocus = mix(18.0, 2.5, roughness);
+  float keyFocus = mix(34.0, 3.6, roughness);
+  float rimFocus = mix(22.0, 2.8, roughness);
   float keyBox = pow(max(dot(dir, normalize(uEnvKeyDir)), 0.0), keyFocus);
   float rimBox = pow(max(dot(dir, normalize(uEnvRimDir)), 0.0), rimFocus);
-  float topStrip = smoothstep(0.35, 0.92, up) * mix(0.32, 0.10, roughness);
+  float topStrip = smoothstep(0.35, 0.92, up) * mix(0.34, 0.11, roughness);
 
-  return (grad + uEnvKeyColor * keyBox * mix(1.45, 0.42, roughness)
-        + uEnvRimColor * rimBox * mix(0.95, 0.28, roughness)
+  return (grad + uEnvKeyColor * keyBox * mix(1.52, 0.44, roughness)
+        + uEnvRimColor * rimBox * mix(1.04, 0.30, roughness)
         + uEnvSkyColor * topStrip) * uEnvIntensity;
 }
 
@@ -383,10 +383,10 @@ void main() {
 
   // 2. Procedural 3D rice-flour micro-grain & hand-kneaded normal perturbation (UV-free)
   float kneadWave = fbm3D(vClayPos * 4.8 + seedOff * 0.5);
-  float flourGrain = noise3D(vClayPos * 36.0 + seedOff * 1.3);
-  float microHeight = kneadWave * 0.015 + flourGrain * 0.0045;
+  float flourGrain = noise3D(vClayPos * 38.0 + seedOff * 1.3);
+  float microHeight = kneadWave * 0.015 + flourGrain * 0.0048;
 
-  // Screen-space derivative tangent-plane normal perturbation
+  // Screen-space derivative tangent-plane normal perturbation + subtle contour cavity accent
   vec3 dPosX = dFdx(vViewPosition);
   vec3 dPosY = dFdy(vViewPosition);
   float dHx = dFdx(microHeight);
@@ -397,13 +397,19 @@ void main() {
   vec3 N = Ngeom;
   if (abs(det) > 1e-6) {
     vec3 surfGrad = sign(det) * (dHx * r1 + dHy * r2);
-    float bumpStrength = mix(0.65, 0.35, uGlaze);
+    float bumpStrength = mix(0.68, 0.36, uGlaze);
     N = normalize(abs(det) * Ngeom - surfGrad * bumpStrength);
   }
 
+  // Subtle screen-space curvature accent keeps sculpted grooves, scales, and limb seams crisp
+  vec3 dNx = dFdx(Ngeom);
+  vec3 dNy = dFdy(Ngeom);
+  float curvatureMag = clamp(length(dNx) + length(dNy), 0.0, 0.65);
+  float cavityShade = 1.0 - smoothstep(0.06, 0.48, curvatureMag) * 0.085;
+
   // Subtle powdery rice-flour dust lift on unglazed clay
-  float flourSpeck = smoothstep(0.76, 0.96, flourGrain) * mix(0.045, 0.012, uGlaze);
-  baseAlbedo = mix(baseAlbedo, vec3(0.98, 0.95, 0.89), flourSpeck);
+  float flourSpeck = smoothstep(0.76, 0.96, flourGrain) * mix(0.042, 0.012, uGlaze);
+  baseAlbedo = mix(baseAlbedo, vec3(0.98, 0.95, 0.89), flourSpeck) * cavityShade;
   #ifdef USE_COLOR
   baseAlbedo *= vColor;
   #endif
@@ -457,7 +463,7 @@ void main() {
         // Dual-lobe specular: base satin clay + clearcoat glaze
         float baseSpec = ggxSpecular(N, L, V, roughness, 0.04);
         float coatSpec = ggxSpecular(Ngeom, L, V, clearcoatRough, 0.04) * uClearcoat;
-        specAccum += directLight.color * (baseSpec * 0.55 + coatSpec * 1.15) * shadow;
+        specAccum += directLight.color * (baseSpec * 0.58 + coatSpec * 1.18) * shadow;
 
         // Thickness-weighted back-lit & wrap subsurface scattering
         vec3 H_sss = normalize(L + N * 0.42);
@@ -485,7 +491,7 @@ void main() {
 
           float baseSpec = ggxSpecular(N, L, V, roughness, 0.04);
           float coatSpec = ggxSpecular(Ngeom, L, V, clearcoatRough, 0.04) * uClearcoat;
-          specAccum += pointLight.color * (baseSpec * 0.50 + coatSpec * 1.05);
+          specAccum += pointLight.color * (baseSpec * 0.52 + coatSpec * 1.08);
 
           vec3 H_sss = normalize(L + N * 0.45);
           float backScatter = pow(clamp(dot(V, -H_sss), 0.0, 1.0), 2.6);
@@ -521,13 +527,13 @@ void main() {
   float fresnelCoat = 0.04 + 0.96 * pow(1.0 - max(dot(Ngeom, V), 0.0), 5.0);
 
   vec3 envBase = sampleStudioEnv(Rworld, roughness) * fresnelBase * mix(0.28, 0.48, uGlaze);
-  vec3 envCoat = sampleStudioEnv(Rworld, clearcoatRough) * fresnelCoat * uClearcoat * 0.82 * mix(vec3(1.0), uFinishTint, uFinishSheen);
+  vec3 envCoat = sampleStudioEnv(Rworld, clearcoatRough) * fresnelCoat * uClearcoat * 0.84 * mix(vec3(1.0), uFinishTint, uFinishSheen);
 
-  // Soft grazing rice-dough sheen + studio finish shimmer + thin-edge translucent rim glow
-  float grazing = pow(1.0 - NdotV, 3.0);
-  vec3 doughSheen = mix(vec3(1.0, 0.97, 0.91), uEnvRimColor, 0.45) * grazing * mix(0.11, 0.06, uGlaze);
+  // Crisp grazing rice-dough silhouette sheen + studio finish shimmer + thin-edge translucent rim glow
+  float grazing = pow(1.0 - NdotV, 3.1);
+  vec3 doughSheen = mix(vec3(1.0, 0.97, 0.91), uEnvRimColor, 0.48) * grazing * mix(0.13, 0.07, uGlaze);
   vec3 finishShimmer = uFinishTint * uFinishSheen * (grazing * 0.34 + fresnelCoat * 0.16);
-  vec3 rimTranslucency = swatchSssTint * uEnvRimColor * grazing * sssMask * 0.36 * uSssWarmth;
+  vec3 rimTranslucency = swatchSssTint * uEnvRimColor * grazing * sssMask * 0.38 * uSssWarmth;
 
   vec3 totalColor = diffuseAccum + indirectDiffuse + specAccum + sssAccum
     + envBase + envCoat + doughSheen + finishShimmer + rimTranslucency

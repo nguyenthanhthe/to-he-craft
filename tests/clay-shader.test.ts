@@ -484,3 +484,50 @@ test('direct 3D part painting: all 8 clay channels carry userData.clayChannel, s
     mats.dispose();
   }
 });
+
+test('milestone 10: soulful layered addClayFace eyes, eyelids, brows & clayShader cavity sharpness', () => {
+  const dna = createDefaultDna({ p1: 'gac', p2: 'hoe', mix: 45, seed: 2026 });
+  const mats = createClayMaterials(dna, false, 'morning');
+  try {
+    // Fragment shader includes screen-space curvature cavity shading for crisp sculpted contours
+    assert.ok(
+      mats.primary.fragmentShader.includes('cavityShade') &&
+        mats.primary.fragmentShader.includes('curvatureMag'),
+      'clay shader must include screen-space contour cavity contrast',
+    );
+
+    const faces = ['smile', 'proud', 'wink', 'awe'] as const;
+    for (const faceId of faces) {
+      const built = buildMascot3D('dragon', faceId, mats);
+      const expectedOpenEyes = faceId === 'wink' ? 1 : 2;
+      assert.equal(
+        built.rigidEyes.length,
+        expectedOpenEyes,
+        `face ${faceId} should expose ${expectedOpenEyes} rigid eye node(s)`,
+      );
+
+      for (const eyeNode of built.rigidEyes) {
+        assert.ok(eyeNode.group.getObjectByName('eye-iris-glow'), `${faceId} eye missing warm iris glow`);
+        assert.ok(
+          eyeNode.group.getObjectByName('eye-catchlight-primary'),
+          `${faceId} eye missing primary catchlight`,
+        );
+        assert.ok(
+          eyeNode.group.getObjectByName('eye-catchlight-secondary'),
+          `${faceId} eye missing secondary bounce catchlight`,
+        );
+        assert.ok(eyeNode.group.getObjectByName('eye-upper-lid'), `${faceId} eye missing sculpted upper lid`);
+      }
+
+      const faceGroup = built.group.getObjectByName('clay-face');
+      assert.ok(faceGroup, `${faceId} missing clay-face group`);
+      assert.ok(faceGroup.getObjectByName('clay-brow-left'), `${faceId} missing left brow`);
+      assert.ok(faceGroup.getObjectByName('clay-brow-right'), `${faceId} missing right brow`);
+      if (faceId === 'wink') {
+        assert.ok(faceGroup.getObjectByName('clay-wink-arc'), 'wink face missing clay-wink-arc');
+      }
+    }
+  } finally {
+    mats.dispose();
+  }
+});

@@ -42,34 +42,77 @@ export function addClayFace(parent: THREE.Group, faceId: FaceId, mats: ClayMater
   faceGroup.userData.nonCarveable = true;
   const rigidEyes: RigidEyeNode[] = [];
 
-  // Glossy black sesame eyes + live 3D expressions
+  const catchlightMat = new THREE.MeshBasicMaterial({ color: '#FFFDF8' });
+  const irisWarmMat = new THREE.MeshStandardMaterial({
+    color: '#5C2C14',
+    roughness: 0.28,
+    metalness: 0.04,
+    emissive: '#3D1A08',
+    emissiveIntensity: 0.28,
+  });
+
+  // Soulful layered sesame eyes + sculpted upper eyelids + expressive brows
   for (const side of [-1, 1]) {
     if (faceId === 'wink' && side === 1) {
-      // Happy curved clay winking arc
+      // Joyful upturned clay wink arc with subtle lash flick
       const wink = new THREE.Mesh(
-        new THREE.TorusGeometry(eyeR * 1.15, eyeR * 0.34, 8, 16, Math.PI),
+        new THREE.TorusGeometry(eyeR * 1.18, eyeR * 0.3, 10, 20, Math.PI),
         mats.eye,
       );
-      wink.position.set(side * eyeSpread, eyeY - eyeR * 0.1, eyeZ + 0.01);
+      wink.name = 'clay-wink-arc';
+      wink.position.set(side * eyeSpread, eyeY - eyeR * 0.12, eyeZ + 0.014);
       faceGroup.add(wink);
+
+      const lash = new THREE.Mesh(
+        new THREE.CapsuleGeometry(eyeR * 0.14, eyeR * 0.36, 4, 8),
+        mats.charcoal,
+      );
+      lash.position.set(side * (eyeSpread + eyeR * 1.16), eyeY + eyeR * 0.04, eyeZ + 0.012);
+      lash.rotation.z = -0.68;
+      faceGroup.add(lash);
     } else {
-      const r = faceId === 'awe' ? eyeR * 1.24 : eyeR;
+      const r = faceId === 'awe' ? eyeR * 1.26 : eyeR * 1.04;
       const anchor: readonly [number, number, number] = [side * eyeSpread, eyeY, eyeZ];
       const eyeGroup = new THREE.Group();
       eyeGroup.name = side < 0 ? 'sesame-eye-left' : 'sesame-eye-right';
       eyeGroup.position.set(anchor[0], anchor[1], anchor[2]);
 
-      const eye = new THREE.Mesh(new THREE.SphereGeometry(r, 16, 14), mats.eye);
-      eye.scale.set(1, 1.06, 0.72);
+      // Glossy obsidian sesame cornea (slightly taller than wide for warm folk charm)
+      const eye = new THREE.Mesh(new THREE.SphereGeometry(r, 20, 16), mats.eye);
+      eye.scale.set(1.0, 1.08, 0.74);
       eyeGroup.add(eye);
 
-      // Tiny bright white clay catchlight speck
-      const glint = new THREE.Mesh(
-        new THREE.SphereGeometry(r * 0.28, 8, 8),
-        new THREE.MeshBasicMaterial({ color: '#FFFFFF' }),
+      // Subtle warm dark-amber lower iris crescent for soulful studio depth
+      const irisGlow = new THREE.Mesh(
+        new THREE.TorusGeometry(r * 0.54, r * 0.15, 8, 16, Math.PI),
+        irisWarmMat,
       );
-      glint.position.set(-r * 0.28, r * 0.32, r * 0.64);
-      eyeGroup.add(glint);
+      irisGlow.name = 'eye-iris-glow';
+      irisGlow.rotation.z = Math.PI;
+      irisGlow.position.set(0, -r * 0.06, r * 0.56);
+      eyeGroup.add(irisGlow);
+
+      // Primary upper-left studio catchlight orb
+      const glintPrimary = new THREE.Mesh(new THREE.SphereGeometry(r * 0.3, 10, 10), catchlightMat);
+      glintPrimary.name = 'eye-catchlight-primary';
+      glintPrimary.position.set(-r * 0.28, r * 0.34, r * 0.66);
+      eyeGroup.add(glintPrimary);
+
+      // Secondary lower-right bounce sparkle for lifelike gaze across all angles
+      const glintSecondary = new THREE.Mesh(new THREE.SphereGeometry(r * 0.14, 8, 8), catchlightMat);
+      glintSecondary.name = 'eye-catchlight-secondary';
+      glintSecondary.position.set(r * 0.24, -r * 0.24, r * 0.64);
+      eyeGroup.add(glintSecondary);
+
+      // Sculpted upper eyelid rim hugging the eye socket for crisp facial framing
+      const eyelid = new THREE.Mesh(
+        new THREE.TorusGeometry(r * 1.06, r * 0.18, 8, 18, Math.PI * 0.92),
+        mats.charcoal,
+      );
+      eyelid.name = 'eye-upper-lid';
+      eyelid.rotation.z = 0.04;
+      eyelid.position.set(0, r * 0.12, r * 0.36);
+      eyeGroup.add(eyelid);
 
       eyeGroup.traverse((child) => {
         child.userData.nonCarveable = true;
@@ -78,34 +121,72 @@ export function addClayFace(parent: THREE.Group, faceId: FaceId, mats: ClayMater
       rigidEyes.push({ group: eyeGroup, anchor });
     }
 
+    // Expressive sculpted clay eyebrows tailored to each FaceId
+    const browLength = faceId === 'proud' ? eyeR * 1.06 : eyeR * 0.84;
+    const browRadius = faceId === 'proud' ? eyeR * 0.22 : eyeR * 0.16;
+    const brow = new THREE.Mesh(
+      new THREE.CapsuleGeometry(browRadius, browLength, 6, 10),
+      mats.charcoal,
+    );
+    brow.name = side < 0 ? 'clay-brow-left' : 'clay-brow-right';
     if (faceId === 'proud') {
-      const brow = new THREE.Mesh(new THREE.CapsuleGeometry(eyeR * 0.24, eyeR * 1.0, 6, 8), mats.charcoal);
       brow.rotation.z = Math.PI * 0.5 - side * 0.28;
-      brow.position.set(side * eyeSpread, eyeY + eyeR * 1.45, eyeZ + 0.02);
-      faceGroup.add(brow);
+      brow.position.set(side * eyeSpread, eyeY + eyeR * 1.48, eyeZ + 0.022);
+    } else if (faceId === 'awe') {
+      brow.rotation.z = Math.PI * 0.5 + side * 0.22;
+      brow.position.set(side * eyeSpread, eyeY + eyeR * 1.72, eyeZ + 0.018);
+    } else if (faceId === 'wink') {
+      const winkLift = side === 1 ? 1.46 : 1.56;
+      brow.rotation.z = Math.PI * 0.5 + side * 0.16;
+      brow.position.set(side * eyeSpread, eyeY + eyeR * winkLift, eyeZ + 0.018);
+    } else {
+      // Gentle arched friendly smile brows
+      brow.rotation.z = Math.PI * 0.5 + side * 0.14;
+      brow.position.set(side * eyeSpread, eyeY + eyeR * 1.44, eyeZ + 0.016);
     }
+    faceGroup.add(brow);
 
-    // Rosy hand-rolled clay cheek dots
-    const cheek = new THREE.Mesh(new THREE.SphereGeometry(eyeR * 1.08, 12, 10), mats.blush);
-    cheek.scale.set(1.25, 0.75, 0.42);
-    cheek.position.set(side * cheekSpread, cheekY, eyeZ - 0.04);
+    // Rosy hand-rolled clay cheek dots (warmer flush, gently flattened into face)
+    const cheek = new THREE.Mesh(new THREE.SphereGeometry(eyeR * 1.12, 14, 12), mats.blush);
+    cheek.scale.set(1.28, 0.72, 0.38);
+    cheek.position.set(side * cheekSpread, cheekY, eyeZ - 0.036);
     faceGroup.add(cheek);
   }
 
-  // Sculpted 3D mouth
+  // Sculpted 3D mouth with expressive depth
   if (faceId === 'awe') {
-    const oMouth = new THREE.Mesh(new THREE.TorusGeometry(eyeR * 0.62, eyeR * 0.24, 8, 16), mats.crimson);
-    oMouth.position.set(0, mouthY, mouthZ);
+    const oMouth = new THREE.Mesh(new THREE.TorusGeometry(eyeR * 0.64, eyeR * 0.24, 10, 20), mats.crimson);
+    oMouth.position.set(0, mouthY, mouthZ + 0.004);
     faceGroup.add(oMouth);
+
+    const mouthHollow = new THREE.Mesh(new THREE.SphereGeometry(eyeR * 0.44, 10, 10), mats.charcoal);
+    mouthHollow.scale.set(1, 1, 0.45);
+    mouthHollow.position.set(0, mouthY, mouthZ - 0.006);
+    faceGroup.add(mouthHollow);
   } else {
-    const smileR = faceId === 'proud' ? eyeR * 1.25 : eyeR * 1.05;
+    const smileR = faceId === 'proud' ? eyeR * 1.28 : eyeR * 1.08;
     const smile = new THREE.Mesh(
-      new THREE.TorusGeometry(smileR, eyeR * 0.26, 8, 18, Math.PI),
+      new THREE.TorusGeometry(smileR, eyeR * 0.24, 10, 20, Math.PI),
       mats.charcoal,
     );
     smile.rotation.z = Math.PI;
-    smile.position.set(0, mouthY + smileR * 0.32, mouthZ);
+    smile.position.set(0, mouthY + smileR * 0.32, mouthZ + 0.004);
     faceGroup.add(smile);
+
+    // Subtle rosy lower-lip smile warmth & tiny corner dimples
+    const lipWarmth = new THREE.Mesh(
+      new THREE.SphereGeometry(eyeR * 0.46, 10, 8),
+      mats.blush,
+    );
+    lipWarmth.scale.set(1.35, 0.56, 0.42);
+    lipWarmth.position.set(0, mouthY - eyeR * 0.34, mouthZ - 0.004);
+    faceGroup.add(lipWarmth);
+
+    for (const side of [-1, 1]) {
+      const dimple = new THREE.Mesh(new THREE.SphereGeometry(eyeR * 0.18, 8, 8), mats.charcoal);
+      dimple.position.set(side * smileR, mouthY + smileR * 0.32, mouthZ + 0.004);
+      faceGroup.add(dimple);
+    }
   }
 
   faceGroup.traverse((child) => {

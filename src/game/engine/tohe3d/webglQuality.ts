@@ -1,9 +1,9 @@
 /**
  * Adaptive WebGL quality tier detection and profile resolution for `ToHe3DStudio`.
  *
- * Mobile / coarse-pointer viewports use a capped pixel ratio (<= 1.25x) and a 512x512
+ * Mobile / coarse-pointer viewports use a capped pixel ratio (<= 1.25x) and a 1024x1024
  * PCF shadow map to cut backing-buffer fill rate by >60% and shadow texels by 75%
- * while preserving full 2x DPR + 1024x1024 PCFSoftShadowMap fidelity on desktop.
+ * while preserving full 2x DPR + crisp 2048x2048 PCFSoftShadowMap studio shadows on desktop.
  */
 
 export type WebGLQualityTier = 'desktop' | 'mobile';
@@ -27,7 +27,7 @@ export const MOBILE_VIEWPORT_MAX_WIDTH = 768;
 const DESKTOP_PROFILE: WebGLQualityProfile = {
   tier: 'desktop',
   maxDpr: 2,
-  shadowMapSize: 1024,
+  shadowMapSize: 2048,
   shadowFilter: 'pcf-soft',
   antialias: true,
 };
@@ -35,7 +35,7 @@ const DESKTOP_PROFILE: WebGLQualityProfile = {
 const MOBILE_PROFILE: WebGLQualityProfile = {
   tier: 'mobile',
   maxDpr: 1.25,
-  shadowMapSize: 512,
+  shadowMapSize: 1024,
   shadowFilter: 'pcf',
   antialias: true,
 };
