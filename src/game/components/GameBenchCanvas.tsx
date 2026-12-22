@@ -33,9 +33,11 @@ import {
 } from '@/atelier/engine/clayPhysics';
 import {
   normalizeGrooveStroke,
+  resolvePrimaryBlend,
   type AccessoryId,
   type FigurineDNA,
   type GrooveStroke,
+  type MascotPartId,
 } from '@/atelier/engine/figurineDna';
 import { mixPigments } from '@/atelier/engine/pigmentRecipes';
 import { foldGain } from '@/game/engine/foldMath';
@@ -98,6 +100,11 @@ interface GameBenchCanvasProps {
   glossLang: GlossLang;
   timeOfDay: FestivalTimeOfDay;
   combActive: boolean;
+  paintActive?: boolean;
+  highlightedPart?: MascotPartId | null;
+  activeDoughRatio?: number;
+  onPaintPart?: (partId: MascotPartId) => void;
+  onHoverPart?: (partId: MascotPartId | null) => void;
   glaze?: boolean;
   allowFlickToPlant?: boolean;
   celebrationTick: number;
@@ -136,6 +143,11 @@ export function GameBenchCanvas({
   glossLang,
   timeOfDay,
   combActive,
+  paintActive = false,
+  highlightedPart = null,
+  activeDoughRatio = 50,
+  onPaintPart,
+  onHoverPart,
   glaze = false,
   allowFlickToPlant = false,
   celebrationTick,
@@ -177,6 +189,11 @@ export function GameBenchCanvas({
   const dyeReadyRef = useRef<boolean>(dyeReady);
   const timeOfDayRef = useRef<FestivalTimeOfDay>(timeOfDay);
   const combRef = useRef<boolean>(combActive);
+  const paintRef = useRef<boolean>(paintActive);
+  const highlightedPartRef = useRef<MascotPartId | null>(highlightedPart);
+  const activeDoughRatioRef = useRef<number>(activeDoughRatio);
+  const onPaintPartRef = useRef(onPaintPart);
+  const onHoverPartRef = useRef(onHoverPart);
   const glazeRef = useRef<boolean>(glaze);
   const mascotPickedRef = useRef<boolean>(mascotPicked);
   const sculptRef = useRef<SculptChallengeState | null>(sculptChallenge);
@@ -243,6 +260,7 @@ export function GameBenchCanvas({
     isCarving: false,
     isKneading: false,
     isOrbiting: false,
+    orbitMoved: false,
   });
 
   const [mixTracker, setMixTracker] = useState<{ tick: number; pct: number }>({
@@ -250,12 +268,17 @@ export function GameBenchCanvas({
     pct: dna.mix,
   });
 
-  const blend = mixPigments(dna.p1, dna.p2, 1);
+  const blend =
+    phase === 'dye'
+      ? mixPigments(dna.p1, dna.p2, activeDoughRatio / 100)
+      : resolvePrimaryBlend(dna, 0.65);
 
   useEffect(() => {
     onAccDropRef.current = onAccDrop;
     onKneadMetricsRef.current = onKneadMetrics;
     onRendererStateChangeRef.current = onRendererStateChange;
+    onPaintPartRef.current = onPaintPart;
+    onHoverPartRef.current = onHoverPart;
     require3DRef.current = require3D;
   });
 
@@ -343,12 +366,15 @@ export function GameBenchCanvas({
     dyeReadyRef.current = dyeReady;
     timeOfDayRef.current = timeOfDay;
     combRef.current = combActive;
+    paintRef.current = paintActive;
+    highlightedPartRef.current = highlightedPart;
+    activeDoughRatioRef.current = activeDoughRatio;
     glazeRef.current = glaze;
     mascotPickedRef.current = mascotPicked;
     sculptRef.current = sculptChallenge;
     showSocketRef.current = showSocketForAcc;
     wakeRef.current?.();
-  }, [combActive, dyeReady, glaze, mascotPicked, sculptChallenge, showSocketForAcc, timeOfDay]);
+  }, [activeDoughRatio, combActive, dyeReady, glaze, highlightedPart, mascotPicked, paintActive, sculptChallenge, showSocketForAcc, timeOfDay]);
 
   useEffect(() => {
     if (resetSimTick === 0) return;
@@ -370,14 +396,14 @@ export function GameBenchCanvas({
   useEffect(() => {
     if (popTick === 0) return;
     triggerClaySnapPop(simRef.current, 1.15);
-    const b = mixPigments(dnaRef.current.p1, dnaRef.current.p2, 1);
+    const b = resolvePrimaryBlend(dnaRef.current, 0.65);
     spawnCelebrationBurst(simRef.current, b.hex, '#F59E0B');
     wakeRef.current?.();
   }, [popTick]);
 
   useEffect(() => {
     if (celebrationTick === 0) return;
-    const b = mixPigments(dnaRef.current.p1, dnaRef.current.p2, 1);
+    const b = resolvePrimaryBlend(dnaRef.current, 0.65);
     spawnCelebrationBurst(simRef.current, b.hex, '#F59E0B');
     whistlePulseRef.current = 1;
     viewRef.current.yawVel = 2.4; // celebratory gentle 3D spin!
@@ -598,6 +624,8 @@ export function GameBenchCanvas({
             flickOffset: launchRef.current.offset / Math.max(1, height),
             showSocketForAcc: curPhase === 'style' ? showSocketRef.current : null,
             dragPreviewAcc: curPhase === 'style' ? dragPreviewRef.current : null,
+            activeDoughRatio: activeDoughRatioRef.current,
+            highlightedPart: curPhase === 'style' && paintRef.current ? highlightedPartRef.current : null,
           },
           timeSec,
         );
@@ -762,6 +790,7 @@ export function GameBenchCanvas({
       isCarving: curPhase === 'style' && combRef.current,
       isKneading: curPhase === 'dye' && dyeReadyRef.current,
       isOrbiting: (curPhase === 'style' && !combRef.current) || curPhase === 'serve',
+      orbitMoved: false,
     };
 
     if (curPhase === 'dye' && dyeReadyRef.current) {
@@ -773,7 +802,7 @@ export function GameBenchCanvas({
       kneadSampleRef.current.lastX = x;
       kneadSampleRef.current.lastY = y;
       kneadSampleRef.current.hasDir = false;
-      const accentHex = mixPigments(dnaRef.current.p1, dnaRef.current.p2, 1).highlightHex;
+      const accentHex = mixPigments(dnaRef.current.p1, dnaRef.current.p2, activeDoughRatioRef.current / 100).highlightHex;
       applyPointerImpulse(simRef.current, nx, ny, 0.08, -0.05, accentHex);
       pushPointerTrail(simRef.current, x / w, y / h, accentHex);
       sounds?.playGameSfx('sfx-clay-squish', 0.55, 80);
@@ -788,9 +817,20 @@ export function GameBenchCanvas({
   const handlePointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
     if (require3DRef.current && rendererStateRef.current !== 'active') return;
     const p = ptrRef.current;
-    if (!p.active || p.id !== e.pointerId) return;
     const { x, y, w, h } = toLocal(e);
     const curPhase = phaseRef.current;
+
+    // Desktop hover preview while Clay Paint tool is active (no button pressed)
+    if (!p.active) {
+      if (curPhase === 'style' && paintRef.current && e.pointerType === 'mouse' && w > 0 && h > 0) {
+        const hit = studioRef.current?.pickMascotPart(x / w, y / h) ?? null;
+        if (hit !== highlightedPartRef.current) {
+          onHoverPartRef.current?.(hit);
+        }
+      }
+      return;
+    }
+    if (p.id !== e.pointerId) return;
     const dx = x - p.lastX;
     const dy = y - p.lastY;
 
@@ -811,7 +851,7 @@ export function GameBenchCanvas({
           )
         : foldGain(dx, dy, rad, KNEAD_GAIN);
       if (gain > 0) {
-        const accentHex = mixPigments(dnaRef.current.p1, dnaRef.current.p2, 1).highlightHex;
+        const accentHex = mixPigments(dnaRef.current.p1, dnaRef.current.p2, activeDoughRatioRef.current / 100).highlightHex;
         const prevProg = simRef.current.kneadProgress;
         applyPointerImpulse(simRef.current, nx, ny, (dx / Math.max(1, w)) * 6, (dy / Math.max(1, h)) * 6, accentHex);
         simRef.current.kneadProgress = Math.min(1, prevProg + gain);
@@ -842,7 +882,7 @@ export function GameBenchCanvas({
       }
 
       if (Math.hypot(x - p.lastTrailX, y - p.lastTrailY) >= 8) {
-        pushPointerTrail(simRef.current, x / w, y / h, mixPigments(dnaRef.current.p1, dnaRef.current.p2, 1).highlightHex);
+        pushPointerTrail(simRef.current, x / w, y / h, mixPigments(dnaRef.current.p1, dnaRef.current.p2, activeDoughRatioRef.current / 100).highlightHex);
         p.lastTrailX = x;
         p.lastTrailY = y;
       }
@@ -870,10 +910,15 @@ export function GameBenchCanvas({
       p.carveCurX = x;
       p.carveCurY = y;
     } else if (p.isOrbiting) {
-      // Smooth 360° interactive 3D turntable rotation!
-      viewRef.current.yaw += (dx / Math.max(1, w)) * 5.2;
-      viewRef.current.yawVel = (dx / Math.max(1, w)) * 18;
-      viewRef.current.pitch = Math.max(-0.28, Math.min(0.28, viewRef.current.pitch + (dy / Math.max(1, h)) * 1.4));
+      // Disambiguate tap-to-paint from drag-to-orbit: require >= 10px drag before orbiting in Paint mode
+      const distFromStart = Math.hypot(x - p.startX, y - p.startY);
+      if (!paintRef.current || p.orbitMoved || distFromStart >= 10) {
+        p.orbitMoved = true;
+        // Smooth 360° interactive 3D turntable rotation!
+        viewRef.current.yaw += (dx / Math.max(1, w)) * 5.2;
+        viewRef.current.yawVel = (dx / Math.max(1, w)) * 18;
+        viewRef.current.pitch = Math.max(-0.28, Math.min(0.28, viewRef.current.pitch + (dy / Math.max(1, h)) * 1.4));
+      }
     }
 
     p.lastX = x;
@@ -885,7 +930,9 @@ export function GameBenchCanvas({
     const p = ptrRef.current;
     if (!p.active || p.id !== e.pointerId) return;
     p.active = false;
+    const wasOrbitMoved = p.orbitMoved;
     p.isOrbiting = false;
+    p.orbitMoved = false;
     e.currentTarget.releasePointerCapture?.(e.pointerId);
     const { x, y, w, h } = toLocal(e);
     const curPhase = phaseRef.current;
@@ -937,6 +984,21 @@ export function GameBenchCanvas({
       }
       wakeRef.current?.();
       return;
+    }
+
+    // Tap-to-paint raycast when Clay Paint tool is active and gesture stayed within tap threshold
+    if (curPhase === 'style' && paintRef.current && !combRef.current) {
+      const dist = Math.hypot(x - p.startX, y - p.startY);
+      const elapsedMs = performance.now() - p.startTime;
+      if (!wasOrbitMoved && dist < 10 && elapsedMs < 450 && w > 0 && h > 0) {
+        const hitPart = studioRef.current?.pickMascotPart(x / w, y / h) ?? null;
+        if (hitPart) {
+          onPaintPartRef.current?.(hitPart);
+          triggerClaySnapPop(simRef.current, 1.0);
+          wakeRef.current?.();
+          return;
+        }
+      }
     }
 
     if (allowFlickToPlant && onFlickPlant && curPhase === 'style' && !combRef.current) {
@@ -1018,13 +1080,22 @@ export function GameBenchCanvas({
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
         onPointerCancel={handlePointerCancel}
+        onPointerLeave={() => {
+          if (paintRef.current && highlightedPartRef.current) {
+            onHoverPartRef.current?.(null);
+          }
+        }}
         onLostPointerCapture={(e) => {
           if (ptrRef.current.active && ptrRef.current.id === e.pointerId) handlePointerCancel(e);
         }}
         data-testid="bench-canvas"
         className={cn(
           'clay-canvas-surface relative z-10 block h-full w-full touch-none',
-          interactive ? 'cursor-grab active:cursor-grabbing' : 'pointer-events-none cursor-default',
+          interactive
+            ? paintActive && phase === 'style'
+              ? 'cursor-crosshair active:cursor-grabbing'
+              : 'cursor-grab active:cursor-grabbing'
+            : 'pointer-events-none cursor-default',
         )}
       />
 

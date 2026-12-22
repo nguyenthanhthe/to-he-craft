@@ -4,8 +4,14 @@
  * so every figurine shares one unified tactile hand-sculpted material world.
  */
 import * as THREE from 'three';
-import type { FigurineDNA } from '@/atelier/engine/figurineDna';
-import { getPigmentMeta, mixPigments } from '@/atelier/engine/pigmentRecipes';
+import {
+  MASCOT_PART_IDS,
+  resolvePartBlend,
+  resolvePrimaryBlend,
+  type FigurineDNA,
+  type MascotPartId,
+} from '@/atelier/engine/figurineDna';
+import { getPigmentMeta } from '@/atelier/engine/pigmentRecipes';
 
 export interface ClayMaterialSet {
   primary: THREE.MeshPhysicalMaterial;
@@ -23,6 +29,7 @@ export interface ClayMaterialSet {
   wood: THREE.MeshStandardMaterial;
   fur: THREE.MeshStandardMaterial;
   paper: THREE.MeshStandardMaterial;
+  partOverrides: Partial<Record<MascotPartId, THREE.MeshPhysicalMaterial>>;
   dispose: () => void;
 }
 
@@ -43,8 +50,9 @@ function mulberry(seed: number): () => number {
 }
 
 /** Subtle organic satin rice-dough bump map (micro-grain + hand-rolled warmth). */
-export function getClayBumpTexture(): THREE.CanvasTexture {
+export function getClayBumpTexture(): THREE.CanvasTexture | null {
   if (cachedClayBump) return cachedClayBump;
+  if (typeof document === 'undefined') return null;
   const size = 256;
   const canvas = document.createElement('canvas');
   canvas.width = size;
@@ -86,8 +94,9 @@ export function getClayBumpTexture(): THREE.CanvasTexture {
 }
 
 /** Fibrous honey-bamboo shaft texture with subtle horizontal bamboo node rings. */
-export function getBambooTexture(): THREE.CanvasTexture {
+export function getBambooTexture(): THREE.CanvasTexture | null {
   if (cachedBambooTex) return cachedBambooTex;
+  if (typeof document === 'undefined') return null;
   const w = 128;
   const h = 256;
   const canvas = document.createElement('canvas');
@@ -168,8 +177,9 @@ export function getWovenTrayTexture(): THREE.CanvasTexture {
 }
 
 /** Sunlit woven palm-leaf texture for the 3D Nón Lá cone. */
-export function getStrawWeaveTexture(): THREE.CanvasTexture {
+export function getStrawWeaveTexture(): THREE.CanvasTexture | null {
   if (cachedStrawTex) return cachedStrawTex;
+  if (typeof document === 'undefined') return null;
   const w = 256;
   const h = 256;
   const canvas = document.createElement('canvas');
@@ -207,8 +217,9 @@ export function getStrawWeaveTexture(): THREE.CanvasTexture {
 }
 
 /** Warm handcrafted wooden craft table grain texture. */
-export function getWoodTableTexture(): THREE.CanvasTexture {
+export function getWoodTableTexture(): THREE.CanvasTexture | null {
   if (cachedWoodTex) return cachedWoodTex;
+  if (typeof document === 'undefined') return null;
   const size = 256;
   const canvas = document.createElement('canvas');
   canvas.width = size;
@@ -315,7 +326,7 @@ export function paintMarbledDoughCanvas(
  */
 export function createClayMaterials(dna: FigurineDNA, glaze = false): ClayMaterialSet {
   const bump = getClayBumpTexture();
-  const blend = mixPigments(dna.p1, dna.p2, Math.max(0.65, dna.mix / 100));
+  const blend = resolvePrimaryBlend(dna, 0.65);
   const p2Meta = getPigmentMeta(dna.p2);
 
   const primaryCol = new THREE.Color(blend.hex);
@@ -357,6 +368,16 @@ export function createClayMaterials(dna: FigurineDNA, glaze = false): ClayMateri
   const jade = makeClay('#2D9A61', 0.0);
   const navy = makeClay('#243354', 0.06);
   const charcoal = makeClay('#2B2626', 0.06);
+
+  const partOverrides: Partial<Record<MascotPartId, THREE.MeshPhysicalMaterial>> = {};
+  if (dna.v === 2) {
+    for (const partId of MASCOT_PART_IDS) {
+      const partBlend = resolvePartBlend(dna, partId);
+      if (partBlend) {
+        partOverrides[partId] = makeClay(partBlend.hex, partId === 'accent' ? -0.02 : 0);
+      }
+    }
+  }
 
   const gold = new THREE.MeshStandardMaterial({
     color: '#F3B63A',
@@ -424,6 +445,7 @@ export function createClayMaterials(dna: FigurineDNA, glaze = false): ClayMateri
     wood,
     fur,
     paper,
+    ...Object.values(partOverrides).filter((m): m is THREE.MeshPhysicalMaterial => Boolean(m)),
   ];
 
   return {
@@ -442,6 +464,7 @@ export function createClayMaterials(dna: FigurineDNA, glaze = false): ClayMateri
     wood,
     fur,
     paper,
+    partOverrides,
     dispose: () => {
       for (const m of all) m.dispose();
     },

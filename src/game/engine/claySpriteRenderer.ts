@@ -17,6 +17,7 @@
 import type { ClaySimState } from '@/atelier/engine/clayPhysics';
 import {
   mulberry32,
+  resolvePrimaryBlend,
   type AccessoryId,
   type FaceId,
   type FigurineDNA,
@@ -635,8 +636,11 @@ function getLowerClayMask(
 }
 
 function getFigureBlend(dna: FigurineDNA): { blend: PigmentBlendResult; isRawWhite: boolean } {
-  const isRawWhite = dna.p1 === 'rice' && dna.p2 === 'rice';
-  return { blend: mixPigments(dna.p1, dna.p2, Math.max(0.55, dna.mix / 100)), isRawWhite };
+  const isRawWhite =
+    dna.v === 2
+      ? dna.palette.length === 1 && dna.palette[0][0] === 'rice' && dna.palette[0][1] === 'rice'
+      : dna.p1 === 'rice' && dna.p2 === 'rice';
+  return { blend: resolvePrimaryBlend(dna, 0.55), isRawWhite };
 }
 
 /** Visible clay colour of a tinted sprite, sampled once from its body pixels (for dough lumps / patches). */
@@ -1540,7 +1544,7 @@ function paintTactileDough({ layout, timeSec, sim, dna, timeOfDay }: DoughPaintI
   // Rice-dough base keeps every dye slightly creamy & handmade
   const p1 = { hex: pastel(p1Raw.hex), highlightHex: pastel(p1Raw.highlightHex, 0.1), shadowHex: pastel(p1Raw.shadowHex, 0.08) };
   const p2 = { hex: pastel(p2Raw.hex), highlightHex: pastel(p2Raw.highlightHex, 0.1), shadowHex: pastel(p2Raw.shadowHex, 0.08) };
-  const final = dna ? mixPigments(dna.p1, dna.p2, 1) : mixPigments('rice', 'rice', 1);
+  const final = dna ? resolvePrimaryBlend(dna, 1) : mixPigments('rice', 'rice');
   const live = {
     hex: interpolateHex(p1.hex, pastel(final.hex), progress),
     highlightHex: interpolateHex(p1.highlightHex, pastel(final.highlightHex, 0.1), progress),

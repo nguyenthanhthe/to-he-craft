@@ -47,6 +47,8 @@ import {
   createDefaultDna,
   FACE_IDS,
   FOLK_BASE_IDS,
+  resolvePrimaryBlend,
+  serializeFigurineDna,
   type AtelierLangId,
 } from '@/atelier/engine/figurineDna';
 import {
@@ -57,11 +59,12 @@ import {
   preloadSpriteKeys,
   renderIllustratedFigurine,
 } from '@/game/engine/claySpriteRenderer';
+import { renderToHe3DSnapshot } from '@/game/engine/tohe3d/ToHe3DScene';
 import { playStageArrival } from '@/atelier/engine/folkAudio';
 import { playNativeVoice } from '@/game/audio/soundEngine';
 import { GAME_LANG_PROFILES } from '@/game/data/lexicon';
 import { fireHeritageConfetti } from '@/game/engine/confettiBurst';
-import { mixPigments, PIGMENT_IDS } from '@/atelier/engine/pigmentRecipes';
+import { PIGMENT_IDS } from '@/atelier/engine/pigmentRecipes';
 import {
   clearLocalWall,
   computeStageCanvasDpr,
@@ -200,6 +203,7 @@ export function StageWallView() {
   const burstTimersRef = useRef<number[]>([]);
   const burstWaveRef = useRef<number>(0);
   const wakeRenderRef = useRef<((immediate?: boolean) => void) | null>(null);
+  const v2SnapCacheRef = useRef<Map<string, HTMLCanvasElement | null>>(new Map());
 
   const clearPendingBursts = useCallback(() => {
     for (const id of burstTimersRef.current) {
@@ -696,16 +700,46 @@ export function StageWallView() {
           const scale = 0.72 + landT * 0.28;
           const w = figSize * scale;
           const h = figSize * 1.15 * scale;
-          renderIllustratedFigurine(
-            ctx,
-            p.entry.dna,
-            { x: x - w * 0.5, y: y - h * 0.64, w, h },
-            {
-              timeSec: figTimeSec,
-              bounce: settleBounce * 0.85,
-              whistlePulse: settleBounce,
-            },
-          );
+          const hasV2CustomParts =
+            p.entry.dna.v === 2 &&
+            (Object.keys(p.entry.dna.parts).length > 0 ||
+              (p.entry.dna.palette[0] && p.entry.dna.palette[0][2] !== 50));
+          let drewV2Snap = false;
+          if (hasV2CustomParts) {
+            const snapKey = serializeFigurineDna(p.entry.dna);
+            let snap = v2SnapCacheRef.current.get(snapKey);
+            if (snap === undefined) {
+              snap = renderToHe3DSnapshot(p.entry.dna, {
+                size: 192,
+                transparentBg: true,
+                yaw: 0.14,
+              });
+              if (v2SnapCacheRef.current.size >= 64) {
+                const oldestKey = v2SnapCacheRef.current.keys().next().value;
+                if (oldestKey) v2SnapCacheRef.current.delete(oldestKey);
+              }
+              v2SnapCacheRef.current.set(snapKey, snap);
+            }
+            if (snap) {
+              const snapSize = Math.max(w, h);
+              ctx.save();
+              ctx.drawImage(snap, x - snapSize * 0.5, y - snapSize * 0.62, snapSize, snapSize);
+              ctx.restore();
+              drewV2Snap = true;
+            }
+          }
+          if (!drewV2Snap) {
+            renderIllustratedFigurine(
+              ctx,
+              p.entry.dna,
+              { x: x - w * 0.5, y: y - h * 0.64, w, h },
+              {
+                timeSec: figTimeSec,
+                bounce: settleBounce * 0.85,
+                whistlePulse: settleBounce,
+              },
+            );
+          }
         }
       }
 
@@ -1024,7 +1058,7 @@ export function StageWallView() {
           const spotLang = getUlisLangMeta(spotlightEntry.lang);
           const spotBase = getFolkBaseMeta(spotlightEntry.dna.baseId);
           const spotAcc = getAccessoryMeta(spotlightEntry.dna.accId);
-          const spotBlend = mixPigments(spotlightEntry.dna.p1, spotlightEntry.dna.p2, 1);
+          const spotBlend = resolvePrimaryBlend(spotlightEntry.dna, 1);
           return (
             <div
               key={spotlightEntry.id}

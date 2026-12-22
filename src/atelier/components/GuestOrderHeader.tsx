@@ -468,7 +468,7 @@ export function GuestOrderHeader({
     mood ?? (celebrating ? 'celebrating' : 'listening');
 
   const langMeta = getUlisLangMeta(order.lang);
-  const targetBlend = mixPigments(order.targetP1, order.targetP2, 1);
+  const targetBlend = mixPigments(order.targetP1, order.targetP2);
   const targetBase = getFolkBaseMeta(order.targetBaseId);
   const targetAcc = getAccessoryMeta(order.targetAccId);
 

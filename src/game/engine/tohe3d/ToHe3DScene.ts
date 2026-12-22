@@ -10,7 +10,12 @@
  *    physically attached 3D accessories + 3D carved comb grooves + interactive 360° turntable!
  */
 import * as THREE from 'three';
-import type { AccessoryId, FigurineDNA } from '@/atelier/engine/figurineDna';
+import {
+  MASCOT_PART_IDS,
+  type AccessoryId,
+  type FigurineDNA,
+  type MascotPartId,
+} from '@/atelier/engine/figurineDna';
 import { getPigmentMeta, mixPigments } from '@/atelier/engine/pigmentRecipes';
 import type { CraftPhase, FestivalTimeOfDay } from '@/game/engine/craftLoopEngine';
 import {
@@ -63,6 +68,10 @@ export interface Scene3DState {
   /** Glowing magnetic socket halo */
   showSocketForAcc: Exclude<AccessoryId, 'none'> | null;
   dragPreviewAcc: DragPreview3D | null;
+  /** Optional custom pigment ratio 0..100 for Phase 1 live dough preview (default 50 = curated midpoint) */
+  activeDoughRatio?: number;
+  /** Semantic mascot part zone highlighted during hover/focus/paint */
+  highlightedPart?: MascotPartId | null;
 }
 
 function disposeObjectTree(root: THREE.Object3D): void {
@@ -104,6 +113,7 @@ export class ToHe3DStudio {
   private lanternPropsGroup: THREE.Group;
 
   private activeClayMats: ClayMaterialSet | null = null;
+  private activeMascotGroup: THREE.Group | null = null;
   private activeSkewer: SkewerAssembly | null = null;
   private activeSockets: MascotSockets | null = null;
   private activePreviewGroup: THREE.Group | null = null;
@@ -112,6 +122,11 @@ export class ToHe3DStudio {
   private lastDoughPaintKey = '';
   private lastAtmo: FestivalTimeOfDay | null = null;
   private bgTextures: Partial<Record<FestivalTimeOfDay, THREE.CanvasTexture>> = {};
+  private raycaster = new THREE.Raycaster();
+  private pointerNdc = new THREE.Vector2();
+  private highlightedPartId: MascotPartId | null = null;
+  private highlightOriginals = new Map<THREE.Mesh, THREE.Material | THREE.Material[]>();
+  private highlightClones: THREE.Material[] = [];
   private disposed = false;
 
   constructor(canvas: HTMLCanvasElement) {
@@ -566,11 +581,74 @@ export class ToHe3DStudio {
     }
   }
 
+  private clearPartHighlight(): void {
+    for (const [mesh, origMat] of this.highlightOriginals.entries()) {
+      mesh.material = origMat;
+    }
+    this.highlightOriginals.clear();
+    for (const m of this.highlightClones) m.dispose();
+    this.highlightClones = [];
+    this.highlightedPartId = null;
+  }
+
+  private syncPartHighlight(partId: MascotPartId | null, timeSec: number): void {
+    if (partId !== this.highlightedPartId) {
+      this.clearPartHighlight();
+      this.highlightedPartId = partId;
+      if (partId && this.activeMascotGroup) {
+        this.activeMascotGroup.traverse((obj) => {
+          const mesh = obj as THREE.Mesh;
+          if (!mesh.isMesh || mesh.userData?.partId !== partId) return;
+          if (Array.isArray(mesh.material)) return;
+          const clone = mesh.material.clone();
+          if ('emissive' in clone) {
+            (clone as THREE.MeshStandardMaterial).emissive = new THREE.Color('#F59E0B');
+            (clone as THREE.MeshStandardMaterial).emissiveIntensity = 0.24;
+          }
+          this.highlightOriginals.set(mesh, mesh.material);
+          this.highlightClones.push(clone);
+          mesh.material = clone;
+        });
+      }
+    }
+    if (this.highlightedPartId && this.highlightClones.length > 0) {
+      const pulse = 0.20 + Math.sin(timeSec * 7.5) * 0.08;
+      for (const m of this.highlightClones) {
+        if ('emissiveIntensity' in m) {
+          (m as THREE.MeshStandardMaterial).emissiveIntensity = pulse;
+        }
+      }
+    }
+  }
+
+  /** Raycast normalized [0..1] canvas coordinates against tagged 3D mascot sub-parts. */
+  pickMascotPart(nx: number, ny: number): MascotPartId | null {
+    if (this.disposed || !this.activeMascotGroup || !this.figurinePivot.visible) return null;
+    if (!Number.isFinite(nx) || !Number.isFinite(ny)) return null;
+    this.pointerNdc.set(nx * 2 - 1, -(ny * 2 - 1));
+    this.scene.updateMatrixWorld(true);
+    this.raycaster.setFromCamera(this.pointerNdc, this.camera);
+    const hits = this.raycaster.intersectObjects(this.activeMascotGroup.children, true);
+    for (const hit of hits) {
+      const partId = hit.object.userData?.partId as MascotPartId | undefined;
+      if (partId && (MASCOT_PART_IDS as readonly string[]).includes(partId)) {
+        return partId;
+      }
+    }
+    return null;
+  }
+
   private syncFigurineModel(dna: FigurineDNA, glaze: boolean): void {
     const groovesKey = dna.grooves.map((g) => g.join(',')).join(';');
-    const key = `${dna.baseId}|${dna.p1}|${dna.p2}|${Math.round(dna.mix / 5)}|${dna.faceId}|${dna.accId}|${glaze ? 1 : 0}|${groovesKey}`;
+    const v2Key =
+      dna.v === 2
+        ? `${dna.palette.map((s) => s.join(',')).join(';')}|${MASCOT_PART_IDS.map((id) => `${id}:${dna.parts[id] ?? ''}`).join(',')}`
+        : 'v1';
+    const key = `${dna.v}|${dna.baseId}|${dna.p1}|${dna.p2}|${Math.round(dna.mix / 5)}|${dna.faceId}|${dna.accId}|${glaze ? 1 : 0}|${groovesKey}|${v2Key}`;
     if (key === this.lastModelKey) return;
     this.lastModelKey = key;
+
+    this.clearPartHighlight();
 
     // Clear previous figurine meshes cleanly (keep socketRing)
     const toRemove = this.figurinePivot.children.filter((c) => c !== this.socketRing && c !== this.activePreviewGroup);
@@ -588,6 +666,7 @@ export class ToHe3DStudio {
     this.figurinePivot.add(skewer.group);
 
     const mascot = buildMascot3D(dna.baseId, dna.faceId, mats);
+    this.activeMascotGroup = mascot.group;
     this.activeSockets = mascot.sockets;
     this.figurinePivot.add(mascot.group);
 
@@ -722,8 +801,9 @@ export class ToHe3DStudio {
       // Update dynamic swirling marbled texture on the 3D rice dough
       const p1Hex = getPigmentMeta(state.dna.p1).hex;
       const p2Hex = getPigmentMeta(state.dna.p2).hex;
-      const blendHex = mixPigments(state.dna.p1, state.dna.p2, 1).hex;
-      const paintKey = `${p1Hex}|${p2Hex}|${Math.round(state.dna.mix / 2)}|${Math.round(state.swirlAngle * 10)}`;
+      const ratioPct = state.activeDoughRatio ?? 50;
+      const blendHex = mixPigments(state.dna.p1, state.dna.p2, ratioPct / 100).hex;
+      const paintKey = `${p1Hex}|${p2Hex}|${ratioPct}|${Math.round(state.dna.mix / 2)}|${Math.round(state.swirlAngle * 10)}`;
       if (paintKey !== this.lastDoughPaintKey) {
         this.lastDoughPaintKey = paintKey;
         paintMarbledDoughCanvas(this.doughCanvas, p1Hex, p2Hex, blendHex, state.dna.mix, state.swirlAngle);
@@ -763,6 +843,7 @@ export class ToHe3DStudio {
       this.figurinePivot.visible = true;
       this.syncFigurineModel(state.dna, state.glaze);
       this.syncDragPreview(state.dragPreviewAcc);
+      this.syncPartHighlight(state.highlightedPart ?? null, timeSec);
 
       // Smooth sculpt morph scale during Phase 2 before final step finishes
       const morphT = isMorphingSculpt
@@ -833,6 +914,7 @@ export class ToHe3DStudio {
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
+    this.clearPartHighlight();
     this.activeClayMats?.dispose();
     for (const tex of Object.values(this.bgTextures)) tex?.dispose();
     this.doughTexture.dispose();

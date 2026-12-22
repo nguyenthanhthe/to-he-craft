@@ -140,7 +140,7 @@ export function ClayBenchCanvas({
     tick: resetSimTick,
     pct: dna.mix,
   });
-  const blend = mixPigments(dna.p1, dna.p2, 1);
+  const blend = mixPigments(dna.p1, dna.p2);
 
   useEffect(() => {
     dnaRef.current = dna;
@@ -194,7 +194,7 @@ export function ClayBenchCanvas({
   // Celebration confetti + whistle soundwave pulse
   useEffect(() => {
     if (celebrationTick === 0) return;
-    const currentBlend = mixPigments(dnaRef.current.p1, dnaRef.current.p2, 1);
+    const currentBlend = mixPigments(dnaRef.current.p1, dnaRef.current.p2);
     spawnCelebrationBurst(simRef.current, currentBlend.hex, currentBlend.highlightHex);
     whistlePulseRef.current = 1;
     wobbleRef.current = 0.8;
@@ -465,7 +465,7 @@ export function ClayBenchCanvas({
   );
 
   const handleQuickKnead = useCallback(() => {
-    const b = mixPigments(dnaRef.current.p1, dnaRef.current.p2, 1);
+    const b = mixPigments(dnaRef.current.p1, dnaRef.current.p2);
     applyAutoKneadBurst(simRef.current, b.highlightHex);
     playClaySquish(0.8);
     wakeBenchRef.current?.();
@@ -530,7 +530,7 @@ export function ClayBenchCanvas({
       const baseR = Math.min(w, h) * 0.285;
       const nx = (x - w * 0.5) / baseR;
       const ny = (y - h * 0.5) / baseR;
-      const b = mixPigments(dnaRef.current.p1, dnaRef.current.p2, 1);
+      const b = mixPigments(dnaRef.current.p1, dnaRef.current.p2);
       applyPointerImpulse(simRef.current, nx, ny, 0, 0, b.highlightHex);
       if (w > 0 && h > 0) {
         pushPointerTrail(simRef.current, x / w, y / h, b.highlightHex, 7.2, 0.34);
@@ -578,7 +578,7 @@ export function ClayBenchCanvas({
       const ny = (y - h * 0.5) / baseR;
       const vx = ((x - p.lastX) / baseR) / dt;
       const vy = ((y - p.lastY) / baseR) / dt;
-      const b = mixPigments(dnaRef.current.p1, dnaRef.current.p2, 1);
+      const b = mixPigments(dnaRef.current.p1, dnaRef.current.p2);
       applyPointerImpulse(simRef.current, nx, ny, vx * 0.18, vy * 0.18, b.highlightHex);
       if (w > 0 && h > 0 && Math.hypot(x - p.lastTrailX, y - p.lastTrailY) >= 8) {
         pushPointerTrail(simRef.current, x / w, y / h, b.highlightHex, 7.2, 0.34);

@@ -126,7 +126,7 @@ export function CraftControlsTray({
   onResetStageExpress,
 }: CraftControlsTrayProps) {
   const copy = getAtelierCopy(locale);
-  const blend = mixPigments(dna.p1, dna.p2, 1);
+  const blend = mixPigments(dna.p1, dna.p2);
   const p1Meta = getPigmentMeta(dna.p1);
   const p2Meta = getPigmentMeta(dna.p2);
 

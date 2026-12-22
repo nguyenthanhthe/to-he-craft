@@ -50,6 +50,10 @@ import { scoreSpokenMatch } from '@/game/audio/voiceCoach';
 import { getCulturalBridge } from '@/game/data/culturalBridges';
 import { getUiStrings, UI_STRINGS } from '@/game/data/uiStrings';
 import { getUiStringsV6, UI_STRINGS_V6 } from '@/game/data/uiStringsV6';
+import { CLAY_PAINT_STRINGS } from '@/game/data/clayPaintStrings';
+import * as THREE from 'three';
+import { createClayMaterials } from '@/game/engine/tohe3d/clayMaterials';
+import { buildMascot3D } from '@/game/engine/tohe3d/mascots3d';
 
 import {
   FOLK_PIGMENTS,
@@ -86,15 +90,22 @@ import { wrapTextByWidth } from '@/atelier/engine/postcardExporter';
 import {
   ACCESSORY_IDS,
   FOLK_BASE_IDS,
+  MASCOT_PART_IDS,
   MAX_DNA_BYTES,
+  MAX_DNA_V2_BYTES,
   createDefaultDna,
   mulberry32,
   normalizeGrooveStroke,
   parseFigurineDna,
+  resolvePartBlend,
+  resolvePrimaryBlend,
   serializeFigurineDna,
+  utf8ByteLength,
   validateStrictDnaPayload,
   type AccessoryId,
+  type FigurineDNAv2,
   type GrooveStroke,
+  type MascotPartId,
 } from '@/atelier/engine/figurineDna';
 import {
   CLAY_NODE_COUNT,
@@ -2632,3 +2643,287 @@ test('root layout stays store-free and each real entry point mounts StoreHydrato
     );
   }
 });
+
+test('continuous pigment ratio mixing interpolates p1 -> midpoint -> p2 with order symmetry', () => {
+  const pureA = mixPigments('gac', 'hoe', 0);
+  const q1 = mixPigments('gac', 'hoe', 0.25);
+  const mid = mixPigments('gac', 'hoe', 0.5);
+  const defaultMid = mixPigments('gac', 'hoe');
+  const q3 = mixPigments('gac', 'hoe', 0.75);
+  const pureB = mixPigments('gac', 'hoe', 1);
+
+  assert.equal(pureA.hex, '#E11D48');
+  assert.equal(mid.hex, '#F97316');
+  assert.deepEqual(mid, defaultMid);
+  assert.equal(pureB.hex, '#EAB308');
+
+  // Intermediate ratios produce distinct colors from endpoints and midpoint
+  assert.notEqual(q1.hex, pureA.hex);
+  assert.notEqual(q1.hex, mid.hex);
+  assert.notEqual(q3.hex, mid.hex);
+  assert.notEqual(q3.hex, pureB.hex);
+
+  // Order symmetry: mixPigments(a, b, t) === mixPigments(b, a, 1 - t)
+  for (const t of [0, 0.25, 0.5, 0.75, 1]) {
+    assert.equal(
+      mixPigments('gac', 'cham', t).hex,
+      mixPigments('cham', 'gac', 1 - t).hex,
+      `Expected symmetric hex at ratio=${t}`,
+    );
+  }
+});
+
+test('FigurineDNA v2 round-trip, byte budget (<=640B), strict validation, and wall API guardrails', () => {
+  const maxGrooves: GrooveStroke[] = [
+    [255, 255, 255, 255],
+    [255, 255, 255, 255],
+    [255, 255, 255, 255],
+    [255, 255, 255, 255],
+    [255, 255, 255, 255],
+    [255, 255, 255, 255],
+  ];
+  const worstCaseV2: FigurineDNAv2 = {
+    v: 2,
+    baseId: 'dragonfly',
+    p1: 'nhonoi',
+    p2: 'nhonoi',
+    mix: 100,
+    squash: -25,
+    faceId: 'proud',
+    accId: 'ushanka',
+    grooves: maxGrooves,
+    lang: 'en',
+    tier: 'respectful',
+    seed: 4294967295,
+    palette: [
+      ['nhonoi', 'nhonoi', 100],
+      ['gac', 'hoe', 25],
+      ['cham', 'rice', 75],
+      ['hoe', 'gac', 50],
+    ],
+    parts: {
+      body: 0,
+      accent: 1,
+      belly: 2,
+      trim: 3,
+      detail: 1,
+    },
+  };
+
+  const serialized = serializeFigurineDna(worstCaseV2);
+  assert.ok(
+    utf8ByteLength(serialized) <= MAX_DNA_V2_BYTES,
+    `Worst-case v2 DNA must fit in <=${MAX_DNA_V2_BYTES}B (got ${utf8ByteLength(serialized)}B)`,
+  );
+  assert.deepEqual(parseFigurineDna(serialized), worstCaseV2);
+
+  // Client & wall API both accept valid v2
+  assert.equal(validateStrictDnaPayload(worstCaseV2).ok, true);
+  assert.equal(validateWallPostBody({ code: 'ULIS26', dna: worstCaseV2 }).ok, true);
+
+  // resolvePrimaryBlend & resolvePartBlend use palette ratios
+  assert.equal(resolvePrimaryBlend(worstCaseV2).hex, mixPigments('nhonoi', 'nhonoi', 1).hex);
+  assert.equal(resolvePartBlend(worstCaseV2, 'accent')?.hex, mixPigments('gac', 'hoe', 0.25).hex);
+  assert.equal(resolvePartBlend(worstCaseV2, 'belly')?.hex, mixPigments('cham', 'rice', 0.75).hex);
+
+  // Reject malformed v2 payloads (both client validator and wall API validator)
+  const invalidPayloads: unknown[] = [
+    // Empty palette
+    { ...worstCaseV2, palette: [], parts: {} },
+    // >4 palette slots
+    {
+      ...worstCaseV2,
+      palette: [
+        ['gac', 'hoe', 50],
+        ['cham', 'rice', 50],
+        ['hoe', 'rice', 50],
+        ['nhonoi', 'rice', 50],
+        ['gac', 'cham', 50],
+      ],
+    },
+    // Invalid pigment in palette
+    { ...worstCaseV2, palette: [['neon', 'hoe', 50]], parts: {} },
+    // Non-integer or out-of-range ratio
+    { ...worstCaseV2, palette: [['gac', 'hoe', 50.5]], parts: {} },
+    { ...worstCaseV2, palette: [['gac', 'hoe', 101]], parts: {} },
+    // Out-of-bounds part palette index
+    { ...worstCaseV2, palette: [['gac', 'hoe', 50]], parts: { body: 1 } },
+    // Unknown part key
+    { ...worstCaseV2, parts: { wing: 0 } },
+    // Free-text field injection
+    { ...worstCaseV2, note: 'hello wall' },
+  ];
+
+  for (const bad of invalidPayloads) {
+    assert.equal(
+      validateStrictDnaPayload(bad).ok,
+      false,
+      `validateStrictDnaPayload must reject ${JSON.stringify(bad)}`,
+    );
+    assert.equal(
+      validateWallPostBody({ code: 'ULIS26', dna: bad }).ok,
+      false,
+      `validateWallPostBody must reject ${JSON.stringify(bad)}`,
+    );
+  }
+});
+
+test('all 10 3D mascot builders tag semantic parts, apply v2 overrides, and preserve sockets & shadows', () => {
+  const v2Dna: FigurineDNAv2 = {
+    v: 2,
+    baseId: 'carp',
+    p1: 'gac',
+    p2: 'hoe',
+    mix: 85,
+    squash: 0,
+    faceId: 'smile',
+    accId: 'none',
+    grooves: [],
+    lang: 'en',
+    tier: 'friendly',
+    seed: 20260831,
+    palette: [
+      ['gac', 'hoe', 25],
+      ['cham', 'rice', 50],
+      ['hoe', 'rice', 75],
+      ['nhonoi', 'gac', 50],
+    ],
+    parts: {
+      body: 0,
+      accent: 1,
+      belly: 2,
+      trim: 3,
+      detail: 1,
+    },
+  };
+
+  for (const baseId of FOLK_BASE_IDS) {
+    const dna = { ...v2Dna, baseId };
+    const mats = createClayMaterials(dna, false);
+    try {
+      const built = buildMascot3D(baseId, dna.faceId, mats);
+      const foundParts = new Set<MascotPartId>();
+      let taggedMeshCount = 0;
+
+      built.group.traverse((obj) => {
+        if ((obj as THREE.Mesh).isMesh) {
+          const mesh = obj as THREE.Mesh;
+          const partId = mesh.userData?.partId as MascotPartId | undefined;
+          if (partId) {
+            assert.ok(
+              (MASCOT_PART_IDS as readonly string[]).includes(partId),
+              `${baseId}: unexpected partId ${partId}`,
+            );
+            foundParts.add(partId);
+            taggedMeshCount += 1;
+            assert.equal(
+              mesh.material,
+              mats.partOverrides[partId],
+              `${baseId}: part ${partId} must use partOverrides material`,
+            );
+            assert.equal(mesh.castShadow, true, `${baseId}: tagged part ${partId} must cast shadows`);
+          }
+        }
+      });
+
+      assert.ok(taggedMeshCount >= 5, `${baseId}: expected >=5 tagged meshes, got ${taggedMeshCount}`);
+      for (const expectedPart of MASCOT_PART_IDS) {
+        assert.ok(
+          foundParts.has(expectedPart),
+          `${baseId}: missing semantic part tag "${expectedPart}" (found: ${Array.from(foundParts).join(',')})`,
+        );
+      }
+      assert.ok(built.sockets.headRadius > 0);
+      assert.equal(built.sockets.headPos.length, 3);
+      assert.equal(built.sockets.bodyCenter.length, 3);
+    } finally {
+      mats.dispose();
+    }
+  }
+});
+
+test('Festival Order matching preserves primary p1/p2 match on v2 multi-dough figurines', () => {
+  const order = FESTIVAL_ORDERS[0];
+  const v2Dna: FigurineDNAv2 = {
+    v: 2,
+    baseId: order.targetBase,
+    p1: order.targetP1,
+    p2: order.targetP2,
+    mix: 85,
+    squash: 0,
+    faceId: 'smile',
+    accId: order.targetAcc,
+    grooves: [],
+    lang: 'en',
+    tier: order.targetTier,
+    seed: 20260831,
+    palette: [
+      [order.targetP1, order.targetP2, 30],
+      ['cham', 'rice', 50],
+      ['nhonoi', 'rice', 50],
+    ],
+    parts: {
+      accent: 1,
+      trim: 2,
+    },
+  };
+
+  const result = evaluateCraftDelivery({
+    order,
+    dna: v2Dna,
+    pickedTier: order.targetTier,
+    kneadQuality: 'silky',
+    sculptQuality: 'great',
+    voiceBadge: false,
+    currentStreak: 0,
+    completedOrderCount: 0,
+    currentCoins: 0,
+    elapsedSec: 20,
+    existingUnlockedMascots: STARTER_MASCOTS,
+    alreadyUnlockedGlaze: false,
+  });
+
+  assert.equal(result.colorMatched, true);
+  assert.equal(result.baseMatched, true);
+  assert.equal(result.accMatched, true);
+  assert.equal(result.stars, 3);
+});
+
+test('clayPaintStrings has zero Vietnamese diacritic leaks in non-vi locales and GameStallScreen removes mix=100 clamp', () => {
+  const vnDiacritics = /[ăđơưĂĐƠƯạảấầẩẫậắằẳẵặẹẻẽếềểễệỉịọỏốồổỗộớờởỡợụủứừửữựỳỵỷỹ]/;
+  for (const lang of GAME_LANG_ORDER) {
+    const s = CLAY_PAINT_STRINGS[lang];
+    assert.ok(s, `Missing CLAY_PAINT_STRINGS for ${lang}`);
+    if (lang !== 'vi') {
+      const allText = [
+        s.paintTabLabel,
+        s.doughTrayHeading,
+        s.saveDoughBtn,
+        s.emptySlotLabel,
+        s.ratioLabel,
+        s.paintPrompt,
+        s.partSelectorLabel,
+        s.resetPartsBtn,
+        s.partPaintedToast('X'),
+        s.doughSavedToast(1),
+        ...Object.values(s.parts),
+      ].join(' ');
+      assert.equal(
+        vnDiacritics.test(allText),
+        false,
+        `Vietnamese diacritic leak found in CLAY_PAINT_STRINGS.${lang}: ${allText}`,
+      );
+    }
+  }
+
+  const stallSrc = fs.readFileSync(
+    path.join(process.cwd(), 'src', 'game', 'components', 'GameStallScreen.tsx'),
+    'utf8',
+  );
+  assert.equal(
+    stallSrc.includes('mix: Math.max(prev.mix, 100)'),
+    false,
+    'GameStallScreen must not clamp mix to 100 in goToSculpt or handleSelectBase',
+  );
+});
+

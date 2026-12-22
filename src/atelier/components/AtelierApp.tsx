@@ -439,7 +439,7 @@ export function AtelierApp() {
         setDna(finalDna);
 
         const baseMeta = getFolkBaseMeta(finalDna.baseId);
-        const blend = mixPigments(finalDna.p1, finalDna.p2, 1);
+        const blend = mixPigments(finalDna.p1, finalDna.p2);
 
         if (chosen) {
           recordOrderComplete(
@@ -562,7 +562,7 @@ export function AtelierApp() {
   const handleOpenPostcard = () => {
     const finalDna: FigurineDNA = { ...dna, mix: 100 };
     const baseMeta = getFolkBaseMeta(finalDna.baseId);
-    const blend = mixPigments(finalDna.p1, finalDna.p2, 1);
+    const blend = mixPigments(finalDna.p1, finalDna.p2);
     if (mode !== 'orders') {
       saveFigurine(
         finalDna,
@@ -592,7 +592,7 @@ export function AtelierApp() {
     const finalDna: FigurineDNA = { ...dna, mix: 100 };
     await submitFigurineToWall(wallCode, finalDna);
     const baseMeta = getFolkBaseMeta(finalDna.baseId);
-    const blend = mixPigments(finalDna.p1, finalDna.p2, 1);
+    const blend = mixPigments(finalDna.p1, finalDna.p2);
     saveFigurine(
       finalDna,
       `${baseMeta.nameVi} · ${blend.nameVi}`,
@@ -631,7 +631,7 @@ export function AtelierApp() {
   const lorePigment2 = getPigmentMeta(
     mode === 'orders' && step === 1 ? currentOrder.targetP2 : dna.p2,
   );
-  const loreBlend = mixPigments(lorePigment1.id, lorePigment2.id, 1);
+  const loreBlend = mixPigments(lorePigment1.id, lorePigment2.id);
   const loreBase = getFolkBaseMeta(
     mode === 'orders' && step <= 2 ? currentOrder.targetBaseId : dna.baseId,
   );
@@ -1222,7 +1222,7 @@ export function AtelierApp() {
                 </div>
                 <div className="mt-1.5 grid grid-cols-5 gap-1">
                   {SIGNATURE_FOLK_BLENDS.map(({ p1: p1Id, p2: p2Id, shortVi, shortEn }) => {
-                    const b = mixPigments(p1Id, p2Id, 1);
+                    const b = mixPigments(p1Id, p2Id);
                     const isActive = loreBlend.recipeKey === b.recipeKey;
                     const interactive = mode !== 'orders';
                     return interactive ? (

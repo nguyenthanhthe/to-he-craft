@@ -346,7 +346,7 @@ export function ToHeGameRoot() {
               <div className="grid grid-cols-2 gap-2.5 overflow-y-auto pr-1">
                 {collection.map((item) => {
                   const itemProf = GAME_LANG_PROFILES[item.lang] ?? GAME_LANG_PROFILES.en;
-                  const blend = mixPigments(item.dna.p1, item.dna.p2, 1);
+                  const blend = mixPigments(item.dna.p1, item.dna.p2);
                   const itemBridge = getCulturalBridge(
                     item.dna.baseId,
                     item.dna.accId,

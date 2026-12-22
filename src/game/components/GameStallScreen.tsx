@@ -39,7 +39,10 @@ import {
   MicOff,
   MoonStar,
   Music,
+  Paintbrush,
   Palette,
+  Plus,
+  RotateCcw,
   Scissors,
   Send,
   Shapes,
@@ -62,13 +65,21 @@ import {
   createDefaultDna,
   FACE_IDS,
   FOLK_BASE_IDS,
+  MASCOT_PART_IDS,
   MAX_GROOVES,
+  MAX_PALETTE_SLOTS,
+  resolvePartBlend,
+  resolvePrimaryBlend,
   type AccessoryId,
   type AtelierLangId,
+  type DoughSwatch,
   type FaceId,
   type FigurineDNA,
+  type FigurineDNAv2,
   type FolkBaseId,
   type GrooveStroke,
+  type MascotPartId,
+  type PartPaletteMap,
   type PolitenessTier,
 } from '@/atelier/engine/figurineDna';
 import {
@@ -91,6 +102,7 @@ import {
 } from '@/game/data/lexicon';
 import { getUiStrings } from '@/game/data/uiStrings';
 import { getUiStringsV6 } from '@/game/data/uiStringsV6';
+import { getClayPaintStrings } from '@/game/data/clayPaintStrings';
 import { playGameSfx, playNativeVoice, unlockAndStartBgm } from '@/game/audio/soundEngine';
 import {
   isVoiceRecognitionSupported,
@@ -135,9 +147,59 @@ import { InlineStarRatingBar } from './FeedbackModal';
 import { cn } from '@/lib/utils';
 
 export type PlayMode = 'orders' | 'rush' | 'daily' | 'free' | 'stage-express';
-type StyleTab = 'acc' | 'comb' | 'face';
+type StyleTab = 'acc' | 'paint' | 'comb' | 'face';
 type PropId = Exclude<AccessoryId, 'none'>;
 type GuestMood = 'happy' | 'neutral' | 'waiting';
+
+const QUICK_ACCENT_SWATCHES: readonly DoughSwatch[] = [
+  ['hoe', 'rice', 35],
+  ['cham', 'rice', 35],
+  ['gac', 'rice', 25],
+  ['nhonoi', 'rice', 30],
+];
+
+function syncDnaPalette(
+  baseDna: FigurineDNA,
+  nextPalette: readonly DoughSwatch[],
+  nextParts: PartPaletteMap,
+): FigurineDNA {
+  const trimmedPalette = nextPalette.slice(0, MAX_PALETTE_SLOTS);
+  const cleanParts: PartPaletteMap = {};
+  for (const partId of MASCOT_PART_IDS) {
+    const idx = nextParts[partId];
+    if (typeof idx === 'number' && idx >= 0 && idx < trimmedPalette.length) {
+      cleanParts[partId] = idx;
+    }
+  }
+  const hasParts = Object.keys(cleanParts).length > 0;
+  const hasCustomRatio = trimmedPalette.length > 0 && trimmedPalette[0][2] !== 50;
+  const needsV2 = trimmedPalette.length > 1 || hasParts || hasCustomRatio;
+
+  const baseCommon = {
+    baseId: baseDna.baseId,
+    p1: trimmedPalette[0]?.[0] ?? baseDna.p1,
+    p2: trimmedPalette[0]?.[1] ?? baseDna.p2,
+    mix: baseDna.mix,
+    squash: baseDna.squash,
+    faceId: baseDna.faceId,
+    accId: baseDna.accId,
+    grooves: baseDna.grooves,
+    lang: baseDna.lang,
+    tier: baseDna.tier,
+    seed: baseDna.seed,
+  };
+
+  if (!needsV2 || trimmedPalette.length === 0) {
+    return { v: 1, ...baseCommon };
+  }
+  const v2: FigurineDNAv2 = {
+    v: 2,
+    ...baseCommon,
+    palette: [...trimmedPalette],
+    parts: cleanParts,
+  };
+  return v2;
+}
 
 const RUSH_GUEST_PATIENCE_SEC = 32;
 const benchSounds = { playGameSfx, playNativeVoice, unlockAndStartBgm };
@@ -190,6 +252,9 @@ interface CraftSnapshot {
   dna: FigurineDNA;
   dyeA: PigmentId | null;
   dyeB: PigmentId | null;
+  mixRatio: number;
+  palette: DoughSwatch[];
+  activeSwatchIdx: number;
   mascotPicked: boolean;
   sculpt: SculptChallengeState | null;
 }
@@ -330,6 +395,7 @@ export function GameStallScreen({
 }: GameStallScreenProps) {
   const ui = getUiStrings(lang);
   const ui6 = getUiStringsV6(lang);
+  const paintUi = getClayPaintStrings(lang);
   const langProfile = GAME_LANG_PROFILES[lang];
   const isRush = playMode === 'rush';
   const isScored = playMode === 'orders' || playMode === 'daily';
@@ -370,6 +436,10 @@ export function GameStallScreen({
   const [dyeA, setDyeA] = useState<PigmentId | null>(() => (isFree ? 'gac' : null));
   const [dyeB, setDyeB] = useState<PigmentId | null>(() => (isFree ? 'hoe' : null));
   const [activeSlot, setActiveSlot] = useState<'A' | 'B'>('A');
+  const [mixRatio, setMixRatio] = useState<number>(50);
+  const [palette, setPalette] = useState<DoughSwatch[]>(() => (isFree ? [['gac', 'hoe', 50]] : []));
+  const [activeSwatchIdx, setActiveSwatchIdx] = useState<number>(0);
+  const [highlightedPart, setHighlightedPart] = useState<MascotPartId | null>(null);
   const [kneadMetrics, setKneadMetrics] = useState<KneadMetrics>(createInitialKneadMetrics);
   const [kneadResult, setKneadResult] = useState<KneadEvaluation | null>(null);
   const [mascotPicked, setMascotPicked] = useState<boolean>(isFree);
@@ -497,6 +567,10 @@ export function GameStallScreen({
       setDyeA(null);
       setDyeB(null);
       setActiveSlot('A');
+      setMixRatio(50);
+      setPalette([]);
+      setActiveSwatchIdx(0);
+      setHighlightedPart(null);
       setKneadMetrics(createInitialKneadMetrics());
       setKneadResult(null);
       setMascotPicked(false);
@@ -553,7 +627,7 @@ export function GameStallScreen({
 
   /* ───────────── Derived recipe matching (defaults never auto-satisfy) ───────────── */
   const dyeReady = dyeA !== null && dyeB !== null;
-  const targetBlend = mixPigments(currentOrder.targetP1, currentOrder.targetP2, 1);
+  const targetBlend = mixPigments(currentOrder.targetP1, currentOrder.targetP2);
   const colorMatched =
     dyeReady && getRecipeKey(dna.p1, dna.p2) === getRecipeKey(currentOrder.targetP1, currentOrder.targetP2);
   const baseMatched = mascotPicked && dna.baseId === currentOrder.targetBase;
@@ -620,7 +694,16 @@ export function GameStallScreen({
   }, [langProfile.nameNative, micEvent, ui]);
 
   /* ───────────── Undo ───────────── */
-  const snapshot = (): CraftSnapshot => ({ dna, dyeA, dyeB, mascotPicked, sculpt });
+  const snapshot = (): CraftSnapshot => ({
+    dna,
+    dyeA,
+    dyeB,
+    mixRatio,
+    palette,
+    activeSwatchIdx,
+    mascotPicked,
+    sculpt,
+  });
   const pushUndo = () => setUndoStack((prev) => [...prev.slice(-19), snapshot()]);
 
   const handleGlobalUndo = () => {
@@ -637,6 +720,10 @@ export function GameStallScreen({
     setDna({ ...prev.dna, lang: toStageLang(lang), mix: restoredMix });
     setDyeA(prev.dyeA);
     setDyeB(prev.dyeB);
+    setMixRatio(prev.mixRatio);
+    setPalette(prev.palette);
+    setActiveSwatchIdx(prev.activeSwatchIdx);
+    setHighlightedPart(null);
     setMascotPicked(prev.mascotPicked);
     setSculpt(prev.sculpt);
     if (recipeChanged) {
@@ -690,7 +777,7 @@ export function GameStallScreen({
     onSelectLang(nextLang);
     setDna((prev) => ({ ...prev, lang: toStageLang(nextLang) }));
     const nextProf = GAME_LANG_PROFILES[nextLang];
-    const blendHex = mixPigments(dna.p1, dna.p2, 1).hex;
+    const blendHex = resolvePrimaryBlend(dna).hex;
     if (phase === 'dye') {
       const w = dyeReady
         ? getMixedWord(nextLang, dna.p1, dna.p2)
@@ -707,7 +794,7 @@ export function GameStallScreen({
     }
   };
 
-  /* ───────────── Stage 1: Dye ───────────── */
+  /* ───────────── Stage 1: Dye & Multi-Dough Palette ───────────── */
   const handleSelectPigment = (pigment: PigmentId) => {
     unlockAndStartBgm();
     playGameSfx('sfx-clay-pop', 0.65);
@@ -720,17 +807,119 @@ export function GameStallScreen({
     setActiveSlot(slot === 'A' ? 'B' : 'A');
     const p1 = nextA ?? nextB ?? 'rice';
     const p2 = nextB ?? nextA ?? 'rice';
-    const changed = getRecipeKey(p1, p2) !== getRecipeKey(dna.p1, dna.p2) || !dyeReady;
-    setDna((prev) => ({ ...prev, p1, p2, mix: changed ? 0 : prev.mix }));
+    const targetIdx = Math.min(activeSwatchIdx, Math.max(0, palette.length));
+    const nextPalette = [...palette];
+    nextPalette[targetIdx] = [p1, p2, mixRatio];
+    setPalette(nextPalette);
+
+    const editingPrimary = targetIdx === 0;
+    const changed =
+      editingPrimary && (getRecipeKey(p1, p2) !== getRecipeKey(dna.p1, dna.p2) || !dyeReady);
+    setDna((prev) => {
+      const existingParts: PartPaletteMap = prev.v === 2 ? prev.parts : {};
+      const updated = syncDnaPalette(
+        {
+          ...prev,
+          p1: editingPrimary ? p1 : prev.p1,
+          p2: editingPrimary ? p2 : prev.p2,
+          mix: changed ? 0 : prev.mix,
+        },
+        nextPalette,
+        existingParts,
+      );
+      return updated;
+    });
     if (changed) {
       setKneadMetrics(createInitialKneadMetrics());
       setKneadResult(null);
       setResetSimTick((t) => t + 1);
     }
     const bothPicked = nextA !== null && nextB !== null;
-    const blend = mixPigments(p1, p2, 1);
+    const blend = mixPigments(p1, p2, mixRatio / 100);
     const word = bothPicked && p1 !== p2 ? getMixedWord(lang, p1, p2) : langProfile.dyes[pigment];
     announceWord(word, lang, blend.hex, true);
+  };
+
+  const handleRatioChange = (nextRatio: number) => {
+    const clamped = Math.max(0, Math.min(100, Math.round(nextRatio)));
+    setMixRatio(clamped);
+    const p1 = dyeA ?? dna.p1;
+    const p2 = dyeB ?? dna.p2;
+    const targetIdx = Math.min(activeSwatchIdx, Math.max(0, palette.length));
+    const nextPalette = [...palette];
+    nextPalette[targetIdx] = [p1, p2, clamped];
+    setPalette(nextPalette);
+    setDna((prev) => {
+      const existingParts: PartPaletteMap = prev.v === 2 ? prev.parts : {};
+      return syncDnaPalette(prev, nextPalette, existingParts);
+    });
+  };
+
+  const handleSelectOrAddDoughSlot = (slotIdx: number, inPaintMode = false) => {
+    if (slotIdx < 0 || slotIdx >= MAX_PALETTE_SLOTS) return;
+    unlockAndStartBgm();
+    playGameSfx('sfx-bamboo-tap', 0.52);
+
+    if (slotIdx < palette.length) {
+      const swatch = palette[slotIdx];
+      setActiveSwatchIdx(slotIdx);
+      setDyeA(swatch[0]);
+      setDyeB(swatch[1]);
+      setMixRatio(swatch[2]);
+      return;
+    }
+
+    // Creating a new dough swatch in the next available slot
+    pushUndo();
+    const newIdx = palette.length;
+    const defaultSwatch: DoughSwatch = inPaintMode
+      ? QUICK_ACCENT_SWATCHES[newIdx % QUICK_ACCENT_SWATCHES.length]
+      : [dyeA ?? dna.p1, dyeB ?? dna.p2, mixRatio];
+    const nextPalette = [...palette, defaultSwatch];
+    setPalette(nextPalette);
+    setActiveSwatchIdx(newIdx);
+    setDyeA(defaultSwatch[0]);
+    setDyeB(defaultSwatch[1]);
+    setMixRatio(defaultSwatch[2]);
+    setDna((prev) => {
+      const existingParts: PartPaletteMap = prev.v === 2 ? prev.parts : {};
+      return syncDnaPalette(prev, nextPalette, existingParts);
+    });
+    pushToast(paintUi.doughSavedToast(newIdx + 1), 'gold');
+  };
+
+  const handlePaintPart = useCallback(
+    (partId: MascotPartId) => {
+      unlockAndStartBgm();
+      playGameSfx('sfx-clay-pop', 0.68);
+      pushUndo();
+      const effectivePalette: DoughSwatch[] =
+        palette.length > 0 ? palette : [[dna.p1, dna.p2, mixRatio]];
+      const swatchIdx = Math.max(0, Math.min(activeSwatchIdx, effectivePalette.length - 1));
+      if (palette.length === 0) {
+        setPalette(effectivePalette);
+        setActiveSwatchIdx(0);
+      }
+      setDna((prev) => {
+        const existingParts: PartPaletteMap = prev.v === 2 ? { ...prev.parts } : {};
+        existingParts[partId] = swatchIdx;
+        return syncDnaPalette(prev, effectivePalette, existingParts);
+      });
+      setHighlightedPart(partId);
+      setPopTick((t) => t + 1);
+      pushToast(paintUi.partPaintedToast(paintUi.parts[partId]), 'green');
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [activeSwatchIdx, dna.p1, dna.p2, mixRatio, paintUi, palette],
+  );
+
+  const handleResetParts = () => {
+    if (dna.v !== 2 || Object.keys(dna.parts).length === 0) return;
+    unlockAndStartBgm();
+    playGameSfx('sfx-bamboo-tap', 0.55);
+    pushUndo();
+    setHighlightedPart(null);
+    setDna((prev) => syncDnaPalette(prev, palette, {}));
   };
 
   const goToSculpt = () => {
@@ -738,12 +927,11 @@ export function GameStallScreen({
     unlockAndStartBgm();
     playGameSfx('sfx-clay-pop', 0.68);
     setKneadResult(kneadEval);
-    setDna((prev) => ({ ...prev, mix: Math.max(prev.mix, 100) }));
     if (kneadEval.quality === 'master') pushToast(ui6.kneadMasterBadge, 'gold');
     else if (kneadEval.quality === 'silky') pushToast(ui6.kneadSilkyBadge, 'gold');
     setPhase('sculpt');
     if (mascotPicked) {
-      announceWord(langProfile.bases[dna.baseId], lang, mixPigments(dna.p1, dna.p2, 1).hex, true);
+      announceWord(langProfile.bases[dna.baseId], lang, resolvePrimaryBlend(dna).hex, true);
     }
   };
 
@@ -753,11 +941,11 @@ export function GameStallScreen({
     unlockAndStartBgm();
     playGameSfx('sfx-clay-pop', 0.72);
     pushUndo();
-    setDna((prev) => ({ ...prev, baseId, mix: Math.max(prev.mix, 100) }));
+    setDna((prev) => ({ ...prev, baseId }));
     setMascotPicked(true);
     if (!sculpt || sculpt.baseId !== baseId) setSculpt(createSculptChallenge(baseId));
     setPopTick((t) => t + 1);
-    announceWord(langProfile.bases[baseId], lang, mixPigments(dna.p1, dna.p2, 1).hex, true);
+    announceWord(langProfile.bases[baseId], lang, resolvePrimaryBlend(dna).hex, true);
   };
 
   const handleSculptStroke = (accuracy01: number) => {
@@ -1028,6 +1216,10 @@ export function GameStallScreen({
     const faceId = FACE_IDS[Math.floor(Math.random() * FACE_IDS.length)];
     setDyeA(p1);
     setDyeB(p2);
+    setMixRatio(50);
+    setPalette([[p1, p2, 50]]);
+    setActiveSwatchIdx(0);
+    setHighlightedPart(null);
     setMascotPicked(true);
     setSculpt(null);
     setDna(
@@ -1044,7 +1236,7 @@ export function GameStallScreen({
       }),
     );
     setPopTick((t) => t + 1);
-    announceWord(langProfile.bases[baseId], lang, mixPigments(p1, p2, 1).hex, true);
+    announceWord(langProfile.bases[baseId], lang, mixPigments(p1, p2).hex, true);
   };
 
   const handleCycleAtmosphere = () => {
@@ -1080,7 +1272,7 @@ export function GameStallScreen({
     if (!wallCode || stageSubmitting || stagePlanted) return;
     setStageSubmitting(true);
     playGameSfx('sfx-whistle-tote', 0.72);
-    const res = await submitFigurineToWall(wallCode, { ...dna, mix: 100, lang: toStageLang(lang) });
+    const res = await submitFigurineToWall(wallCode, { ...dna, lang: toStageLang(lang) });
     setStageSubmitting(false);
     if (res.ok) {
       setStagePlanted(true);
@@ -1127,8 +1319,8 @@ export function GameStallScreen({
     timeOfDay === 'morning' ? ui6.atmoMorning : timeOfDay === 'golden' ? ui6.atmoGolden : ui6.atmoLantern;
   const glossLabel =
     glossLang === 'off' ? ui6.glossOffLabel : glossLang === 'vi' ? ui6.glossViLabel : ui6.glossEnLabel;
-  const mixedWord = getMixedWord(lang, dna.p1, dna.p2);
-  const blendNow = mixPigments(dna.p1, dna.p2, 1);
+  const mixedWord = getMixedWord(lang, dyeA ?? dna.p1, dyeB ?? dna.p2);
+  const blendNow = mixPigments(dyeA ?? dna.p1, dyeB ?? dna.p2, mixRatio / 100);
   const showRecipeChips = clueTier === 'clear' || clueRevealed;
 
   /** Hide the DOM drag ghost over the canvas (the canvas draws its own preview + snap ring). */
@@ -1392,6 +1584,9 @@ export function GameStallScreen({
             glossLang={glossLang}
             timeOfDay={timeOfDay}
             combActive={phase === 'style' && styleTab === 'comb'}
+            paintActive={phase === 'style' && styleTab === 'paint'}
+            highlightedPart={phase === 'style' && styleTab === 'paint' ? highlightedPart : null}
+            activeDoughRatio={mixRatio}
             glaze={glazeEnabled && glazeAvailable}
             allowFlickToPlant={playMode === 'stage-express' && !stagePlanted}
             celebrationTick={celebrationTick}
@@ -1407,6 +1602,10 @@ export function GameStallScreen({
             onMixChange={(mix) => setDna((prev) => (prev.mix === mix ? prev : { ...prev, mix }))}
             onKneadMetrics={setKneadMetrics}
             onAddGroove={addGroove}
+            onPaintPart={handlePaintPart}
+            onHoverPart={(part) => {
+              if (phase === 'style' && styleTab === 'paint') setHighlightedPart(part);
+            }}
             onFlickPlant={handlePlantToStage}
           />
         </section>
@@ -1841,6 +2040,62 @@ export function GameStallScreen({
                 </div>
 
                 {dyeReady && (
+                  <div className="paper-inset flex flex-col gap-1.5 rounded-xl px-2.5 py-1.5 sm:px-3 sm:py-2" data-testid="ratio-and-tray">
+                    <div className="flex items-center gap-2 text-[10px] font-bold text-[#5C4A38]">
+                      <span className="shrink-0">{paintUi.ratioLabel}</span>
+                      <span className="font-mono text-[10px] text-[#916033]">A</span>
+                      <input
+                        type="range"
+                        min={0}
+                        max={100}
+                        step={5}
+                        value={mixRatio}
+                        data-testid="pigment-ratio-slider"
+                        aria-label={paintUi.ratioLabel}
+                        onChange={(e) => handleRatioChange(Number(e.target.value))}
+                        className="h-2 flex-1 accent-[#C93B2B]"
+                      />
+                      <span className="font-mono text-[10px] text-[#916033]">B</span>
+                      <span className="w-8 shrink-0 text-right font-mono tabular-nums">{mixRatio}%</span>
+                    </div>
+
+                    <div className="flex items-center justify-between gap-2" data-testid="dough-palette-tray">
+                      <span className="text-[10px] font-bold text-[#5C4A38]">{paintUi.doughTrayHeading}</span>
+                      <div className="flex items-center gap-1.5">
+                        {Array.from({ length: MAX_PALETTE_SLOTS }).map((_, idx) => {
+                          const swatch = palette[idx];
+                          const isSelected = activeSwatchIdx === idx && Boolean(swatch);
+                          const swatchHex = swatch ? mixPigments(swatch[0], swatch[1], swatch[2] / 100).hex : undefined;
+                          const canAdd = !swatch && idx === palette.length;
+                          return (
+                            <button
+                              key={idx}
+                              type="button"
+                              data-dough-slot={idx}
+                              aria-pressed={isSelected}
+                              disabled={!swatch && !canAdd}
+                              aria-label={swatch ? `${paintUi.doughTrayHeading} ${idx + 1}` : paintUi.saveDoughBtn}
+                              onClick={() => handleSelectOrAddDoughSlot(idx, false)}
+                              className={cn(
+                                'inline-flex size-8 cursor-pointer items-center justify-center rounded-full border transition-transform active:scale-95 disabled:cursor-not-allowed disabled:opacity-40 sm:size-9',
+                                isSelected
+                                  ? 'scale-105 border-[#C93B2B] ring-2 ring-[#C93B2B] ring-offset-1 ring-offset-[#FAF6EE]'
+                                  : swatch
+                                    ? 'border-black/15'
+                                    : 'border-dashed border-[#CBB896] bg-[#FFFDF8] text-[#916033]',
+                              )}
+                              style={swatchHex ? { backgroundColor: swatchHex } : undefined}
+                            >
+                              {!swatch && <Plus className="size-3.5" aria-hidden="true" />}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {dyeReady && (
                   <div className="paper-inset flex flex-col gap-1 rounded-xl px-2.5 py-1.5 sm:gap-1.5 sm:px-3 sm:py-2" data-testid="knead-meters">
                     <div className="flex items-center justify-between gap-2">
                       <div className="min-w-0">
@@ -1982,12 +2237,13 @@ export function GameStallScreen({
                 </button>
               </div>
             ) : phase === 'style' ? (
-              /* STAGE 3: STYLE (drag props, comb, plumpness, glaze, mood) */
+              /* STAGE 3: STYLE (drag props, paint parts, comb, plumpness, glaze, mood) */
               <div className="flex min-h-0 flex-1 flex-col gap-2 lg:gap-3">
-                <div className="grid shrink-0 grid-cols-3 gap-1">
+                <div className="grid shrink-0 grid-cols-4 gap-1">
                   {(
                     [
                       { id: 'acc', label: ui.sculptTabAcc, icon: Sparkles },
+                      { id: 'paint', label: paintUi.paintTabLabel, icon: Paintbrush },
                       { id: 'comb', label: ui.sculptTabComb, icon: Scissors },
                       { id: 'face', label: ui.sculptTabMood, icon: Smile },
                     ] as const
@@ -2000,13 +2256,14 @@ export function GameStallScreen({
                       onClick={() => {
                         playGameSfx('sfx-bamboo-tap', 0.5);
                         setStyleTab(id);
+                        if (id !== 'paint') setHighlightedPart(null);
                       }}
                       className={cn(
-                        'bamboo-chip inline-flex min-h-9 cursor-pointer items-center justify-center gap-1 rounded-xl text-[11px] font-bold lg:min-h-10 lg:text-xs',
+                        'bamboo-chip inline-flex min-h-9 cursor-pointer items-center justify-center gap-1 rounded-xl px-1 text-[11px] font-bold lg:min-h-10 lg:text-xs',
                         styleTab === id && 'is-active',
                       )}
                     >
-                      <Icon className="size-3.5" aria-hidden="true" />
+                      <Icon className="size-3.5 shrink-0" aria-hidden="true" />
                       <span className="truncate">{label}</span>
                     </button>
                   ))}
@@ -2078,6 +2335,102 @@ export function GameStallScreen({
                       </div>
                       <p className="font-serif text-xs font-extrabold text-[#1C140D]">{culturalStory.title}</p>
                       <p className="line-clamp-3 text-[11px] leading-snug text-[#5C4A38]">{culturalStory.body}</p>
+                    </div>
+                  </div>
+                )}
+
+                {styleTab === 'paint' && (
+                  <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto p-0.5" data-testid="clay-paint-panel">
+                    <p className="text-[11px] font-semibold text-[#5C4A38]">{paintUi.paintPrompt}</p>
+
+                    {/* 4-Slot Dough Palette Tray */}
+                    <div className="paper-inset flex flex-col gap-1.5 rounded-xl p-2" data-testid="dough-palette-tray">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[11px] font-bold text-[#3A2A1C]">{paintUi.doughTrayHeading}</span>
+                        {dna.v === 2 && Object.keys(dna.parts).length > 0 && (
+                          <button
+                            type="button"
+                            data-testid="reset-parts-btn"
+                            onClick={handleResetParts}
+                            className="teak-btn inline-flex min-h-7 items-center gap-1 rounded-lg px-2 text-[10px] font-bold"
+                          >
+                            <RotateCcw className="size-3" aria-hidden="true" />
+                            <span>{paintUi.resetPartsBtn}</span>
+                          </button>
+                        )}
+                      </div>
+                      <div className="grid grid-cols-4 gap-1.5">
+                        {Array.from({ length: MAX_PALETTE_SLOTS }).map((_, idx) => {
+                          const swatch = palette[idx];
+                          const isSelected = activeSwatchIdx === idx && Boolean(swatch);
+                          const swatchHex = swatch ? mixPigments(swatch[0], swatch[1], swatch[2] / 100).hex : undefined;
+                          const canAdd = !swatch && idx === palette.length;
+                          return (
+                            <button
+                              key={idx}
+                              type="button"
+                              data-dough-slot={idx}
+                              aria-pressed={isSelected}
+                              disabled={!swatch && !canAdd}
+                              onClick={() => handleSelectOrAddDoughSlot(idx, true)}
+                              className={cn(
+                                'bamboo-chip flex min-h-11 cursor-pointer flex-col items-center justify-center gap-0.5 rounded-xl px-1 py-1 text-[10px] font-bold disabled:cursor-not-allowed disabled:opacity-45',
+                                isSelected && 'is-active',
+                              )}
+                            >
+                              {swatchHex ? (
+                                <span
+                                  className="size-6 rounded-full border border-black/15 shadow-sm"
+                                  style={{ backgroundColor: swatchHex }}
+                                />
+                              ) : (
+                                <span className="inline-flex size-6 items-center justify-center rounded-full border border-dashed border-[#CBB896] text-[#916033]">
+                                  <Plus className="size-3.5" aria-hidden="true" />
+                                </span>
+                              )}
+                              <span className="truncate font-mono text-[9px] text-[#5C4A38]">
+                                {swatch ? `${swatch[2]}%` : paintUi.emptySlotLabel}
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    {/* Accessible Keyboard & Tap Part-List Selector */}
+                    <div className="paper-inset flex flex-col gap-1.5 rounded-xl p-2" data-testid="part-list-selector">
+                      <span className="text-[11px] font-bold text-[#3A2A1C]">{paintUi.partSelectorLabel}</span>
+                      <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-3">
+                        {MASCOT_PART_IDS.map((partId) => {
+                          const partBlend = resolvePartBlend(dna, partId) ?? resolvePrimaryBlend(dna);
+                          const isAssigned = dna.v === 2 && dna.parts[partId] !== undefined;
+                          const isFocused = highlightedPart === partId;
+                          return (
+                            <button
+                              key={partId}
+                              type="button"
+                              data-part-id={partId}
+                              aria-pressed={isAssigned}
+                              onMouseEnter={() => setHighlightedPart(partId)}
+                              onMouseLeave={() => setHighlightedPart((cur) => (cur === partId ? null : cur))}
+                              onFocus={() => setHighlightedPart(partId)}
+                              onBlur={() => setHighlightedPart((cur) => (cur === partId ? null : cur))}
+                              onClick={() => handlePaintPart(partId)}
+                              className={cn(
+                                'bamboo-chip flex min-h-10 cursor-pointer items-center gap-2 rounded-xl px-2.5 py-1.5 text-left text-[11px] font-bold transition-all',
+                                isFocused && 'ring-2 ring-[#C93B2B]/65',
+                                isAssigned && 'is-active',
+                              )}
+                            >
+                              <span
+                                className="size-4 shrink-0 rounded-full border border-black/20"
+                                style={{ backgroundColor: partBlend.hex }}
+                              />
+                              <span className="min-w-0 flex-1 truncate">{paintUi.parts[partId]}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
                     </div>
                   </div>
                 )}
