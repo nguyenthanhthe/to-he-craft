@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import test from 'node:test';
 import * as THREE from 'three';
 import {
@@ -14,12 +16,14 @@ import {
   sanitizeClaySculptOps,
   type ClaySculptOp,
 } from '../src/game/engine/tohe3d/clayBrushEngine';
+import { canIncrementallyCarveGrooves } from '../src/game/engine/tohe3d/ToHe3DScene';
 import {
   MAX_DNA_V2_BYTES,
   createDefaultDna,
   parseFigurineDna,
   serializeFigurineDna,
   validateStrictDnaPayload,
+  type GrooveStroke,
 } from '../src/atelier/engine/figurineDna';
 import {
   decodeStudioSharePayload,
@@ -242,4 +246,117 @@ test('surfaceCursorMath and 12-language sculptBrushCopy support brushActive mode
     }
     assert.ok(copy.hint(4, MAX_SCULPT_OPS).includes('4'));
   }
+});
+
+test('milestone 14: clayBrushEngine bounding-sphere culling skips out-of-range meshes and batches replay deterministically', () => {
+  const group = new THREE.Group();
+  const nearMesh = new THREE.Mesh(new THREE.SphereGeometry(0.32, 16, 12), new THREE.MeshStandardMaterial());
+  nearMesh.position.set(0, 0, 0);
+  nearMesh.userData.carveableClay = true;
+
+  const farMesh = new THREE.Mesh(new THREE.SphereGeometry(0.32, 16, 12), new THREE.MeshStandardMaterial());
+  farMesh.position.set(0, 1.45, 0);
+  farMesh.userData.carveableClay = true;
+
+  group.add(nearMesh, farMesh);
+  group.updateMatrixWorld(true);
+
+  const farBefore = Float32Array.from(farMesh.geometry.attributes.position.array as Float32Array);
+  const thickness = computeMeshHalfThicknessMap([nearMesh, farMesh], group);
+
+  // Brush placed at (0, 0, 0.3) with radius 0.25 must only touch nearMesh, culling farMesh
+  const localOp = encodeClaySculptOp({
+    tool: 'inflate',
+    x: 0,
+    y: 0,
+    z: 0.3,
+    radius: 0.25,
+    strength: 0.1,
+    symmetry: false,
+  });
+  const step = applyClayBrushToMeshes(group, localOp, thickness);
+  assert.equal(step.modifiedMeshes, 1, 'farMesh should be spatially culled');
+  assert.ok(step.displacedVertices > 0, 'nearMesh should be deformed');
+  const farAfter = farMesh.geometry.attributes.position.array as Float32Array;
+  assert.deepEqual(farAfter, farBefore, 'culled farMesh vertices must remain untouched');
+
+  // Brush placed far from both meshes returns 0 modified meshes
+  const missOp = encodeClaySculptOp({
+    tool: 'push',
+    x: 1.8,
+    y: -1.8,
+    z: 1.8,
+    radius: 0.15,
+    strength: 0.1,
+    symmetry: false,
+  });
+  const miss = applyClayBrushToMeshes(group, missOp, thickness);
+  assert.equal(miss.modifiedMeshes, 0);
+  assert.equal(miss.displacedVertices, 0);
+
+  // Batched replay across 16 ops produces deterministic output and accurate modifiedMeshes count
+  const batchOps: ClaySculptOp[] = Array.from({ length: 16 }, (_, idx) =>
+    encodeClaySculptOp({
+      tool: idx % 2 === 0 ? 'inflate' : 'push',
+      x: (idx % 3 - 1) * 0.08,
+      y: 0.02 * (idx % 4),
+      z: 0.3,
+      radius: 0.24,
+      strength: 0.06,
+      symmetry: idx % 2 === 0,
+    }),
+  );
+  const gA = makeTestMascotGroup(0.45);
+  const gB = makeTestMascotGroup(0.45);
+  const repA = replayClaySculptOps(gA.group, batchOps);
+  const repB = replayClaySculptOps(gB.group, batchOps);
+  assert.equal(repA.appliedOps, 16);
+  assert.equal(repA.modifiedMeshes, 1);
+  assert.equal(repA.displacedVertices, repB.displacedVertices);
+  assert.deepEqual(
+    gA.mesh.geometry.attributes.position.array,
+    gB.mesh.geometry.attributes.position.array,
+  );
+
+  nearMesh.geometry.dispose();
+  farMesh.geometry.dispose();
+  gA.mesh.geometry.dispose();
+  gB.mesh.geometry.dispose();
+});
+
+test('milestone 14: canIncrementallyCarveGrooves allows strict prefix appends and rejects undo/squash changes', () => {
+  const g1: GrooveStroke = [40, 45, 58, 52];
+  const g2: GrooveStroke = [52, 60, 66, 68, 15, 0];
+  const g3: GrooveStroke = [30, 35, 42, 48];
+
+  // Appending first groove onto clean mascot
+  assert.equal(canIncrementallyCarveGrooves([], [g1], 0, 12), 0);
+  // Appending second groove with matching squash
+  assert.equal(canIncrementallyCarveGrooves([g1], [g1, g2], 12, 12), 1);
+  // Appending multiple grooves at once
+  assert.equal(canIncrementallyCarveGrooves([g1], [g1, g2, g3], 12, 12), 1);
+  // Same list -> no incremental carve needed
+  assert.equal(canIncrementallyCarveGrooves([g1, g2], [g1, g2], 12, 12), -1);
+  // Undo / shrink -> requires full rebuild
+  assert.equal(canIncrementallyCarveGrooves([g1, g2], [g1], 12, 12), -1);
+  // Squash changed while grooves already exist -> requires full rebuild
+  assert.equal(canIncrementallyCarveGrooves([g1], [g1, g2], 12, 18), -1);
+  // Prefix altered -> requires full rebuild
+  assert.equal(canIncrementallyCarveGrooves([g1], [g3, g2], 12, 12), -1);
+});
+
+test('milestone 14: landing bundle decoupling guards keep Three.js, Zod, and Buffer out of lightweight DNA/keepsake modules', () => {
+  const root = process.cwd();
+  const clayTypesSrc = fs.readFileSync(path.join(root, 'src/game/engine/tohe3d/clayTypes.ts'), 'utf8');
+  const dnaSrc = fs.readFileSync(path.join(root, 'src/atelier/engine/figurineDna.ts'), 'utf8');
+  const keepsakeSrc = fs.readFileSync(path.join(root, 'src/studio/studioKeepsakes.ts'), 'utf8');
+
+  assert.equal(/from\s+['"]three['"]/.test(clayTypesSrc), false, 'clayTypes.ts must stay zero-Three.js');
+  assert.equal(/from\s+['"]zod['"]/.test(dnaSrc), false, 'figurineDna.ts must stay zero-Zod');
+  assert.equal(
+    /from\s+['"]@\/game\/engine\/tohe3d\/(clayMaterials|clayBrushEngine)['"]/.test(keepsakeSrc),
+    false,
+    'studioKeepsakes.ts must import pure types/validators from clayTypes instead of Three.js modules',
+  );
+  assert.equal(/\bBuffer\.from\b/.test(keepsakeSrc), false, 'studioKeepsakes.ts must use Web TextEncoder/btoa instead of Buffer');
 });

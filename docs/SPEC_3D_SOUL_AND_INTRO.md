@@ -1,6 +1,6 @@
 # Specification: 3D Figurine Soul, Studio Rendering Sharpness & Illustrated Folkloric Intro
 
-> **Status:** Active (Milestones 10–13 complete; Milestone 14 queued)  
+> **Status:** Active (Milestones 10–14 complete; Milestone 15 queued)  
 > **Owner Directive:** *"Tạo hình 3D chuẩn chỉnh, đúng nhân vật, có hồn và sắc nét; Intro mang phong cách minh họa dân gian ấm áp như `docs/showcase/landing-v6.png` (KHÔNG pixel-art, KHÔNG bàn tay người thật), có luồng ánh sáng uốn lượn bay vào Tò He để thổi hồn."*
 
 ---
@@ -83,5 +83,7 @@ Previously, `addClayFace` rendered flat black spheres with a single white dot an
   - Deep proportion, `addNeckFillet`, and signature cultural sculpt pass across all **12 international & legendary figurines** (`src/game/engine/tohe3d/worldMascots3d.ts`) + expanded procedural clay finishes (`celadon_porcelain` Men Ngọc Lý–Trần & `lacquer_vermilion` Sơn Mài Son Thếp in `studioEconomy.ts` & `clayShader.ts`), verified by `tests/clay-shader.test.ts` (94/94 tests).
 - **Milestone 13 (Completed):**
   - Deep cultural detail & silhouette sculpting pass across all **20 headwear & festival accessories** (`src/game/engine/tohe3d/accessories3d.ts` & `worldAccessories3d.ts`) + P1 shared `ClayMaterialSet` disposal fix (`collectClayMaterialSet` + `disposeObjectTree`) in `src/game/engine/tohe3d/ToHe3DScene.ts`, verified by `tests/clay-shader.test.ts` (96/96 tests).
-- **Milestone 14 (Next):**
-  - Performance & Bundle Hardening: lazy-load Three.js/Zod off the initial landing route, incremental comb groove carving without full mascot rebuild, and clay brush spatial culling for 60fps mobile sculpting.
+- **Milestone 14 (Completed):**
+  - Performance & Bundle Hardening: decoupled Three.js, Zod, and `Buffer` polyfill from the initial `/` landing route via `clayTypes.ts` + zero-dependency strict DNA validation, added bounding-sphere spatial culling and batched normal/sphere updates in `clayBrushEngine.ts`, and added incremental comb groove carving (`canIncrementallyCarveGrooves`) in `ToHe3DScene.ts` without full mascot rebuilds, verified by `tests/studio-sculpt-brushes.test.ts` (99/99 tests).
+- **Milestone 15 (Next):**
+  - Mobile GPU & Runtime Polish: mobile shader quality tier (`uQualityTier`) in `clayShader.ts`, shadow-caster culling for tiny details/particles, and removal of dead 2D canvas fallback code paths.

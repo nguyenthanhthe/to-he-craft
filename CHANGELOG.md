@@ -2,6 +2,19 @@
 
 All notable milestones and upgrades to **Tò He Studio** are documented in this file.
 
+## Milestone 14 — Performance & Bundle Hardening (Landing Decoupling, Incremental Comb Carving & Clay Brush Spatial Culling)
+- **Zero Three.js / Zod / Buffer on Initial `/` Landing Route:**
+  - Extracted pure, zero-Three.js clay part channels, sculpt-brush constants, and quantized op codecs/validators into `src/game/engine/tohe3d/clayTypes.ts` (re-exported by `clayMaterials.ts` and `clayBrushEngine.ts`).
+  - Replaced the sole `zod` schema dependency in `src/atelier/engine/figurineDna.ts` with a zero-dependency strict v1/v2 validator preserving exact key, range, groove-tuple, sculptOp, and UTF-8 byte-budget checks.
+  - Switched `src/studio/studioKeepsakes.ts` to import from `clayTypes.ts` and use native Web `TextEncoder`/`TextDecoder` + `btoa`/`atob` instead of `Buffer.from`, eliminating Three.js, Zod, and Node `Buffer` polyfill chunks from the initial `/` landing bundle (`0` Three.js/Zod hits in `out/index.html` scripts).
+- **Bounding-Sphere Spatial Culling & Batched Replay (`src/game/engine/tohe3d/clayBrushEngine.ts`):**
+  - Added per-mesh bounding-sphere culling in `mascotGroup`-local space inside `applyClayBrushToMeshes` so out-of-range meshes skip vertex loops entirely.
+  - Updated `replayClaySculptOps` to reuse precomputed carveable meshes and defer `posAttr.needsUpdate`, `computeVertexNormals()`, and `computeBoundingSphere()` to a single pass per modified mesh at the end of replay.
+- **Incremental Comb Groove Carving (`src/game/engine/tohe3d/ToHe3DScene.ts`):**
+  - Added `canIncrementallyCarveGrooves` and tracked `lastMascotCoreKey`, `lastAppliedGrooves`, and `lastGrooveSquash` in `syncFigurineModel` so appending comb grooves carves only newly added strokes in-place without tearing down the mascot or replaying all `sculptOps`.
+- **Milestone 14 Unit Tests (`tests/studio-sculpt-brushes.test.ts`):**
+  - Added tests covering bounding-sphere culling & 16-op batched replay determinism, `canIncrementallyCarveGrooves` prefix-append vs. undo/squash-change semantics, and source-level regression guards keeping Three.js, Zod, and `Buffer` out of lightweight DNA/keepsake modules (99/99 tests passing).
+
 ## Milestone 13 — 20 Cultural Headwear & Festival Accessories Sculpting Pass + Shared Clay Material Disposal Fix
 - Completed a deep cultural detail & silhouette sculpting pass across all **20 headwear & festival accessories** (`src/game/engine/tohe3d/accessories3d.ts` [6 core] + `src/game/engine/tohe3d/worldAccessories3d.ts` [14 world & traditional Vietnamese]):
   - **Core 6 (`accessories3d.ts`):** `nonla` (radial bamboo spokes `nonla-spoke` & inner crown ring `nonla-crown-ring`), `hanbok` (golden `binyeo` hairpin `hanbok-binyeo` & pearl trim `hanbok-pearl-trim`), `beret` (golden artist enamel pin `beret-badge` & folded welt seam `beret-welt`), `ushanka` (quilted crown seam `ushanka-seam` & earflap tie cords `ushanka-cord`), `sensu` (golden outer arc rim `sensu-rim` & crimson silk tassel `sensu-tassel`), and `lantern` (golden hanging hoop `lantern-hook-ring` & crimson silk knot collar `lantern-knot`).
