@@ -572,22 +572,156 @@ async function synthesizeEdgeTtsMp3(text, lang, role, rate) {
   throw lastErr;
 }
 
-const CORS_HEADERS = {
-  'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
-  'Access-Control-Allow-Headers': 'Content-Type',
-};
+// Per-IP cache-miss rate limiting (per Cloudflare Worker isolate).
+// Defense in depth: configure a Cloudflare WAF Rate Limiting rule on `/api/tts`
+// to protect against distributed floods across isolates/POPs.
+const TTS_RATE_WINDOW_MS = 60 * 1000;
+const TTS_RATE_LIMIT_MAX = 30;
+const TTS_RATE_BUCKET_CAP = 500;
+const ipBuckets = new Map();
 
-export async function onRequestOptions() {
-  return new Response(null, { status: 204, headers: CORS_HEADERS });
+function parseAllowedTtsOrigins(env) {
+  const allowed = new Set();
+  const raw = typeof env?.ALLOWED_TTS_ORIGINS === 'string' ? env.ALLOWED_TTS_ORIGINS : '';
+  if (!raw.trim()) return allowed;
+  for (const part of raw.split(',')) {
+    const candidate = part.trim();
+    if (!candidate || candidate === '*') continue;
+    try {
+      const parsed = new URL(candidate);
+      if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+        allowed.add(parsed.origin);
+      }
+    } catch {
+      // Ignore malformed origin entries
+    }
+  }
+  return allowed;
 }
 
-async function handleTtsRequest(request, textRaw, langRaw, roleRaw, rateRaw) {
+export function validateTtsOrigin(request, env) {
+  if (!request) return { allowed: false, corsOrigin: null };
+  const origin = request.headers.get('Origin');
+  if (origin) {
+    try {
+      const reqUrl = new URL(request.url);
+      const origUrl = new URL(origin);
+      if (origUrl.protocol !== 'http:' && origUrl.protocol !== 'https:') {
+        return { allowed: false, corsOrigin: null };
+      }
+      if (origUrl.origin === reqUrl.origin) {
+        return { allowed: true, corsOrigin: origUrl.origin };
+      }
+      const allowlist = parseAllowedTtsOrigins(env);
+      if (allowlist.has(origUrl.origin)) {
+        return { allowed: true, corsOrigin: origUrl.origin };
+      }
+      return { allowed: false, corsOrigin: null };
+    } catch {
+      return { allowed: false, corsOrigin: null };
+    }
+  }
+
+  // Same-origin GET requests from browsers may omit the Origin header;
+  // reject explicit cross-site requests indicated by Sec-Fetch-Site.
+  const secFetchSite = request.headers.get('Sec-Fetch-Site')?.trim().toLowerCase() || '';
+  if (secFetchSite === 'cross-site') {
+    return { allowed: false, corsOrigin: null };
+  }
+  return { allowed: true, corsOrigin: null };
+}
+
+function buildCorsHeaders(originCheck, includePreflight = false) {
+  const headers = { Vary: 'Origin' };
+  if (originCheck?.allowed && originCheck.corsOrigin) {
+    headers['Access-Control-Allow-Origin'] = originCheck.corsOrigin;
+  }
+  if (includePreflight) {
+    headers['Access-Control-Allow-Methods'] = 'GET, POST, OPTIONS';
+    headers['Access-Control-Allow-Headers'] = 'Content-Type';
+  }
+  return headers;
+}
+
+function forbiddenOriginResponse() {
+  return new Response(JSON.stringify({ error: 'Forbidden origin' }), {
+    status: 403,
+    headers: {
+      'Content-Type': 'application/json; charset=utf-8',
+      'Cache-Control': 'no-store',
+      Vary: 'Origin',
+    },
+  });
+}
+
+function getClientIp(request) {
+  const cfIp = request.headers.get('CF-Connecting-IP');
+  if (cfIp) return cfIp.trim().slice(0, 64);
+  const forwarded = request.headers.get('X-Forwarded-For');
+  if (forwarded) return forwarded.split(',')[0].trim().slice(0, 64) || 'unknown';
+  return 'unknown';
+}
+
+function checkRateLimit(ip, now = Date.now()) {
+  if (ipBuckets.size > TTS_RATE_BUCKET_CAP) {
+    for (const [key, entry] of ipBuckets.entries()) {
+      if (now >= entry.resetAt) ipBuckets.delete(key);
+    }
+    if (ipBuckets.size > TTS_RATE_BUCKET_CAP) {
+      const firstKey = ipBuckets.keys().next().value;
+      if (firstKey !== undefined) ipBuckets.delete(firstKey);
+    }
+  }
+  const existing = ipBuckets.get(ip);
+  if (!existing || now >= existing.resetAt) {
+    ipBuckets.set(ip, { count: 1, resetAt: now + TTS_RATE_WINDOW_MS });
+    return { allowed: true, retryAfterSec: 0 };
+  }
+  if (existing.count >= TTS_RATE_LIMIT_MAX) {
+    const retryAfterSec = Math.max(1, Math.ceil((existing.resetAt - now) / 1000));
+    return { allowed: false, retryAfterSec };
+  }
+  existing.count += 1;
+  return { allowed: true, retryAfterSec: 0 };
+}
+
+function withValidatedOriginHeaders(response, originCheck) {
+  const headers = new Headers(response.headers);
+  headers.delete('Access-Control-Allow-Origin');
+  headers.set('Vary', 'Origin');
+  if (originCheck?.allowed && originCheck.corsOrigin) {
+    headers.set('Access-Control-Allow-Origin', originCheck.corsOrigin);
+  }
+  return new Response(response.body, {
+    status: response.status,
+    statusText: response.statusText,
+    headers,
+  });
+}
+
+export async function onRequestOptions(context) {
+  const originCheck = validateTtsOrigin(context?.request, context?.env);
+  if (!originCheck.allowed) {
+    return forbiddenOriginResponse();
+  }
+  return new Response(null, {
+    status: 204,
+    headers: buildCorsHeaders(originCheck, true),
+  });
+}
+
+async function handleTtsRequest(request, env, textRaw, langRaw, roleRaw, rateRaw) {
+  const originCheck = validateTtsOrigin(request, env);
+  if (!originCheck.allowed) {
+    return forbiddenOriginResponse();
+  }
+  const corsHeaders = buildCorsHeaders(originCheck);
+
   const text = sanitizeTtsText(textRaw);
   if (!text) {
     return new Response(JSON.stringify({ error: 'Missing text' }), {
       status: 400,
-      headers: { 'Content-Type': 'application/json; charset=utf-8', ...CORS_HEADERS },
+      headers: { 'Content-Type': 'application/json; charset=utf-8', ...corsHeaders },
     });
   }
 
@@ -608,12 +742,29 @@ async function handleTtsRequest(request, textRaw, langRaw, roleRaw, rateRaw) {
   const edgeCache = typeof caches !== 'undefined' ? caches.default : null;
   if (edgeCache) {
     const cached = await edgeCache.match(cacheKey);
-    if (cached) return cached;
+    if (cached) return withValidatedOriginHeaders(cached, originCheck);
+  }
+
+  // Enforce per-IP rate limit only on cache misses so cached phrase playback stays fast
+  const rateCheck = checkRateLimit(getClientIp(request), Date.now());
+  if (!rateCheck.allowed) {
+    return new Response(
+      JSON.stringify({ error: 'Rate limit exceeded', retryAfterSec: rateCheck.retryAfterSec }),
+      {
+        status: 429,
+        headers: {
+          'Content-Type': 'application/json; charset=utf-8',
+          'Cache-Control': 'no-store',
+          'Retry-After': String(rateCheck.retryAfterSec),
+          ...corsHeaders,
+        },
+      },
+    );
   }
 
   try {
     const { mp3, voiceUsed } = await synthesizeEdgeTtsMp3(text, lang, role, rate);
-    const response = new Response(mp3, {
+    const cacheableResponse = new Response(mp3, {
       status: 200,
       headers: {
         'Content-Type': 'audio/mpeg',
@@ -621,19 +772,19 @@ async function handleTtsRequest(request, textRaw, langRaw, roleRaw, rateRaw) {
         'Cache-Control': 'public, max-age=86400, s-maxage=604800',
         'X-TTS-Provider': 'edge-neural-v2',
         'X-TTS-Voice': voiceUsed,
-        ...CORS_HEADERS,
+        Vary: 'Origin',
       },
     });
     if (edgeCache) {
-      try { await edgeCache.put(cacheKey, response.clone()); } catch {}
+      try { await edgeCache.put(cacheKey, cacheableResponse.clone()); } catch {}
     }
-    return response;
+    return withValidatedOriginHeaders(cacheableResponse, originCheck);
   } catch (err) {
     return new Response(
       JSON.stringify({ error: 'Neural TTS unavailable', detail: String(err?.message || err) }),
       {
         status: 503,
-        headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', ...CORS_HEADERS },
+        headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', ...corsHeaders },
       },
     );
   }
@@ -643,6 +794,7 @@ export async function onRequestGet(context) {
   const url = new URL(context.request.url);
   return handleTtsRequest(
     context.request,
+    context.env,
     url.searchParams.get('text') || '',
     url.searchParams.get('lang') || 'en',
     url.searchParams.get('role') || 'peer',
@@ -651,10 +803,15 @@ export async function onRequestGet(context) {
 }
 
 export async function onRequestPost(context) {
+  const originCheck = validateTtsOrigin(context.request, context.env);
+  if (!originCheck.allowed) {
+    return forbiddenOriginResponse();
+  }
   try {
     const body = await context.request.json();
     return handleTtsRequest(
       context.request,
+      context.env,
       body?.text || '',
       body?.lang || 'en',
       body?.role || 'peer',
@@ -663,7 +820,10 @@ export async function onRequestPost(context) {
   } catch {
     return new Response(JSON.stringify({ error: 'Invalid JSON' }), {
       status: 400,
-      headers: { 'Content-Type': 'application/json; charset=utf-8', ...CORS_HEADERS },
+      headers: {
+        'Content-Type': 'application/json; charset=utf-8',
+        ...buildCorsHeaders(originCheck),
+      },
     });
   }
 }

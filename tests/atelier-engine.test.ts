@@ -2632,3 +2632,219 @@ test('root layout stays store-free and each real entry point mounts StoreHydrato
     );
   }
 });
+
+test('test_tts_same_origin_cors_and_per_ip_cache_miss_rate_limit', async () => {
+  const ttsMod = (await import('../functions/api/tts.js')) as {
+    onRequestOptions: (ctx: { request: Request; env?: Record<string, string> }) => Promise<Response>;
+    onRequestGet: (ctx: { request: Request; env?: Record<string, string> }) => Promise<Response>;
+    onRequestPost: (ctx: { request: Request; env?: Record<string, string> }) => Promise<Response>;
+  };
+
+  const baseUrl = 'https://tohe-ulis.pages.dev';
+  const untrustedOrigin = 'https://untrusted.example';
+  const previewOrigin = 'https://preview.tohe-ulis.pages.dev';
+
+  let upstreamCalls = 0;
+  const cacheStore = new Map<string, Response>();
+
+  const originalFetch = globalThis.fetch;
+  const originalCachesDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'caches');
+
+  const fakeMp3Frame = new Uint8Array(322);
+  fakeMp3Frame[0] = 0;
+  fakeMp3Frame[1] = 0;
+  fakeMp3Frame.fill(0x55, 2);
+
+  globalThis.fetch = (async () => {
+    upstreamCalls += 1;
+    const listeners: Record<string, Array<(ev: { data?: unknown }) => void>> = {
+      message: [],
+      error: [],
+      close: [],
+    };
+    const mockWs = {
+      binaryType: 'arraybuffer',
+      accept() {},
+      close() {},
+      addEventListener(type: string, fn: (ev: { data?: unknown }) => void) {
+        if (!listeners[type]) listeners[type] = [];
+        listeners[type].push(fn);
+      },
+      send(msg: string) {
+        if (typeof msg === 'string' && msg.includes('Path:ssml')) {
+          queueMicrotask(() => {
+            for (const fn of listeners.message) fn({ data: fakeMp3Frame.buffer.slice(0) });
+            for (const fn of listeners.message) fn({ data: 'Path:turn.end\r\n' });
+          });
+        }
+      },
+    };
+    return { status: 101, headers: new Headers(), webSocket: mockWs } as unknown as Response;
+  }) as typeof fetch;
+
+  Object.defineProperty(globalThis, 'caches', {
+    configurable: true,
+    writable: true,
+    value: {
+      default: {
+        async match(req: Request) {
+          const hit = cacheStore.get(req.url);
+          return hit ? hit.clone() : undefined;
+        },
+        async put(req: Request, res: Response) {
+          cacheStore.set(req.url, res.clone());
+        },
+      },
+    },
+  });
+
+  try {
+    // 1. Cross-origin OPTIONS, GET, and POST from untrusted origin must be rejected with 403 and no ACAO
+    const optUntrusted = await ttsMod.onRequestOptions({
+      request: new Request(`${baseUrl}/api/tts`, {
+        method: 'OPTIONS',
+        headers: {
+          Origin: untrustedOrigin,
+          'Access-Control-Request-Method': 'GET',
+        },
+      }),
+      env: {},
+    });
+    assert.equal(optUntrusted.status, 403);
+    assert.equal(optUntrusted.headers.get('Access-Control-Allow-Origin'), null);
+
+    const getUntrusted = await ttsMod.onRequestGet({
+      request: new Request(`${baseUrl}/api/tts?text=inert-cors-marker&lang=en`, {
+        method: 'GET',
+        headers: { Origin: untrustedOrigin, 'CF-Connecting-IP': '203.0.113.1' },
+      }),
+      env: {},
+    });
+    assert.equal(getUntrusted.status, 403);
+    assert.equal(getUntrusted.headers.get('Access-Control-Allow-Origin'), null);
+
+    const postUntrusted = await ttsMod.onRequestPost({
+      request: new Request(`${baseUrl}/api/tts`, {
+        method: 'POST',
+        headers: {
+          Origin: untrustedOrigin,
+          'Content-Type': 'application/json',
+          'CF-Connecting-IP': '203.0.113.1',
+        },
+        body: JSON.stringify({ text: 'inert-cors-marker', lang: 'en' }),
+      }),
+      env: {},
+    });
+    assert.equal(postUntrusted.status, 403);
+    assert.equal(postUntrusted.headers.get('Access-Control-Allow-Origin'), null);
+
+    // Explicit cross-site Sec-Fetch-Site without Origin is also rejected
+    const crossSiteNoOrigin = await ttsMod.onRequestGet({
+      request: new Request(`${baseUrl}/api/tts?text=inert-hotlink&lang=en`, {
+        method: 'GET',
+        headers: { 'Sec-Fetch-Site': 'cross-site', 'CF-Connecting-IP': '203.0.113.1' },
+      }),
+      env: {},
+    });
+    assert.equal(crossSiteNoOrigin.status, 403);
+    assert.equal(crossSiteNoOrigin.headers.get('Access-Control-Allow-Origin'), null);
+    assert.equal(upstreamCalls, 0);
+
+    // 2. Same-origin OPTIONS and optional ALLOWED_TTS_ORIGINS allowlist work without wildcard '*'
+    const optSameOrigin = await ttsMod.onRequestOptions({
+      request: new Request(`${baseUrl}/api/tts`, {
+        method: 'OPTIONS',
+        headers: { Origin: baseUrl, 'Access-Control-Request-Method': 'GET' },
+      }),
+      env: {},
+    });
+    assert.equal(optSameOrigin.status, 204);
+    assert.equal(optSameOrigin.headers.get('Access-Control-Allow-Origin'), baseUrl);
+    assert.notEqual(optSameOrigin.headers.get('Access-Control-Allow-Origin'), '*');
+
+    const optPreviewAllowed = await ttsMod.onRequestOptions({
+      request: new Request(`${baseUrl}/api/tts`, {
+        method: 'OPTIONS',
+        headers: { Origin: previewOrigin, 'Access-Control-Request-Method': 'GET' },
+      }),
+      env: { ALLOWED_TTS_ORIGINS: `*, ${previewOrigin}` },
+    });
+    assert.equal(optPreviewAllowed.status, 204);
+    assert.equal(optPreviewAllowed.headers.get('Access-Control-Allow-Origin'), previewOrigin);
+
+    const optWildcardIgnored = await ttsMod.onRequestOptions({
+      request: new Request(`${baseUrl}/api/tts`, {
+        method: 'OPTIONS',
+        headers: { Origin: untrustedOrigin, 'Access-Control-Request-Method': 'GET' },
+      }),
+      env: { ALLOWED_TTS_ORIGINS: `*, ${previewOrigin}` },
+    });
+    assert.equal(optWildcardIgnored.status, 403);
+    assert.equal(optWildcardIgnored.headers.get('Access-Control-Allow-Origin'), null);
+
+    // 3. Same-origin cached phrase playback (including omitted Origin on same-origin GET)
+    //    succeeds repeatedly without consuming per-IP cache-miss rate limit quota
+    for (let i = 0; i < 35; i += 1) {
+      const headers: Record<string, string> =
+        i % 2 === 0
+          ? { Origin: baseUrl, 'CF-Connecting-IP': '203.0.113.5' }
+          : { 'Sec-Fetch-Site': 'same-origin', 'CF-Connecting-IP': '203.0.113.5' };
+      const cachedRes = await ttsMod.onRequestGet({
+        request: new Request(`${baseUrl}/api/tts?text=cached-hello&lang=en`, {
+          method: 'GET',
+          headers,
+        }),
+        env: {},
+      });
+      assert.equal(cachedRes.status, 200);
+      assert.equal(cachedRes.headers.get('Content-Type'), 'audio/mpeg');
+      assert.notEqual(cachedRes.headers.get('Access-Control-Allow-Origin'), '*');
+    }
+    assert.equal(upstreamCalls, 1, 'cached phrase should synthesize upstream only once');
+
+    // 4. Burst of 40 unique cache-miss requests from one IP triggers HTTP 429 before exhausting upstream
+    const callsBeforeBurst = upstreamCalls;
+    let okCount = 0;
+    let rateLimitedCount = 0;
+    for (let i = 1; i <= 40; i += 1) {
+      const res = await ttsMod.onRequestGet({
+        request: new Request(`${baseUrl}/api/tts?text=inert-burst-marker-${i}&lang=en`, {
+          method: 'GET',
+          headers: { Origin: baseUrl, 'CF-Connecting-IP': '203.0.113.10' },
+        }),
+        env: {},
+      });
+      assert.notEqual(res.headers.get('Access-Control-Allow-Origin'), '*');
+      if (res.status === 200) {
+        okCount += 1;
+      } else if (res.status === 429) {
+        rateLimitedCount += 1;
+        assert.equal(res.headers.get('Cache-Control'), 'no-store');
+        const retryAfter = Number(res.headers.get('Retry-After'));
+        assert.ok(Number.isFinite(retryAfter) && retryAfter >= 1, '429 must include Retry-After');
+      } else {
+        assert.fail(`Unexpected status ${res.status} on burst request ${i}`);
+      }
+    }
+    assert.equal(okCount, 30);
+    assert.equal(rateLimitedCount, 10);
+    assert.equal(upstreamCalls - callsBeforeBurst, 30);
+
+    // 5. A different IP is not blocked by 203.0.113.10's rate limit
+    const otherIpRes = await ttsMod.onRequestGet({
+      request: new Request(`${baseUrl}/api/tts?text=other-ip-phrase&lang=en`, {
+        method: 'GET',
+        headers: { Origin: baseUrl, 'CF-Connecting-IP': '203.0.113.11' },
+      }),
+      env: {},
+    });
+    assert.equal(otherIpRes.status, 200);
+  } finally {
+    globalThis.fetch = originalFetch;
+    if (originalCachesDescriptor) {
+      Object.defineProperty(globalThis, 'caches', originalCachesDescriptor);
+    } else {
+      delete (globalThis as Record<string, unknown>).caches;
+    }
+  }
+});
