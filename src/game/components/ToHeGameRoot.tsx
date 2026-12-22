@@ -35,6 +35,14 @@ import { GameStallScreen, type PlayMode } from './GameStallScreen';
 import { PhotoBoothModal } from './PhotoBoothModal';
 import { PhrasebookModal } from './PhrasebookModal';
 import { FeedbackModal } from './FeedbackModal';
+import { GlobalPlazaModal } from './GlobalPlazaModal';
+import {
+  recordGlobalDailyCompletion,
+  submitRushLeaderboardScore,
+  type PlazaFigurineEntry,
+} from '@/game/lib/plazaClient';
+import type { WeeklyThemeId } from '@/lib/weeklyChallenge';
+import type { FolkBaseId } from '@/atelier/engine/figurineDna';
 
 const emptySubscribe = () => () => {};
 function readUrlSearch(): string {
@@ -65,7 +73,17 @@ const CLAY_THUMB: Record<string, string> = {
   monkey: '/game-art/clay-monkey.webp',
 };
 
-export function ToHeGameRoot() {
+export interface ToHeGameRootProps {
+  initialRemixSource?: PlazaFigurineEntry | null;
+  initialWeeklyThemeId?: WeeklyThemeId | null;
+  onExitToStudio?: () => void;
+}
+
+export function ToHeGameRoot({
+  initialRemixSource = null,
+  initialWeeklyThemeId = null,
+  onExitToStudio,
+}: ToHeGameRootProps = {}) {
   const searchStr = useSyncExternalStore(emptySubscribe, readUrlSearch, () => '');
   const { wallCode, legacyPin } = useMemo(() => {
     const params = new URLSearchParams(searchStr);
@@ -103,11 +121,24 @@ export function ToHeGameRoot() {
   const toggleGlaze = useToHeGameStore((s) => s.toggleGlaze);
   const addCollectionItem = useToHeGameStore((s) => s.addCollectionItem);
 
-  const [view, setView] = useState<'landing' | 'play'>(() => (wallCode ? 'play' : 'landing'));
+  const [view, setView] = useState<'landing' | 'play'>(() =>
+    wallCode || initialRemixSource || initialWeeklyThemeId ? 'play' : 'landing',
+  );
   const [playMode, setPlayMode] = useState<PlayMode>(() =>
-    wallCode ? 'stage-express' : 'orders',
+    wallCode
+      ? 'stage-express'
+      : initialRemixSource || initialWeeklyThemeId
+        ? 'free'
+        : 'orders',
   );
   const [albumOpen, setAlbumOpen] = useState(false);
+  const [plazaOpen, setPlazaOpen] = useState(false);
+  const [remixSource, setRemixSource] = useState<PlazaFigurineEntry | null>(
+    () => initialRemixSource,
+  );
+  const [weeklyThemeTag, setWeeklyThemeTag] = useState<WeeklyThemeId | null>(
+    () => initialWeeklyThemeId,
+  );
   const [phrasebookOpen, setPhrasebookOpen] = useState(false);
   const [feedbackOpen, setFeedbackOpen] = useState(false);
   const [feedbackInitialStar, setFeedbackInitialStar] = useState(0);
@@ -182,8 +213,40 @@ export function ToHeGameRoot() {
 
   const toggleMute = () => setGameMuted(!audioState.muted);
   const startMode = (mode: PlayMode) => {
+    setRemixSource(null);
+    setWeeklyThemeTag(null);
     setPlayMode(mode);
     setView('play');
+  };
+
+  const handleRemixFigurine = (entry: PlazaFigurineEntry) => {
+    setPlazaOpen(false);
+    setRemixSource(entry);
+    setWeeklyThemeTag(entry.weeklyThemeId ?? null);
+    setPlayMode('free');
+    setView('play');
+  };
+
+  const handleCraftWeeklyTheme = (themeId: WeeklyThemeId) => {
+    setPlazaOpen(false);
+    setRemixSource(null);
+    setWeeklyThemeTag(themeId);
+    setPlayMode('free');
+    setView('play');
+  };
+
+  const handleRecordRushScore = (score: number, served = 0, mascotId: FolkBaseId = 'carp') => {
+    recordRushScore(score);
+    if (score > 0) {
+      void submitRushLeaderboardScore({ score, served, lang, mascotId });
+    }
+  };
+
+  const handleCompleteDaily = (dateKey: string) => {
+    markDailyCompleted(dateKey);
+    if (dateKey) {
+      void recordGlobalDailyCompletion(dateKey, lang);
+    }
   };
 
   const openSavedPostcard = (item: CollectedToHe) => {
@@ -238,12 +301,15 @@ export function ToHeGameRoot() {
             setFeedbackInitialStar(0);
             setFeedbackOpen(true);
           }}
+          onOpenPlaza={() => setPlazaOpen(true)}
         />
       ) : (
         <GameStallScreen
-          key={`${activeMode}:${wallCode}`}
+          key={`${activeMode}:${wallCode}:${remixSource?.id ?? ''}:${weeklyThemeTag ?? ''}`}
           playMode={activeMode}
           wallCode={wallCode}
+          remixSource={remixSource}
+          weeklyThemeId={weeklyThemeTag}
           lang={lang}
           glossLang={glossLang}
           atmosphereOverride={atmosphereOverride}
@@ -259,7 +325,13 @@ export function ToHeGameRoot() {
           dailyStreak={dailyCompletedDates.length}
           showInitialCoach={hasHydrated && !coachSeen}
           collectionCount={collection.length}
-          onGoHome={() => setView('landing')}
+          onGoHome={() => {
+            if (onExitToStudio) {
+              onExitToStudio();
+            } else {
+              setView('landing');
+            }
+          }}
           onSwitchPlayMode={(nextMode) => setPlayMode(nextMode)}
           onSelectLang={setLang}
           onCycleGloss={cycleGlossLang}
@@ -269,14 +341,15 @@ export function ToHeGameRoot() {
           onToggleGlaze={toggleGlaze}
           onDismissCoach={markCoachSeen}
           onOpenAlbum={() => setAlbumOpen(true)}
+          onOpenPlaza={() => setPlazaOpen(true)}
           onOpenPhrasebook={() => setPhrasebookOpen(true)}
           onOpenFeedback={(initialStar = 0) => {
             setFeedbackInitialStar(initialStar);
             setFeedbackOpen(true);
           }}
           onDiscoverWord={markWordDiscovered}
-          onRecordRushScore={recordRushScore}
-          onCompleteDaily={markDailyCompleted}
+          onRecordRushScore={handleRecordRushScore}
+          onCompleteDaily={handleCompleteDaily}
           onSaveResult={(item) => addCollectionItem(item)}
           onApplyReward={applyCraftReward}
         />
@@ -492,6 +565,16 @@ export function ToHeGameRoot() {
         glossLang={glossLang}
         initialRating={feedbackInitialStar}
         onClose={() => setFeedbackOpen(false)}
+      />
+
+      {/* Global Plaza: Community Gallery, Reactions, Remix & Rush Leaderboards */}
+      <GlobalPlazaModal
+        open={plazaOpen}
+        lang={lang}
+        bestRushScore={bestRushScore}
+        onRemixFigurine={handleRemixFigurine}
+        onCraftWeeklyTheme={handleCraftWeeklyTheme}
+        onClose={() => setPlazaOpen(false)}
       />
     </>
   );

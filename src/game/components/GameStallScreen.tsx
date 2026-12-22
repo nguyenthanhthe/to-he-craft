@@ -28,6 +28,7 @@ import {
   Eye,
   EyeOff,
   Flame,
+  Globe,
   Hand,
   HelpCircle,
   Home,
@@ -43,6 +44,7 @@ import {
   Scissors,
   Send,
   Shapes,
+  Shuffle,
   Smile,
   Sparkles,
   Star,
@@ -91,6 +93,15 @@ import {
 } from '@/game/data/lexicon';
 import { getUiStrings } from '@/game/data/uiStrings';
 import { getUiStringsV6 } from '@/game/data/uiStringsV6';
+import { getPlazaStrings } from '@/game/data/plazaStrings';
+import {
+  publishToGlobalPlaza,
+  type PlazaFigurineEntry,
+} from '@/game/lib/plazaClient';
+import {
+  getWeeklyChallengeById,
+  type WeeklyThemeId,
+} from '@/lib/weeklyChallenge';
 import { playGameSfx, playNativeVoice, unlockAndStartBgm } from '@/game/audio/soundEngine';
 import {
   isVoiceRecognitionSupported,
@@ -203,6 +214,8 @@ interface ToastItem {
 interface GameStallScreenProps {
   playMode: PlayMode;
   wallCode?: string;
+  remixSource?: PlazaFigurineEntry | null;
+  weeklyThemeId?: WeeklyThemeId | null;
   lang: GameLangId;
   glossLang: GlossLang;
   atmosphereOverride: AtmosphereOverride;
@@ -228,10 +241,11 @@ interface GameStallScreenProps {
   onToggleGlaze: () => void;
   onDismissCoach: () => void;
   onOpenAlbum: () => void;
+  onOpenPlaza?: () => void;
   onOpenPhrasebook: () => void;
   onOpenFeedback: (initialStar?: number) => void;
   onDiscoverWord: (lang: GameLangId, audioKey: string) => void;
-  onRecordRushScore: (score: number) => void;
+  onRecordRushScore: (score: number, served?: number, mascotId?: FolkBaseId) => void;
   onCompleteDaily: (dateKey: string) => void;
   onSaveResult: (item: Omit<CollectedToHe, 'id' | 'createdAt'>) => void;
   onApplyReward: (reward: CraftRewardPayload) => void;
@@ -245,7 +259,7 @@ type MicFeedbackEvent =
   | { kind: 'no-speech' };
 
 function toStageLang(lang: GameLangId): AtelierLangId {
-  return lang === 'vi' ? 'en' : lang;
+  return lang;
 }
 
 /** Strip a leading step number ("1. Mix" -> "Mix") from stepper labels for compact reuse. */
@@ -295,6 +309,8 @@ function CoinCountUp({ target }: { target: number }) {
 export function GameStallScreen({
   playMode,
   wallCode = '',
+  remixSource = null,
+  weeklyThemeId = null,
   lang,
   glossLang,
   atmosphereOverride,
@@ -320,6 +336,7 @@ export function GameStallScreen({
   onToggleGlaze,
   onDismissCoach,
   onOpenAlbum,
+  onOpenPlaza,
   onOpenPhrasebook,
   onOpenFeedback,
   onDiscoverWord,
@@ -330,6 +347,8 @@ export function GameStallScreen({
 }: GameStallScreenProps) {
   const ui = getUiStrings(lang);
   const ui6 = getUiStringsV6(lang);
+  const plazaUi = getPlazaStrings(lang);
+  const activeWeeklyTheme = useMemo(() => getWeeklyChallengeById(weeklyThemeId), [weeklyThemeId]);
   const langProfile = GAME_LANG_PROFILES[lang];
   const isRush = playMode === 'rush';
   const isScored = playMode === 'orders' || playMode === 'daily';
@@ -364,18 +383,44 @@ export function GameStallScreen({
 
   /* ───────────── Core craft state ───────────── */
   const [phase, setPhase] = useState<CraftPhase>(() =>
-    playMode === 'stage-express' ? 'style' : 'dye',
+    playMode === 'stage-express' || (playMode === 'free' && remixSource) ? 'style' : 'dye',
   );
   const [styleTab, setStyleTab] = useState<StyleTab>('acc');
-  const [dyeA, setDyeA] = useState<PigmentId | null>(() => (isFree ? 'gac' : null));
-  const [dyeB, setDyeB] = useState<PigmentId | null>(() => (isFree ? 'hoe' : null));
+  const [dyeA, setDyeA] = useState<PigmentId | null>(() => {
+    if (playMode === 'free' && remixSource) return remixSource.dna.p1;
+    if (playMode === 'free' && activeWeeklyTheme) return activeWeeklyTheme.featuredP1;
+    return isFree ? 'gac' : null;
+  });
+  const [dyeB, setDyeB] = useState<PigmentId | null>(() => {
+    if (playMode === 'free' && remixSource) return remixSource.dna.p2;
+    if (playMode === 'free' && activeWeeklyTheme) return activeWeeklyTheme.featuredP2;
+    return isFree ? 'hoe' : null;
+  });
   const [activeSlot, setActiveSlot] = useState<'A' | 'B'>('A');
   const [kneadMetrics, setKneadMetrics] = useState<KneadMetrics>(createInitialKneadMetrics);
   const [kneadResult, setKneadResult] = useState<KneadEvaluation | null>(null);
   const [mascotPicked, setMascotPicked] = useState<boolean>(isFree);
   const [sculpt, setSculpt] = useState<SculptChallengeState | null>(null);
-  const [dna, setDna] = useState<FigurineDNA>(() =>
-    isFree
+  const [dna, setDna] = useState<FigurineDNA>(() => {
+    if (playMode === 'free' && remixSource) {
+      return createDefaultDna({
+        ...remixSource.dna,
+        mix: 100,
+        lang: toStageLang(lang),
+      });
+    }
+    if (playMode === 'free' && activeWeeklyTheme) {
+      return createDefaultDna({
+        baseId: activeWeeklyTheme.featuredBaseId,
+        p1: activeWeeklyTheme.featuredP1,
+        p2: activeWeeklyTheme.featuredP2,
+        mix: 100,
+        accId: activeWeeklyTheme.featuredAccId,
+        lang: toStageLang(lang),
+        seed: 20260831,
+      });
+    }
+    return isFree
       ? createDefaultDna({
           baseId: 'carp',
           p1: 'gac',
@@ -385,8 +430,8 @@ export function GameStallScreen({
           lang: toStageLang(lang),
           seed: 20260831,
         })
-      : createOrderDna(lang, 20260831),
-  );
+      : createOrderDna(lang, 20260831);
+  });
   const [clueRevealed, setClueRevealed] = useState(false);
 
   const wordSeqRef = useRef(1);
@@ -411,6 +456,8 @@ export function GameStallScreen({
   const [photoBoothOpen, setPhotoBoothOpen] = useState(false);
   const [stagePlanted, setStagePlanted] = useState(false);
   const [stageSubmitting, setStageSubmitting] = useState(false);
+  const [plazaSubmitting, setPlazaSubmitting] = useState(false);
+  const [plazaPublished, setPlazaPublished] = useState(false);
   const [undoStack, setUndoStack] = useState<CraftSnapshot[]>([]);
   const [dragAcc, setDragAcc] = useState<AccDragState | null>(null);
   const [ghostOverBench, setGhostOverBench] = useState(false);
@@ -454,10 +501,20 @@ export function GameStallScreen({
   const [rushFinished, setRushFinished] = useState<boolean>(false);
   const [rushNewRecord, setRushNewRecord] = useState<boolean>(false);
   const rushScoreRef = useRef<number>(0);
+  const rushServedRef = useRef<number>(0);
+  const dnaBaseRef = useRef<FolkBaseId>(dna.baseId);
 
   useEffect(() => {
     rushScoreRef.current = rushScore;
   }, [rushScore]);
+
+  useEffect(() => {
+    rushServedRef.current = rushServed;
+  }, [rushServed]);
+
+  useEffect(() => {
+    dnaBaseRef.current = dna.baseId;
+  }, [dna.baseId]);
 
   const rushSecs = isRush ? Math.max(0, Math.ceil((rushDeadline - rushNow) / 1000)) : 0;
   const patiencePct = isRush
@@ -527,7 +584,7 @@ export function GameStallScreen({
         setRushFinished(true);
         const finalScore = rushScoreRef.current;
         if (finalScore > bestRushScore && finalScore > 0) setRushNewRecord(true);
-        onRecordRushScore(finalScore);
+        onRecordRushScore(finalScore, rushServedRef.current, dnaBaseRef.current);
         playGameSfx('sfx-celebrate', 0.72);
         fireHeritageConfetti(finalScore >= 600 ? 'grand' : 'normal');
       }
@@ -1076,6 +1133,24 @@ export function GameStallScreen({
     });
   };
 
+  const handlePublishToPlaza = useCallback(async () => {
+    if (plazaSubmitting || plazaPublished) return;
+    setPlazaSubmitting(true);
+    playGameSfx('sfx-whistle-tote', 0.72);
+    const res = await publishToGlobalPlaza({
+      dna: { ...dna, mix: 100, lang: toStageLang(lang) },
+      parentId: remixSource?.id ?? null,
+      weeklyThemeId: weeklyThemeId ?? null,
+    });
+    setPlazaSubmitting(false);
+    if (res.ok) {
+      setPlazaPublished(true);
+      setCelebrationTick((t) => t + 1);
+      fireHeritageConfetti('normal');
+      pushToast(plazaUi.publishedToast, 'green');
+    }
+  }, [dna, lang, plazaPublished, plazaSubmitting, plazaUi.publishedToast, pushToast, remixSource?.id, weeklyThemeId]);
+
   const handlePlantToStage = useCallback(async () => {
     if (!wallCode || stageSubmitting || stagePlanted) return;
     setStageSubmitting(true);
@@ -1308,6 +1383,20 @@ export function GameStallScreen({
               <Volume2 className="size-4.5" aria-hidden="true" />
             )}
           </button>
+          {onOpenPlaza && (
+            <button
+              type="button"
+              data-testid="stall-plaza-btn"
+              onClick={() => {
+                playGameSfx('sfx-bamboo-tap', 0.5);
+                onOpenPlaza();
+              }}
+              aria-label={plazaUi.plazaAria}
+              className="teak-btn inline-flex size-9 items-center justify-center rounded-xl sm:size-10"
+            >
+              <Globe className="size-4 text-[#C93B2B]" aria-hidden="true" />
+            </button>
+          )}
           <button
             type="button"
             data-testid="stall-phrasebook-btn"
@@ -1636,9 +1725,35 @@ export function GameStallScreen({
           ) : (
             <section className="paper-card order-1 flex shrink-0 items-center justify-between gap-2 rounded-2xl px-3 py-2 text-[#1C140D] lg:order-none">
               <div className="min-w-0">
-                <h2 className="truncate font-serif text-sm font-bold sm:text-base">
-                  {playMode === 'stage-express' ? `${ui.stageExpressTitle} · #${wallCode}` : ui.freeModeTitle}
-                </h2>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <h2 className="truncate font-serif text-sm font-bold sm:text-base">
+                    {playMode === 'stage-express' ? `${ui.stageExpressTitle} · #${wallCode}` : ui.freeModeTitle}
+                  </h2>
+                  {playMode === 'free' && remixSource && (
+                    <span
+                      data-testid="remix-attribution-badge"
+                      className="inline-flex items-center gap-1 rounded-full bg-[#1C140D] px-2 py-0.5 font-mono text-[10px] font-bold text-[#FFFDF8]"
+                    >
+                      <Shuffle className="size-2.5" aria-hidden="true" />
+                      <span>
+                        {plazaUi.remixingBanner(
+                          (GAME_LANG_PROFILES[remixSource.lang] ?? GAME_LANG_PROFILES.en).code,
+                          remixSource.country,
+                        )}
+                      </span>
+                    </span>
+                  )}
+                  {playMode === 'free' && activeWeeklyTheme && (
+                    <span
+                      data-testid="weekly-theme-badge"
+                      className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 font-mono text-[10px] font-bold text-white"
+                      style={{ backgroundColor: activeWeeklyTheme.accentHex }}
+                    >
+                      <Sparkles className="size-2.5" aria-hidden="true" />
+                      <span>{plazaUi.weeklyBannerTag(activeWeeklyTheme.titles[lang])}</span>
+                    </span>
+                  )}
+                </div>
                 <p className="truncate text-[11px] text-[#5C4A38]">{ui.freeModeSub(langProfile.nameNative)}</p>
               </div>
               {playMode === 'free' && (
@@ -2225,6 +2340,24 @@ export function GameStallScreen({
                         <span>{ui.savePostcardFullBtn}</span>
                       </button>
                     </div>
+                    {playMode === 'free' && (
+                      <button
+                        type="button"
+                        data-testid="publish-plaza-btn"
+                        disabled={plazaSubmitting || plazaPublished}
+                        onClick={() => void handlePublishToPlaza()}
+                        className="lacquer-btn inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-xl px-4 text-xs font-extrabold disabled:opacity-60"
+                      >
+                        <Globe className="size-4" aria-hidden="true" />
+                        <span>
+                          {plazaPublished
+                            ? plazaUi.publishedBadge
+                            : plazaSubmitting
+                              ? plazaUi.publishingBtn
+                              : plazaUi.publishToPlazaBtn}
+                        </span>
+                      </button>
+                    )}
                     {wallCode && (
                       <button
                         type="button"

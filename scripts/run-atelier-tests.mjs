@@ -14,6 +14,11 @@ const testEntry = resolve(root, 'tests', 'atelier-engine.test.ts');
 const wallApiFile = resolve(root, 'functions', 'api', 'wall.js');
 const ttsApiFile = resolve(root, 'functions', 'api', 'tts.js');
 const telemetryApiFile = resolve(root, 'functions', 'api', 'telemetry.js');
+const plazaSharedFile = resolve(root, 'functions', '_lib', 'plazaShared.js');
+const plazaApiFile = resolve(root, 'functions', 'api', 'plaza.js');
+const plazaReactApiFile = resolve(root, 'functions', 'api', 'plaza', 'react.js');
+const plazaRushApiFile = resolve(root, 'functions', 'api', 'plaza', 'rush.js');
+const plazaDailyApiFile = resolve(root, 'functions', 'api', 'plaza', 'daily.js');
 
 async function walkFiles(dir) {
   const entries = await readdir(dir, { withFileTypes: true });
@@ -59,7 +64,16 @@ const workDir = await mkdtemp(join(tmpdir(), 'tohe-atelier-tests-'));
 
 try {
   const rootFiles = [testEntry];
-  for (const apiFile of [wallApiFile, ttsApiFile, telemetryApiFile]) {
+  for (const apiFile of [
+    wallApiFile,
+    ttsApiFile,
+    telemetryApiFile,
+    plazaSharedFile,
+    plazaApiFile,
+    plazaReactApiFile,
+    plazaRushApiFile,
+    plazaDailyApiFile,
+  ]) {
     try {
       await readFile(apiFile, 'utf8');
       rootFiles.push(apiFile);

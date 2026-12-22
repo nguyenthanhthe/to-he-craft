@@ -85,6 +85,7 @@ import { createSafeWebStorage } from '@/atelier/store/atelier-store';
 import { wrapTextByWidth } from '@/atelier/engine/postcardExporter';
 import {
   ACCESSORY_IDS,
+  ATELIER_LANG_IDS,
   FOLK_BASE_IDS,
   MAX_DNA_BYTES,
   createDefaultDna,
@@ -2632,3 +2633,556 @@ test('root layout stays store-free and each real entry point mounts StoreHydrato
     );
   }
 });
+
+test('test_vietnamese_dna_wall_support_and_no_vi_coercion', () => {
+  // 1. 'vi' is now first-class in ATELIER_LANG_IDS & FigurineDnaSchema
+  assert.ok((ATELIER_LANG_IDS as readonly string[]).includes('vi'));
+  const viDna = createDefaultDna({
+    baseId: 'dragon',
+    p1: 'gac',
+    p2: 'hoe',
+    mix: 100,
+    accId: 'lantern',
+    lang: 'vi',
+  });
+  assert.equal(viDna.lang, 'vi');
+  const strict = validateStrictDnaPayload(viDna);
+  assert.equal(strict.ok, true);
+  if (strict.ok) assert.equal(strict.dna.lang, 'vi');
+
+  // 2. /api/wall accepts 'vi' while keeping 6-char code gate intact
+  const wallOk = validateWallPostBody({ code: 'ULIS26', dna: viDna });
+  assert.equal(wallOk.ok, true);
+  if (wallOk.ok) assert.equal(wallOk.dna.lang, 'vi');
+  assert.equal(validateWallPostBody({ code: 'BAD', dna: viDna }).ok, false);
+
+  // 3. GameStallScreen no longer coerces 'vi' to 'en'
+  const stallSrc = fs.readFileSync(
+    path.join(process.cwd(), 'src', 'game', 'components', 'GameStallScreen.tsx'),
+    'utf8',
+  );
+  assert.equal(
+    stallSrc.includes("lang === 'vi' ? 'en' : lang"),
+    false,
+    'GameStallScreen must not coerce vi to en',
+  );
+});
+
+test('test_weekly_challenge_determinism_and_plaza_7lang_zero_vn_leak', async () => {
+  const { getWeeklyChallengeForDate, WEEKLY_FOLK_THEMES } = await import(
+    '../src/lib/weeklyChallenge'
+  );
+  const { PLAZA_STRINGS, getPlazaStrings } = await import('../src/game/data/plazaStrings');
+
+  // Deterministic across identical UTC dates and rotates across consecutive weeks
+  const w1a = getWeeklyChallengeForDate(new Date('2026-12-21T10:00:00Z'));
+  const w1b = getWeeklyChallengeForDate(new Date('2026-12-23T22:00:00Z'));
+  const w2 = getWeeklyChallengeForDate(new Date('2026-12-28T10:00:00Z'));
+  assert.equal(w1a.weekId, w1b.weekId);
+  assert.equal(w1a.theme.id, w1b.theme.id);
+  assert.notEqual(w1a.weekId, w2.weekId);
+  assert.notEqual(w1a.theme.id, w2.theme.id);
+  assert.ok(w1a.daysRemaining >= 1 && w1a.daysRemaining <= 7);
+
+  const vnExclusiveRe = /[ăđơưĂĐƠƯảãạấầẩẫậắằẳẵặẻẽẹếềểễệỉĩịỏõọốồổỗộớờởỡợủũụứừửữựỳỷỹỵ]/;
+  const stripCraft = (s: string) =>
+    s
+      .replace(/Tò\s*He/gi, 'To He')
+      .replace(/Chú\s*Tễu/gi, 'Chu Teu')
+      .replace(/Tễu/gi, 'Teu')
+      .replace(/Nón\s*Lá/gi, 'Non La');
+
+  // Weekly themes localized across all 7 languages with zero VN leaks
+  for (const theme of WEEKLY_FOLK_THEMES) {
+    for (const lang of GAME_LANG_ORDER) {
+      assert.ok(theme.titles[lang].trim().length > 0);
+      assert.ok(theme.prompts[lang].trim().length > 0);
+      if (lang !== 'vi') {
+        assert.equal(
+          vnExclusiveRe.test(stripCraft(theme.titles[lang])),
+          false,
+          `VN leak in weekly title ${theme.id}.${lang}: ${theme.titles[lang]}`,
+        );
+        assert.equal(
+          vnExclusiveRe.test(stripCraft(theme.prompts[lang])),
+          false,
+          `VN leak in weekly prompt ${theme.id}.${lang}: ${theme.prompts[lang]}`,
+        );
+      }
+    }
+  }
+
+  // Plaza UI strings localized across all 7 languages with zero VN leaks
+  for (const lang of GAME_LANG_ORDER) {
+    const pui = getPlazaStrings(lang);
+    assert.equal(pui, PLAZA_STRINGS[lang]);
+    const checkVal = (k: string, val: string) => {
+      assert.ok(val.trim().length > 0, `Empty plaza string ${lang}.${k}`);
+      if (lang !== 'vi') {
+        assert.equal(
+          vnExclusiveRe.test(stripCraft(val)),
+          false,
+          `VN leak in PLAZA_STRINGS.${lang}.${k}: "${val}"`,
+        );
+      }
+    };
+    for (const [k, v] of Object.entries(pui)) {
+      if (typeof v === 'string') checkVal(k, v);
+      else if (typeof v === 'function') {
+        const out =
+          k === 'remixingBanner'
+            ? (v as (a: string, b: string) => string)('VI', 'VN')
+            : k === 'weeklyBadge' || k === 'weeklyBannerTag'
+              ? (v as (a: string) => string)('2026-W52')
+              : (v as (a: number) => string)(5);
+        checkVal(k, out);
+      } else if (v && typeof v === 'object') {
+        for (const [sk, sv] of Object.entries(v as Record<string, string>)) {
+          checkVal(`${k}.${sk}`, sv);
+        }
+      }
+    }
+  }
+});
+
+test('test_plaza_d1_handlers_gallery_reactions_remix_daily_and_rush', async () => {
+  const plazaMod = await import('../functions/api/plaza.js');
+  const reactMod = await import('../functions/api/plaza/react.js');
+  const rushMod = await import('../functions/api/plaza/rush.js');
+  const dailyMod = await import('../functions/api/plaza/daily.js');
+
+  type FigRow = {
+    id: string;
+    dna: string;
+    lang: string;
+    country: string;
+    parent_id: string | null;
+    weekly_theme_id: string | null;
+    reaction_clap: number;
+    reaction_heart: number;
+    reaction_lantern: number;
+    reaction_sparkle: number;
+    total_reactions: number;
+    remix_count: number;
+    created_at: number;
+  };
+  type ReactRow = { figurine_id: string; reaction: string; client_hash: string; created_at: number };
+  type DailyRow = { date_key: string; client_hash: string; lang: string; country: string; created_at: number };
+  type RushRow = {
+    id: string;
+    week_id: string;
+    client_hash: string;
+    score: number;
+    served: number;
+    lang: string;
+    country: string;
+    mascot_id: string;
+    created_at: number;
+  };
+
+  let tablesCreated = false;
+  let writesDuringGet = 0;
+  let inGet = false;
+  const figurines: FigRow[] = [];
+  const reactions: ReactRow[] = [];
+  const dailies: DailyRow[] = [];
+  const rushes: RushRow[] = [];
+
+  const mockDb = {
+    prepare(sql: string) {
+      const s = sql.replace(/\s+/g, ' ').trim();
+      const upper = s.toUpperCase();
+      return {
+        args: [] as unknown[],
+        bind(...args: unknown[]) {
+          this.args = args;
+          return this;
+        },
+        async run() {
+          if (inGet) writesDuringGet += 1;
+          if (upper.startsWith('CREATE TABLE')) {
+            tablesCreated = true;
+            return { success: true, meta: { changes: 0 } };
+          }
+          if (upper.startsWith('CREATE INDEX')) {
+            return { success: true, meta: { changes: 0 } };
+          }
+          if (upper.startsWith('INSERT OR IGNORE INTO PLAZA_FIGURINES')) {
+            const [id, dna, lang, country, parent_id, weekly_theme_id, created_at] = this.args as [
+              string,
+              string,
+              string,
+              string,
+              string | null,
+              string | null,
+              number,
+            ];
+            if (figurines.some((f) => f.id === id)) return { success: true, meta: { changes: 0 } };
+            figurines.push({
+              id,
+              dna,
+              lang,
+              country,
+              parent_id,
+              weekly_theme_id,
+              reaction_clap: 0,
+              reaction_heart: 0,
+              reaction_lantern: 0,
+              reaction_sparkle: 0,
+              total_reactions: 0,
+              remix_count: 0,
+              created_at,
+            });
+            return { success: true, meta: { changes: 1 } };
+          }
+          if (upper.startsWith('UPDATE PLAZA_FIGURINES SET REMIX_COUNT')) {
+            const [parentId] = this.args as [string];
+            const parent = figurines.find((f) => f.id === parentId);
+            if (parent) parent.remix_count += 1;
+            return { success: true, meta: { changes: parent ? 1 : 0 } };
+          }
+          if (upper.startsWith('INSERT OR IGNORE INTO PLAZA_REACTIONS')) {
+            const [figurine_id, reaction, client_hash, created_at] = this.args as [
+              string,
+              string,
+              string,
+              number,
+            ];
+            if (
+              reactions.some(
+                (r) =>
+                  r.figurine_id === figurine_id &&
+                  r.reaction === reaction &&
+                  r.client_hash === client_hash,
+              )
+            ) {
+              return { success: true, meta: { changes: 0 } };
+            }
+            reactions.push({ figurine_id, reaction, client_hash, created_at });
+            return { success: true, meta: { changes: 1 } };
+          }
+          if (upper.startsWith('UPDATE PLAZA_FIGURINES SET REACTION_')) {
+            const [fid] = this.args as [string];
+            const row = figurines.find((f) => f.id === fid);
+            if (row) {
+              if (upper.includes('REACTION_CLAP')) row.reaction_clap += 1;
+              if (upper.includes('REACTION_HEART')) row.reaction_heart += 1;
+              if (upper.includes('REACTION_LANTERN')) row.reaction_lantern += 1;
+              if (upper.includes('REACTION_SPARKLE')) row.reaction_sparkle += 1;
+              row.total_reactions += 1;
+            }
+            return { success: true, meta: { changes: row ? 1 : 0 } };
+          }
+          if (upper.startsWith('INSERT OR IGNORE INTO PLAZA_DAILY_COMPLETIONS')) {
+            const [date_key, client_hash, lang, country, created_at] = this.args as [
+              string,
+              string,
+              string,
+              string,
+              number,
+            ];
+            if (dailies.some((d) => d.date_key === date_key && d.client_hash === client_hash)) {
+              return { success: true, meta: { changes: 0 } };
+            }
+            dailies.push({ date_key, client_hash, lang, country, created_at });
+            return { success: true, meta: { changes: 1 } };
+          }
+          if (upper.startsWith('INSERT INTO PLAZA_RUSH_SCORES')) {
+            const [id, week_id, client_hash, score, served, lang, country, mascot_id, created_at] =
+              this.args as [string, string, string, number, number, string, string, string, number];
+            rushes.push({
+              id,
+              week_id,
+              client_hash,
+              score,
+              served,
+              lang,
+              country,
+              mascot_id,
+              created_at,
+            });
+            return { success: true, meta: { changes: 1 } };
+          }
+          return { success: true, meta: { changes: 0 } };
+        },
+        async first() {
+          if (!tablesCreated) throw new Error('D1_ERROR: no such table');
+          if (upper.includes('FROM PLAZA_DAILY_COMPLETIONS')) {
+            const [dateKey] = this.args as [string];
+            return { cnt: dailies.filter((d) => d.date_key === dateKey).length };
+          }
+          if (upper.includes('FROM PLAZA_FIGURINES WHERE ID = ?')) {
+            const [fid] = this.args as [string];
+            return figurines.find((f) => f.id === fid) ?? null;
+          }
+          return null;
+        },
+        async all() {
+          if (!tablesCreated) throw new Error('D1_ERROR: no such table');
+          if (upper.includes('FROM PLAZA_FIGURINES')) {
+            let list = [...figurines];
+            let argIdx = 0;
+            if (upper.includes('LANG = ?')) {
+              const langVal = this.args[argIdx++] as string;
+              list = list.filter((f) => f.lang === langVal);
+            }
+            if (upper.includes('WEEKLY_THEME_ID = ?')) {
+              const themeVal = this.args[argIdx++] as string;
+              list = list.filter((f) => f.weekly_theme_id === themeVal);
+            }
+            const limit = this.args[argIdx] as number;
+            if (upper.includes('ORDER BY TOTAL_REACTIONS DESC')) {
+              list.sort((a, b) => b.total_reactions - a.total_reactions || b.created_at - a.created_at);
+            } else {
+              list.sort((a, b) => b.created_at - a.created_at);
+            }
+            return { results: list.slice(0, limit) };
+          }
+          if (upper.includes('FROM PLAZA_RUSH_SCORES')) {
+            let list = [...rushes];
+            let argIdx = 0;
+            if (upper.includes('WEEK_ID = ?')) {
+              const wk = this.args[argIdx++] as string;
+              list = list.filter((r) => r.week_id === wk);
+            }
+            if (upper.includes('LANG = ?')) {
+              const lg = this.args[argIdx++] as string;
+              list = list.filter((r) => r.lang === lg);
+            }
+            const limit = this.args[argIdx] as number;
+            list.sort((a, b) => b.score - a.score || a.created_at - b.created_at);
+            return { results: list.slice(0, limit) };
+          }
+          if (upper.includes('FROM PLAZA_REACTIONS')) {
+            const [clientHash] = this.args as [string];
+            return { results: reactions.filter((r) => r.client_hash === clientHash) };
+          }
+          return { results: [] };
+        },
+      };
+    },
+  };
+
+  // 1. Cold-start GET executes ZERO D1 writes and returns empty state with HTTP 200
+  inGet = true;
+  const coldRes = await plazaMod.onRequestGet({
+    request: new Request('https://tohe-ulis.pages.dev/api/plaza?lang=all&sort=newest'),
+    env: { ROOMS: mockDb },
+  });
+  inGet = false;
+  assert.equal(coldRes.status, 200);
+  assert.equal(writesDuringGet, 0);
+  const coldBody = (await coldRes.json()) as { ok: boolean; figurines: unknown[]; dailyCount: number };
+  assert.equal(coldBody.ok, true);
+  assert.equal(coldBody.figurines.length, 0);
+  assert.equal(coldBody.dailyCount, 0);
+
+  // 2. Invalid query params & invalid POST payloads return HTTP 400
+  const badLangGet = await plazaMod.onRequestGet({
+    request: new Request('https://tohe-ulis.pages.dev/api/plaza?lang=xx'),
+    env: { ROOMS: mockDb },
+  });
+  assert.equal(badLangGet.status, 400);
+
+  const viDna = createDefaultDna({
+    baseId: 'dragon',
+    p1: 'gac',
+    p2: 'hoe',
+    mix: 100,
+    accId: 'lantern',
+    lang: 'vi',
+  });
+  const badFreeTextPost = await plazaMod.onRequestPost({
+    request: new Request('https://tohe-ulis.pages.dev/api/plaza', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'CF-Connecting-IP': '10.1.0.1' },
+      body: JSON.stringify({ dna: viDna, username: 'free-text-not-allowed' }),
+    }),
+    env: { ROOMS: mockDb },
+  });
+  assert.equal(badFreeTextPost.status, 400);
+
+  // 3. Publish Vietnamese figurine + Remix linked to parentId
+  const req1 = new Request('https://tohe-ulis.pages.dev/api/plaza', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'CF-Connecting-IP': '10.1.0.2' },
+    body: JSON.stringify({ id: 'plz_parent_01', dna: viDna, weeklyThemeId: 'lantern-dragon' }),
+  });
+  Object.defineProperty(req1, 'cf', { value: { country: 'VN' } });
+  const pub1 = await plazaMod.onRequestPost({ request: req1, env: { ROOMS: mockDb } });
+  assert.equal(pub1.status, 200);
+  const pub1Json = (await pub1.json()) as { ok: boolean; entry: { id: string; country: string; lang: string } };
+  assert.equal(pub1Json.entry.country, 'VN');
+  assert.equal(pub1Json.entry.lang, 'vi');
+
+  const jpDna = createDefaultDna({ baseId: 'lotus', p1: 'gac', p2: 'rice', mix: 100, accId: 'sensu', lang: 'jp' });
+  const req2 = new Request('https://tohe-ulis.pages.dev/api/plaza', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'CF-Connecting-IP': '10.1.0.3' },
+    body: JSON.stringify({ id: 'plz_remix_02', dna: jpDna, parentId: 'plz_parent_01' }),
+  });
+  Object.defineProperty(req2, 'cf', { value: { country: 'JP' } });
+  const pub2 = await plazaMod.onRequestPost({ request: req2, env: { ROOMS: mockDb } });
+  assert.equal(pub2.status, 200);
+  assert.equal(figurines.find((f) => f.id === 'plz_parent_01')?.remix_count, 1);
+
+  // 4. Preset reaction deduplication per hashed browser token & HTTP 400 on unknown reaction
+  const badReact = await reactMod.onRequestPost({
+    request: new Request('https://tohe-ulis.pages.dev/api/plaza/react', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'CF-Connecting-IP': '10.1.0.4' },
+      body: JSON.stringify({
+        figurineId: 'plz_parent_01',
+        reaction: 'custom-spam',
+        clientToken: 'client_token_alpha_1234',
+      }),
+    }),
+    env: { ROOMS: mockDb },
+  });
+  assert.equal(badReact.status, 400);
+
+  const react1 = await reactMod.onRequestPost({
+    request: new Request('https://tohe-ulis.pages.dev/api/plaza/react', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'CF-Connecting-IP': '10.1.0.4' },
+      body: JSON.stringify({
+        figurineId: 'plz_parent_01',
+        reaction: 'lantern',
+        clientToken: 'client_token_alpha_1234',
+      }),
+    }),
+    env: { ROOMS: mockDb },
+  });
+  assert.equal(react1.status, 200);
+  const react1Json = (await react1.json()) as { alreadyReacted: boolean; totalReactions: number };
+  assert.equal(react1Json.alreadyReacted, false);
+  assert.equal(react1Json.totalReactions, 1);
+
+  // Repeat tap from same client token does NOT increment count
+  const reactDup = await reactMod.onRequestPost({
+    request: new Request('https://tohe-ulis.pages.dev/api/plaza/react', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'CF-Connecting-IP': '10.1.0.4' },
+      body: JSON.stringify({
+        figurineId: 'plz_parent_01',
+        reaction: 'lantern',
+        clientToken: 'client_token_alpha_1234',
+      }),
+    }),
+    env: { ROOMS: mockDb },
+  });
+  assert.equal(reactDup.status, 200);
+  const reactDupJson = (await reactDup.json()) as { alreadyReacted: boolean; totalReactions: number };
+  assert.equal(reactDupJson.alreadyReacted, true);
+  assert.equal(reactDupJson.totalReactions, 1);
+
+  // Second client token increments count to 2
+  const react2 = await reactMod.onRequestPost({
+    request: new Request('https://tohe-ulis.pages.dev/api/plaza/react', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'CF-Connecting-IP': '10.1.0.5' },
+      body: JSON.stringify({
+        figurineId: 'plz_parent_01',
+        reaction: 'lantern',
+        clientToken: 'client_token_beta_5678',
+      }),
+    }),
+    env: { ROOMS: mockDb },
+  });
+  assert.equal(react2.status, 200);
+  assert.equal(((await react2.json()) as { totalReactions: number }).totalReactions, 2);
+
+  // 5. Daily Craft global counter deduplicates per client per date
+  const daily1 = await dailyMod.onRequestPost({
+    request: new Request('https://tohe-ulis.pages.dev/api/plaza/daily', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'CF-Connecting-IP': '10.1.0.6' },
+      body: JSON.stringify({
+        dateKey: '2026-12-21',
+        lang: 'vi',
+        clientToken: 'client_token_alpha_1234',
+      }),
+    }),
+    env: { ROOMS: mockDb },
+  });
+  assert.equal(daily1.status, 200);
+  assert.equal(((await daily1.json()) as { globalCount: number }).globalCount, 1);
+
+  const dailyDup = await dailyMod.onRequestPost({
+    request: new Request('https://tohe-ulis.pages.dev/api/plaza/daily', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'CF-Connecting-IP': '10.1.0.6' },
+      body: JSON.stringify({
+        dateKey: '2026-12-21',
+        lang: 'vi',
+        clientToken: 'client_token_alpha_1234',
+      }),
+    }),
+    env: { ROOMS: mockDb },
+  });
+  assert.equal(dailyDup.status, 200);
+  assert.equal(((await dailyDup.json()) as { globalCount: number }).globalCount, 1);
+
+  // 6. 60s Rush score updates weekly + all-time leaderboards; bad score returns 400
+  const badRush = await rushMod.onRequestPost({
+    request: new Request('https://tohe-ulis.pages.dev/api/plaza/rush', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'CF-Connecting-IP': '10.1.0.7' },
+      body: JSON.stringify({
+        score: -5,
+        served: 2,
+        lang: 'vi',
+        mascotId: 'dragon',
+        weekId: '2026-W52',
+        clientToken: 'client_token_alpha_1234',
+      }),
+    }),
+    env: { ROOMS: mockDb },
+  });
+  assert.equal(badRush.status, 400);
+
+  const rushReq = new Request('https://tohe-ulis.pages.dev/api/plaza/rush', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'CF-Connecting-IP': '10.1.0.7' },
+    body: JSON.stringify({
+      score: 880,
+      served: 7,
+      lang: 'vi',
+      mascotId: 'dragon',
+      weekId: '2026-W52',
+      clientToken: 'client_token_alpha_1234',
+    }),
+  });
+  Object.defineProperty(rushReq, 'cf', { value: { country: 'VN' } });
+  const rushOk = await rushMod.onRequestPost({ request: rushReq, env: { ROOMS: mockDb } });
+  assert.equal(rushOk.status, 200);
+
+  // 7. GET /api/plaza filters by 'vi', sorts by reactions, and returns dailyCount + leaderboards with ZERO writes
+  inGet = true;
+  const fullGet = await plazaMod.onRequestGet({
+    request: new Request(
+      'https://tohe-ulis.pages.dev/api/plaza?lang=vi&theme=lantern-dragon&sort=reactions&weekId=2026-W52&dateKey=2026-12-21&clientToken=client_token_alpha_1234',
+    ),
+    env: { ROOMS: mockDb },
+  });
+  inGet = false;
+  assert.equal(fullGet.status, 200);
+  assert.equal(writesDuringGet, 0);
+  const fullJson = (await fullGet.json()) as {
+    figurines: Array<{ id: string; totalReactions: number }>;
+    viewerReactions: Record<string, string[]>;
+    dailyCount: number;
+    weeklyLeaderboard: Array<{ score: number; country: string }>;
+    allTimeLeaderboard: Array<{ score: number }>;
+  };
+  assert.equal(fullJson.figurines.length, 1);
+  assert.equal(fullJson.figurines[0].id, 'plz_parent_01');
+  assert.equal(fullJson.figurines[0].totalReactions, 2);
+  assert.deepEqual(fullJson.viewerReactions.plz_parent_01, ['lantern']);
+  assert.equal(fullJson.dailyCount, 1);
+  assert.equal(fullJson.weeklyLeaderboard.length, 1);
+  assert.equal(fullJson.weeklyLeaderboard[0].score, 880);
+  assert.equal(fullJson.weeklyLeaderboard[0].country, 'VN');
+  assert.equal(fullJson.allTimeLeaderboard.length, 1);
+});
+

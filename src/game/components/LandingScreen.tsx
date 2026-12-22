@@ -32,6 +32,8 @@ import {
 } from '@/game/data/lexicon';
 import { getUiStrings } from '@/game/data/uiStrings';
 import { getUiStringsV6 } from '@/game/data/uiStringsV6';
+import { getPlazaStrings } from '@/game/data/plazaStrings';
+import { getWeeklyChallengeForDate } from '@/lib/weeklyChallenge';
 import type { GlossLang } from '@/game/store/game-ui-store';
 import { getArtisanRank } from '@/game/engine/craftLoopEngine';
 import {
@@ -58,6 +60,7 @@ export interface LandingScreenProps {
   onStartFree: () => void;
   onOpenPhrasebook: () => void;
   onOpenFeedback: () => void;
+  onOpenPlaza: () => void;
 }
 
 /** Floating sunlit flour motes (decorative, skipped for reduced motion). */
@@ -87,10 +90,13 @@ export function LandingScreen({
   onStartFree,
   onOpenPhrasebook,
   onOpenFeedback,
+  onOpenPlaza,
 }: LandingScreenProps) {
   const prefersReduced = useReducedMotion();
   const ui = getUiStrings(lang);
   const ui6 = getUiStringsV6(lang);
+  const plazaUi = getPlazaStrings(lang);
+  const weekly = getWeeklyChallengeForDate();
   const rank = getArtisanRank(coins);
   const activeProfile = GAME_LANG_PROFILES[lang];
   const todayKey = new Date().toISOString().slice(5, 10);
@@ -203,6 +209,16 @@ export function LandingScreen({
               <Languages className="size-4 text-[#916033]" aria-hidden="true" />
               <span className="hidden sm:inline">{glossLabel}</span>
               <span className="font-mono sm:hidden">{glossLang === 'off' ? '—' : glossLang.toUpperCase()}</span>
+            </button>
+            <button
+              type="button"
+              data-testid="landing-plaza-btn"
+              onClick={tapUtility(onOpenPlaza)}
+              aria-label={plazaUi.plazaAria}
+              className="bamboo-chip min-h-10 px-3 text-xs sm:min-h-11"
+            >
+              <Globe className="size-4 text-[#C93B2B]" aria-hidden="true" />
+              <span className="hidden md:inline">{plazaUi.plazaBtn}</span>
             </button>
             <button
               type="button"
@@ -393,6 +409,36 @@ export function LandingScreen({
                 }}
               />
             </div>
+
+            {/* Global Plaza & Weekly Folk Challenge entry strip */}
+            <button
+              type="button"
+              data-testid="landing-plaza-card"
+              onClick={tapUtility(onOpenPlaza)}
+              className="teak-btn mt-2.5 flex min-h-12 w-full cursor-pointer items-center justify-between gap-2.5 rounded-2xl px-3.5 py-2 text-left"
+            >
+              <div className="flex min-w-0 items-center gap-2.5">
+                <span className="inline-flex size-8 shrink-0 items-center justify-center rounded-full bg-[#FDECE8] text-[#C93B2B] ring-1 ring-[#F3B5AB]">
+                  <Globe className="size-4" aria-hidden="true" />
+                </span>
+                <div className="min-w-0">
+                  <div className="flex items-center gap-1.5">
+                    <span className="truncate text-xs font-extrabold text-[#1C140D]">
+                      {plazaUi.plazaBtn}
+                    </span>
+                    <span className="rounded-full bg-[#C93B2B] px-1.5 py-0.5 font-mono text-[9px] font-extrabold text-white">
+                      {weekly.weekId}
+                    </span>
+                  </div>
+                  <p className="truncate text-[11px] font-semibold text-[#5B4A3A]">
+                    {weekly.theme.titles[lang]}
+                  </p>
+                </div>
+              </div>
+              <span className="shrink-0 font-mono text-[10px] font-extrabold text-[#916033] tabular-nums">
+                {plazaUi.weeklyDaysLeft(weekly.daysRemaining)}
+              </span>
+            </button>
 
             <p className="mt-3.5 text-center text-[11px] font-medium text-[#5B4A3A]">
               {ui6.heritageFootnote}
