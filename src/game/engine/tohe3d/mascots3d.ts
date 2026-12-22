@@ -9,6 +9,7 @@
 import * as THREE from 'three';
 import type { FaceId, FolkBaseId } from '@/atelier/engine/figurineDna';
 import type { ClayMaterialSet } from './clayMaterials';
+import { attachClayThickness, ensureClayThicknessOnGroup } from './clayThickness';
 import type { MascotSockets } from './accessories3d';
 
 export interface BuiltMascot3D {
@@ -89,6 +90,7 @@ function addClayFace(parent: THREE.Group, faceId: FaceId, mats: ClayMaterialSet,
 }
 
 function enableShadows(group: THREE.Group): void {
+  ensureClayThicknessOnGroup(group);
   group.traverse((child) => {
     if ((child as THREE.Mesh).isMesh) {
       child.castShadow = true;
@@ -113,12 +115,14 @@ function buildCarp(faceId: FaceId, mats: ClayMaterialSet): BuiltMascot3D {
   ];
   const body = new THREE.Mesh(new THREE.LatheGeometry(profile, 32), mats.primary);
   body.scale.set(1.0, 1.0, 0.88);
+  attachClayThickness(body, 'thick');
   g.add(body);
 
   // Soft warm cream belly apron nestled smoothly without harsh Z seams
   const belly = new THREE.Mesh(new THREE.SphereGeometry(0.32, 24, 18), mats.cream);
   belly.scale.set(0.84, 1.08, 0.52);
   belly.position.set(0, 0.02, 0.27);
+  attachClayThickness(belly, 'medium');
   g.add(belly);
 
   // Proudly sculpted overlapping folk clay scales along BOTH flanks & shoulders
@@ -137,6 +141,7 @@ function buildCarp(faceId: FaceId, mats: ClayMaterialSet): BuiltMascot3D {
       scale.scale.set(1.05, 0.82, 0.44);
       scale.position.set(Math.sin(ang) * row.rx * 0.96, row.y, Math.cos(ang) * row.rz * 0.92);
       scale.rotation.y = ang;
+      attachClayThickness(scale, 'thin');
       g.add(scale);
     }
   }
@@ -147,12 +152,14 @@ function buildCarp(faceId: FaceId, mats: ClayMaterialSet): BuiltMascot3D {
     fin.scale.set(0.95, 1.0, 0.34);
     fin.position.set(side * 0.52, 0.20, 0.02);
     fin.rotation.set(0.14, -side * 0.22, -side * 1.15);
+    attachClayThickness(fin, 'thin');
     g.add(fin);
 
     const pFin = new THREE.Mesh(new THREE.ConeGeometry(0.11, 0.24, 12), mats.accent);
     pFin.scale.set(0.9, 1.0, 0.32);
     pFin.position.set(side * 0.34, -0.24, 0.02);
     pFin.rotation.z = -side * 1.25;
+    attachClayThickness(pFin, 'thin');
     g.add(pFin);
 
     // Sweeping curved carp tail fin lobe (flared cone-fan instead of blunt oval)
@@ -160,6 +167,7 @@ function buildCarp(faceId: FaceId, mats: ClayMaterialSet): BuiltMascot3D {
     tailLobe.scale.set(0.92, 1.0, 0.30);
     tailLobe.position.set(side * 0.26, -0.66, 0.01);
     tailLobe.rotation.z = side * 2.52;
+    attachClayThickness(tailLobe, 'thin');
     g.add(tailLobe);
   }
 
@@ -168,6 +176,7 @@ function buildCarp(faceId: FaceId, mats: ClayMaterialSet): BuiltMascot3D {
     const finSeg = new THREE.Mesh(new THREE.SphereGeometry(0.11, 10, 10), mats.accent);
     finSeg.scale.set(0.45, 1.1, 1.35);
     finSeg.position.set(0, 0.38 - i * 0.16, -0.38 - (i === 1 ? 0.04 : 0));
+    attachClayThickness(finSeg, 'thin');
     g.add(finSeg);
   }
 
@@ -219,6 +228,7 @@ function buildLotus(faceId: FaceId, mats: ClayMaterialSet): BuiltMascot3D {
     leaf.scale.set(0.75, 0.32, 1.38);
     leaf.position.set(Math.sin(ang) * 0.32, -0.34, Math.cos(ang) * 0.32);
     leaf.rotation.set(0.28, ang, 0);
+    attachClayThickness(leaf, 'thin');
     g.add(leaf);
   }
 
@@ -231,6 +241,7 @@ function buildLotus(faceId: FaceId, mats: ClayMaterialSet): BuiltMascot3D {
     petal.scale.set(0.76, 1.38, 0.36);
     petal.position.set(0, 0.14, 0.46);
     petal.rotation.x = 0.46;
+    attachClayThickness(petal, 'thin');
     pHolder.add(petal);
     g.add(pHolder);
   }
@@ -244,6 +255,7 @@ function buildLotus(faceId: FaceId, mats: ClayMaterialSet): BuiltMascot3D {
     petal.scale.set(0.72, 1.36, 0.32);
     petal.position.set(0, 0.34, 0.30);
     petal.rotation.x = 0.20;
+    attachClayThickness(petal, 'thin');
     pHolder.add(petal);
     g.add(pHolder);
   }
@@ -252,6 +264,7 @@ function buildLotus(faceId: FaceId, mats: ClayMaterialSet): BuiltMascot3D {
   const pod = new THREE.Mesh(new THREE.SphereGeometry(0.42, 24, 20), mats.cream);
   pod.scale.set(1.0, 0.96, 0.92);
   pod.position.set(0, 0.24, 0.12);
+  attachClayThickness(pod, 'thick');
   g.add(pod);
 
   // Golden crown seeds around top of pod
@@ -297,6 +310,7 @@ function buildDragon(faceId: FaceId, mats: ClayMaterialSet): BuiltMascot3D {
   const torso = new THREE.Mesh(new THREE.SphereGeometry(0.42, 24, 20), mats.primary);
   torso.scale.set(0.95, 1.15, 0.92);
   torso.position.set(0, -0.08, 0);
+  attachClayThickness(torso, 'thick');
   g.add(torso);
 
   // Cream belly plates
@@ -304,6 +318,7 @@ function buildDragon(faceId: FaceId, mats: ClayMaterialSet): BuiltMascot3D {
     const plate = new THREE.Mesh(new THREE.CapsuleGeometry(0.065, 0.22, 8, 12), mats.cream);
     plate.rotation.z = Math.PI * 0.5;
     plate.position.set(0, -0.30 + i * 0.14, 0.32 - Math.abs(i - 1.5) * 0.03);
+    attachClayThickness(plate, 'medium');
     g.add(plate);
   }
 
@@ -311,6 +326,7 @@ function buildDragon(faceId: FaceId, mats: ClayMaterialSet): BuiltMascot3D {
   const head = new THREE.Mesh(new THREE.SphereGeometry(0.39, 24, 20), mats.primary);
   head.scale.set(1.06, 0.96, 1.02);
   head.position.set(0, 0.58, 0.06);
+  attachClayThickness(head, 'thick');
   g.add(head);
 
   // Cute rounded snout
@@ -397,6 +413,7 @@ function buildCat(faceId: FaceId, mats: ClayMaterialSet): BuiltMascot3D {
   const body = new THREE.Mesh(new THREE.SphereGeometry(0.45, 24, 20), mats.primary);
   body.scale.set(1.02, 1.12, 0.94);
   body.position.set(0, -0.10, 0);
+  attachClayThickness(body, 'thick');
   g.add(body);
 
   // Warm cream bib / belly
@@ -418,6 +435,7 @@ function buildCat(faceId: FaceId, mats: ClayMaterialSet): BuiltMascot3D {
   const head = new THREE.Mesh(new THREE.SphereGeometry(0.43, 26, 22), mats.primary);
   head.scale.set(1.08, 0.95, 0.98);
   head.position.set(0, 0.58, 0.02);
+  attachClayThickness(head, 'thick');
   g.add(head);
 
   // Twin triangular clay ears with rosy pink inner clay
@@ -425,11 +443,13 @@ function buildCat(faceId: FaceId, mats: ClayMaterialSet): BuiltMascot3D {
     const ear = new THREE.Mesh(new THREE.ConeGeometry(0.17, 0.30, 14), mats.primary);
     ear.position.set(side * 0.28, 0.96, 0.0);
     ear.rotation.z = -side * 0.28;
+    attachClayThickness(ear, 'thin');
     g.add(ear);
 
     const innerEar = new THREE.Mesh(new THREE.ConeGeometry(0.10, 0.19, 12), mats.blush);
     innerEar.position.set(side * 0.27, 0.94, 0.075);
     innerEar.rotation.z = -side * 0.28;
+    attachClayThickness(innerEar, 'thin');
     g.add(innerEar);
 
     // Whiskers
@@ -501,12 +521,14 @@ function buildDragonfly(faceId: FaceId, mats: ClayMaterialSet): BuiltMascot3D {
   const head = new THREE.Mesh(new THREE.SphereGeometry(0.36, 24, 20), mats.primary);
   head.scale.set(1.12, 0.96, 0.98);
   head.position.set(0, 0.62, 0.04);
+  attachClayThickness(head, 'thick');
   g.add(head);
 
   // Thorax
   const thorax = new THREE.Mesh(new THREE.SphereGeometry(0.32, 20, 18), mats.primary);
   thorax.scale.set(0.95, 1.12, 0.92);
   thorax.position.set(0, 0.14, 0);
+  attachClayThickness(thorax, 'thick');
   g.add(thorax);
 
   // Segmented slender banded abdomen
@@ -518,6 +540,7 @@ function buildDragonfly(faceId: FaceId, mats: ClayMaterialSet): BuiltMascot3D {
     );
     seg.scale.set(0.95, 1.05, 0.95);
     seg.position.set(0, -0.18 - i * 0.15, 0);
+    attachClayThickness(seg, 'medium');
     g.add(seg);
   }
 
@@ -528,6 +551,7 @@ function buildDragonfly(faceId: FaceId, mats: ClayMaterialSet): BuiltMascot3D {
     upWing.scale.set(1.55, 0.38, 0.14);
     upWing.position.set(side * 0.66, 0.28, -0.06);
     upWing.rotation.set(0.16, -side * 0.12, side * 0.22);
+    attachClayThickness(upWing, 'thin');
     g.add(upWing);
 
     // Lower wings
@@ -535,6 +559,7 @@ function buildDragonfly(faceId: FaceId, mats: ClayMaterialSet): BuiltMascot3D {
     loWing.scale.set(1.48, 0.34, 0.13);
     loWing.position.set(side * 0.56, 0.02, -0.08);
     loWing.rotation.set(0.12, -side * 0.10, -side * 0.18);
+    attachClayThickness(loWing, 'thin');
     g.add(loWing);
   }
 
@@ -573,6 +598,7 @@ function buildRabbit(faceId: FaceId, mats: ClayMaterialSet): BuiltMascot3D {
   const body = new THREE.Mesh(new THREE.SphereGeometry(0.42, 24, 20), mats.primary);
   body.scale.set(0.98, 1.15, 0.96);
   body.position.set(0, -0.12, 0);
+  attachClayThickness(body, 'thick');
   g.add(body);
 
   const belly = new THREE.Mesh(new THREE.SphereGeometry(0.30, 18, 16), mats.cream);
@@ -600,6 +626,7 @@ function buildRabbit(faceId: FaceId, mats: ClayMaterialSet): BuiltMascot3D {
   const head = new THREE.Mesh(new THREE.SphereGeometry(0.40, 24, 20), mats.primary);
   head.scale.set(1.06, 0.96, 0.98);
   head.position.set(0, 0.54, 0.02);
+  attachClayThickness(head, 'thick');
   g.add(head);
 
   // Tall twin clay ears angled slightly outward so hats nest snugly between them!
@@ -608,12 +635,14 @@ function buildRabbit(faceId: FaceId, mats: ClayMaterialSet): BuiltMascot3D {
     ear.scale.set(0.96, 1.0, 0.62);
     ear.position.set(side * 0.24, 1.08, -0.04);
     ear.rotation.set(side === 1 ? 0.16 : -0.06, 0, -side * 0.26);
+    attachClayThickness(ear, 'thin');
     g.add(ear);
 
     const inner = new THREE.Mesh(new THREE.CapsuleGeometry(0.068, 0.34, 8, 12), mats.blush);
     inner.scale.set(0.85, 1.0, 0.38);
     inner.position.set(side * 0.24, 1.07, 0.02);
     inner.rotation.set(side === 1 ? 0.16 : -0.06, 0, -side * 0.26);
+    attachClayThickness(inner, 'thin');
     g.add(inner);
   }
 
@@ -658,6 +687,7 @@ function buildPhoenix(faceId: FaceId, mats: ClayMaterialSet): BuiltMascot3D {
   const body = new THREE.Mesh(new THREE.SphereGeometry(0.38, 24, 20), mats.primary);
   body.scale.set(0.95, 1.24, 0.96);
   body.position.set(0, -0.02, 0);
+  attachClayThickness(body, 'thick');
   g.add(body);
 
   const chest = new THREE.Mesh(new THREE.SphereGeometry(0.28, 18, 16), mats.gold);
@@ -668,6 +698,7 @@ function buildPhoenix(faceId: FaceId, mats: ClayMaterialSet): BuiltMascot3D {
   // Graceful head
   const head = new THREE.Mesh(new THREE.SphereGeometry(0.34, 24, 20), mats.primary);
   head.position.set(0, 0.62, 0.06);
+  attachClayThickness(head, 'thick');
   g.add(head);
 
   // Golden beak
@@ -690,6 +721,7 @@ function buildPhoenix(faceId: FaceId, mats: ClayMaterialSet): BuiltMascot3D {
     wing.scale.set(1.42, 0.58, 0.24);
     wing.position.set(side * 0.56, 0.16, -0.04);
     wing.rotation.set(0.12, -side * 0.18, side * 0.46);
+    attachClayThickness(wing, 'thin');
     g.add(wing);
 
     const wingTip = new THREE.Mesh(new THREE.SphereGeometry(0.26, 14, 12), mats.gold);
@@ -705,6 +737,7 @@ function buildPhoenix(faceId: FaceId, mats: ClayMaterialSet): BuiltMascot3D {
     plume.scale.set(0.62, 1.55, 0.24);
     plume.position.set(side * 0.24, -0.62, -0.14);
     plume.rotation.z = side * 0.34;
+    attachClayThickness(plume, 'thin');
     g.add(plume);
 
     const eyeSpot = new THREE.Mesh(new THREE.SphereGeometry(0.075, 10, 10), mats.gold);
@@ -748,6 +781,7 @@ function buildBuffalo(faceId: FaceId, mats: ClayMaterialSet): BuiltMascot3D {
   const body = new THREE.Mesh(new THREE.SphereGeometry(0.46, 24, 20), mats.primary);
   body.scale.set(1.06, 1.04, 0.98);
   body.position.set(0, -0.12, 0);
+  attachClayThickness(body, 'thick');
   g.add(body);
 
   // Cute tucked hooves
@@ -755,6 +789,7 @@ function buildBuffalo(faceId: FaceId, mats: ClayMaterialSet): BuiltMascot3D {
     const leg = new THREE.Mesh(new THREE.CapsuleGeometry(0.11, 0.20, 8, 12), mats.primary);
     leg.position.set(side * 0.26, -0.44, 0.22);
     leg.rotation.x = 0.42;
+    attachClayThickness(leg, 'medium');
     g.add(leg);
   }
 
@@ -762,12 +797,14 @@ function buildBuffalo(faceId: FaceId, mats: ClayMaterialSet): BuiltMascot3D {
   const head = new THREE.Mesh(new THREE.SphereGeometry(0.42, 24, 20), mats.primary);
   head.scale.set(1.10, 0.96, 0.98);
   head.position.set(0, 0.54, 0.04);
+  attachClayThickness(head, 'thick');
   g.add(head);
 
   // Wide gentle cream snout + golden nose ring
   const snout = new THREE.Mesh(new THREE.SphereGeometry(0.28, 20, 16), mats.cream);
   snout.scale.set(1.24, 0.78, 0.84);
   snout.position.set(0, 0.40, 0.36);
+  attachClayThickness(snout, 'medium');
   g.add(snout);
 
   const noseRing = new THREE.Mesh(new THREE.TorusGeometry(0.085, 0.020, 8, 20), mats.gold);
@@ -781,12 +818,15 @@ function buildBuffalo(faceId: FaceId, mats: ClayMaterialSet): BuiltMascot3D {
       new THREE.Vector3(side * 0.54, 0.88, 0.06),
       new THREE.Vector3(side * 0.58, 1.06, 0.14),
     ]);
-    g.add(new THREE.Mesh(new THREE.TubeGeometry(hornCurve, 12, 0.056, 10, false), mats.cream));
+    const horn = new THREE.Mesh(new THREE.TubeGeometry(hornCurve, 12, 0.056, 10, false), mats.cream);
+    attachClayThickness(horn, 'thin');
+    g.add(horn);
 
     const ear = new THREE.Mesh(new THREE.SphereGeometry(0.15, 12, 10), mats.accent);
     ear.scale.set(1.35, 0.58, 0.44);
     ear.position.set(side * 0.48, 0.60, 0.0);
     ear.rotation.z = -side * 0.26;
+    attachClayThickness(ear, 'thin');
     g.add(ear);
   }
 
@@ -825,11 +865,13 @@ function buildTeu(faceId: FaceId, mats: ClayMaterialSet): BuiltMascot3D {
   const belly = new THREE.Mesh(new THREE.SphereGeometry(0.48, 24, 20), mats.cream);
   belly.scale.set(1.06, 1.08, 0.98);
   belly.position.set(0, -0.12, 0);
+  attachClayThickness(belly, 'thick');
   g.add(belly);
 
   // Festive dyed traditional folk vest/tunic skirt & golden waist sash
   const skirt = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.52, 0.44, 24), mats.primary);
   skirt.position.set(0, -0.34, 0);
+  attachClayThickness(skirt, 'thick');
   g.add(skirt);
 
   const sash = new THREE.Mesh(new THREE.TorusGeometry(0.46, 0.065, 10, 28), mats.gold);
@@ -842,12 +884,14 @@ function buildTeu(faceId: FaceId, mats: ClayMaterialSet): BuiltMascot3D {
     const lapel = new THREE.Mesh(new THREE.SphereGeometry(0.24, 14, 12), mats.crimson);
     lapel.scale.set(0.76, 1.25, 0.65);
     lapel.position.set(side * 0.28, 0.06, 0.18);
+    attachClayThickness(lapel, 'thin');
     g.add(lapel);
 
     // Outstretched welcoming arms
     const arm = new THREE.Mesh(new THREE.CapsuleGeometry(0.11, 0.28, 8, 12), mats.cream);
     arm.position.set(side * 0.52, 0.14, 0.08);
     arm.rotation.z = side * 0.92;
+    attachClayThickness(arm, 'medium');
     g.add(arm);
   }
 
@@ -855,6 +899,7 @@ function buildTeu(faceId: FaceId, mats: ClayMaterialSet): BuiltMascot3D {
   const head = new THREE.Mesh(new THREE.SphereGeometry(0.41, 26, 22), mats.cream);
   head.scale.set(1.06, 0.98, 0.98);
   head.position.set(0, 0.60, 0.02);
+  attachClayThickness(head, 'thick');
   g.add(head);
 
   // Cute twin black side hair buns ("chỏm tóc") tied with crimson bows
@@ -903,6 +948,7 @@ function buildMonkey(faceId: FaceId, mats: ClayMaterialSet): BuiltMascot3D {
   // Heroic folk Monkey King tunic torso
   const torso = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.42, 0.72, 22), mats.primary);
   torso.position.set(0, -0.10, 0);
+  attachClayThickness(torso, 'thick');
   g.add(torso);
 
   // Golden armor breastplate & crimson sash
@@ -914,16 +960,19 @@ function buildMonkey(faceId: FaceId, mats: ClayMaterialSet): BuiltMascot3D {
   const belt = new THREE.Mesh(new THREE.TorusGeometry(0.36, 0.055, 10, 24), mats.crimson);
   belt.rotation.x = Math.PI * 0.5;
   belt.position.set(0, -0.18, 0);
+  attachClayThickness(belt, 'thin');
   g.add(belt);
 
   // Sculpted monkey head + heart-shaped cream face mask
   const head = new THREE.Mesh(new THREE.SphereGeometry(0.38, 24, 20), mats.primary);
   head.position.set(0, 0.58, 0.02);
+  attachClayThickness(head, 'thick');
   g.add(head);
 
   const mask = new THREE.Mesh(new THREE.SphereGeometry(0.31, 20, 16), mats.cream);
   mask.scale.set(1.05, 0.92, 0.58);
   mask.position.set(0, 0.55, 0.22);
+  attachClayThickness(mask, 'medium');
   g.add(mask);
 
   // Round monkey ears
@@ -931,6 +980,7 @@ function buildMonkey(faceId: FaceId, mats: ClayMaterialSet): BuiltMascot3D {
     const ear = new THREE.Mesh(new THREE.SphereGeometry(0.13, 12, 10), mats.primary);
     ear.scale.set(0.85, 1.0, 0.55);
     ear.position.set(side * 0.39, 0.60, 0.0);
+    attachClayThickness(ear, 'thin');
     g.add(ear);
   }
 

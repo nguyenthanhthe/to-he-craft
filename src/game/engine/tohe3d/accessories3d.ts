@@ -11,6 +11,7 @@
 import * as THREE from 'three';
 import type { AccessoryId, GrooveStroke } from '@/atelier/engine/figurineDna';
 import type { ClayMaterialSet } from './clayMaterials';
+import { attachClayThickness, ensureClayThicknessOnGroup } from './clayThickness';
 
 export interface MascotSockets {
   /** Top-center of the mascot's skull where headwear rests snugly. */
@@ -37,6 +38,7 @@ export interface SkewerAssembly {
 }
 
 function enableShadows(obj: THREE.Object3D, cast = true, receive = true): void {
+  ensureClayThicknessOnGroup(obj);
   obj.traverse((child) => {
     if ((child as THREE.Mesh).isMesh) {
       child.castShadow = cast;
@@ -86,12 +88,14 @@ export function buildBambooSkewerAndWhistle(mats: ClayMaterialSet): SkewerAssemb
   const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.145, 20, 16), mats.crimson);
   bulb.scale.set(1.15, 0.92, 0.98);
   bulb.position.set(0.05, 0, 0.06);
+  attachClayThickness(bulb, 'medium');
   whistleGroup.add(bulb);
 
   // Tapered mouthpiece barrel angling slightly outward
   const mouth = new THREE.Mesh(new THREE.CylinderGeometry(0.052, 0.072, 0.22, 14), mats.crimson);
   mouth.rotation.z = -Math.PI * 0.36;
   mouth.position.set(0.18, 0.045, 0.06);
+  attachClayThickness(mouth, 'thin');
   whistleGroup.add(mouth);
 
   // Dark sound slit hole on top of whistle
@@ -439,11 +443,12 @@ export function buildAccessory3D(
     lanternGroup.position.set(tipX, tipY - 0.28, 0.06);
 
     const lanternMat = mats.crimson.clone();
-    lanternMat.emissive = new THREE.Color('#FF6A2A');
-    lanternMat.emissiveIntensity = 0.52;
+    (lanternMat.uniforms.uEmissive.value as THREE.Color).set('#FF6A2A');
+    lanternMat.uniforms.uEmissiveIntensity.value = 0.52;
 
     const globe = new THREE.Mesh(new THREE.SphereGeometry(0.205, 22, 16), lanternMat);
     globe.scale.set(1.06, 0.90, 1.06);
+    attachClayThickness(globe, 'thin');
     lanternGroup.add(globe);
 
     // Subtle golden meridian ribs around the silk lantern
@@ -501,12 +506,12 @@ export function buildCarvedGrooves3D(
   const [rx, ry, rz] = sockets.bodyRadius;
 
   const darkMat = new THREE.MeshStandardMaterial({
-    color: mats.primary.color.clone().multiplyScalar(0.55),
+    color: mats.primaryColor.clone().multiplyScalar(0.55),
     roughness: 0.72,
     metalness: 0.0,
   });
   const lipMat = new THREE.MeshStandardMaterial({
-    color: mats.primary.color.clone().lerp(new THREE.Color('#FFF8EC'), 0.38),
+    color: mats.primaryColor.clone().lerp(new THREE.Color('#FFF8EC'), 0.38),
     roughness: 0.36,
     metalness: 0.0,
   });

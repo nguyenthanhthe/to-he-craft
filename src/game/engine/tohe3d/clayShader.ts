@@ -1,0 +1,539 @@
+/**
+ * Dedicated Custom GLSL Clay Shader (`THREE.ShaderMaterial`) for Vietnamese Rice-Dough Tò He.
+ *
+ * Single-pass fragment shader featuring:
+ *  - Seamless 3D domain-warped botanical pigment marbling (zero UV seams) driven by
+ *    `dna.p1`, `dna.p2`, unclamped `dna.mix`, `dna.seed`, and Phase 1 `swirlAngle`.
+ *  - Procedural 3D rice-flour micro-grain & hand-kneaded derivative bump + spatial roughness.
+ *  - Oren-Nayar diffuse with pigment `shadowHex`-tinted terminator depth.
+ *  - Per-vertex `aThickness`-weighted subsurface scattering tinted by `shadowHex` & `rimHex`.
+ *  - Dual-lobe GGX specular + clearcoat responding to `glaze` toggle.
+ *  - Procedural studio softbox + gradient environment reflection lookup updated by `applyAtmosphere`.
+ *  - Full Three.js `PCFSoftShadowMap`, directional/hemisphere/point lights, `ACESFilmicToneMapping`,
+ *    and `SRGBColorSpace` output integration.
+ */
+import * as THREE from 'three';
+import type { FestivalTimeOfDay } from '@/game/engine/craftLoopEngine';
+
+export interface StudioEnvParams {
+  skyColor: string;
+  horizonColor: string;
+  groundColor: string;
+  keyColor: string;
+  keyDir: readonly [number, number, number];
+  rimColor: string;
+  rimDir: readonly [number, number, number];
+  envIntensity: number;
+  sssWarmth: number;
+}
+
+export function getStudioEnvParams(timeOfDay: FestivalTimeOfDay): StudioEnvParams {
+  if (timeOfDay === 'golden') {
+    return {
+      skyColor: '#FFD9A0',
+      horizonColor: '#F6B672',
+      groundColor: '#8B5628',
+      keyColor: '#FFD08A',
+      keyDir: [-0.64, 0.56, 0.52],
+      rimColor: '#FFE0A0',
+      rimDir: [0.12, 0.62, -0.78],
+      envIntensity: 0.72,
+      sssWarmth: 1.28,
+    };
+  }
+  if (timeOfDay === 'lantern') {
+    return {
+      skyColor: '#48528A',
+      horizonColor: '#7C4B3E',
+      groundColor: '#4A2B18',
+      keyColor: '#FFBD66',
+      keyDir: [-0.42, 0.68, 0.60],
+      rimColor: '#FFB35C',
+      rimDir: [0.15, 0.56, -0.82],
+      envIntensity: 0.64,
+      sssWarmth: 1.42,
+    };
+  }
+  // Default: 'morning'
+  return {
+    skyColor: '#FFFBF2',
+    horizonColor: '#F2E2C4',
+    groundColor: '#AE834E',
+    keyColor: '#FFF7E8',
+    keyDir: [-0.46, 0.72, 0.52],
+    rimColor: '#FFF3DC',
+    rimDir: [0.10, 0.65, -0.75],
+    envIntensity: 0.68,
+    sssWarmth: 1.0,
+  };
+}
+
+export interface ClayShaderOptions {
+  swatchColor: THREE.ColorRepresentation;
+  colorA: THREE.ColorRepresentation;
+  colorB: THREE.ColorRepresentation;
+  blendColor: THREE.ColorRepresentation;
+  shadowColor: THREE.ColorRepresentation;
+  rimColor: THREE.ColorRepresentation;
+  mixRatio: number;
+  seed: number;
+  marbleStrength: number;
+  roughness: number;
+  glaze: boolean;
+  timeOfDay?: FestivalTimeOfDay;
+  swirlAngle?: number;
+}
+
+const CLAY_VERTEX_SHADER = /* glsl */ `
+#include <common>
+#include <shadowmap_pars_vertex>
+
+attribute float aThickness;
+
+varying float vThickness;
+varying vec3 vClayPos;
+varying vec3 vNormalView;
+varying vec3 vWorldNormal;
+varying vec3 vWorldPos;
+varying vec3 vViewPosition;
+
+void main() {
+  vThickness = clamp(aThickness, 0.05, 1.0);
+  vClayPos = position;
+
+  vec3 objectNormal = normalize(normal);
+  vec3 transformedNormal = normalize(normalMatrix * objectNormal);
+  vNormalView = transformedNormal;
+  vWorldNormal = normalize(mat3(modelMatrix) * objectNormal);
+
+  vec4 worldPosition = modelMatrix * vec4(position, 1.0);
+  vWorldPos = worldPosition.xyz;
+  vec4 mvPosition = viewMatrix * worldPosition;
+  vViewPosition = -mvPosition.xyz;
+
+  #define HAS_NORMAL
+  #include <shadowmap_vertex>
+
+  gl_Position = projectionMatrix * mvPosition;
+}
+`;
+
+const CLAY_FRAGMENT_SHADER = /* glsl */ `
+#include <common>
+#include <packing>
+#include <lights_pars_begin>
+#include <shadowmap_pars_fragment>
+
+uniform vec3 uSwatchColor;
+uniform vec3 uColorA;
+uniform vec3 uColorB;
+uniform vec3 uBlendColor;
+uniform vec3 uShadowColor;
+uniform vec3 uRimColor;
+uniform float uMix;
+uniform float uSeed;
+uniform float uSwirlAngle;
+uniform float uMarbleStrength;
+uniform float uRoughness;
+uniform float uClearcoat;
+uniform float uClearcoatRoughness;
+uniform float uGlaze;
+uniform float uOpacity;
+uniform vec3 uEmissive;
+uniform float uEmissiveIntensity;
+
+// Procedural studio environment uniforms updated by applyAtmosphere
+uniform vec3 uEnvSkyColor;
+uniform vec3 uEnvHorizonColor;
+uniform vec3 uEnvGroundColor;
+uniform vec3 uEnvKeyColor;
+uniform vec3 uEnvKeyDir;
+uniform vec3 uEnvRimColor;
+uniform vec3 uEnvRimDir;
+uniform float uEnvIntensity;
+uniform float uSssWarmth;
+
+varying float vThickness;
+varying vec3 vClayPos;
+varying vec3 vNormalView;
+varying vec3 vWorldNormal;
+varying vec3 vWorldPos;
+varying vec3 vViewPosition;
+
+// --- Fast deterministic 3D value noise & FBM for UV-free marbling and rice-flour grain ---
+float hash31(vec3 p) {
+  p = fract(p * 0.1031);
+  p += dot(p, p.yzx + 33.33);
+  return fract((p.x + p.y) * p.z);
+}
+
+float noise3D(vec3 x) {
+  vec3 i = floor(x);
+  vec3 f = fract(x);
+  vec3 u = f * f * (3.0 - 2.0 * f);
+
+  float n000 = hash31(i + vec3(0.0, 0.0, 0.0));
+  float n100 = hash31(i + vec3(1.0, 0.0, 0.0));
+  float n010 = hash31(i + vec3(0.0, 1.0, 0.0));
+  float n110 = hash31(i + vec3(1.0, 1.0, 0.0));
+  float n001 = hash31(i + vec3(0.0, 0.0, 1.0));
+  float n101 = hash31(i + vec3(1.0, 0.0, 1.0));
+  float n011 = hash31(i + vec3(0.0, 1.0, 1.0));
+  float n111 = hash31(i + vec3(1.0, 1.0, 1.0));
+
+  float nx00 = mix(n000, n100, u.x);
+  float nx10 = mix(n010, n110, u.x);
+  float nx01 = mix(n001, n101, u.x);
+  float nx11 = mix(n011, n111, u.x);
+
+  float nxy0 = mix(nx00, nx10, u.y);
+  float nxy1 = mix(nx01, nx11, u.y);
+
+  return mix(nxy0, nxy1, u.z);
+}
+
+float fbm3D(vec3 p) {
+  float v = 0.0;
+  float a = 0.55;
+  for (int i = 0; i < 3; i++) {
+    v += a * noise3D(p);
+    p = p * 2.03 + vec3(13.1, 7.7, 5.3);
+    a *= 0.48;
+  }
+  return v;
+}
+
+// --- Oren-Nayar diffuse BRDF (soft powdery rice-dough falloff) ---
+float orenNayarDiffuse(vec3 N, vec3 L, vec3 V, float roughness) {
+  float NdotL = max(dot(N, L), 0.0);
+  if (NdotL <= 0.0) return 0.0;
+  float NdotV = max(dot(N, V), 0.001);
+  float sigma2 = roughness * roughness;
+  float A = 1.0 - 0.5 * (sigma2 / (sigma2 + 0.33));
+  float B = 0.45 * (sigma2 / (sigma2 + 0.09));
+
+  vec3 Lperp = L - N * NdotL;
+  vec3 Vperp = V - N * NdotV;
+  float lenL = length(Lperp);
+  float lenV = length(Vperp);
+  float cosPhi = (lenL > 0.001 && lenV > 0.001) ? max(0.0, dot(Lperp, Vperp) / (lenL * lenV)) : 0.0;
+
+  float sinAlpha = sqrt(max(0.0, 1.0 - min(NdotL, NdotV) * min(NdotL, NdotV)));
+  float tanBeta = sqrt(max(0.0, 1.0 - max(NdotL, NdotV) * max(NdotL, NdotV))) / max(max(NdotL, NdotV), 0.001);
+
+  return NdotL * (A + B * cosPhi * sinAlpha * tanBeta);
+}
+
+// --- GGX microfacet specular term ---
+float ggxSpecular(vec3 N, vec3 L, vec3 V, float roughness, float f0) {
+  float NdotL = max(dot(N, L), 0.0);
+  float NdotV = max(dot(N, V), 0.001);
+  if (NdotL <= 0.0) return 0.0;
+
+  vec3 H = normalize(L + V);
+  float NdotH = max(dot(N, H), 0.0);
+  float VdotH = max(dot(V, H), 0.0);
+
+  float a = max(0.04, roughness * roughness);
+  float a2 = a * a;
+  float denom = NdotH * NdotH * (a2 - 1.0) + 1.0;
+  float D = a2 / max(PI * denom * denom, 0.0001);
+
+  float k = (roughness + 1.0) * (roughness + 1.0) * 0.125;
+  float Gv = NdotV / (NdotV * (1.0 - k) + k);
+  float Gl = NdotL / (NdotL * (1.0 - k) + k);
+  float G = Gv * Gl;
+
+  float F = f0 + (1.0 - f0) * pow(1.0 - VdotH, 5.0);
+  return (D * G * F) / max(4.0 * NdotV * NdotL, 0.001) * NdotL;
+}
+
+// --- Procedural studio softbox + hemisphere environment lookup ---
+vec3 sampleStudioEnv(vec3 R, float roughness) {
+  vec3 dir = normalize(R);
+  float up = clamp(dir.y * 0.5 + 0.5, 0.0, 1.0);
+  vec3 grad = dir.y >= 0.0
+    ? mix(uEnvHorizonColor, uEnvSkyColor, pow(clamp(dir.y, 0.0, 1.0), 0.65))
+    : mix(uEnvHorizonColor, uEnvGroundColor, pow(clamp(-dir.y, 0.0, 1.0), 0.75));
+
+  // Overhead studio softbox key & back rim softbox, blurred cleanly by roughness
+  float keyFocus = mix(28.0, 3.2, roughness);
+  float rimFocus = mix(18.0, 2.5, roughness);
+  float keyBox = pow(max(dot(dir, normalize(uEnvKeyDir)), 0.0), keyFocus);
+  float rimBox = pow(max(dot(dir, normalize(uEnvRimDir)), 0.0), rimFocus);
+  float topStrip = smoothstep(0.35, 0.92, up) * mix(0.32, 0.10, roughness);
+
+  return (grad + uEnvKeyColor * keyBox * mix(1.45, 0.42, roughness)
+        + uEnvRimColor * rimBox * mix(0.95, 0.28, roughness)
+        + uEnvSkyColor * topStrip) * uEnvIntensity;
+}
+
+void main() {
+  vec3 Ngeom = normalize(gl_FrontFacing ? vNormalView : -vNormalView);
+  vec3 V = normalize(vViewPosition);
+
+  // 1. Seeded 3D domain-warped pigment marbling (zero UV seams)
+  vec3 seedOff = vec3(
+    fract(uSeed * 0.0001031),
+    fract(uSeed * 0.00011369),
+    fract(uSeed * 0.00013787)
+  ) * 23.0;
+
+  vec3 mp = vClayPos * 2.55;
+  if (abs(uSwirlAngle) > 0.001) {
+    float rad = length(mp.xz);
+    float ang = uSwirlAngle * (1.35 - clamp(rad * 0.28, 0.0, 0.85));
+    float ca = cos(ang);
+    float sa = sin(ang);
+    mp.xz = mat2(ca, -sa, sa, ca) * mp.xz;
+  }
+
+  vec3 warp = vec3(
+    fbm3D(mp + seedOff),
+    fbm3D(mp + seedOff + vec3(5.2, 1.3, 2.8)),
+    fbm3D(mp + seedOff + vec3(1.7, 9.2, 4.1))
+  );
+  float warpScale = mix(2.3, 4.6, clamp(uMix, 0.0, 1.0));
+  float veinSignal = sin(
+    dot(mp, vec3(1.75, 2.35, 1.45)) + warpScale * (warp.x * 2.0 + warp.y * 1.35 - warp.z * 1.15)
+  );
+  float band = 0.5 + 0.5 * veinSignal;
+
+  float edgeSoft = mix(0.20, 0.46, clamp(uMix, 0.0, 1.0));
+  float ribbonT = smoothstep(0.5 - edgeSoft, 0.5 + edgeSoft, band);
+  vec3 marbledRaw = mix(uColorA, uColorB, ribbonT);
+  float unifyT = smoothstep(0.0, 1.0, clamp(uMix, 0.0, 1.0)) * 0.80;
+  vec3 marbledPrimary = mix(marbledRaw, uBlendColor, unifyT);
+  // Subtle artisanal tonal depth from second warp channel
+  marbledPrimary *= (0.95 + 0.10 * warp.z);
+
+  vec3 baseAlbedo = mix(uSwatchColor, marbledPrimary, uMarbleStrength);
+  // Keep subtle handmade organic variation even on solid secondary clay swatches
+  baseAlbedo *= mix(1.0, 0.965 + 0.07 * warp.x, 1.0 - uMarbleStrength * 0.7);
+
+  // 2. Procedural 3D rice-flour micro-grain & hand-kneaded normal perturbation (UV-free)
+  float kneadWave = fbm3D(vClayPos * 4.8 + seedOff * 0.5);
+  float flourGrain = noise3D(vClayPos * 36.0 + seedOff * 1.3);
+  float microHeight = kneadWave * 0.015 + flourGrain * 0.0045;
+
+  // Screen-space derivative tangent-plane normal perturbation
+  vec3 dPosX = dFdx(vViewPosition);
+  vec3 dPosY = dFdy(vViewPosition);
+  float dHx = dFdx(microHeight);
+  float dHy = dFdy(microHeight);
+  vec3 r1 = cross(dPosY, Ngeom);
+  vec3 r2 = cross(Ngeom, dPosX);
+  float det = dot(dPosX, r1);
+  vec3 N = Ngeom;
+  if (abs(det) > 1e-6) {
+    vec3 surfGrad = sign(det) * (dHx * r1 + dHy * r2);
+    float bumpStrength = mix(0.65, 0.35, uGlaze);
+    N = normalize(abs(det) * Ngeom - surfGrad * bumpStrength);
+  }
+
+  // Subtle powdery rice-flour dust lift on unglazed clay
+  float flourSpeck = smoothstep(0.76, 0.96, flourGrain) * mix(0.045, 0.012, uGlaze);
+  baseAlbedo = mix(baseAlbedo, vec3(0.98, 0.95, 0.89), flourSpeck);
+
+  // Spatially varying roughness (powdery flour patches vs thumb-smoothed satin clay)
+  float roughVar = (kneadWave - 0.5) * 0.11 + (flourGrain - 0.5) * 0.06;
+  float roughness = clamp(uRoughness + roughVar, 0.12, 0.88);
+  float clearcoatRough = clamp(uClearcoatRoughness + (kneadWave - 0.5) * 0.04, 0.06, 0.65);
+
+  // 3. Thickness-weighted Subsurface Scattering parameters
+  float thinness = clamp(1.0 - vThickness, 0.0, 1.0);
+  float sssMask = pow(thinness, 1.35);
+  // Blend pigment shadowHex & rimHex so warm botanical pigments glow organically
+  vec3 sssTint = mix(uShadowColor, uRimColor, 0.65);
+  // Also harmonize sssTint gently with non-primary clay swatches (cream, jade, crimson, etc.)
+  vec3 swatchSssTint = mix(baseAlbedo * 0.85 + vec3(0.18, 0.09, 0.04), sssTint, max(uMarbleStrength, 0.35));
+
+  // 4. Accumulate Direct + Subsurface Lighting from Three.js Lights & PCFSoftShadowMap
+  vec3 diffuseAccum = vec3(0.0);
+  vec3 specAccum = vec3(0.0);
+  vec3 sssAccum = vec3(0.0);
+
+  #if NUM_DIR_LIGHTS > 0
+    IncidentLight directLight;
+    #pragma unroll_loop_start
+    for (int i = 0; i < NUM_DIR_LIGHTS; i++) {
+      {
+        getDirectionalLightInfo(directionalLights[i], directLight);
+        float shadow = 1.0;
+        #if defined(USE_SHADOWMAP) && (UNROLLED_LOOP_INDEX < NUM_DIR_LIGHT_SHADOWS)
+          DirectionalLightShadow dirShadow = directionalLightShadows[i];
+          shadow = receiveShadow
+            ? getShadow(
+                directionalShadowMap[i],
+                dirShadow.shadowMapSize,
+                dirShadow.shadowIntensity,
+                dirShadow.shadowBias,
+                dirShadow.shadowRadius,
+                vDirectionalShadowCoord[i]
+              )
+            : 1.0;
+        #endif
+
+        vec3 L = normalize(directLight.direction);
+        float diff = orenNayarDiffuse(N, L, V, roughness);
+        // Softly tint shadowed terminator with pigment shadowHex instead of dull grey
+        float shadowTintFactor = (1.0 - shadow) * 0.35;
+        vec3 shadowedAlbedo = mix(baseAlbedo, baseAlbedo * (0.45 + 0.55 * uShadowColor), shadowTintFactor);
+        diffuseAccum += directLight.color * shadowedAlbedo * (diff / PI) * shadow;
+
+        // Dual-lobe specular: base satin clay + clearcoat glaze
+        float baseSpec = ggxSpecular(N, L, V, roughness, 0.04);
+        float coatSpec = ggxSpecular(Ngeom, L, V, clearcoatRough, 0.04) * uClearcoat;
+        specAccum += directLight.color * (baseSpec * 0.55 + coatSpec * 1.15) * shadow;
+
+        // Thickness-weighted back-lit & wrap subsurface scattering
+        vec3 H_sss = normalize(L + N * 0.42);
+        float backScatter = pow(clamp(dot(V, -H_sss), 0.0, 1.0), 2.8);
+        float wrapScatter = clamp((dot(N, L) + 0.55) / 1.55, 0.0, 1.0);
+        // Thin features transmit light even across self-shadowed silhouettes
+        float sssShadow = mix(0.45, 1.0, shadow);
+        sssAccum += directLight.color * swatchSssTint * sssMask * uSssWarmth
+          * (backScatter * 0.85 * mix(0.75, 1.0, shadow) + wrapScatter * 0.24 * sssShadow);
+      }
+    }
+    #pragma unroll_loop_end
+  #endif
+
+  #if NUM_POINT_LIGHTS > 0
+    IncidentLight pointLight;
+    #pragma unroll_loop_start
+    for (int i = 0; i < NUM_POINT_LIGHTS; i++) {
+      {
+        getPointLightInfo(pointLights[i], -vViewPosition, pointLight);
+        if (pointLight.visible) {
+          vec3 L = normalize(pointLight.direction);
+          float diff = orenNayarDiffuse(N, L, V, roughness);
+          diffuseAccum += pointLight.color * baseAlbedo * (diff / PI);
+
+          float baseSpec = ggxSpecular(N, L, V, roughness, 0.04);
+          float coatSpec = ggxSpecular(Ngeom, L, V, clearcoatRough, 0.04) * uClearcoat;
+          specAccum += pointLight.color * (baseSpec * 0.50 + coatSpec * 1.05);
+
+          vec3 H_sss = normalize(L + N * 0.45);
+          float backScatter = pow(clamp(dot(V, -H_sss), 0.0, 1.0), 2.6);
+          float wrapScatter = clamp((dot(N, L) + 0.50) / 1.50, 0.0, 1.0);
+          sssAccum += pointLight.color * swatchSssTint * sssMask * uSssWarmth
+            * (backScatter * 0.95 + wrapScatter * 0.22);
+        }
+      }
+    }
+    #pragma unroll_loop_end
+  #endif
+
+  // 5. Indirect Hemisphere + Ambient Irradiance
+  vec3 irradiance = getAmbientLightIrradiance(ambientLightColor);
+  #if NUM_HEMI_LIGHTS > 0
+    #pragma unroll_loop_start
+    for (int i = 0; i < NUM_HEMI_LIGHTS; i++) {
+      irradiance += getHemisphereLightIrradiance(hemisphereLights[i], N);
+    }
+    #pragma unroll_loop_end
+  #endif
+  // Subtle thickness-aware indirect bounce so thin edges stay luminous in soft fill light
+  vec3 indirectDiffuse = (irradiance / PI) * baseAlbedo
+    + (irradiance / PI) * swatchSssTint * sssMask * 0.22 * uSssWarmth;
+
+  // 6. Procedural Studio Environment Reflections (base satin + clearcoat glaze)
+  vec3 Nworld = normalize(gl_FrontFacing ? vWorldNormal : -vWorldNormal);
+  vec3 Vworld = normalize(cameraPosition - vWorldPos);
+  vec3 Rworld = reflect(-Vworld, Nworld);
+
+  float NdotV = max(dot(N, V), 0.0);
+  float fresnelBase = 0.04 + 0.96 * pow(1.0 - NdotV, 5.0);
+  float fresnelCoat = 0.04 + 0.96 * pow(1.0 - max(dot(Ngeom, V), 0.0), 5.0);
+
+  vec3 envBase = sampleStudioEnv(Rworld, roughness) * fresnelBase * mix(0.28, 0.48, uGlaze);
+  vec3 envCoat = sampleStudioEnv(Rworld, clearcoatRough) * fresnelCoat * uClearcoat * 0.82;
+
+  // Soft grazing rice-dough sheen + thin-edge translucent rim glow
+  float grazing = pow(1.0 - NdotV, 3.0);
+  vec3 doughSheen = mix(vec3(1.0, 0.97, 0.91), uEnvRimColor, 0.45) * grazing * mix(0.11, 0.06, uGlaze);
+  vec3 rimTranslucency = swatchSssTint * uEnvRimColor * grazing * sssMask * 0.36 * uSssWarmth;
+
+  vec3 totalColor = diffuseAccum + indirectDiffuse + specAccum + sssAccum
+    + envBase + envCoat + doughSheen + rimTranslucency
+    + uEmissive * uEmissiveIntensity;
+
+  gl_FragColor = vec4(totalColor, uOpacity);
+  #include <tonemapping_fragment>
+  #include <colorspace_fragment>
+}
+`;
+
+export function isClayShaderMaterial(mat: THREE.Material | null | undefined): mat is THREE.ShaderMaterial {
+  return Boolean(mat && mat.userData?.isClayShader);
+}
+
+export function updateClayMaterialAtmosphere(
+  mat: THREE.ShaderMaterial,
+  timeOfDay: FestivalTimeOfDay,
+): void {
+  const env = getStudioEnvParams(timeOfDay);
+  const u = mat.uniforms;
+  if (!u || !u.uEnvSkyColor) return;
+  (u.uEnvSkyColor.value as THREE.Color).set(env.skyColor);
+  (u.uEnvHorizonColor.value as THREE.Color).set(env.horizonColor);
+  (u.uEnvGroundColor.value as THREE.Color).set(env.groundColor);
+  (u.uEnvKeyColor.value as THREE.Color).set(env.keyColor);
+  (u.uEnvKeyDir.value as THREE.Vector3).set(env.keyDir[0], env.keyDir[1], env.keyDir[2]).normalize();
+  (u.uEnvRimColor.value as THREE.Color).set(env.rimColor);
+  (u.uEnvRimDir.value as THREE.Vector3).set(env.rimDir[0], env.rimDir[1], env.rimDir[2]).normalize();
+  u.uEnvIntensity.value = env.envIntensity;
+  u.uSssWarmth.value = env.sssWarmth;
+}
+
+export function createClayShaderMaterial(opts: ClayShaderOptions): THREE.ShaderMaterial {
+  const env = getStudioEnvParams(opts.timeOfDay ?? 'morning');
+  const clearcoat = opts.glaze ? 0.82 : 0.14;
+  const clearcoatRoughness = opts.glaze ? 0.11 : 0.42;
+
+  const uniforms = THREE.UniformsUtils.merge([
+    THREE.UniformsLib.lights,
+    {
+      uSwatchColor: { value: new THREE.Color(opts.swatchColor) },
+      uColorA: { value: new THREE.Color(opts.colorA) },
+      uColorB: { value: new THREE.Color(opts.colorB) },
+      uBlendColor: { value: new THREE.Color(opts.blendColor) },
+      uShadowColor: { value: new THREE.Color(opts.shadowColor) },
+      uRimColor: { value: new THREE.Color(opts.rimColor) },
+      uMix: { value: Math.max(0, Math.min(1, opts.mixRatio)) },
+      uSeed: { value: opts.seed >>> 0 },
+      uSwirlAngle: { value: opts.swirlAngle ?? 0 },
+      uMarbleStrength: { value: opts.marbleStrength },
+      uRoughness: { value: Math.max(0.14, Math.min(0.85, opts.roughness)) },
+      uClearcoat: { value: clearcoat },
+      uClearcoatRoughness: { value: clearcoatRoughness },
+      uGlaze: { value: opts.glaze ? 1.0 : 0.0 },
+      uOpacity: { value: 1.0 },
+      uEmissive: { value: new THREE.Color('#000000') },
+      uEmissiveIntensity: { value: 0.0 },
+      uEnvSkyColor: { value: new THREE.Color(env.skyColor) },
+      uEnvHorizonColor: { value: new THREE.Color(env.horizonColor) },
+      uEnvGroundColor: { value: new THREE.Color(env.groundColor) },
+      uEnvKeyColor: { value: new THREE.Color(env.keyColor) },
+      uEnvKeyDir: { value: new THREE.Vector3(...env.keyDir).normalize() },
+      uEnvRimColor: { value: new THREE.Color(env.rimColor) },
+      uEnvRimDir: { value: new THREE.Vector3(...env.rimDir).normalize() },
+      uEnvIntensity: { value: env.envIntensity },
+      uSssWarmth: { value: env.sssWarmth },
+    },
+  ]);
+
+  const mat = new THREE.ShaderMaterial({
+    uniforms,
+    vertexShader: CLAY_VERTEX_SHADER,
+    fragmentShader: CLAY_FRAGMENT_SHADER,
+    lights: true,
+    toneMapped: true,
+    transparent: false,
+  });
+
+  mat.userData.isClayShader = true;
+  mat.userData.glaze = opts.glaze;
+  return mat;
+}

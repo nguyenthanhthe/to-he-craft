@@ -10,18 +10,21 @@
  *    physically attached 3D accessories + 3D carved comb grooves + interactive 360° turntable!
  */
 import * as THREE from 'three';
-import type { AccessoryId, FigurineDNA } from '@/atelier/engine/figurineDna';
-import { getPigmentMeta, mixPigments } from '@/atelier/engine/pigmentRecipes';
+import { createDefaultDna, type AccessoryId, type FigurineDNA } from '@/atelier/engine/figurineDna';
 import type { CraftPhase, FestivalTimeOfDay } from '@/game/engine/craftLoopEngine';
 import {
   createClayMaterials,
+  createDoughClayMaterial,
   getBambooTexture,
   getClayBumpTexture,
+  getStudioEnvironmentTexture,
   getWoodTableTexture,
   getWovenTrayTexture,
-  paintMarbledDoughCanvas,
+  syncDoughClayMaterial,
   type ClayMaterialSet,
 } from './clayMaterials';
+import { isClayShaderMaterial, updateClayMaterialAtmosphere } from './clayShader';
+import { initDoughThickness, updateDoughThickness } from './clayThickness';
 import {
   buildAccessory3D,
   buildBambooSkewerAndWhistle,
@@ -92,9 +95,8 @@ export class ToHe3DStudio {
   private doughGroup: THREE.Group;
   private doughMesh: THREE.Mesh;
   private doughBasePos: Float32Array;
-  private doughCanvas: HTMLCanvasElement;
-  private doughTexture: THREE.CanvasTexture;
-  private doughMat: THREE.MeshPhysicalMaterial;
+  private doughBaseThickness: Float32Array;
+  private doughMat: THREE.ShaderMaterial;
   private doughWhistleRings: THREE.Mesh[];
   private figurinePivot: THREE.Group;
   private socketRing: THREE.Mesh;
@@ -109,7 +111,6 @@ export class ToHe3DStudio {
   private activePreviewGroup: THREE.Group | null = null;
   private activePreviewKey = '';
   private lastModelKey = '';
-  private lastDoughPaintKey = '';
   private lastAtmo: FestivalTimeOfDay | null = null;
   private bgTextures: Partial<Record<FestivalTimeOfDay, THREE.CanvasTexture>> = {};
   private disposed = false;
@@ -171,26 +172,8 @@ export class ToHe3DStudio {
     this.stageRoot = new THREE.Group();
     this.scene.add(this.stageRoot);
 
-    // Phase 1 deformable 3D marbled rice dough + 3D comb + 3D red whistle
-    this.doughCanvas = document.createElement('canvas');
-    this.doughCanvas.width = 256;
-    this.doughCanvas.height = 256;
-    paintMarbledDoughCanvas(this.doughCanvas, '#FFF5E2', '#FFF5E2', '#FAF2E1', 0, 0);
-    this.doughTexture = new THREE.CanvasTexture(this.doughCanvas);
-    this.doughTexture.colorSpace = THREE.SRGBColorSpace;
-
-    this.doughMat = new THREE.MeshPhysicalMaterial({
-      map: this.doughTexture,
-      roughness: 0.48,
-      metalness: 0.0,
-      clearcoat: 0.16,
-      clearcoatRoughness: 0.42,
-      sheen: 0.4,
-      sheenRoughness: 0.62,
-      sheenColor: new THREE.Color('#FFF7E8'),
-      bumpMap: getClayBumpTexture(),
-      bumpScale: 0.018,
-    });
+    // Phase 1 deformable 3D marbled rice dough using the dedicated custom clay shader
+    this.doughMat = createDoughClayMaterial(createDefaultDna(), 'morning', false);
 
     const doughGeo = new THREE.SphereGeometry(0.95, 36, 26);
     const posAttr = doughGeo.attributes.position as THREE.BufferAttribute;
@@ -204,6 +187,7 @@ export class ToHe3DStudio {
     }
     doughGeo.computeVertexNormals();
     this.doughBasePos = new Float32Array(posAttr.array);
+    this.doughBaseThickness = initDoughThickness(doughGeo);
     this.doughMesh = new THREE.Mesh(doughGeo, this.doughMat);
     this.doughMesh.castShadow = true;
     this.doughMesh.receiveShadow = true;
@@ -519,6 +503,9 @@ export class ToHe3DStudio {
     this.lastAtmo = timeOfDay;
     const pMat = this.particlePoints.material as THREE.PointsMaterial;
     this.scene.background = this.getBackdropTexture(timeOfDay);
+    this.scene.environment = getStudioEnvironmentTexture(timeOfDay);
+    this.activeClayMats?.applyAtmosphere(timeOfDay);
+    updateClayMaterialAtmosphere(this.doughMat, timeOfDay);
 
     if (timeOfDay === 'morning') {
       this.hemiLight.color.set('#FFF9EE');
@@ -568,7 +555,7 @@ export class ToHe3DStudio {
 
   private syncFigurineModel(dna: FigurineDNA, glaze: boolean): void {
     const groovesKey = dna.grooves.map((g) => g.join(',')).join(';');
-    const key = `${dna.baseId}|${dna.p1}|${dna.p2}|${Math.round(dna.mix / 5)}|${dna.faceId}|${dna.accId}|${glaze ? 1 : 0}|${groovesKey}`;
+    const key = `${dna.baseId}|${dna.p1}|${dna.p2}|${dna.mix}|${dna.seed}|${dna.faceId}|${dna.accId}|${glaze ? 1 : 0}|${groovesKey}`;
     if (key === this.lastModelKey) return;
     this.lastModelKey = key;
 
@@ -580,7 +567,7 @@ export class ToHe3DStudio {
     }
     this.activeClayMats?.dispose();
 
-    const mats = createClayMaterials(dna, glaze);
+    const mats = createClayMaterials(dna, glaze, this.lastAtmo ?? 'morning');
     this.activeClayMats = mats;
 
     const skewer = buildBambooSkewerAndWhistle(mats);
@@ -623,6 +610,9 @@ export class ToHe3DStudio {
             const clone = m.material.clone();
             clone.transparent = true;
             clone.opacity = 0.78;
+            if (isClayShaderMaterial(clone) && clone.uniforms?.uOpacity) {
+              clone.uniforms.uOpacity.value = 0.78;
+            }
             m.material = clone;
             m.castShadow = false;
           }
@@ -719,18 +709,10 @@ export class ToHe3DStudio {
       this.doughGroup.visible = true;
       this.figurinePivot.visible = false;
 
-      // Update dynamic swirling marbled texture on the 3D rice dough
-      const p1Hex = getPigmentMeta(state.dna.p1).hex;
-      const p2Hex = getPigmentMeta(state.dna.p2).hex;
-      const blendHex = mixPigments(state.dna.p1, state.dna.p2, 1).hex;
-      const paintKey = `${p1Hex}|${p2Hex}|${Math.round(state.dna.mix / 2)}|${Math.round(state.swirlAngle * 10)}`;
-      if (paintKey !== this.lastDoughPaintKey) {
-        this.lastDoughPaintKey = paintKey;
-        paintMarbledDoughCanvas(this.doughCanvas, p1Hex, p2Hex, blendHex, state.dna.mix, state.swirlAngle);
-        this.doughTexture.needsUpdate = true;
-      }
+      // Update dynamic 3D domain-warped marbling shader uniforms on the 3D rice dough
+      syncDoughClayMaterial(this.doughMat, state.dna, state.swirlAngle, state.glaze);
 
-      // Organic soft-body vertex deformation under kneading fingertip!
+      // Organic soft-body vertex deformation & dynamic thickness update under kneading fingertip!
       const posAttr = this.doughMesh.geometry.attributes.position as THREE.BufferAttribute;
       const breathe = 1 + Math.sin(timeSec * 2.4) * 0.018;
       for (let i = 0; i < posAttr.count; i += 1) {
@@ -745,6 +727,14 @@ export class ToHe3DStudio {
       }
       posAttr.needsUpdate = true;
       this.doughMesh.geometry.computeVertexNormals();
+      updateDoughThickness(
+        this.doughMesh.geometry,
+        this.doughBasePos,
+        this.doughBaseThickness,
+        state.dentX,
+        state.dentY,
+        state.dentStrength,
+      );
       this.doughMesh.rotation.y = state.swirlAngle * 0.35;
 
       // Animate Phase 1 whistle soundwave rings
@@ -835,7 +825,6 @@ export class ToHe3DStudio {
     this.disposed = true;
     this.activeClayMats?.dispose();
     for (const tex of Object.values(this.bgTextures)) tex?.dispose();
-    this.doughTexture.dispose();
     this.doughMat.dispose();
     disposeObjectTree(this.scene);
     this.renderer.dispose();
