@@ -7,8 +7,10 @@ import * as THREE from 'three';
 import type { FigurineDNA } from '@/atelier/engine/figurineDna';
 import { getPigmentMeta, mixPigments, type PigmentId } from '@/atelier/engine/pigmentRecipes';
 import type { FestivalTimeOfDay } from '@/game/engine/craftLoopEngine';
+import type { StudioFinishId } from '@/studio/studioEconomy';
 import {
   createClayShaderMaterial,
+  getClayFinishProfile,
   getStudioEnvParams,
   updateClayMaterialAtmosphere,
 } from './clayShader';
@@ -427,11 +429,13 @@ export function createDoughClayMaterial(
   dna: FigurineDNA,
   timeOfDay: FestivalTimeOfDay = 'morning',
   glaze = false,
+  activeFinish?: StudioFinishId | null,
 ): THREE.ShaderMaterial {
   const p1Meta = getPigmentMeta(dna.p1);
   const p2Meta = getPigmentMeta(dna.p2);
   const mixRatio = Math.max(0, Math.min(1, dna.mix / 100));
   const blend = mixPigments(dna.p1, dna.p2, mixRatio);
+  const finish = getClayFinishProfile(glaze, activeFinish);
   const colorB = dna.p1 === dna.p2
     ? new THREE.Color(p1Meta.hex).lerp(new THREE.Color(p1Meta.highlightHex), 0.22)
     : new THREE.Color(p2Meta.hex);
@@ -446,8 +450,9 @@ export function createDoughClayMaterial(
     mixRatio,
     seed: dna.seed,
     marbleStrength: 1.0,
-    roughness: glaze ? 0.28 : 0.54,
+    roughness: finish.roughness,
     glaze,
+    activeFinish,
     timeOfDay,
     swirlAngle: 0,
   });
@@ -461,11 +466,13 @@ export function syncDoughClayMaterial(
   dna: FigurineDNA,
   swirlAngle: number,
   glaze = false,
+  activeFinish?: StudioFinishId | null,
 ): void {
   const p1Meta = getPigmentMeta(dna.p1);
   const p2Meta = getPigmentMeta(dna.p2);
   const mixRatio = Math.max(0, Math.min(1, dna.mix / 100));
   const blend = mixPigments(dna.p1, dna.p2, mixRatio);
+  const finish = getClayFinishProfile(glaze, activeFinish);
 
   const u = mat.uniforms;
   (u.uColorA.value as THREE.Color).set(p1Meta.hex);
@@ -482,10 +489,13 @@ export function syncDoughClayMaterial(
   u.uMix.value = mixRatio;
   u.uSeed.value = dna.seed >>> 0;
   u.uSwirlAngle.value = swirlAngle;
-  u.uGlaze.value = glaze ? 1.0 : 0.0;
-  u.uRoughness.value = glaze ? 0.28 : 0.54;
-  u.uClearcoat.value = glaze ? 0.82 : 0.14;
-  u.uClearcoatRoughness.value = glaze ? 0.11 : 0.42;
+  u.uGlaze.value = finish.glazeAmount;
+  u.uRoughness.value = finish.roughness;
+  u.uClearcoat.value = finish.clearcoat;
+  u.uClearcoatRoughness.value = finish.clearcoatRoughness;
+  if (u.uFinishTint) (u.uFinishTint.value as THREE.Color).set(finish.finishTint);
+  if (u.uFinishSheen) u.uFinishSheen.value = finish.finishSheen;
+  mat.userData.activeFinish = activeFinish ?? null;
 }
 
 interface ResolvedClayPalette {
@@ -599,8 +609,10 @@ function updateClaySwatchUniforms(
   rimColor: THREE.ColorRepresentation,
   roughOffset: number,
   marbleStrength: number,
+  activeFinish?: StudioFinishId | null,
+  swirlAngle = 0,
 ): void {
-  const clayRough = glaze ? 0.28 : 0.54;
+  const finish = getClayFinishProfile(glaze, activeFinish);
   const u = mat.uniforms;
   (u.uSwatchColor.value as THREE.Color).set(swatchColor);
   (u.uColorA.value as THREE.Color).set(palette.p1Hex);
@@ -610,15 +622,20 @@ function updateClaySwatchUniforms(
   (u.uRimColor.value as THREE.Color).set(rimColor);
   u.uMix.value = palette.mixRatio;
   u.uSeed.value = seed >>> 0;
+  u.uSwirlAngle.value = swirlAngle;
   u.uMarbleStrength.value = marbleStrength;
-  u.uRoughness.value = Math.max(0.14, Math.min(0.85, clayRough + roughOffset));
-  u.uGlaze.value = glaze ? 1.0 : 0.0;
-  u.uClearcoat.value = glaze ? 0.82 : 0.14;
-  u.uClearcoatRoughness.value = glaze ? 0.11 : 0.42;
+  u.uRoughness.value = Math.max(0.14, Math.min(0.85, finish.roughness + roughOffset));
+  u.uGlaze.value = finish.glazeAmount;
+  u.uClearcoat.value = finish.clearcoat;
+  u.uClearcoatRoughness.value = finish.clearcoatRoughness;
+  if (u.uFinishTint) (u.uFinishTint.value as THREE.Color).set(finish.finishTint);
+  if (u.uFinishSheen) u.uFinishSheen.value = finish.finishSheen;
+  mat.userData.glaze = glaze || Boolean(activeFinish);
+  mat.userData.activeFinish = activeFinish ?? null;
 }
 
 /**
- * Update an existing `ClayMaterialSet` in place when pigments, glaze, or multi-dough
+ * Update an existing `ClayMaterialSet` in place when pigments, glaze, finish, swirl, or multi-dough
  * part-paint overrides change — zero geometry or shader reallocation!
  */
 export function syncClayMaterials(
@@ -626,6 +643,8 @@ export function syncClayMaterials(
   dna: FigurineDNA,
   glaze = false,
   partColors?: ClayPartColors,
+  activeFinish?: StudioFinishId | null,
+  swirlAngle = 0,
 ): void {
   const pal = resolveClayPalette(dna, partColors);
   mats.primaryColor.copy(pal.primaryCol);
@@ -633,34 +652,42 @@ export function syncClayMaterials(
   updateClaySwatchUniforms(
     mats.primary, pal, dna.seed, glaze,
     pal.primaryCol, pal.primaryShadow, pal.primaryRim, 0, pal.primaryMarble,
+    activeFinish, swirlAngle,
   );
   updateClaySwatchUniforms(
     mats.accent, pal, dna.seed, glaze,
     pal.accentCol, pal.accentShadow, pal.accentRim, -0.02, pal.accentMarble,
+    activeFinish, swirlAngle,
   );
   updateClaySwatchUniforms(
     mats.cream, pal, dna.seed, glaze,
     '#FFF5E2', '#D8C5A2', '#FFFDF4', 0.04, 0.06,
+    activeFinish, swirlAngle,
   );
   updateClaySwatchUniforms(
     mats.blush, pal, dna.seed, glaze,
     '#F27885', '#B84252', '#FFC2C9', 0.08, 0.06,
+    activeFinish, swirlAngle,
   );
   updateClaySwatchUniforms(
     mats.crimson, pal, dna.seed, glaze,
     pal.crimsonCol, pal.crimsonShadow, pal.crimsonRim, -0.03, 0.06,
+    activeFinish, swirlAngle,
   );
   updateClaySwatchUniforms(
     mats.jade, pal, dna.seed, glaze,
     pal.jadeCol, pal.jadeShadow, pal.jadeRim, 0.0, 0.06,
+    activeFinish, swirlAngle,
   );
   updateClaySwatchUniforms(
     mats.navy, pal, dna.seed, glaze,
     '#243354', '#0F182D', '#6C84B8', 0.06, 0.05,
+    activeFinish, swirlAngle,
   );
   updateClaySwatchUniforms(
     mats.charcoal, pal, dna.seed, glaze,
     '#2B2626', '#120F0F', '#6B6262', 0.06, 0.04,
+    activeFinish, swirlAngle,
   );
 }
 
@@ -675,10 +702,12 @@ export function createClayMaterials(
   glaze = false,
   timeOfDay: FestivalTimeOfDay = 'morning',
   partColors?: ClayPartColors,
+  activeFinish?: StudioFinishId | null,
+  swirlAngle = 0,
 ): ClayMaterialSet {
   const bump = getClayBumpTexture();
   const pal = resolveClayPalette(dna, partColors);
-  const clayRough = glaze ? 0.28 : 0.54;
+  const finish = getClayFinishProfile(glaze, activeFinish);
 
   const makeClay = (
     swatchColor: THREE.ColorRepresentation,
@@ -697,9 +726,11 @@ export function createClayMaterials(
       mixRatio: pal.mixRatio,
       seed: dna.seed,
       marbleStrength,
-      roughness: Math.max(0.14, Math.min(0.85, clayRough + roughOffset)),
+      roughness: Math.max(0.14, Math.min(0.85, finish.roughness + roughOffset)),
       glaze,
+      activeFinish,
       timeOfDay,
+      swirlAngle,
     });
 
   const primary = makeClay(pal.primaryCol, 0, pal.primaryMarble, pal.primaryShadow, pal.primaryRim);

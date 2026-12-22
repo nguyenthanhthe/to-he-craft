@@ -21,7 +21,8 @@ import {
   loadStudioKeepsakes,
   saveStudioKeepsake,
 } from '@/studio/studioKeepsakes';
-import { isClayShaderMaterial } from '@/game/engine/tohe3d/clayShader';
+import { getClayFinishProfile, isClayShaderMaterial } from '@/game/engine/tohe3d/clayShader';
+import { projectCanvasToCanonicalUv } from '@/game/engine/tohe3d/surfaceCursorMath';
 import {
   initDoughThickness,
   updateDoughThickness,
@@ -330,4 +331,80 @@ test('studio keepsakes: saves, caps at MAX_STUDIO_KEEPSAKES, and deletes cleanly
   const afterDelete = deleteStudioKeepsake(loaded[0].id, fakeStorage);
   assert.equal(afterDelete.length, MAX_STUDIO_KEEPSAKES - 1);
   assert.equal(afterDelete.some((item) => item.id === loaded[0].id), false);
+});
+
+test('clay finishes: lotus_glaze and festival_gold drive clayShader uniforms in-place with swirlAngle', () => {
+  const matteProfile = getClayFinishProfile(false, null);
+  const glazedProfile = getClayFinishProfile(true, null);
+  const lotusProfile = getClayFinishProfile(true, 'lotus_glaze');
+  const goldProfile = getClayFinishProfile(true, 'festival_gold');
+
+  assert.equal(matteProfile.finishSheen, 0);
+  assert.equal(glazedProfile.finishSheen, 0);
+  assert.ok(lotusProfile.finishSheen > 0.2 && lotusProfile.clearcoat > 0.9);
+  assert.ok(goldProfile.finishSheen > lotusProfile.finishSheen && goldProfile.clearcoat > 0.9);
+  assert.notEqual(lotusProfile.finishTint, goldProfile.finishTint);
+
+  const dna = createDefaultDna({ p1: 'gac', p2: 'hoe', mix: 35, seed: 2026 });
+  const mats = createClayMaterials(dna, true, 'golden', undefined, 'lotus_glaze', 1.25);
+  const primaryRef = mats.primary;
+  const doughMat = createDoughClayMaterial(dna, 'golden', true, 'lotus_glaze');
+
+  try {
+    assert.ok(mats.primary.fragmentShader.includes('uFinishTint'));
+    assert.ok(mats.primary.fragmentShader.includes('uFinishSheen'));
+    assert.ok((mats.primary.uniforms.uFinishSheen.value as number) > 0.2);
+    assert.ok(Math.abs((mats.primary.uniforms.uSwirlAngle.value as number) - 1.25) < 1e-6);
+    assert.ok((doughMat.uniforms.uFinishSheen.value as number) > 0.2);
+
+    syncClayMaterials(mats, dna, true, undefined, 'festival_gold', 3.14);
+    assert.equal(mats.primary, primaryRef, 'finish swap must update ShaderMaterial in-place');
+    assert.ok((mats.primary.uniforms.uFinishSheen.value as number) > 0.4);
+    assert.ok(Math.abs((mats.primary.uniforms.uSwirlAngle.value as number) - 3.14) < 1e-6);
+
+    syncDoughClayMaterial(doughMat, dna, 2.5, true, 'festival_gold');
+    assert.ok((doughMat.uniforms.uFinishSheen.value as number) > 0.4);
+    assert.ok(Math.abs((doughMat.uniforms.uSwirlAngle.value as number) - 2.5) < 1e-6);
+
+    // Turning glaze off clears studio finish sheen back to matte clay
+    syncClayMaterials(mats, dna, false, undefined, null, 0);
+    assert.equal(mats.primary.uniforms.uGlaze.value, 0.0);
+    assert.equal(mats.primary.uniforms.uFinishSheen.value, 0.0);
+    assert.equal(mats.primary.uniforms.uSwirlAngle.value, 0.0);
+  } finally {
+    mats.dispose();
+    doughMat.dispose();
+  }
+});
+
+test('comb carving UV projection: compensates for camera zoom and clamps cleanly to [0..1]', () => {
+  const width = 800;
+  const height = 600;
+
+  // Center always maps to (0.5, 0.5) regardless of zoom
+  for (const zoom of [0.78, 1.0, 1.18, 1.35]) {
+    const center = projectCanvasToCanonicalUv(width / 2, height / 2, width, height, zoom);
+    assert.ok(Math.abs(center.u - 0.5) < 1e-6);
+    assert.ok(Math.abs(center.v - 0.5) < 1e-6);
+  }
+
+  // Zooming in (zoom > 1) narrows the canonical UV offset from center proportionally
+  const offsetX = width / 2 + 120;
+  const offsetY = height / 2 - 90;
+  const uv1x = projectCanvasToCanonicalUv(offsetX, offsetY, width, height, 1.0);
+  const uv135x = projectCanvasToCanonicalUv(offsetX, offsetY, width, height, 1.35);
+  assert.ok(
+    Math.abs((uv135x.u - 0.5) * 1.35 - (uv1x.u - 0.5)) < 1e-6,
+    'u offset must scale inversely with zoom',
+  );
+  assert.ok(
+    Math.abs((uv135x.v - 0.5) * 1.35 - (uv1x.v - 0.5)) < 1e-6,
+    'v offset must scale inversely with zoom',
+  );
+
+  // Extreme pointer coordinates clamp safely to [0, 1]
+  const clampedLow = projectCanvasToCanonicalUv(-500, -500, width, height, 0.5);
+  const clampedHigh = projectCanvasToCanonicalUv(5000, 5000, width, height, 0.5);
+  assert.deepEqual(clampedLow, { u: 0, v: 0 });
+  assert.deepEqual(clampedHigh, { u: 1, v: 1 });
 });
