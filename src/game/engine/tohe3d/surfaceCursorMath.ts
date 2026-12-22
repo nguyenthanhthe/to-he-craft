@@ -125,3 +125,27 @@ export function computeCombOrientationBasis(
   // Re-orthogonalize Z = X × Y for numerical cleanliness
   outZ.crossVectors(outX, outY).normalize();
 }
+
+/**
+ * Convert a live canvas pixel `(x, y)` on a `(width x height)` viewport at camera `zoom`
+ * into canonical 1:1 camera `[0..1]` UV coordinates matching `buildCarvedGrooves3D`.
+ * Accounts for perspective zoom scaling around the camera optical center so comb grooves
+ * stay aligned when zoomed in or out.
+ */
+export function projectCanvasToCanonicalUv(
+  x: number,
+  y: number,
+  width: number,
+  height: number,
+  zoom = 1,
+): { u: number; v: number } {
+  const safeW = Math.max(1, width);
+  const safeH = Math.max(1, height);
+  const safeZoom = Math.max(0.5, Math.min(2.5, Number.isFinite(zoom) ? zoom : 1));
+  const rawU = (x - safeW * 0.5) / safeH;
+  const rawV = (y - safeH * 0.5) / safeH;
+  return {
+    u: Math.max(0, Math.min(1, 0.5 + rawU / safeZoom)),
+    v: Math.max(0, Math.min(1, 0.5 + rawV / safeZoom)),
+  };
+}

@@ -14,6 +14,64 @@
  */
 import * as THREE from 'three';
 import type { FestivalTimeOfDay } from '@/game/engine/craftLoopEngine';
+import type { StudioFinishId } from '@/studio/studioEconomy';
+
+export interface ClayFinishProfile {
+  roughness: number;
+  clearcoat: number;
+  clearcoatRoughness: number;
+  glazeAmount: number;
+  finishTint: string;
+  finishSheen: number;
+}
+
+/**
+ * Resolve physically-motivated shader parameters for matte rice dough,
+ * standard glaze, or unlockable Studio Finishes (`lotus_glaze`, `festival_gold`).
+ */
+export function getClayFinishProfile(
+  glaze: boolean,
+  activeFinish?: StudioFinishId | null,
+): ClayFinishProfile {
+  if (activeFinish === 'lotus_glaze') {
+    return {
+      roughness: 0.22,
+      clearcoat: 0.96,
+      clearcoatRoughness: 0.07,
+      glazeAmount: 1.0,
+      finishTint: '#E9FFF6',
+      finishSheen: 0.28,
+    };
+  }
+  if (activeFinish === 'festival_gold') {
+    return {
+      roughness: 0.24,
+      clearcoat: 0.92,
+      clearcoatRoughness: 0.09,
+      glazeAmount: 1.0,
+      finishTint: '#FFD678',
+      finishSheen: 0.44,
+    };
+  }
+  if (glaze) {
+    return {
+      roughness: 0.28,
+      clearcoat: 0.82,
+      clearcoatRoughness: 0.11,
+      glazeAmount: 1.0,
+      finishTint: '#FFFFFF',
+      finishSheen: 0.0,
+    };
+  }
+  return {
+    roughness: 0.54,
+    clearcoat: 0.14,
+    clearcoatRoughness: 0.42,
+    glazeAmount: 0.0,
+    finishTint: '#FFFFFF',
+    finishSheen: 0.0,
+  };
+}
 
 export interface StudioEnvParams {
   skyColor: string;
@@ -80,6 +138,7 @@ export interface ClayShaderOptions {
   marbleStrength: number;
   roughness: number;
   glaze: boolean;
+  activeFinish?: StudioFinishId | null;
   timeOfDay?: FestivalTimeOfDay;
   swirlAngle?: number;
 }
@@ -144,6 +203,8 @@ uniform float uRoughness;
 uniform float uClearcoat;
 uniform float uClearcoatRoughness;
 uniform float uGlaze;
+uniform vec3 uFinishTint;
+uniform float uFinishSheen;
 uniform float uOpacity;
 uniform vec3 uEmissive;
 uniform float uEmissiveIntensity;
@@ -460,15 +521,16 @@ void main() {
   float fresnelCoat = 0.04 + 0.96 * pow(1.0 - max(dot(Ngeom, V), 0.0), 5.0);
 
   vec3 envBase = sampleStudioEnv(Rworld, roughness) * fresnelBase * mix(0.28, 0.48, uGlaze);
-  vec3 envCoat = sampleStudioEnv(Rworld, clearcoatRough) * fresnelCoat * uClearcoat * 0.82;
+  vec3 envCoat = sampleStudioEnv(Rworld, clearcoatRough) * fresnelCoat * uClearcoat * 0.82 * mix(vec3(1.0), uFinishTint, uFinishSheen);
 
-  // Soft grazing rice-dough sheen + thin-edge translucent rim glow
+  // Soft grazing rice-dough sheen + studio finish shimmer + thin-edge translucent rim glow
   float grazing = pow(1.0 - NdotV, 3.0);
   vec3 doughSheen = mix(vec3(1.0, 0.97, 0.91), uEnvRimColor, 0.45) * grazing * mix(0.11, 0.06, uGlaze);
+  vec3 finishShimmer = uFinishTint * uFinishSheen * (grazing * 0.34 + fresnelCoat * 0.16);
   vec3 rimTranslucency = swatchSssTint * uEnvRimColor * grazing * sssMask * 0.36 * uSssWarmth;
 
   vec3 totalColor = diffuseAccum + indirectDiffuse + specAccum + sssAccum
-    + envBase + envCoat + doughSheen + rimTranslucency
+    + envBase + envCoat + doughSheen + finishShimmer + rimTranslucency
     + uEmissive * uEmissiveIntensity;
 
   gl_FragColor = vec4(totalColor, uOpacity);
@@ -501,8 +563,7 @@ export function updateClayMaterialAtmosphere(
 
 export function createClayShaderMaterial(opts: ClayShaderOptions): THREE.ShaderMaterial {
   const env = getStudioEnvParams(opts.timeOfDay ?? 'morning');
-  const clearcoat = opts.glaze ? 0.82 : 0.14;
-  const clearcoatRoughness = opts.glaze ? 0.11 : 0.42;
+  const finish = getClayFinishProfile(opts.glaze, opts.activeFinish);
 
   const uniforms = THREE.UniformsUtils.merge([
     THREE.UniformsLib.lights,
@@ -518,9 +579,11 @@ export function createClayShaderMaterial(opts: ClayShaderOptions): THREE.ShaderM
       uSwirlAngle: { value: opts.swirlAngle ?? 0 },
       uMarbleStrength: { value: opts.marbleStrength },
       uRoughness: { value: Math.max(0.14, Math.min(0.85, opts.roughness)) },
-      uClearcoat: { value: clearcoat },
-      uClearcoatRoughness: { value: clearcoatRoughness },
-      uGlaze: { value: opts.glaze ? 1.0 : 0.0 },
+      uClearcoat: { value: finish.clearcoat },
+      uClearcoatRoughness: { value: finish.clearcoatRoughness },
+      uGlaze: { value: finish.glazeAmount },
+      uFinishTint: { value: new THREE.Color(finish.finishTint) },
+      uFinishSheen: { value: finish.finishSheen },
       uOpacity: { value: 1.0 },
       uEmissive: { value: new THREE.Color('#000000') },
       uEmissiveIntensity: { value: 0.0 },
@@ -546,6 +609,7 @@ export function createClayShaderMaterial(opts: ClayShaderOptions): THREE.ShaderM
   });
 
   mat.userData.isClayShader = true;
-  mat.userData.glaze = opts.glaze;
+  mat.userData.glaze = opts.glaze || Boolean(opts.activeFinish);
+  mat.userData.activeFinish = opts.activeFinish ?? null;
   return mat;
 }
