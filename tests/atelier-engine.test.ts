@@ -4,9 +4,11 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import * as THREE from 'three';
 import './craft-session.test';
 import './studio-entry.test';
 import './clay-shader.test';
+import './tactile-audio-haptics.test';
 
 import {
   FESTIVAL_ORDERS,
@@ -40,6 +42,19 @@ import {
   type AnchoredAccessoryId,
 } from '@/game/engine/accessoryAnchors';
 import { foldGain, mapVideoLandmarkToViewfinder } from '@/game/engine/foldMath';
+import {
+  applyPlasticDoughStamp,
+  MAX_PLASTIC_XZ_OFFSET,
+  MAX_PLASTIC_Y_BULGE,
+  MAX_PLASTIC_Y_DEPRESS,
+  MIN_UPPER_VERTEX_Y,
+} from '@/game/engine/tohe3d/doughPlasticity';
+import {
+  MOBILE_VIEWPORT_MAX_WIDTH,
+  clampStudioDpr,
+  detectWebGLQualityTier,
+  resolveWebGLQualityProfile,
+} from '@/game/engine/tohe3d/webglQuality';
 
 import {
   FOLK_PIGMENTS,
@@ -63,10 +78,12 @@ import {
 } from '@/atelier/engine/folkAudio';
 import { wrapTextByWidth } from '@/atelier/engine/postcardExporter';
 import {
+  buildCarvedGrooves3D,
   computeClayBodyScale,
   computeScaledAccessoryOffset,
   computeScaledAnchorPosition,
   computeScaledSocketRingPosition,
+  getCarveableClayMeshes,
   type MascotSockets,
 } from '@/game/engine/tohe3d/accessories3d';
 import { createClayMaterials } from '@/game/engine/tohe3d/clayMaterials';
@@ -76,7 +93,12 @@ import {
   FACE_IDS,
   FOLK_BASE_IDS,
   MAX_DNA_BYTES,
+  MAX_GROOVE_PITCH,
   createDefaultDna,
+  decodeGroovePitch,
+  decodeGrooveYaw,
+  encodeGroovePitch,
+  encodeGrooveYaw,
   mulberry32,
   normalizeGrooveStroke,
   parseFigurineDna,
@@ -1177,4 +1199,377 @@ test('tohe3d clay scaling decouples rigid props and sesame eyes across squash an
   } finally {
     mockMats.dispose();
   }
+});
+
+test('test_plastic_dough_stamp_accumulation_bounds_and_reset', () => {
+  const verts: number[] = [
+    -0.35, 0.58, 0.0,
+    0.35, 0.58, 0.1,
+    -0.35, 0.52, 0.48,
+    0.2, 0.05, 0.2,
+    -0.35, -0.22, 0.0,
+    0.0, 0.0, 0.0,
+    0.35, -0.45, 0.1,
+  ];
+  const basePos = new Float32Array(verts);
+  const plasticPos = new Float32Array(basePos);
+
+  const okA = applyPlasticDoughStamp(basePos, plasticPos, { x: -0.35, y: 0.58, z: 0.0 }, 0.7, 0.42);
+  assert.equal(okA, true);
+  const yAfterA = plasticPos[1];
+  assert.ok(yAfterA < basePos[1] - 0.05, `site A should depress downward (got ${yAfterA})`);
+  assert.ok(plasticPos[7] > basePos[7], `ring vertex around site A should bulge upward (got ${plasticPos[7]})`);
+
+  const okB = applyPlasticDoughStamp(basePos, plasticPos, { x: 0.35, y: 0.58, z: 0.1 }, 0.7, 0.42);
+  assert.equal(okB, true);
+  assert.ok(plasticPos[4] < basePos[4] - 0.05, `site B should depress downward (got ${plasticPos[4]})`);
+  assert.ok(
+    plasticPos[1] < basePos[1] - 0.04,
+    `site A dimple must persist after stamping site B (got ${plasticPos[1]})`,
+  );
+
+  for (const bottomIdx of [4, 5, 6]) {
+    assert.equal(plasticPos[bottomIdx * 3], basePos[bottomIdx * 3]);
+    assert.equal(plasticPos[bottomIdx * 3 + 1], basePos[bottomIdx * 3 + 1]);
+    assert.equal(plasticPos[bottomIdx * 3 + 2], basePos[bottomIdx * 3 + 2]);
+  }
+
+  assert.equal(applyPlasticDoughStamp(basePos, plasticPos, { x: Number.NaN, y: 0.5, z: 0 }, 1.0), false);
+  assert.equal(applyPlasticDoughStamp(basePos, plasticPos, { x: 0, y: 0.5, z: 0 }, -5), false);
+  for (let i = 0; i < 40; i += 1) {
+    applyPlasticDoughStamp(basePos, plasticPos, { x: 0.2, y: 0.05, z: 0.2 }, 999, 0.42);
+    applyPlasticDoughStamp(basePos, plasticPos, { x: -0.35, y: 0.58, z: 0.0 }, 999, 0.42);
+  }
+  for (let i = 0; i < basePos.length / 3; i += 1) {
+    const idx = i * 3;
+    const bx = basePos[idx];
+    const by = basePos[idx + 1];
+    const bz = basePos[idx + 2];
+    const px = plasticPos[idx];
+    const py = plasticPos[idx + 1];
+    const pz = plasticPos[idx + 2];
+    assert.ok(Number.isFinite(px) && Number.isFinite(py) && Number.isFinite(pz));
+    if (by <= 0) {
+      assert.equal(px, bx);
+      assert.equal(py, by);
+      assert.equal(pz, bz);
+    } else {
+      assert.ok(py >= MIN_UPPER_VERTEX_Y - 1e-6, `upper vertex ${i} clipped toward tray: ${py}`);
+      assert.ok(py >= by - MAX_PLASTIC_Y_DEPRESS - 1e-6, `upper vertex ${i} depressed past clamp: ${py}`);
+      assert.ok(py <= by + MAX_PLASTIC_Y_BULGE + 1e-6, `upper vertex ${i} bulged past clamp: ${py}`);
+      const xzOff = Math.hypot(px - bx, pz - bz);
+      assert.ok(xzOff <= MAX_PLASTIC_XZ_OFFSET + 1e-5, `upper vertex ${i} XZ offset exceeded clamp: ${xzOff}`);
+    }
+  }
+
+  plasticPos.set(basePos);
+  for (let i = 0; i < basePos.length; i += 1) {
+    assert.equal(plasticPos[i], basePos[i]);
+  }
+});
+
+test('test_clay_physics_plastic_yield_settles_and_resets', () => {
+  const sim = createClaySim();
+  for (const node of sim.nodes) {
+    assert.equal(node.restRadius, 1);
+  }
+
+  applyPointerImpulse(sim, 0.72, 0.05, -4.5, 0.8);
+  applyPointerImpulse(sim, 0.72, 0.05, -4.5, 0.8);
+  assert.equal(isClaySimActive(sim), true);
+
+  for (let i = 0; i < 180; i += 1) {
+    stepClaySim(sim, 0.033);
+  }
+
+  assert.equal(isClaySimActive(sim), false, 'plastically deformed clay sim must settle to idle');
+  const maxRestDeviation = Math.max(...sim.nodes.map((n) => Math.abs(n.restRadius - 1)));
+  assert.ok(
+    maxRestDeviation > 0.015,
+    `expected plastic restRadius shift after strong kneading (got maxDeviation=${maxRestDeviation.toFixed(4)})`,
+  );
+  for (const node of sim.nodes) {
+    assert.ok(Number.isFinite(node.restRadius) && node.restRadius >= 0.72 && node.restRadius <= 1.28);
+    assert.ok(Math.abs(node.radius - node.restRadius) <= 0.005);
+  }
+
+  resetClaySim(sim);
+  for (const node of sim.nodes) {
+    assert.equal(node.restRadius, 1);
+    assert.equal(node.radius, 1);
+    assert.equal(node.radialVel, 0);
+  }
+  assert.equal(isClaySimActive(sim), false);
+});
+
+test('test_adaptive_mobile_webgl_quality_tier_and_dpr_cap', () => {
+  assert.equal(detectWebGLQualityTier({ innerWidth: 390, coarsePointer: false }), 'mobile');
+  assert.equal(detectWebGLQualityTier({ innerWidth: 360, coarsePointer: true }), 'mobile');
+  assert.equal(
+    detectWebGLQualityTier({ innerWidth: MOBILE_VIEWPORT_MAX_WIDTH, coarsePointer: false }),
+    'mobile',
+  );
+  assert.equal(detectWebGLQualityTier({ innerWidth: 1024, coarsePointer: true }), 'mobile');
+  assert.equal(detectWebGLQualityTier({ innerWidth: 1280, coarsePointer: false }), 'desktop');
+  assert.equal(detectWebGLQualityTier({ innerWidth: 1440, coarsePointer: false }), 'desktop');
+
+  const mobile = resolveWebGLQualityProfile('mobile');
+  const desktop = resolveWebGLQualityProfile('desktop');
+
+  assert.equal(desktop.maxDpr, 2);
+  assert.equal(desktop.shadowMapSize, 1024);
+  assert.equal(desktop.shadowFilter, 'pcf-soft');
+  assert.equal(desktop.antialias, true);
+
+  assert.ok(mobile.maxDpr <= 1.5 && mobile.maxDpr >= 1);
+  assert.equal(mobile.shadowMapSize, 512);
+  assert.equal(mobile.shadowFilter, 'pcf');
+  assert.equal(
+    (mobile.shadowMapSize * mobile.shadowMapSize) / (desktop.shadowMapSize * desktop.shadowMapSize),
+    0.25,
+  );
+
+  for (const dpr of [2, 3]) {
+    const baselineDpr = clampStudioDpr(dpr, desktop);
+    const mobileDpr = clampStudioDpr(dpr, mobile);
+    const baselinePixels = Math.round(374 * baselineDpr) * Math.round(305 * baselineDpr);
+    const mobilePixels = Math.round(374 * mobileDpr) * Math.round(305 * mobileDpr);
+    const reduction = 1 - mobilePixels / baselinePixels;
+    assert.ok(
+      reduction >= 0.4,
+      `expected >= 40% mobile pixel reduction at DPR ${dpr}, got ${(reduction * 100).toFixed(1)}%`,
+    );
+  }
+
+  assert.equal(clampStudioDpr(0, mobile), 1);
+  assert.equal(clampStudioDpr(Number.NaN, desktop), 1);
+  assert.equal(clampStudioDpr(3, desktop), 2);
+  assert.equal(clampStudioDpr(3, mobile), mobile.maxDpr);
+});
+
+test('test_webgl_snapshot_and_context_recovery_contracts', () => {
+  const sceneSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/game/engine/tohe3d/ToHe3DScene.ts'),
+    'utf8',
+  );
+  const benchSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/game/components/GameBenchCanvas.tsx'),
+    'utf8',
+  );
+  const rendererSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/game/engine/benchRenderer.ts'),
+    'utf8',
+  );
+
+  assert.match(sceneSrc, /alpha:\s*options\.alpha\s*\?\?\s*false/);
+  assert.match(sceneSrc, /preserveDrawingBuffer:\s*options\.preserveDrawingBuffer\s*\?\?\s*false/);
+  assert.match(sceneSrc, /sharedOffscreenStudio\s*=\s*new ToHe3DStudio\(sharedOffscreenCanvas,\s*\{[\s\S]*?alpha:\s*true/);
+
+  const snapIdx = sceneSrc.indexOf('captureSnapshotDataUrl(');
+  assert.ok(snapIdx > 0, 'captureSnapshotDataUrl must exist on ToHe3DStudio');
+  const snapBody = sceneSrc.slice(snapIdx, snapIdx + 900);
+  const renderIdx = snapBody.indexOf('this.renderer.render(this.scene, this.camera)');
+  const drawIdx = snapBody.indexOf('ctx.drawImage(');
+  assert.ok(renderIdx > 0 && drawIdx > renderIdx, 'captureSnapshotDataUrl must render before drawImage');
+
+  assert.match(benchSrc, /createBenchRendererSession\(/);
+  assert.match(benchSrc, /qualityTier:\s*detectWebGLQualityTier\(\)/);
+  assert.match(benchSrc, /clampStudioDpr\(/);
+
+  assert.match(rendererSrc, /addEventListener\(['"]webglcontextlost['"]/);
+  assert.match(rendererSrc, /addEventListener\(['"]webglcontextrestored['"]/);
+  assert.match(rendererSrc, /removeEventListener\(['"]webglcontextlost['"]/);
+  assert.match(rendererSrc, /removeEventListener\(['"]webglcontextrestored['"]/);
+  assert.match(rendererSrc, /event\.preventDefault\?\.\(\)/);
+});
+
+test('public/_headers defines valid single-line HSTS and CSP security headers under /*', () => {
+  const headersRaw = fs.readFileSync(path.join(process.cwd(), 'public', '_headers'), 'utf8');
+  const globalBlockMatch = headersRaw.match(/^\/\*\r?\n((?:[ \t]+[^\r\n]+\r?\n?)+)/m);
+  assert.ok(globalBlockMatch, 'public/_headers must contain a /* rule block');
+
+  const globalLines = globalBlockMatch[1]
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean);
+
+  const headerMap = new Map<string, string>();
+  for (const line of globalLines) {
+    const colonIdx = line.indexOf(':');
+    assert.ok(colonIdx > 0, `Each header under /* must be a single Name: Value line, got: ${line}`);
+    headerMap.set(line.slice(0, colonIdx).trim(), line.slice(colonIdx + 1).trim());
+  }
+
+  const hsts = headerMap.get('Strict-Transport-Security');
+  assert.ok(hsts, '/* rule must include Strict-Transport-Security');
+  assert.match(hsts, /max-age=31536000/);
+  assert.match(hsts, /includeSubDomains/);
+  assert.doesNotMatch(hsts, /preload/i, 'HSTS must omit preload until all subdomains are verified');
+
+  const csp = headerMap.get('Content-Security-Policy');
+  assert.ok(csp, '/* rule must include Content-Security-Policy');
+
+  const directives = new Map<string, string[]>();
+  for (const part of csp.split(';').map((s) => s.trim()).filter(Boolean)) {
+    const [name, ...values] = part.split(/\s+/);
+    directives.set(name, values);
+  }
+
+  assert.deepEqual(directives.get('default-src'), ["'self'"]);
+  assert.deepEqual(directives.get('object-src'), ["'none'"]);
+  assert.deepEqual(directives.get('base-uri'), ["'self'"]);
+  assert.deepEqual(directives.get('frame-ancestors'), ["'none'"]);
+  assert.deepEqual(directives.get('form-action'), ["'self'"]);
+  assert.deepEqual(directives.get('font-src'), ["'self'"]);
+  assert.deepEqual(directives.get('style-src'), ["'self'", "'unsafe-inline'"]);
+  assert.deepEqual(directives.get('img-src'), ["'self'", 'data:', 'blob:']);
+  assert.deepEqual(directives.get('media-src'), ["'self'", 'data:', 'blob:']);
+  assert.deepEqual(directives.get('worker-src'), ["'self'", 'blob:']);
+  assert.deepEqual(directives.get('script-src'), [
+    "'self'",
+    "'unsafe-inline'",
+    "'wasm-unsafe-eval'",
+    'https://cdn.jsdelivr.net',
+  ]);
+  assert.deepEqual(directives.get('connect-src'), [
+    "'self'",
+    'https://cdn.jsdelivr.net',
+    'https://storage.googleapis.com',
+  ]);
+});
+
+test('test_groove_stroke_6tuple_schema_angles_and_byte_budget', () => {
+  assert.equal(encodeGrooveYaw(0), 0);
+  assert.equal(decodeGrooveYaw(0), 0);
+  assert.ok(Math.abs(decodeGrooveYaw(encodeGrooveYaw(Math.PI)) - Math.PI) < 0.03);
+  assert.ok(Math.abs(decodeGrooveYaw(encodeGrooveYaw(-Math.PI / 2)) - 1.5 * Math.PI) < 0.03);
+  assert.equal(encodeGroovePitch(0), 128);
+  assert.equal(decodeGroovePitch(128), 0);
+  assert.ok(Math.abs(decodeGroovePitch(encodeGroovePitch(0.28)) - 0.28) < 0.01);
+  assert.ok(Math.abs(decodeGroovePitch(encodeGroovePitch(-0.28)) - -0.28) < 0.01);
+  assert.equal(decodeGroovePitch(encodeGroovePitch(5.0)), MAX_GROOVE_PITCH);
+  assert.equal(decodeGroovePitch(encodeGroovePitch(-5.0)), -MAX_GROOVE_PITCH);
+
+  assert.deepEqual(normalizeGrooveStroke(0.2, 0.3, 0.8, 0.7), [51, 77, 204, 179]);
+  const stroke6 = normalizeGrooveStroke(0.2, 0.3, 0.8, 0.7, Math.PI, -0.2);
+  assert.equal(stroke6.length, 6);
+  assert.equal(stroke6[0], 51);
+  assert.equal(stroke6[4], 128);
+  assert.ok(stroke6[5] < 128 && stroke6[5] >= 0);
+
+  const worstCaseGrooves: GrooveStroke[] = Array.from({ length: 6 }, () => [
+    255, 255, 255, 255, 255, 255,
+  ]);
+  const full6 = createDefaultDna({
+    baseId: 'dragonfly',
+    p1: 'nhonoi',
+    p2: 'nhonoi',
+    mix: 100,
+    squash: -30,
+    faceId: 'proud',
+    accId: 'lantern',
+    grooves: worstCaseGrooves,
+    lang: 'ru',
+    tier: 'respectful',
+    seed: 4294967295,
+  });
+  const serialized = serializeFigurineDna(full6);
+  const byteLen = Buffer.byteLength(serialized, 'utf8');
+  assert.ok(
+    byteLen <= MAX_DNA_BYTES,
+    `Worst-case 6-tuple DNA must be <= ${MAX_DNA_BYTES}B, got ${byteLen}B`,
+  );
+
+  const mixedGrooves: GrooveStroke[] = [
+    [54, 130, 112, 154],
+    [100, 120, 180, 160, 128, 128],
+  ];
+  const mixedDna = createDefaultDna({ grooves: mixedGrooves });
+  assert.deepEqual(parseFigurineDna(mixedDna).grooves, mixedGrooves);
+  assert.equal(validateStrictDnaPayload(mixedDna).ok, true);
+
+  assert.equal(validateStrictDnaPayload({ ...mixedDna, grooves: [[1, 2, 3, 4, 5]] }).ok, false);
+  assert.equal(validateStrictDnaPayload({ ...mixedDna, grooves: [[1, 2, 3, 4, 5, 6, 7]] }).ok, false);
+  assert.equal(validateStrictDnaPayload({ ...mixedDna, grooves: [[1, 2, 3, 4, 256, 128]] }).ok, false);
+});
+
+test('test_3d_raycast_comb_indentation_rotated_and_thin_mesh_clamping', () => {
+  const mats = createClayMaterials(createDefaultDna({ baseId: 'carp' }), false, 'morning');
+  const carp = buildMascot3D('carp', 'smile', mats);
+  const eyeMeshes: THREE.Mesh[] = [];
+  carp.group.traverse((obj) => {
+    const m = obj as THREE.Mesh;
+    if (m.isMesh && obj.userData?.nonCarveable) eyeMeshes.push(m);
+  });
+  assert.ok(eyeMeshes.length > 0, 'carp must tag facial/eye meshes as nonCarveable');
+  const carveable = getCarveableClayMeshes(carp.group);
+  for (const em of eyeMeshes) {
+    assert.equal(carveable.includes(em), false, 'eye/face meshes must be excluded from carving');
+  }
+
+  const bodyMesh = carveable[0];
+  const beforePos = new Float32Array((bodyMesh.geometry.attributes.position as THREE.BufferAttribute).array);
+
+  const backStroke = normalizeGrooveStroke(0.42, 0.42, 0.58, 0.48, Math.PI, 0);
+  const backRes = buildCarvedGrooves3D([backStroke], carp.group);
+  assert.ok(backRes.totalHits > 0, 'rotated back-side stroke must raycast-hit the carp');
+  assert.ok(backRes.carvedVertices > 0, 'rotated back-side stroke must displace clay vertices');
+
+  const afterPos = bodyMesh.geometry.attributes.position as THREE.BufferAttribute;
+  const colorAttr = bodyMesh.geometry.attributes.color as THREE.BufferAttribute;
+  assert.ok(colorAttr, 'carved mesh must receive vertex color attribute for trough shading');
+  assert.equal((bodyMesh.material as THREE.MeshPhysicalMaterial).vertexColors, true);
+
+  let rearMovedInward = 0;
+  let darkenedVerts = 0;
+  for (let i = 0; i < afterPos.count; i += 1) {
+    const bx = beforePos[i * 3];
+    const by = beforePos[i * 3 + 1];
+    const bz = beforePos[i * 3 + 2];
+    const ax = afterPos.getX(i);
+    const ay = afterPos.getY(i);
+    const az = afterPos.getZ(i);
+    const moveDist = Math.hypot(ax - bx, ay - by, az - bz);
+    if (moveDist > 1e-4) {
+      const rBefore = Math.hypot(bx, bz);
+      const rAfter = Math.hypot(ax, az);
+      assert.ok(bz < 0, `back-side stroke at yaw=PI should indent rear (z<0), got z=${bz.toFixed(3)}`);
+      assert.ok(rAfter < rBefore, 'carved clay vertex must move inward toward body interior');
+      rearMovedInward += 1;
+    }
+    if (colorAttr.getX(i) < 0.99) darkenedVerts += 1;
+  }
+  assert.ok(rearMovedInward > 10, `expected >10 rear vertices indented, got ${rearMovedInward}`);
+  assert.ok(darkenedVerts > 10, `expected >10 trough vertices darkened, got ${darkenedVerts}`);
+
+  const thinGroup = new THREE.Group();
+  const thinGeo = new THREE.SphereGeometry(0.45, 44, 32);
+  const thinMesh = new THREE.Mesh(thinGeo, new THREE.MeshPhysicalMaterial({ color: '#E11D48' }));
+  thinMesh.scale.set(1.0, 1.0, 0.02 / 0.45);
+  thinGroup.add(thinMesh);
+
+  const thinBefore = new Float32Array((thinGeo.attributes.position as THREE.BufferAttribute).array);
+  const sixOverlapping: GrooveStroke[] = Array.from({ length: 6 }, () =>
+    normalizeGrooveStroke(0.42, 0.42, 0.58, 0.42, 0, 0),
+  );
+  const thinRes = buildCarvedGrooves3D(sixOverlapping, thinGroup);
+  assert.ok(thinRes.carvedVertices > 0, 'thin mesh must still receive visible indentation');
+  assert.ok(
+    thinRes.maxAppliedDepth <= 0.02 * 0.45 + 1e-5,
+    `thin mesh depth (${thinRes.maxAppliedDepth.toFixed(5)}) must stay strictly clamped <= 45% of half-thickness (0.009)`,
+  );
+
+  const thinAfter = thinGeo.attributes.position as THREE.BufferAttribute;
+  for (let i = 0; i < thinAfter.count; i += 1) {
+    if (thinBefore[i * 3 + 2] < -0.05) {
+      const dz = Math.abs(thinAfter.getZ(i) - thinBefore[i * 3 + 2]);
+      assert.ok(dz < 1e-5, `back-face vertex on thin mesh must not be pulled by front carving (dz=${dz})`);
+    }
+  }
+
+  const dragonfly = buildMascot3D('dragonfly', 'smile', mats);
+  const wingStroke = normalizeGrooveStroke(0.62, 0.34, 0.78, 0.32, 0, 0);
+  const wingRes = buildCarvedGrooves3D([wingStroke], dragonfly.group);
+  assert.ok(wingRes.totalHits > 0 && wingRes.carvedVertices > 0, 'dragonfly wing stroke must raycast & indent wing mesh');
+  mats.dispose();
 });
