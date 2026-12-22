@@ -1,9 +1,14 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
-import { ArrowLeft } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { ArrowLeft, Camera, ChevronDown, ChevronUp, Trash2 } from 'lucide-react';
 import { GameBenchCanvas } from '@/game/components/GameBenchCanvas';
 import type { BenchRendererState } from '@/game/engine/benchRenderer';
+import {
+  CLAY_PART_CHANNELS,
+  type ClayPartChannel,
+  type ClayPartColors,
+} from '@/game/engine/tohe3d/clayMaterials';
 import { CLAY_FACES, CULTURAL_ACCESSORIES, FOLK_BASES } from '@/atelier/data/atelierCatalog';
 import { createDefaultDna, MAX_GROOVES, type FigurineDNA, type PolitenessTier } from '@/atelier/engine/figurineDna';
 import { FOLK_PIGMENTS } from '@/atelier/engine/pigmentRecipes';
@@ -26,6 +31,12 @@ import {
 import { STUDIO_COPY, type StudioLang } from './copy';
 import { StudioAudioToggle } from './StudioAudioToggle';
 import { StudioLangToggle } from './StudioLangToggle';
+import {
+  deleteStudioKeepsake,
+  loadStudioKeepsakes,
+  saveStudioKeepsake,
+  type StudioKeepsake,
+} from './studioKeepsakes';
 
 const STUDIO_SOUNDS = {
   playGameSfx,
@@ -63,15 +74,25 @@ export default function StudioWorkshop({ mode, onBack, lang, onLangChange }: Pro
   const [carving, setCarving] = useState(false);
   const [glaze, setGlaze] = useState(false);
   const [light, setLight] = useState<FestivalTimeOfDay>(order.timeOfDay);
+  const [partColors, setPartColors] = useState<ClayPartColors>({});
+  const [activePartChannel, setActivePartChannel] = useState<ClayPartChannel>('primary');
+  const [keepsakes, setKeepsakes] = useState<StudioKeepsake[]>(() => loadStudioKeepsakes());
+  const [keepsakeFlash, setKeepsakeFlash] = useState(false);
+  const [mobileToolsOpen, setMobileToolsOpen] = useState(true);
   const [resetTick, setResetTick] = useState(0);
   const [retryGreeting, setRetryGreeting] = useState(false);
   const [rendererState, setRendererState] = useState<BenchRendererState>('initializing');
   const [rendererRetryTick, setRendererRetryTick] = useState(0);
+  const snapshotFnRef = useRef<(() => string | null) | null>(null);
   const running = session.mode === 'orders' && session.status === 'running';
   const rendererReady = rendererState === 'active';
   const rendererFailed = rendererState === 'unavailable' || rendererState === 'context-lost';
   const clockRunning = running && rendererReady;
   const { dna } = session;
+
+  const handleRegisterSnapshot = useCallback((capture: (() => string | null) | null) => {
+    snapshotFnRef.current = capture;
+  }, []);
 
   // A lost or unavailable 3D context pauses the Challenge clock (never silently
   // expires or keeps counting) and resumes it once Three.js is live again.
@@ -190,6 +211,7 @@ export default function StudioWorkshop({ mode, onBack, lang, onLangChange }: Pro
                 setSculpt(createSculptChallenge(target.baseId));
                 setCarving(false);
                 setGlaze(false);
+                setPartColors({});
                 setLight(order.timeOfDay);
                 setResetTick((n) => n + 1);
               }
@@ -203,6 +225,23 @@ export default function StudioWorkshop({ mode, onBack, lang, onLangChange }: Pro
 
   const remaining = countdownMs(session);
   const free = session.mode === 'free';
+  const hasPartOverrides = Object.keys(partColors).length > 0;
+
+  function handleSaveKeepsake() {
+    const dataUrl = snapshotFnRef.current?.();
+    if (!dataUrl) return;
+    const item: StudioKeepsake = {
+      id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+      baseId: dna.baseId,
+      createdAt: Date.now(),
+      dataUrl,
+    };
+    setKeepsakes(saveStudioKeepsake(item));
+    setKeepsakeFlash(true);
+    playGameSfx('sfx-coin-chime');
+    window.setTimeout(() => setKeepsakeFlash(false), 1800);
+  }
+
   return (
     <section className="stitch-bench">
       <header>
@@ -247,6 +286,7 @@ export default function StudioWorkshop({ mode, onBack, lang, onLangChange }: Pro
             phase={phase}
             dyeReady
             dna={dna}
+            partColors={partColors}
             lang={lang}
             timeOfDay={light}
             glaze={glaze}
@@ -258,12 +298,25 @@ export default function StudioWorkshop({ mode, onBack, lang, onLangChange }: Pro
             resetSimTick={resetTick}
             onMixChange={(mix) => edit({ mix })}
             onAddGroove={(stroke) => setSession((s) => editCraftGrooves(s, { type: 'add', stroke }))}
+            onRegisterSnapshot={handleRegisterSnapshot}
             require3D
             rendererRetryTick={rendererRetryTick}
             onRendererStateChange={handleRendererState}
           />
         </div>
-        <fieldset className="stitch-tools" disabled={!rendererReady}>
+        <button
+          type="button"
+          className="stitch-tools-toggle"
+          aria-expanded={mobileToolsOpen}
+          onClick={() => setMobileToolsOpen((open) => !open)}
+        >
+          {mobileToolsOpen ? <ChevronUp size={16} aria-hidden="true" /> : <ChevronDown size={16} aria-hidden="true" />}
+          <span>{mobileToolsOpen ? copy.toggleToolsHide : copy.toggleToolsShow}</span>
+        </button>
+        <fieldset
+          className={`stitch-tools${mobileToolsOpen ? '' : ' is-collapsed-mobile'}`}
+          disabled={!rendererReady}
+        >
           {(free || phase === 'dye') && (
             <>
               {!free && <p>{copy.pickPigments(KNEAD_READY_THRESHOLD)}</p>}
@@ -345,6 +398,52 @@ export default function StudioWorkshop({ mode, onBack, lang, onLangChange }: Pro
                   </select>
                 </label>
               </div>
+              <div className="stitch-part-palette">
+                <div className="stitch-part-palette-head">
+                  <span>{copy.paintPartsTitle}</span>
+                  {hasPartOverrides && (
+                    <button
+                      type="button"
+                      className="stitch-link-btn"
+                      onClick={() => setPartColors({})}
+                    >
+                      {copy.paintReset}
+                    </button>
+                  )}
+                </div>
+                <div className="stitch-part-tabs" role="group" aria-label={copy.paintPartsTitle}>
+                  {CLAY_PART_CHANNELS.map((ch) => (
+                    <button
+                      key={ch}
+                      type="button"
+                      aria-pressed={activePartChannel === ch}
+                      onClick={() => setActivePartChannel(ch)}
+                    >
+                      {copy.paintPartChannels[ch]}
+                    </button>
+                  ))}
+                </div>
+                <div className="stitch-swatches">
+                  {FOLK_PIGMENTS.map((p) => {
+                    const active = partColors[activePartChannel] === p.id;
+                    return (
+                      <button
+                        key={p.id}
+                        type="button"
+                        className="stitch-swatch"
+                        style={{ backgroundColor: p.hex }}
+                        aria-label={`${copy.paintPartChannels[activePartChannel]}: ${lang === 'vi' ? p.shortVi : p.shortEn}`}
+                        aria-pressed={active}
+                        title={lang === 'vi' ? p.shortVi : p.shortEn}
+                        onClick={() => {
+                          setPartColors((prev) => ({ ...prev, [activePartChannel]: p.id }));
+                          playGameSfx('sfx-clay-pop');
+                        }}
+                      />
+                    );
+                  })}
+                </div>
+              </div>
               <label>{copy.plumpnessLabel}
                 <input type="range" min="-30" max="30" value={dna.squash}
                   onChange={(e) => edit({ squash: e.target.valueAsNumber })} />
@@ -360,6 +459,35 @@ export default function StudioWorkshop({ mode, onBack, lang, onLangChange }: Pro
                 <button type="button" onClick={() => setSession((s) => editCraftGrooves(s, { type: 'undo' }))}>
                   {copy.undoCarve}
                 </button>
+              )}
+              {free && (
+                <div className="stitch-keepsake-panel">
+                  <button type="button" className="stitch-action stitch-keepsake-btn" onClick={handleSaveKeepsake}>
+                    <Camera size={16} aria-hidden="true" />
+                    <span>{keepsakeFlash ? copy.keepsakeSaved : copy.saveKeepsake}</span>
+                  </button>
+                  {keepsakes.length > 0 && (
+                    <div className="stitch-keepsakes">
+                      <span className="stitch-keepsakes-label">{copy.keepsakesTitle} ({keepsakes.length})</span>
+                      <div className="stitch-keepsake-grid">
+                        {keepsakes.map((item) => (
+                          <div key={item.id} className="stitch-keepsake-card">
+                            {/* eslint-disable-next-line @next/next/no-img-element */}
+                            <img src={item.dataUrl} alt={nameOfBase(item.baseId)} />
+                            <button
+                              type="button"
+                              className="stitch-keepsake-del"
+                              aria-label={`${copy.deleteKeepsake}: ${nameOfBase(item.baseId)}`}
+                              onClick={() => setKeepsakes(deleteStudioKeepsake(item.id))}
+                            >
+                              <Trash2 size={12} aria-hidden="true" />
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
               )}
               {!free && (
                 <button type="button" className="stitch-action" onClick={() => setPhase('serve')}>

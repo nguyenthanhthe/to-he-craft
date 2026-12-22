@@ -1,4 +1,5 @@
 import type { FolkBaseId, PolitenessTier } from '@/atelier/engine/figurineDna';
+import type { ClayPartChannel } from '@/game/engine/tohe3d/clayMaterials';
 
 export const STUDIO_LANGS = ['vi', 'en'] as const;
 export type StudioLang = (typeof STUDIO_LANGS)[number];
@@ -84,6 +85,15 @@ export interface StudioCopy {
   webglLostTitle: string;
   webglLostBody: string;
   webglRetry: string;
+  paintPartsTitle: string;
+  paintPartChannels: Record<ClayPartChannel, string>;
+  paintReset: string;
+  saveKeepsake: string;
+  keepsakeSaved: string;
+  keepsakesTitle: string;
+  deleteKeepsake: string;
+  toggleToolsShow: string;
+  toggleToolsHide: string;
 }
 
 export const STUDIO_COPY: Record<StudioLang, StudioCopy> = {
@@ -176,6 +186,20 @@ export const STUDIO_COPY: Record<StudioLang, StudioCopy> = {
     webglLostBody:
       'Xưởng 3D tạm dừng khi trình duyệt thu hồi ngữ cảnh WebGL. Đồng hồ đã dừng; xưởng sẽ tự tiếp tục khi khôi phục hoặc bạn có thể thử lại ngay.',
     webglRetry: 'Thử lại 3D',
+    paintPartsTitle: 'Tô từng phần đất nặn',
+    paintPartChannels: {
+      primary: 'Thân chính',
+      accent: 'Chi tiết',
+      crimson: 'Sắc đỏ',
+      jade: 'Sắc ngọc',
+    },
+    paintReset: 'Mặc định',
+    saveKeepsake: 'Lưu kỷ niệm 3D',
+    keepsakeSaved: 'Đã lưu vào kệ!',
+    keepsakesTitle: 'Kệ kỷ niệm của bạn',
+    deleteKeepsake: 'Xóa kỷ niệm',
+    toggleToolsShow: 'Mở bảng công cụ',
+    toggleToolsHide: 'Thu gọn công cụ',
   },
   en: {
     title: 'Tò He',
@@ -266,5 +290,19 @@ export const STUDIO_COPY: Record<StudioLang, StudioCopy> = {
     webglLostBody:
       'The 3D workshop paused while the browser reclaimed its WebGL context. The clock is paused; it resumes automatically when restored, or retry now.',
     webglRetry: 'Retry 3D',
+    paintPartsTitle: 'Paint dough parts',
+    paintPartChannels: {
+      primary: 'Main body',
+      accent: 'Trim',
+      crimson: 'Crimson',
+      jade: 'Jade',
+    },
+    paintReset: 'Reset',
+    saveKeepsake: 'Save 3D keepsake',
+    keepsakeSaved: 'Saved to shelf!',
+    keepsakesTitle: 'Your keepsake shelf',
+    deleteKeepsake: 'Remove keepsake',
+    toggleToolsShow: 'Show tools',
+    toggleToolsHide: 'Hide tools',
   },
 };

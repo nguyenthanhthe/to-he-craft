@@ -418,6 +418,9 @@ function allCopyStrings(copy: StudioCopy): string[] {
     copy.bench.dropAccHere, copy.bench.flickUpHint,
     copy.webglUnavailableTitle, copy.webglUnavailableBody,
     copy.webglLostTitle, copy.webglLostBody, copy.webglRetry,
+    copy.paintPartsTitle, ...Object.values(copy.paintPartChannels), copy.paintReset,
+    copy.saveKeepsake, copy.keepsakeSaved, copy.keepsakesTitle, copy.deleteKeepsake,
+    copy.toggleToolsShow, copy.toggleToolsHide,
   ];
 }
 
