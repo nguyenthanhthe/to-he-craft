@@ -46,4 +46,4 @@ npm run build                          # Static export + bundle secret scan
 
 - **Static-Export Only:** Keep the app 100% static (`output: "export"`). Do not introduce server-side secrets or required runtime backends.
 - **Accessibility:** Maintain keyboard navigation, `aria-*` semantics, focus rings, and `prefers-reduced-motion` support.
-- **Licensing:** All contributions are licensed under **AGPL-3.0-only** (see [LICENSE](./LICENSE)).
+- **Licensing:** New project source-code contributions are licensed under **Apache-2.0** (see [LICENSE](./LICENSE)). Identify any third-party material and its terms.

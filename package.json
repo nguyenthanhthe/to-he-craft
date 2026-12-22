@@ -2,7 +2,7 @@
     "name": "to-he-craft",
     "version": "1.0.0",
     "description": "Tò He Studio — 3D Vietnamese Folk Rice-Dough Sculpting Game by Nguyễn Thanh Thế",
-    "license": "AGPL-3.0-only",
+    "license": "Apache-2.0",
     "author": "Nguyễn Thanh Thế (https://github.com/nguyenthanhthe)",
     "homepage": "https://tohe-ulis.pages.dev",
     "repository": {

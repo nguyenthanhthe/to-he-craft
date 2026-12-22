@@ -8,7 +8,7 @@
 [![Play Live](https://img.shields.io/badge/Play%20Live-tohe--ulis.pages.dev-C93B2B?style=flat-square&logo=cloudflarepages&logoColor=white)](https://tohe-ulis.pages.dev)
 [![Three.js WebGL](https://img.shields.io/badge/3D%20Engine-Three.js%20GLSL%20PBR-2E7D4F?style=flat-square&logo=threedotjs&logoColor=white)](#3d-clay-workshop)
 [![Next.js 16 + React 19](https://img.shields.io/badge/Stack-Next.js%2016%20%C2%B7%20React%2019%20%C2%B7%20TS%205-1F2937?style=flat-square&logo=nextdotjs&logoColor=white)](#tech-stack--architecture)
-[![License: AGPL-3.0-only](https://img.shields.io/badge/License-AGPL--3.0--only-D97706?style=flat-square)](./LICENSE)
+[![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-D97706?style=flat-square)](./LICENSE)
 
 **Knead natural plant dyes into soft glutinous rice dough, sculpt 18 multicultural 3D Tò He figurines with 16 traditional headwear & cultural props, carve bamboo-comb textures, toggle silk glaze shimmer, earn Studio coins, and share live 3D keepsake links — all in your browser with zero install.**
 
@@ -134,4 +134,4 @@ npm run build                          # Production static export into out/ + se
 
 Tò He Studio is lovingly inspired by traditional Vietnamese folk rice-dough figurine artistry (*nặn tò he*). It is an independent open-source software project created by **Nguyễn Thanh Thế** ([`@nguyenthanhthe`](https://github.com/nguyenthanhthe)).
 
-Licensed under **[GNU Affero General Public License v3.0 (`AGPL-3.0-only`)](./LICENSE)**. See [NOTICE](./NOTICE) for attribution and network-deployment requirements.
+Project-authored source code is licensed under **[Apache License 2.0 (`Apache-2.0`)](./LICENSE)**. See [NOTICE](./NOTICE) for attribution and scope. Artwork, audio, fonts and third-party materials are not relicensed by this change.
