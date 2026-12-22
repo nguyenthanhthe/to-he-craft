@@ -1184,7 +1184,11 @@ test('tohe3d clay scaling decouples rigid props and sesame eyes across squash an
             [1, 1, 1],
             `${baseId}/${faceId} eye group must keep unit scale`,
           );
-          assert.equal(eyeNode.group.children.length, 2, `${baseId}/${faceId} eye group has bead + catchlight`);
+          assert.equal(
+            eyeNode.group.children.length,
+            5,
+            `${baseId}/${faceId} eye group has glossy bead, iris glow, dual catchlights, and upper lid`,
+          );
           approx(eyeNode.group.position.x, eyeNode.anchor[0], `${baseId}/${faceId} initial eye x`);
           approx(eyeNode.group.position.y, eyeNode.anchor[1], `${baseId}/${faceId} initial eye y`);
           approx(eyeNode.group.position.z, eyeNode.anchor[2], `${baseId}/${faceId} initial eye z`);
@@ -1323,12 +1327,12 @@ test('test_adaptive_mobile_webgl_quality_tier_and_dpr_cap', () => {
   const desktop = resolveWebGLQualityProfile('desktop');
 
   assert.equal(desktop.maxDpr, 2);
-  assert.equal(desktop.shadowMapSize, 1024);
+  assert.equal(desktop.shadowMapSize, 2048);
   assert.equal(desktop.shadowFilter, 'pcf-soft');
   assert.equal(desktop.antialias, true);
 
   assert.ok(mobile.maxDpr <= 1.5 && mobile.maxDpr >= 1);
-  assert.equal(mobile.shadowMapSize, 512);
+  assert.equal(mobile.shadowMapSize, 1024);
   assert.equal(mobile.shadowFilter, 'pcf');
   assert.equal(
     (mobile.shadowMapSize * mobile.shadowMapSize) / (desktop.shadowMapSize * desktop.shadowMapSize),
