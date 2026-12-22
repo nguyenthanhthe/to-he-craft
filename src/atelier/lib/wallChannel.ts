@@ -3,12 +3,15 @@
  * Guarantees zero dropped submissions on venue Wi-Fi outages or single-machine localhost demos.
  */
 import {
+  isFigurineDnaV2,
   mulberry32,
   parseFigurineDna,
   serializeFigurineDna,
   type AtelierLangId,
   type FigurineDNA,
 } from '@/atelier/engine/figurineDna';
+import { bytesToBase64 } from '@/atelier/engine/vertexDeltaCodec';
+import { loadVertexDeltaBlob, saveVertexDeltaBlob } from '@/game/store/vertexDeltaIdb';
 import { normalizeWallCode } from '@/lib/routes';
 
 export interface WallEntry {
@@ -241,10 +244,13 @@ function broadcastEntry(code: string, entry: WallEntry): void {
 /**
  * Submit a single sculpted figurine to the live stage tray.
  * Always persists locally & broadcasts immediately, then posts once to `/api/wall`.
+ * For v2 DNA with a `deltaHash`, attaches the compressed vertex delta blob (from argument
+ * or IndexedDB) so the Worker stores it in R2 alongside the D1 metadata row.
  */
 export async function submitFigurineToWall(
   rawCode: string,
   rawDna: FigurineDNA,
+  vertexDeltaBytes?: Uint8Array | null,
 ): Promise<{ ok: boolean; mode: 'relay' | 'local' | 'session'; entry: WallEntry }> {
   const code = normalizeWallCode(rawCode);
   const safeDna = parseFigurineDna(rawDna);
@@ -256,6 +262,15 @@ export async function submitFigurineToWall(
     lang: safeDna.lang,
     createdAt: Date.now(),
   };
+
+  let resolvedDeltaBytes: Uint8Array | null = vertexDeltaBytes ?? null;
+  if (isFigurineDnaV2(safeDna) && safeDna.deltaHash) {
+    if (resolvedDeltaBytes) {
+      await saveVertexDeltaBlob(safeDna.deltaHash, resolvedDeltaBytes).catch(() => false);
+    } else {
+      resolvedDeltaBytes = await loadVertexDeltaBlob(safeDna.deltaHash).catch(() => null);
+    }
+  }
 
   // Always save locally & broadcast across same-device tabs for instant localhost / offline demo
   const merged = mergeWallEntries(readLocalEntries(code), [entry]);
@@ -271,15 +286,19 @@ export async function submitFigurineToWall(
       typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
         ? AbortSignal.timeout(6000)
         : undefined;
+    const payload: Record<string, unknown> = {
+      code,
+      id,
+      dna: JSON.parse(serializeFigurineDna(safeDna)),
+    };
+    if (resolvedDeltaBytes && isFigurineDnaV2(safeDna) && safeDna.deltaHash) {
+      payload.deltaBase64 = bytesToBase64(resolvedDeltaBytes);
+    }
     const res = await fetch('/api/wall', {
       method: 'POST',
       signal,
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        code,
-        id,
-        dna: JSON.parse(serializeFigurineDna(safeDna)),
-      }),
+      body: JSON.stringify(payload),
     });
 
     if (res.ok) {
@@ -418,4 +437,24 @@ export function clearLocalWall(rawCode: string): void {
   try {
     window.localStorage.removeItem(localStorageKey(rawCode));
   } catch {}
+}
+
+/** Fetch a compressed v2 vertex delta blob from `/api/wall?code=...&delta=...` (returns null offline/404). */
+export async function fetchWallDeltaBlob(
+  rawCode: string,
+  deltaHash: string,
+): Promise<Uint8Array | null> {
+  const code = normalizeWallCode(rawCode);
+  if (typeof fetch === 'undefined' || code.length !== 6 || !deltaHash) return null;
+  try {
+    const res = await fetch(
+      `/api/wall?code=${encodeURIComponent(code)}&delta=${encodeURIComponent(deltaHash)}`,
+      { cache: 'force-cache' },
+    );
+    if (!res.ok) return null;
+    const buf = await res.arrayBuffer();
+    return new Uint8Array(buf);
+  } catch {
+    return null;
+  }
 }

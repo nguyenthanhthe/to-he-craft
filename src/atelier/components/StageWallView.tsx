@@ -47,8 +47,11 @@ import {
   createDefaultDna,
   FACE_IDS,
   FOLK_BASE_IDS,
+  isFigurineDnaV2,
   type AtelierLangId,
 } from '@/atelier/engine/figurineDna';
+import { resolveVertexDeltasForDna } from '@/atelier/lib/vertexDeltaResolver';
+import { renderToHe3DSnapshot } from '@/game/engine/tohe3d/ToHe3DScene';
 import {
   drawStaticBackdrop,
 } from '@/atelier/engine/figurineRenderer';
@@ -200,6 +203,8 @@ export function StageWallView() {
   const burstTimersRef = useRef<number[]>([]);
   const burstWaveRef = useRef<number>(0);
   const wakeRenderRef = useRef<((immediate?: boolean) => void) | null>(null);
+  const customMeshSnapsRef = useRef<Map<string, HTMLCanvasElement>>(new Map());
+  const pendingDeltaKeysRef = useRef<Set<string>>(new Set());
 
   const clearPendingBursts = useCallback(() => {
     for (const id of burstTimersRef.current) {
@@ -266,6 +271,39 @@ export function StageWallView() {
     placedRef.current = nextPlaced;
     const spriteKeys = collectFigurineSpriteKeys(incoming.map((item) => item.dna));
     preloadSpriteKeys(spriteKeys, wakeRenderOnSpriteLoad);
+
+    // Asynchronously resolve v2 sculpted vertex deltas (IndexedDB -> /api/wall R2)
+    // and pre-render transparent 3D snapshots; falls back cleanly to base geometry when offline.
+    for (const item of merged) {
+      if (!isFigurineDnaV2(item.dna) || !item.dna.deltaHash) continue;
+      const snapKey = `${item.id}:${item.dna.deltaHash}`;
+      if (customMeshSnapsRef.current.has(snapKey) || pendingDeltaKeysRef.current.has(snapKey)) {
+        continue;
+      }
+      pendingDeltaKeysRef.current.add(snapKey);
+      const entryDna = item.dna;
+      const entryCode = item.code || wallCode;
+      void resolveVertexDeltasForDna(entryDna, { wallCode: entryCode })
+        .then((vertexDeltas) => {
+          pendingDeltaKeysRef.current.delete(snapKey);
+          if (!vertexDeltas) return;
+          const snap = renderToHe3DSnapshot(entryDna, {
+            size: 220,
+            transparentBg: true,
+            yaw: 0.14,
+            vertexDeltas,
+            vertexDeltasKey: entryDna.deltaHash ?? null,
+          });
+          if (snap) {
+            customMeshSnapsRef.current.set(snapKey, snap);
+            wakeRenderRef.current?.(true);
+          }
+        })
+        .catch(() => {
+          pendingDeltaKeysRef.current.delete(snapKey);
+        });
+    }
+
     wakeRenderRef.current?.();
     setEntries(merged);
 
@@ -304,13 +342,15 @@ export function StageWallView() {
         }
       }
     }
-  }, [cancelPendingVoice, wakeRenderOnSpriteLoad]);
+  }, [cancelPendingVoice, wakeRenderOnSpriteLoad, wallCode]);
 
   // Poll `/api/wall` delta every 2.5s + instant local BroadcastChannel sync
   useEffect(() => {
     entriesRef.current = [];
     seenIdsRef.current.clear();
     placedRef.current = [];
+    customMeshSnapsRef.current.clear();
+    pendingDeltaKeysRef.current.clear();
     lastServerCursorRef.current = 0;
     lastServerTimeRef.current = 0;
     wakeRenderRef.current?.(true);
@@ -696,16 +736,25 @@ export function StageWallView() {
           const scale = 0.72 + landT * 0.28;
           const w = figSize * scale;
           const h = figSize * 1.15 * scale;
-          renderIllustratedFigurine(
-            ctx,
-            p.entry.dna,
-            { x: x - w * 0.5, y: y - h * 0.64, w, h },
-            {
-              timeSec: figTimeSec,
-              bounce: settleBounce * 0.85,
-              whistlePulse: settleBounce,
-            },
-          );
+          const customSnap =
+            isFigurineDnaV2(p.entry.dna) && p.entry.dna.deltaHash
+              ? customMeshSnapsRef.current.get(`${p.entry.id}:${p.entry.dna.deltaHash}`)
+              : undefined;
+          if (customSnap) {
+            const bounceY = settleBounce * 0.85 * (h * 0.08);
+            ctx.drawImage(customSnap, x - w * 0.5, y - h * 0.64 - bounceY, w, h);
+          } else {
+            renderIllustratedFigurine(
+              ctx,
+              p.entry.dna,
+              { x: x - w * 0.5, y: y - h * 0.64, w, h },
+              {
+                timeSec: figTimeSec,
+                bounce: settleBounce * 0.85,
+                whistlePulse: settleBounce,
+              },
+            );
+          }
         }
       }
 

@@ -6,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import './craft-session.test';
 import './studio-entry.test';
+import './v2-dna-vertex-deltas.test';
 
 import {
   FOLK_ORDER_PRESETS,

@@ -3,9 +3,10 @@
  * Awaits `document.fonts.ready` before drawing so Fraunces / Plus Jakarta Sans / JetBrains Mono
  * render crisply with 100% same-origin Canvas art (zero CORS taint).
  */
-import type { FigurineDNA } from './figurineDna';
+import { isFigurineDnaV2, type FigurineDNA } from './figurineDna';
 import { renderBambooTrayBackdrop, renderFigurine } from './figurineRenderer';
 import { getPigmentMeta, mixPigments } from './pigmentRecipes';
+import { resolveVertexDeltasForDna } from '@/atelier/lib/vertexDeltaResolver';
 import {
   ensureFigurineSpritesReady,
   renderIllustratedFigurine,
@@ -32,6 +33,10 @@ export interface PostcardPayload {
   lang?: GameLangId;
   /** Gloss line under the greeting: 'off' (default) shows only native text + romanization. */
   glossLang?: GlossLang;
+  /** Optional pre-resolved vertex displacement buffer for v2 sculpted figurines. */
+  vertexDeltas?: Float32Array | null;
+  /** Optional Stage Wall code for remote delta resolution when not cached locally in IndexedDB. */
+  wallCode?: string;
 }
 
 /** Localized share-sheet copy ("My handcrafted Tò He Craft figurine!"). */
@@ -261,8 +266,14 @@ export async function renderPostcardImage(
     }
   }
 
-  // Ensure Nano Banana clay body, clay prop & workbench WebP sprites are decoded before drawing.
-  await ensureFigurineSpritesReady(payload.dna, 1200);
+  // Ensure Nano Banana clay body, clay prop & workbench WebP sprites are decoded before drawing,
+  // and asynchronously resolve any v2 sculpted vertex deltas from IndexedDB or /api/wall.
+  const [, resolvedVertexDeltas] = await Promise.all([
+    ensureFigurineSpritesReady(payload.dna, 1200),
+    payload.vertexDeltas !== undefined
+      ? Promise.resolve(payload.vertexDeltas)
+      : resolveVertexDeltasForDna(payload.dna, { wallCode: payload.wallCode }),
+  ]);
 
   const canvas = document.createElement('canvas');
   canvas.width = CARD_W;
@@ -305,7 +316,13 @@ export async function renderPostcardImage(
   ctx.clip();
   ctx.translate(stageX, stageY);
   try {
-    const snap3d = renderToHe3DSnapshot(payload.dna, { size: 720, timeOfDay: 'morning', yaw: 0.14 });
+    const snap3d = renderToHe3DSnapshot(payload.dna, {
+      size: 720,
+      timeOfDay: 'morning',
+      yaw: 0.14,
+      vertexDeltas: resolvedVertexDeltas,
+      vertexDeltasKey: isFigurineDnaV2(payload.dna) ? (payload.dna.deltaHash ?? null) : null,
+    });
     if (snap3d) {
       const coverScale = Math.max(stageW / snap3d.width, stageH / snap3d.height);
       const dw = snap3d.width * coverScale;

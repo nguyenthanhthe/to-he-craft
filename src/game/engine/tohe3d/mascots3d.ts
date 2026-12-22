@@ -11,10 +11,35 @@ import type { FaceId, FolkBaseId } from '@/atelier/engine/figurineDna';
 import type { ClayMaterialSet } from './clayMaterials';
 import type { MascotSockets } from './accessories3d';
 
+/**
+ * Explicit deterministic mesh topology version per mascot base.
+ * Increment a mascot's version ONLY if its sculptable primitive vertex count or traversal
+ * order changes, so stored v2 vertex deltas never misapply to mismatched geometry.
+ */
+export const MASCOT_TOPOLOGY_VERSIONS: Record<FolkBaseId, number> = {
+  carp: 1,
+  lotus: 1,
+  dragon: 1,
+  cat: 1,
+  dragonfly: 1,
+  rabbit: 1,
+  phoenix: 1,
+  buffalo: 1,
+  teu: 1,
+  monkey: 1,
+};
+
+export function getMascotTopologyVersion(baseId: FolkBaseId): number {
+  return MASCOT_TOPOLOGY_VERSIONS[baseId];
+}
+
 export interface BuiltMascot3D {
   group: THREE.Group;
   sockets: MascotSockets;
+  meshTopologyVersion: number;
 }
+
+type BuiltMascotBody = Omit<BuiltMascot3D, 'meshTopologyVersion'>;
 
 interface FaceConfig {
   eyeY: number;
@@ -28,6 +53,7 @@ interface FaceConfig {
 }
 
 function addClayFace(parent: THREE.Group, faceId: FaceId, mats: ClayMaterialSet, cfg: FaceConfig): void {
+  const startChildIdx = parent.children.length;
   const { eyeY, eyeZ, eyeSpread, eyeR, cheekY, cheekSpread, mouthY } = cfg;
   const mouthZ = cfg.mouthZ ?? eyeZ + 0.01;
 
@@ -86,6 +112,14 @@ function addClayFace(parent: THREE.Group, faceId: FaceId, mats: ClayMaterialSet,
     smile.position.set(0, mouthY + smileR * 0.32, mouthZ);
     parent.add(smile);
   }
+
+  // Exclude interchangeable expression meshes from body vertex delta indexing so each
+  // mascot base keeps a 100% deterministic vertex count & order across all FaceId variants.
+  for (let i = startChildIdx; i < parent.children.length; i += 1) {
+    parent.children[i].traverse((obj) => {
+      obj.userData.clayDeltaExclude = true;
+    });
+  }
 }
 
 function enableShadows(group: THREE.Group): void {
@@ -97,7 +131,7 @@ function enableShadows(group: THREE.Group): void {
   });
 }
 
-function buildCarp(faceId: FaceId, mats: ClayMaterialSet): BuiltMascot3D {
+function buildCarp(faceId: FaceId, mats: ClayMaterialSet): BuiltMascotBody {
   const g = new THREE.Group();
 
   // Plump teardrop clay fish body (lathe profile from tail waist to rounded head)
@@ -209,7 +243,7 @@ function buildCarp(faceId: FaceId, mats: ClayMaterialSet): BuiltMascot3D {
   };
 }
 
-function buildLotus(faceId: FaceId, mats: ClayMaterialSet): BuiltMascot3D {
+function buildLotus(faceId: FaceId, mats: ClayMaterialSet): BuiltMascotBody {
   const g = new THREE.Group();
 
   // Jade calyx leaves cupping the flower base
@@ -290,7 +324,7 @@ function buildLotus(faceId: FaceId, mats: ClayMaterialSet): BuiltMascot3D {
   };
 }
 
-function buildDragon(faceId: FaceId, mats: ClayMaterialSet): BuiltMascot3D {
+function buildDragon(faceId: FaceId, mats: ClayMaterialSet): BuiltMascotBody {
   const g = new THREE.Group();
 
   // Plump coiled dragon torso
@@ -390,7 +424,7 @@ function buildDragon(faceId: FaceId, mats: ClayMaterialSet): BuiltMascot3D {
   };
 }
 
-function buildCat(faceId: FaceId, mats: ClayMaterialSet): BuiltMascot3D {
+function buildCat(faceId: FaceId, mats: ClayMaterialSet): BuiltMascotBody {
   const g = new THREE.Group();
 
   // Chubby lucky-cat body
@@ -494,7 +528,7 @@ function buildCat(faceId: FaceId, mats: ClayMaterialSet): BuiltMascot3D {
   };
 }
 
-function buildDragonfly(faceId: FaceId, mats: ClayMaterialSet): BuiltMascot3D {
+function buildDragonfly(faceId: FaceId, mats: ClayMaterialSet): BuiltMascotBody {
   const g = new THREE.Group();
 
   // Plump glossy-eyed head
@@ -566,7 +600,7 @@ function buildDragonfly(faceId: FaceId, mats: ClayMaterialSet): BuiltMascot3D {
   };
 }
 
-function buildRabbit(faceId: FaceId, mats: ClayMaterialSet): BuiltMascot3D {
+function buildRabbit(faceId: FaceId, mats: ClayMaterialSet): BuiltMascotBody {
   const g = new THREE.Group();
 
   // Seated chubby moon rabbit body
@@ -651,7 +685,7 @@ function buildRabbit(faceId: FaceId, mats: ClayMaterialSet): BuiltMascot3D {
   };
 }
 
-function buildPhoenix(faceId: FaceId, mats: ClayMaterialSet): BuiltMascot3D {
+function buildPhoenix(faceId: FaceId, mats: ClayMaterialSet): BuiltMascotBody {
   const g = new THREE.Group();
 
   // Regal sculpted bird chest & torso
@@ -741,7 +775,7 @@ function buildPhoenix(faceId: FaceId, mats: ClayMaterialSet): BuiltMascot3D {
   };
 }
 
-function buildBuffalo(faceId: FaceId, mats: ClayMaterialSet): BuiltMascot3D {
+function buildBuffalo(faceId: FaceId, mats: ClayMaterialSet): BuiltMascotBody {
   const g = new THREE.Group();
 
   // Stout adorable folk buffalo body
@@ -818,7 +852,7 @@ function buildBuffalo(faceId: FaceId, mats: ClayMaterialSet): BuiltMascot3D {
   };
 }
 
-function buildTeu(faceId: FaceId, mats: ClayMaterialSet): BuiltMascot3D {
+function buildTeu(faceId: FaceId, mats: ClayMaterialSet): BuiltMascotBody {
   const g = new THREE.Group();
 
   // Iconic jolly plump Vietnamese Chú Tễu folk jester torso
@@ -897,7 +931,7 @@ function buildTeu(faceId: FaceId, mats: ClayMaterialSet): BuiltMascot3D {
   };
 }
 
-function buildMonkey(faceId: FaceId, mats: ClayMaterialSet): BuiltMascot3D {
+function buildMonkey(faceId: FaceId, mats: ClayMaterialSet): BuiltMascotBody {
   const g = new THREE.Group();
 
   // Heroic folk Monkey King tunic torso
@@ -991,26 +1025,44 @@ export function buildMascot3D(
   faceId: FaceId,
   mats: ClayMaterialSet,
 ): BuiltMascot3D {
+  let built: BuiltMascotBody;
   switch (baseId) {
     case 'carp':
-      return buildCarp(faceId, mats);
+      built = buildCarp(faceId, mats);
+      break;
     case 'lotus':
-      return buildLotus(faceId, mats);
+      built = buildLotus(faceId, mats);
+      break;
     case 'dragon':
-      return buildDragon(faceId, mats);
+      built = buildDragon(faceId, mats);
+      break;
     case 'cat':
-      return buildCat(faceId, mats);
+      built = buildCat(faceId, mats);
+      break;
     case 'dragonfly':
-      return buildDragonfly(faceId, mats);
+      built = buildDragonfly(faceId, mats);
+      break;
     case 'rabbit':
-      return buildRabbit(faceId, mats);
+      built = buildRabbit(faceId, mats);
+      break;
     case 'phoenix':
-      return buildPhoenix(faceId, mats);
+      built = buildPhoenix(faceId, mats);
+      break;
     case 'buffalo':
-      return buildBuffalo(faceId, mats);
+      built = buildBuffalo(faceId, mats);
+      break;
     case 'teu':
-      return buildTeu(faceId, mats);
+      built = buildTeu(faceId, mats);
+      break;
     case 'monkey':
-      return buildMonkey(faceId, mats);
+      built = buildMonkey(faceId, mats);
+      break;
   }
+  const meshTopologyVersion = getMascotTopologyVersion(baseId);
+  built.group.userData.baseId = baseId;
+  built.group.userData.meshTopologyVersion = meshTopologyVersion;
+  return {
+    ...built,
+    meshTopologyVersion,
+  };
 }

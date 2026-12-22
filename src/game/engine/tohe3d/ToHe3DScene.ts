@@ -30,6 +30,7 @@ import {
   type SkewerAssembly,
 } from './accessories3d';
 import { buildMascot3D } from './mascots3d';
+import { applyMascotVertexDeltas } from './meshDelta';
 
 export interface DragPreview3D {
   accId: Exclude<AccessoryId, 'none'>;
@@ -63,6 +64,10 @@ export interface Scene3DState {
   /** Glowing magnetic socket halo */
   showSocketForAcc: Exclude<AccessoryId, 'none'> | null;
   dragPreviewAcc: DragPreview3D | null;
+  /** Optional v2 sculpted vertex displacement buffer (`Float32Array` of `(dx, dy, dz) * vertexCount`). */
+  vertexDeltas?: Float32Array | null;
+  /** Optional cache key (e.g. v2 `deltaHash`) identifying the active `vertexDeltas` buffer. */
+  vertexDeltasKey?: string | null;
 }
 
 function disposeObjectTree(root: THREE.Object3D): void {
@@ -566,9 +571,18 @@ export class ToHe3DStudio {
     }
   }
 
-  private syncFigurineModel(dna: FigurineDNA, glaze: boolean): void {
+  private syncFigurineModel(
+    dna: FigurineDNA,
+    glaze: boolean,
+    vertexDeltas?: Float32Array | null,
+    vertexDeltasKey?: string | null,
+  ): void {
     const groovesKey = dna.grooves.map((g) => g.join(',')).join(';');
-    const key = `${dna.baseId}|${dna.p1}|${dna.p2}|${Math.round(dna.mix / 5)}|${dna.faceId}|${dna.accId}|${glaze ? 1 : 0}|${groovesKey}`;
+    const topoKey = dna.v === 2 ? `v2:${dna.meshTopologyVersion}:${dna.deltaHash ?? ''}` : 'v1';
+    const deltaCacheKey = vertexDeltas
+      ? `${vertexDeltasKey ?? 'custom'}:${vertexDeltas.length}`
+      : 'none';
+    const key = `${topoKey}|${dna.baseId}|${dna.p1}|${dna.p2}|${Math.round(dna.mix / 5)}|${dna.faceId}|${dna.accId}|${glaze ? 1 : 0}|${groovesKey}|${deltaCacheKey}`;
     if (key === this.lastModelKey) return;
     this.lastModelKey = key;
 
@@ -588,6 +602,15 @@ export class ToHe3DStudio {
     this.figurinePivot.add(skewer.group);
 
     const mascot = buildMascot3D(dna.baseId, dna.faceId, mats);
+    if (vertexDeltas && vertexDeltas.length > 0) {
+      const expectedTopo = dna.v === 2 ? dna.meshTopologyVersion : mascot.meshTopologyVersion;
+      applyMascotVertexDeltas(
+        mascot.group,
+        vertexDeltas,
+        expectedTopo,
+        mascot.meshTopologyVersion,
+      );
+    }
     this.activeSockets = mascot.sockets;
     this.figurinePivot.add(mascot.group);
 
@@ -761,7 +784,7 @@ export class ToHe3DStudio {
     } else {
       this.doughGroup.visible = false;
       this.figurinePivot.visible = true;
-      this.syncFigurineModel(state.dna, state.glaze);
+      this.syncFigurineModel(state.dna, state.glaze, state.vertexDeltas, state.vertexDeltasKey);
       this.syncDragPreview(state.dragPreviewAcc);
 
       // Smooth sculpt morph scale during Phase 2 before final step finishes
@@ -862,6 +885,8 @@ export function renderToHe3DSnapshot(
     yaw?: number;
     transparentBg?: boolean;
     showSocketForAcc?: Exclude<AccessoryId, 'none'> | null;
+    vertexDeltas?: Float32Array | null;
+    vertexDeltasKey?: string | null;
   } = {},
 ): HTMLCanvasElement | null {
   if (typeof window === 'undefined' || typeof document === 'undefined') return null;
@@ -911,6 +936,8 @@ export function renderToHe3DSnapshot(
         flickOffset: 0,
         showSocketForAcc: options.showSocketForAcc ?? null,
         dragPreviewAcc: null,
+        vertexDeltas: options.vertexDeltas ?? null,
+        vertexDeltasKey: options.vertexDeltasKey ?? null,
       },
       0,
     );

@@ -24,8 +24,9 @@ import {
   Sparkles,
   X,
 } from 'lucide-react';
-import type { FigurineDNA } from '@/atelier/engine/figurineDna';
+import { isFigurineDnaV2, type FigurineDNA } from '@/atelier/engine/figurineDna';
 import { shareOrDownloadPostcard } from '@/atelier/engine/postcardExporter';
+import { resolveVertexDeltasForDna } from '@/atelier/lib/vertexDeltaResolver';
 import {
   ensureFigurineSpritesReady,
   renderIllustratedFigurine,
@@ -92,6 +93,10 @@ export function PhotoBoothModal({
   const [snapshotBlob, setSnapshotBlob] = useState<Blob | null>(null);
   const [shareStatus, setShareStatus] = useState<'idle' | 'shared' | 'downloaded'>('idle');
   const captureGenRef = useRef<number>(0);
+  const vertexDeltasRef = useRef<{ key: string; deltas: Float32Array | null }>({
+    key: '',
+    deltas: null,
+  });
 
   // Normalized (0..1) Tò He anchor in viewfinder (mutable ref for 60fps drag & AR smoothing)
   const posRef = useRef({ x: 0.56, y: 0.56 });
@@ -112,7 +117,7 @@ export function PhotoBoothModal({
     arEnabledRef.current = arEnabled;
   }, [arEnabled]);
 
-  // Preload fallback village backdrop + clay figurine & accessory sprites
+  // Preload fallback village backdrop, clay figurine & accessory sprites, and v2 vertex deltas
   useEffect(() => {
     if (!open) return;
     void ensureFigurineSpritesReady(dna, 1200);
@@ -121,6 +126,23 @@ export function PhotoBoothModal({
       img.src = '/game-art/landing-village.webp';
       fallbackBgRef.current = img;
     }
+
+    let cancelled = false;
+    const v2Key = isFigurineDnaV2(dna)
+      ? `${dna.baseId}:${dna.meshTopologyVersion}:${dna.deltaHash ?? ''}`
+      : '';
+    if (!v2Key || !isFigurineDnaV2(dna) || !dna.deltaHash) {
+      vertexDeltasRef.current = { key: '', deltas: null };
+    } else if (vertexDeltasRef.current.key !== v2Key) {
+      vertexDeltasRef.current = { key: v2Key, deltas: null };
+      void resolveVertexDeltasForDna(dna).then((deltas) => {
+        if (cancelled) return;
+        vertexDeltasRef.current = { key: v2Key, deltas };
+      });
+    }
+    return () => {
+      cancelled = true;
+    };
   }, [open, dna]);
 
   const stopCamera = useCallback(() => {
@@ -281,11 +303,20 @@ export function PhotoBoothModal({
       const figBox = Math.min(w, h) * 0.66 * scaleRef.current;
       const cx = posRef.current.x * w;
       const cy = posRef.current.y * h;
-      const dnaKey = `${dna.baseId}|${dna.p1}|${dna.p2}|${dna.mix}|${dna.faceId}|${dna.accId}|${dna.squash}|${dna.grooves.length}`;
+      const v2MetaKey = isFigurineDnaV2(dna)
+        ? `v2:${dna.meshTopologyVersion}:${dna.deltaHash ?? ''}:${vertexDeltasRef.current.deltas ? 1 : 0}`
+        : 'v1';
+      const dnaKey = `${v2MetaKey}|${dna.baseId}|${dna.p1}|${dna.p2}|${dna.mix}|${dna.faceId}|${dna.accId}|${dna.squash}|${dna.grooves.length}`;
       if (snap3dRef.current.key !== dnaKey) {
         snap3dRef.current = {
           key: dnaKey,
-          canvas: renderToHe3DSnapshot(dna, { size: 512, transparentBg: true, yaw: 0.16 }),
+          canvas: renderToHe3DSnapshot(dna, {
+            size: 512,
+            transparentBg: true,
+            yaw: 0.16,
+            vertexDeltas: vertexDeltasRef.current.deltas,
+            vertexDeltasKey: isFigurineDnaV2(dna) ? (dna.deltaHash ?? null) : null,
+          }),
         };
       }
       ctx.save();

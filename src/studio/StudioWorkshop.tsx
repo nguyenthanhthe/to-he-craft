@@ -5,7 +5,7 @@ import { ArrowLeft } from 'lucide-react';
 import { GameBenchCanvas } from '@/game/components/GameBenchCanvas';
 import type { BenchRendererState } from '@/game/engine/benchRenderer';
 import { CLAY_FACES, CULTURAL_ACCESSORIES, FOLK_BASES } from '@/atelier/data/atelierCatalog';
-import { createDefaultDna, MAX_GROOVES, type FigurineDNA, type PolitenessTier } from '@/atelier/engine/figurineDna';
+import { createDefaultDna, MAX_GROOVES, type FigurineDNA, type FigurineDNABase, type PolitenessTier } from '@/atelier/engine/figurineDna';
 import { FOLK_PIGMENTS } from '@/atelier/engine/pigmentRecipes';
 import { GAME_LANG_PROFILES } from '@/game/data/lexicon';
 import {
@@ -88,7 +88,7 @@ export default function StudioWorkshop({ mode, onBack, lang, onLangChange }: Pro
     nameOfAccessory(target.accId),
   ].join(' · ');
 
-  function edit(change: Partial<FigurineDNA>) {
+  function edit(change: Partial<FigurineDNABase>) {
     setSession((s) => ({ ...s, dna: { ...s.dna, ...change } }));
   }
 

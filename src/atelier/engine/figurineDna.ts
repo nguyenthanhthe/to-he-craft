@@ -1,6 +1,8 @@
 /**
- * Versioned compact FigurineDNA (v: 1) contract, Zod validation, safe parsing & deterministic PRNG.
+ * Versioned compact FigurineDNA (v: 1 | 2) contract, Zod validation, safe parsing & deterministic PRNG.
  * Strictly enum-only + quantized [0..255] bamboo-comb strokes + uint32 seed; <= 400 UTF-8 bytes.
+ * v2 adds `meshTopologyVersion` and optional hex `deltaHash` referencing compressed vertex deltas
+ * stored in IndexedDB (client) and Cloudflare R2 (Stage Wall).
  * Zero free-text fields so live `/stage` walls are inherently safe from auditorium vandalism.
  */
 import { z } from 'zod';
@@ -42,8 +44,7 @@ export type PolitenessTier = (typeof POLITENESS_TIERS)[number];
 
 export type GrooveStroke = [number, number, number, number];
 
-export interface FigurineDNA {
-  v: 1;
+export interface FigurineDNABase {
   baseId: FolkBaseId;
   p1: PigmentId;
   p2: PigmentId;
@@ -57,8 +58,29 @@ export interface FigurineDNA {
   seed: number;
 }
 
+export interface FigurineDNAV1 extends FigurineDNABase {
+  v: 1;
+}
+
+export interface FigurineDNAV2 extends FigurineDNABase {
+  v: 2;
+  /** Deterministic mascot primitive topology version required to safely apply vertex deltas. */
+  meshTopologyVersion: number;
+  /** Optional lowercase hex SHA-256 content hash identifying the compressed vertex delta blob. */
+  deltaHash?: string;
+}
+
+export type FigurineDNA = FigurineDNAV1 | FigurineDNAV2;
+
 export const MAX_DNA_BYTES = 400;
 export const MAX_GROOVES = 6;
+export const DEFAULT_MESH_TOPOLOGY_VERSION = 1;
+export const MAX_MESH_TOPOLOGY_VERSION = 65535;
+export const DELTA_HASH_REGEX = /^[a-f0-9]{16,64}$/;
+
+export function isFigurineDnaV2(dna: FigurineDNA): dna is FigurineDNAV2 {
+  return dna.v === 2;
+}
 
 const grooveCoordSchema = z.number().int().min(0).max(255);
 const grooveStrokeSchema = z.tuple([
@@ -68,22 +90,40 @@ const grooveStrokeSchema = z.tuple([
   grooveCoordSchema,
 ]);
 
-export const FigurineDnaSchema = z
+const baseDnaFields = {
+  baseId: z.enum(FOLK_BASE_IDS),
+  p1: z.enum(PIGMENT_IDS),
+  p2: z.enum(PIGMENT_IDS),
+  mix: z.number().int().min(0).max(100),
+  squash: z.number().int().min(-30).max(30),
+  faceId: z.enum(FACE_IDS),
+  accId: z.enum(ACCESSORY_IDS),
+  grooves: z.array(grooveStrokeSchema).max(MAX_GROOVES),
+  lang: z.enum(ATELIER_LANG_IDS),
+  tier: z.enum(POLITENESS_TIERS),
+  seed: z.number().int().min(0).max(4294967295),
+};
+
+export const FigurineDnaV1Schema = z
   .object({
     v: z.literal(1),
-    baseId: z.enum(FOLK_BASE_IDS),
-    p1: z.enum(PIGMENT_IDS),
-    p2: z.enum(PIGMENT_IDS),
-    mix: z.number().int().min(0).max(100),
-    squash: z.number().int().min(-30).max(30),
-    faceId: z.enum(FACE_IDS),
-    accId: z.enum(ACCESSORY_IDS),
-    grooves: z.array(grooveStrokeSchema).max(MAX_GROOVES),
-    lang: z.enum(ATELIER_LANG_IDS),
-    tier: z.enum(POLITENESS_TIERS),
-    seed: z.number().int().min(0).max(4294967295),
+    ...baseDnaFields,
   })
   .strict();
+
+export const FigurineDnaV2Schema = z
+  .object({
+    v: z.literal(2),
+    ...baseDnaFields,
+    meshTopologyVersion: z.number().int().min(1).max(MAX_MESH_TOPOLOGY_VERSION),
+    deltaHash: z.string().regex(DELTA_HASH_REGEX).optional(),
+  })
+  .strict();
+
+export const FigurineDnaSchema = z.discriminatedUnion('v', [
+  FigurineDnaV1Schema,
+  FigurineDnaV2Schema,
+]);
 
 export function utf8ByteLength(text: string): number {
   return new TextEncoder().encode(text).length;
@@ -105,8 +145,8 @@ function pickEnum<T extends string>(
     : fallback;
 }
 
-export function createDefaultDna(overrides?: Partial<FigurineDNA>): FigurineDNA {
-  const base: FigurineDNA = {
+export function createDefaultDna(overrides?: Partial<FigurineDNAV1> | Partial<FigurineDNAV2>): FigurineDNA {
+  const base: FigurineDNAV1 = {
     v: 1,
     baseId: 'carp',
     p1: 'gac',
@@ -139,7 +179,7 @@ export function normalizeGrooveStroke(
 }
 
 /**
- * Safely parse any untrusted JSON/object into a valid v1 FigurineDNA.
+ * Safely parse any untrusted JSON/object into a valid v1 or v2 FigurineDNA.
  * Unknown versions, bad enums, or extra fields gracefully degrade without throwing.
  */
 export function parseFigurineDna(raw: unknown): FigurineDNA {
@@ -160,8 +200,8 @@ export function parseFigurineDna(raw: unknown): FigurineDNA {
 
   if (!obj) return createDefaultDna();
 
-  // Unknown future versions fall back cleanly to valid defaults.
-  if (obj.v !== undefined && obj.v !== 1) {
+  // Unknown future versions fall back cleanly to valid v1 defaults.
+  if (obj.v !== undefined && obj.v !== 1 && obj.v !== 2) {
     return createDefaultDna();
   }
 
@@ -181,8 +221,7 @@ export function parseFigurineDna(raw: unknown): FigurineDNA {
     }
   }
 
-  return {
-    v: 1,
+  const baseFields: FigurineDNABase = {
     baseId: pickEnum(obj.baseId, FOLK_BASE_IDS, 'carp'),
     p1: pickEnum(obj.p1, PIGMENT_IDS, 'gac'),
     p2: pickEnum(obj.p2, PIGMENT_IDS, 'hoe'),
@@ -194,6 +233,28 @@ export function parseFigurineDna(raw: unknown): FigurineDNA {
     lang: pickEnum(obj.lang, ATELIER_LANG_IDS, 'en'),
     tier: pickEnum(obj.tier, POLITENESS_TIERS, 'friendly'),
     seed: clampInt(obj.seed, 0, 4294967295, 20260831),
+  };
+
+  if (obj.v === 2) {
+    const v2: FigurineDNAV2 = {
+      v: 2,
+      ...baseFields,
+      meshTopologyVersion: clampInt(
+        obj.meshTopologyVersion,
+        1,
+        MAX_MESH_TOPOLOGY_VERSION,
+        DEFAULT_MESH_TOPOLOGY_VERSION,
+      ),
+    };
+    if (typeof obj.deltaHash === 'string' && DELTA_HASH_REGEX.test(obj.deltaHash)) {
+      v2.deltaHash = obj.deltaHash;
+    }
+    return v2;
+  }
+
+  return {
+    v: 1,
+    ...baseFields,
   };
 }
 
@@ -236,8 +297,7 @@ export function validateStrictDnaPayload(
     return { ok: false, error: 'dna_too_large' };
   }
 
-  const dna: FigurineDNA = {
-    v: 1,
+  const baseFields: FigurineDNABase = {
     baseId: parsed.data.baseId,
     p1: parsed.data.p1,
     p2: parsed.data.p2,
@@ -249,6 +309,21 @@ export function validateStrictDnaPayload(
     lang: parsed.data.lang,
     tier: parsed.data.tier,
     seed: parsed.data.seed,
+  };
+
+  if (parsed.data.v === 2) {
+    const dna: FigurineDNAV2 = {
+      v: 2,
+      ...baseFields,
+      meshTopologyVersion: parsed.data.meshTopologyVersion,
+      ...(parsed.data.deltaHash !== undefined ? { deltaHash: parsed.data.deltaHash } : {}),
+    };
+    return { ok: true, dna, json };
+  }
+
+  const dna: FigurineDNAV1 = {
+    v: 1,
+    ...baseFields,
   };
 
   return { ok: true, dna, json };

@@ -16,10 +16,16 @@ import { create } from 'zustand';
 import { createJSONStorage, persist, type StateStorage } from 'zustand/middleware';
 import {
   FOLK_BASE_IDS,
+  isFigurineDnaV2,
   parseFigurineDna,
   type FigurineDNA,
   type FolkBaseId,
 } from '@/atelier/engine/figurineDna';
+import {
+  deleteVertexDeltaBlob,
+  pruneVertexDeltaBlobs,
+  saveVertexDeltaBlob,
+} from './vertexDeltaIdb';
 import { GAME_LANG_ORDER, type GameLangId } from '@/game/data/lexicon';
 import {
   STARTER_MASCOTS,
@@ -90,7 +96,11 @@ export interface ToHeGameStore extends PersistedToHeGameState {
   markDailyCompleted: (dateKey: string) => void;
   markWordDiscovered: (lang: GameLangId, audioKey: string) => void;
   toggleGlaze: () => void;
-  addCollectionItem: (item: Omit<CollectedToHe, 'id' | 'createdAt'>) => void;
+  addCollectionItem: (
+    item: Omit<CollectedToHe, 'id' | 'createdAt'>,
+    vertexDeltaBytes?: Uint8Array | null,
+  ) => void;
+  removeCollectionItem: (id: string) => void;
 }
 
 const VALID_GLOSS_LANGS: readonly GlossLang[] = ['off', 'vi', 'en'];
@@ -329,6 +339,23 @@ const migratingV4Storage: StateStorage = {
   removeItem: (key) => safeStorage.removeItem(key),
 };
 
+function collectReferencedDeltaHashes(collection: readonly CollectedToHe[]): Set<string> {
+  const keep = new Set<string>();
+  for (const item of collection) {
+    if (isFigurineDnaV2(item.dna) && item.dna.deltaHash) {
+      keep.add(item.dna.deltaHash);
+    }
+  }
+  return keep;
+}
+
+/** Prune any IndexedDB vertex delta blobs not referenced by the current 30-item collection. */
+export async function pruneOrphanedVertexDeltas(
+  collection: readonly CollectedToHe[],
+): Promise<number> {
+  return pruneVertexDeltaBlobs(collectReferencedDeltaHashes(collection));
+}
+
 function isDuplicateLatest(
   prev: CollectedToHe | undefined,
   nextDna: FigurineDNA,
@@ -429,7 +456,7 @@ export const useToHeGameStore = create<ToHeGameStore>()(
 
       toggleGlaze: () => set((s) => ({ glazeEnabled: !s.glazeEnabled })),
 
-      addCollectionItem: (item) =>
+      addCollectionItem: (item, vertexDeltaBytes) =>
         set((s) => {
           const safeDna = parseFigurineDna(item.dna);
           if (isDuplicateLatest(s.collection[0], safeDna, item)) {
@@ -445,11 +472,46 @@ export const useToHeGameStore = create<ToHeGameStore>()(
             id: `tohe-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
             createdAt: Date.now(),
           };
+
+          if (isFigurineDnaV2(safeDna) && safeDna.deltaHash && vertexDeltaBytes) {
+            void saveVertexDeltaBlob(safeDna.deltaHash, vertexDeltaBytes);
+          }
+
+          const combined = [entry, ...s.collection];
+          const nextCollection = combined.slice(0, 30);
+          if (combined.length > 30) {
+            const evicted = combined.slice(30);
+            const remainingHashes = collectReferencedDeltaHashes(nextCollection);
+            for (const old of evicted) {
+              if (
+                isFigurineDnaV2(old.dna) &&
+                old.dna.deltaHash &&
+                !remainingHashes.has(old.dna.deltaHash)
+              ) {
+                void deleteVertexDeltaBlob(old.dna.deltaHash);
+              }
+            }
+          }
+
           return {
             completedKeys,
-            collection: [entry, ...s.collection].slice(0, 30),
+            collection: nextCollection,
             coachSeen: true,
           };
+        }),
+
+      removeCollectionItem: (id) =>
+        set((s) => {
+          const target = s.collection.find((item) => item.id === id);
+          if (!target) return s;
+          const nextCollection = s.collection.filter((item) => item.id !== id);
+          if (isFigurineDnaV2(target.dna) && target.dna.deltaHash) {
+            const remainingHashes = collectReferencedDeltaHashes(nextCollection);
+            if (!remainingHashes.has(target.dna.deltaHash)) {
+              void deleteVertexDeltaBlob(target.dna.deltaHash);
+            }
+          }
+          return { collection: nextCollection };
         }),
     }),
     {
@@ -519,6 +581,9 @@ export const useToHeGameStore = create<ToHeGameStore>()(
       },
       onRehydrateStorage: () => (state) => {
         state?.setHasHydrated(true);
+        if (state && typeof window !== 'undefined') {
+          void pruneOrphanedVertexDeltas(state.collection);
+        }
       },
     },
   ),

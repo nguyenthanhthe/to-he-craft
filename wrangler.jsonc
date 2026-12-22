@@ -15,6 +15,14 @@
       "database_id": "f3747565-4411-423b-957d-41c18bcfcf4c"
     }
   ],
+  // Cloudflare R2 bucket for compressed v2 figurine vertex displacement deltas
+  // (aligned with 12-hour D1 `wall_figurines` TTL pruning + R2 bucket lifecycle expiration).
+  "r2_buckets": [
+    {
+      "binding": "WALL_DELTAS",
+      "bucket_name": "tohe-wall-deltas"
+    }
+  ],
   // Cloudflare Workers AI binding cho AI Pragmatic Judge & Quest Studio.
   "ai": {
     "binding": "AI"
