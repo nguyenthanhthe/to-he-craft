@@ -4,7 +4,7 @@
  * Clay Glaze Shimmer, 4-Phase Tactile Sculpting, Festival Atmosphere, Progression, Story Clues,
  * Native Handover Hints, and 5-Star Community Feedback -> GitHub Issues with ZERO Vietnamese leaks!
  */
-import type { GameLangId } from './lexicon';
+import { GAME_LANG_PROFILES, type GameLangId, type GlossLang } from './lexicon';
 
 export type FeedbackCategoryId = 'bug' | 'ux' | 'audio' | 'i18n' | 'feature' | 'praise';
 
@@ -34,8 +34,7 @@ export interface GameUiStringsV6 {
   // Document title & Gloss toggle
   docTitle: string;
   glossOffLabel: string;
-  glossViLabel: string;
-  glossEnLabel: string;
+  glossLangLabel: (code: string) => string;
   glossToggleAria: string;
   // 4-Phase Craft Stepper
   phaseMixLabel: string;
@@ -147,8 +146,7 @@ export const UI_STRINGS_V6: Record<GameLangId, GameUiStringsV6> = {
     feedbackBtn: 'Rate',
     docTitle: 'Tò He Craft — Vietnamese Folk Clay & 7-Language Studio',
     glossOffLabel: 'Gloss: Off',
-    glossViLabel: 'VI Gloss',
-    glossEnLabel: 'EN Gloss',
+    glossLangLabel: (code) => `${code} Gloss`,
     glossToggleAria: 'Toggle translation gloss overlay',
     phaseMixLabel: '1. Mix',
     phaseSculptLabel: '2. Sculpt',
@@ -286,8 +284,7 @@ export const UI_STRINGS_V6: Record<GameLangId, GameUiStringsV6> = {
     feedbackBtn: '평가',
     docTitle: '또헤 크래프트 — 베트남 전통 쌀점토 & 7개국어 공방',
     glossOffLabel: '보조 뜻: 끔',
-    glossViLabel: 'VI 뜻',
-    glossEnLabel: 'EN 뜻',
+    glossLangLabel: (code) => `${code} 뜻`,
     glossToggleAria: '보조 번역 표시 전환',
     phaseMixLabel: '1. 반죽',
     phaseSculptLabel: '2. 빚기',
@@ -425,8 +422,7 @@ export const UI_STRINGS_V6: Record<GameLangId, GameUiStringsV6> = {
     feedbackBtn: '評価',
     docTitle: 'トーヘ工房 — ベトナム伝統米粉細工 & 7言語スタジオ',
     glossOffLabel: '補助訳: オフ',
-    glossViLabel: 'VI補助',
-    glossEnLabel: 'EN補助',
+    glossLangLabel: (code) => `${code}補助`,
     glossToggleAria: '補助訳の表示を切り替え',
     phaseMixLabel: '1. こねる',
     phaseSculptLabel: '2. 成形',
@@ -564,8 +560,7 @@ export const UI_STRINGS_V6: Record<GameLangId, GameUiStringsV6> = {
     feedbackBtn: 'Avis',
     docTitle: 'Tò He Craft — Atelier de Pâte de Riz & 7 Langues',
     glossOffLabel: 'Glose : Off',
-    glossViLabel: 'Glose VI',
-    glossEnLabel: 'Glose EN',
+    glossLangLabel: (code) => `Glose ${code}`,
     glossToggleAria: 'Activer ou changer la glose de traduction',
     phaseMixLabel: '1. Pétrir',
     phaseSculptLabel: '2. Modeler',
@@ -703,8 +698,7 @@ export const UI_STRINGS_V6: Record<GameLangId, GameUiStringsV6> = {
     feedbackBtn: '评分',
     docTitle: '面人匠坊 Tò He — 越南传统米粉工艺与七国语言',
     glossOffLabel: '释义：关',
-    glossViLabel: '越语释义',
-    glossEnLabel: '英语释义',
+    glossLangLabel: (code) => `${code} 释义`,
     glossToggleAria: '切换辅助释义语言',
     phaseMixLabel: '1. 揉色',
     phaseSculptLabel: '2. 塑形',
@@ -842,8 +836,7 @@ export const UI_STRINGS_V6: Record<GameLangId, GameUiStringsV6> = {
     feedbackBtn: 'Отзыв',
     docTitle: 'Мастерская То Хе — Вьетнамская лепка и 7 языков',
     glossOffLabel: 'Подсказки: Выкл',
-    glossViLabel: 'VI перевод',
-    glossEnLabel: 'EN перевод',
+    glossLangLabel: (code) => `${code} перевод`,
     glossToggleAria: 'Переключить подсказки перевода',
     phaseMixLabel: '1. Замес',
     phaseSculptLabel: '2. Лепка',
@@ -981,8 +974,7 @@ export const UI_STRINGS_V6: Record<GameLangId, GameUiStringsV6> = {
     feedbackBtn: 'Góp ý',
     docTitle: 'Tò He Craft — Xưởng Nặn Tò He & 7 Ngôn Ngữ',
     glossOffLabel: 'Phụ đề: Tắt',
-    glossViLabel: 'Nghĩa VI',
-    glossEnLabel: 'Nghĩa EN',
+    glossLangLabel: (code) => `Nghĩa ${code}`,
     glossToggleAria: 'Bật hoặc đổi ngôn ngữ chú thích từ vựng',
     phaseMixLabel: '1. Pha bột',
     phaseSculptLabel: '2. Nặn hình',
@@ -1113,4 +1105,12 @@ export const UI_STRINGS_V6: Record<GameLangId, GameUiStringsV6> = {
 
 export function getUiStringsV6(lang: GameLangId): GameUiStringsV6 {
   return UI_STRINGS_V6[lang] ?? UI_STRINGS_V6.en;
+}
+
+/** Dynamically format the active gloss picker label for any of the 7 languages or Off. */
+export function formatGlossLabel(lang: GameLangId, glossLang: GlossLang): string {
+  const ui6 = getUiStringsV6(lang);
+  if (glossLang === 'off') return ui6.glossOffLabel;
+  const code = GAME_LANG_PROFILES[glossLang]?.code ?? glossLang.toUpperCase();
+  return ui6.glossLangLabel(code);
 }

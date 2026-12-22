@@ -7,13 +7,14 @@
  * Browse & tap-to-hear every pre-baked native vocabulary item across EN, KR, JP, FR,
  * CN, RU, VI (dyes, clay mascots, props, greetings) with live mastery progress.
  * Gloss: `glossLang === 'off'` shows only target-language text + phonetic;
- * 'vi' / 'en' add the Vietnamese / English meaning line.
+ * any non-matching gloss language adds the translated meaning line.
  */
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { BookMarked, Check, Volume2, X } from 'lucide-react';
 import {
   GAME_LANG_ORDER,
   GAME_LANG_PROFILES,
+  getGlossText,
   type GameLangId,
   type WordEntry,
 } from '@/game/data/lexicon';
@@ -139,8 +140,8 @@ function PhrasebookModalDialog({
 
   /** Gloss meaning line (null when gloss is off or would just repeat the target language). */
   const glossText = (w: WordEntry): string | null => {
-    if (glossLang === 'off' || glossLang === bookLang) return null;
-    return glossLang === 'vi' ? w.meaningVi : w.meaningEn;
+    const text = getGlossText(w.audioKey, bookLang, glossLang);
+    return text || null;
   };
 
   const isSeen = (w: WordEntry) => discoveredSet.has(`${bookLang}:${w.audioKey}`);

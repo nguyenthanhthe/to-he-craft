@@ -17,7 +17,6 @@ import {
   Flame,
   Globe,
   Hand,
-  Languages,
   MessageSquareHeart,
   Palette,
   Play,
@@ -40,6 +39,7 @@ import {
   unlockAndStartBgm,
 } from '@/game/audio/soundEngine';
 import { cn } from '@/lib/utils';
+import { GlossLangPicker } from './GlossLangPicker';
 
 export interface LandingScreenProps {
   lang: GameLangId;
@@ -50,7 +50,7 @@ export interface LandingScreenProps {
   dailyCompletedToday: boolean;
   coins: number;
   onSelectLang: (lang: GameLangId) => void;
-  onCycleGloss: () => void;
+  onSelectGlossLang: (glossLang: GlossLang) => void;
   onToggleMute: () => void;
   onStartPlay: () => void;
   onStartRush: () => void;
@@ -79,7 +79,7 @@ export function LandingScreen({
   dailyCompletedToday,
   coins,
   onSelectLang,
-  onCycleGloss,
+  onSelectGlossLang,
   onToggleMute,
   onStartPlay,
   onStartRush,
@@ -94,13 +94,6 @@ export function LandingScreen({
   const rank = getArtisanRank(coins);
   const activeProfile = GAME_LANG_PROFILES[lang];
   const todayKey = new Date().toISOString().slice(5, 10);
-
-  const glossLabel =
-    glossLang === 'vi'
-      ? ui6.glossViLabel
-      : glossLang === 'en'
-        ? ui6.glossEnLabel
-        : ui6.glossOffLabel;
 
   const handlePlay = () => {
     unlockAndStartBgm();
@@ -167,7 +160,7 @@ export function LandingScreen({
 
       <div className="relative z-10 flex min-h-full flex-col">
         {/* 4. Top utility bar */}
-        <header className="flex items-center justify-between gap-2 px-3 py-3 sm:px-6 sm:py-4">
+        <header className="relative z-30 flex items-center justify-between gap-2 px-3 py-3 sm:px-6 sm:py-4">
           <div className="flex min-w-0 flex-wrap items-center gap-1.5 sm:gap-2">
             <div
               data-testid="landing-rank-pill"
@@ -192,18 +185,13 @@ export function LandingScreen({
           </div>
 
           <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
-            <button
-              type="button"
-              data-testid="landing-gloss-btn"
-              onClick={tapUtility(onCycleGloss)}
-              aria-label={`${ui6.glossToggleAria}: ${glossLabel}`}
-              aria-pressed={glossLang !== 'off'}
-              className="bamboo-chip min-h-10 px-3 text-xs sm:min-h-11"
-            >
-              <Languages className="size-4 text-[#916033]" aria-hidden="true" />
-              <span className="hidden sm:inline">{glossLabel}</span>
-              <span className="font-mono sm:hidden">{glossLang === 'off' ? '—' : glossLang.toUpperCase()}</span>
-            </button>
+            <GlossLangPicker
+              lang={lang}
+              glossLang={glossLang}
+              onSelectGlossLang={onSelectGlossLang}
+              variant="landing"
+              buttonTestId="landing-gloss-btn"
+            />
             <button
               type="button"
               data-testid="landing-phrasebook-btn"

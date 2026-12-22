@@ -6,8 +6,8 @@
  * Single-source-of-truth language model:
  *  - `lang: GameLangId` (default `'en'`) drives 100% of UI, guest dialogue,
  *    browser title, and voice audio — eliminating legacy locale mismatch leaks.
- *  - `glossLang: 'off' | 'vi' | 'en'` defaults to `'off'` so non-VI sessions
- *    show ZERO Vietnamese unless the player explicitly enables gloss subtitles.
+ *  - `glossLang: 'off' | GameLangId` defaults to `'off'` so non-VI sessions
+ *    show ZERO gloss subtitles unless the player explicitly enables a gloss language.
  *  - Persists under `'tohe-game-v4'` with a safe one-time migration (`migrateLegacyV3`)
  *    from `'tohe-game-v3'` for saved figurines, Rush records, daily stamps, phrasebook
  *    discoveries, and glaze toggle.
@@ -20,14 +20,14 @@ import {
   type FigurineDNA,
   type FolkBaseId,
 } from '@/atelier/engine/figurineDna';
-import { GAME_LANG_ORDER, type GameLangId } from '@/game/data/lexicon';
+import { GAME_LANG_ORDER, type GameLangId, type GlossLang } from '@/game/data/lexicon';
 import {
   STARTER_MASCOTS,
   getUnlockedMascotsForProgress,
   type FestivalTimeOfDay,
 } from '@/game/engine/craftLoopEngine';
 
-export type GlossLang = 'off' | 'vi' | 'en';
+export type { GlossLang };
 export type AtmosphereOverride = 'auto' | FestivalTimeOfDay;
 
 export const STORE_STORAGE_KEY = 'tohe-game-v4';
@@ -43,6 +43,7 @@ export interface CollectedToHe {
   /** Preserved per-figurine guest greeting so re-opening postcards keeps exact dialogue. */
   nativeLine?: string;
   phonetic?: string;
+  greetingAudioKey?: string;
   glossVi?: string;
   glossEn?: string;
   culturalTitleVi?: string;
@@ -93,7 +94,7 @@ export interface ToHeGameStore extends PersistedToHeGameState {
   addCollectionItem: (item: Omit<CollectedToHe, 'id' | 'createdAt'>) => void;
 }
 
-const VALID_GLOSS_LANGS: readonly GlossLang[] = ['off', 'vi', 'en'];
+export const VALID_GLOSS_LANGS: readonly GlossLang[] = ['off', ...GAME_LANG_ORDER];
 const VALID_ATMOSPHERES: readonly AtmosphereOverride[] = [
   'auto',
   'morning',
@@ -105,7 +106,7 @@ function isValidLang(v: unknown): v is GameLangId {
   return typeof v === 'string' && (GAME_LANG_ORDER as readonly string[]).includes(v);
 }
 
-function isValidGlossLang(v: unknown): v is GlossLang {
+export function isValidGlossLang(v: unknown): v is GlossLang {
   return typeof v === 'string' && (VALID_GLOSS_LANGS as readonly string[]).includes(v);
 }
 
@@ -170,6 +171,10 @@ function sanitizeCollection(raw: unknown): CollectedToHe[] {
       createdAt,
       nativeLine: typeof obj.nativeLine === 'string' ? obj.nativeLine : undefined,
       phonetic: typeof obj.phonetic === 'string' ? obj.phonetic : undefined,
+      greetingAudioKey:
+        typeof obj.greetingAudioKey === 'string' && obj.greetingAudioKey.trim().length > 0
+          ? obj.greetingAudioKey
+          : undefined,
       glossVi: typeof obj.glossVi === 'string' ? obj.glossVi : undefined,
       glossEn: typeof obj.glossEn === 'string' ? obj.glossEn : undefined,
       culturalTitleVi:
@@ -358,10 +363,11 @@ export const useToHeGameStore = create<ToHeGameStore>()(
         set((s) => (isValidGlossLang(glossLang) ? { glossLang } : s)),
 
       cycleGlossLang: () =>
-        set((s) => ({
-          glossLang:
-            s.glossLang === 'off' ? 'vi' : s.glossLang === 'vi' ? 'en' : 'off',
-        })),
+        set((s) => {
+          const idx = VALID_GLOSS_LANGS.indexOf(s.glossLang);
+          const next = VALID_GLOSS_LANGS[(idx + 1) % VALID_GLOSS_LANGS.length];
+          return { glossLang: next };
+        }),
 
       setAtmosphereOverride: (atmosphereOverride) =>
         set((s) => (isValidAtmosphere(atmosphereOverride) ? { atmosphereOverride } : s)),

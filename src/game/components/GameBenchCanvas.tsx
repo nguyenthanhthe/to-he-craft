@@ -65,7 +65,7 @@ import type {
   KneadMetrics,
   SculptChallengeState,
 } from '@/game/engine/craftLoopEngine';
-import type { GameLangId, WordEntry } from '@/game/data/lexicon';
+import { getGlossText, type GameLangId, type WordEntry } from '@/game/data/lexicon';
 import { getUiStrings } from '@/game/data/uiStrings';
 import { getUiStringsV6 } from '@/game/data/uiStringsV6';
 import type { GlossLang } from '@/game/store/game-ui-store';
@@ -1044,12 +1044,7 @@ export function GameBenchCanvas({
       {/* Floating word bubble: target word + phonetic; meaning only per gloss setting */}
       {floatingWord &&
         (() => {
-          const gloss =
-            glossLang === 'vi' && floatingWord.lang !== 'vi'
-              ? floatingWord.word.meaningVi
-              : glossLang === 'en' && floatingWord.lang !== 'en'
-                ? floatingWord.word.meaningEn
-                : '';
+          const gloss = getGlossText(floatingWord.word.audioKey, floatingWord.lang, glossLang);
           return (
             <button
               key={floatingWord.id}

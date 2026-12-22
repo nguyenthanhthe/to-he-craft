@@ -41,6 +41,7 @@ function getPayloadKey(payload: PostcardPayload | null): string {
     payload.titleVi,
     payload.titleEn,
     payload.nativeLine,
+    payload.greetingAudioKey,
     payload.locale,
     payload.lang,
     payload.glossLang,

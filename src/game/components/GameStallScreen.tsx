@@ -32,7 +32,6 @@ import {
   HelpCircle,
   Home,
   Hourglass,
-  Languages,
   Lock,
   MessageSquareHeart,
   Mic,
@@ -84,6 +83,7 @@ import { submitFigurineToWall } from '@/atelier/lib/wallChannel';
 import {
   GAME_LANG_ORDER,
   GAME_LANG_PROFILES,
+  getGlossText,
   getMixedWord,
   type GameLangId,
   type GuestGreetingCard,
@@ -130,6 +130,7 @@ import type {
   GlossLang,
 } from '@/game/store/game-ui-store';
 import { GameBenchCanvas, type AccDragState, type FloatingWordCue } from './GameBenchCanvas';
+import { GlossLangPicker } from './GlossLangPicker';
 import { PhotoBoothModal } from './PhotoBoothModal';
 import { InlineStarRatingBar } from './FeedbackModal';
 import { cn } from '@/lib/utils';
@@ -221,7 +222,7 @@ interface GameStallScreenProps {
   onGoHome: () => void;
   onSwitchPlayMode: (nextMode: PlayMode) => void;
   onSelectLang: (lang: GameLangId) => void;
-  onCycleGloss: () => void;
+  onSelectGlossLang: (glossLang: GlossLang) => void;
   onSetAtmosphere: (next: AtmosphereOverride) => void;
   onToggleMute: () => void;
   onToggleBgm: () => void;
@@ -313,7 +314,7 @@ export function GameStallScreen({
   onGoHome,
   onSwitchPlayMode,
   onSelectLang,
-  onCycleGloss,
+  onSelectGlossLang,
   onSetAtmosphere,
   onToggleMute,
   onToggleBgm,
@@ -350,11 +351,7 @@ export function GameStallScreen({
 
   /* ───────────── Gloss helpers (Off = target word + phonetic only) ───────────── */
   const glossOf = useCallback(
-    (w: { meaningVi: string; meaningEn: string }) => {
-      if (glossLang === 'vi') return lang === 'vi' ? '' : w.meaningVi;
-      if (glossLang === 'en') return lang === 'en' ? '' : w.meaningEn;
-      return '';
-    },
+    (w: { audioKey: string }) => getGlossText(w.audioKey, lang, glossLang),
     [glossLang, lang],
   );
   const wordSub = (w: WordEntry) => {
@@ -903,6 +900,7 @@ export function GameStallScreen({
       stars: result.stars,
       nativeLine: card.native,
       phonetic: card.phonetic,
+      greetingAudioKey: card.audioKey,
       glossVi: card.meaningVi,
       glossEn: card.meaningEn,
       culturalTitleVi: culturalStory.titleVi,
@@ -1068,11 +1066,13 @@ export function GameStallScreen({
         dna.accId !== 'none' && accMeta ? `${baseMeta.nameEn} · ${accMeta.nameEn}` : baseMeta.nameEn,
       nativeLine: winCard.native,
       romanization: winCard.phonetic,
+      greetingAudioKey: winCard.audioKey,
       glossVi: winCard.meaningVi,
       glossEn: winCard.meaningEn,
       culturalNote: culturalStory.title,
       locale: lang === 'vi' ? 'vi' : 'en',
       lang,
+      glossLang,
     });
   };
 
@@ -1094,6 +1094,7 @@ export function GameStallScreen({
         stars: 3,
         nativeLine: winCard.native,
         phonetic: winCard.phonetic,
+        greetingAudioKey: winCard.audioKey,
         glossVi: winCard.meaningVi,
         glossEn: winCard.meaningEn,
         culturalTitleVi: culturalStory.titleVi,
@@ -1125,8 +1126,6 @@ export function GameStallScreen({
   const AtmoIcon = ATMO_ICON[timeOfDay];
   const atmoName =
     timeOfDay === 'morning' ? ui6.atmoMorning : timeOfDay === 'golden' ? ui6.atmoGolden : ui6.atmoLantern;
-  const glossLabel =
-    glossLang === 'off' ? ui6.glossOffLabel : glossLang === 'vi' ? ui6.glossViLabel : ui6.glossEnLabel;
   const mixedWord = getMixedWord(lang, dna.p1, dna.p2);
   const blendNow = mixPigments(dna.p1, dna.p2, 1);
   const showRecipeChips = clueTier === 'clear' || clueRevealed;
@@ -1265,23 +1264,13 @@ export function GameStallScreen({
             </span>
           </button>
 
-          <button
-            type="button"
-            data-testid="gloss-toggle"
-            onClick={() => {
-              playGameSfx('sfx-bamboo-tap', 0.5);
-              onCycleGloss();
-            }}
-            aria-label={ui6.glossToggleAria}
-            aria-pressed={glossLang !== 'off'}
-            className={cn(
-              'teak-btn inline-flex min-h-9 items-center gap-1 rounded-xl px-2 text-[11px] font-bold sm:min-h-10',
-              glossLang !== 'off' && 'is-active',
-            )}
-          >
-            <Languages className="size-4" aria-hidden="true" />
-            <span className="hidden sm:inline">{glossLabel}</span>
-          </button>
+          <GlossLangPicker
+            lang={lang}
+            glossLang={glossLang}
+            onSelectGlossLang={onSelectGlossLang}
+            variant="stall"
+            buttonTestId="gloss-toggle"
+          />
 
           <button
             type="button"

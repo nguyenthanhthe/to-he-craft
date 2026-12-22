@@ -13,6 +13,7 @@ import type { PigmentId } from '@/atelier/engine/pigmentRecipes';
 import { getRecipeKey } from '@/atelier/engine/pigmentRecipes';
 
 export type GameLangId = 'en' | 'kr' | 'jp' | 'fr' | 'cn' | 'ru' | 'vi';
+export type GlossLang = 'off' | GameLangId;
 export type UiLocale = 'vi' | 'en';
 
 export interface WordEntry {
@@ -487,6 +488,64 @@ export function getMixedWord(lang: GameLangId, p1: PigmentId, p2: PigmentId): Wo
   if (key === 'cham+gac') return profile.mixes.purple;
   if (key === 'cham+rice') return profile.mixes.jade;
   return profile.dyes[p1 !== 'rice' ? p1 : p2];
+}
+
+interface LexiconGlossEntry {
+  native: string;
+  meaningVi: string;
+  meaningEn: string;
+}
+
+const LEXICON_INDEX: Record<GameLangId, Record<string, LexiconGlossEntry>> = (() => {
+  const index = {} as Record<GameLangId, Record<string, LexiconGlossEntry>>;
+  for (const langId of GAME_LANG_ORDER) {
+    const profile = GAME_LANG_PROFILES[langId];
+    const entries: Record<string, LexiconGlossEntry> = {};
+    const register = (item: LexiconGlossEntry & { audioKey: string }) => {
+      entries[item.audioKey] = {
+        native: item.native,
+        meaningVi: item.meaningVi,
+        meaningEn: item.meaningEn,
+      };
+    };
+    register(profile.orderGreeting);
+    register(profile.cheerLine);
+    for (const card of profile.handoverCards) register(card);
+    for (const dye of Object.values(profile.dyes)) register(dye);
+    for (const mix of Object.values(profile.mixes)) register(mix);
+    for (const base of Object.values(profile.bases)) register(base);
+    for (const acc of Object.values(profile.accessories)) register(acc);
+    index[langId] = entries;
+  }
+  return index;
+})();
+
+/**
+ * Pure 7-language gloss lookup derived from the 31 canonical `audioKey` entries
+ * across `GAME_LANG_PROFILES`.
+ *
+ * - Returns `''` when `glossLang === 'off'`, `glossLang === targetLang`, or the key is unknown.
+ * - Prefers `meaningVi` / `meaningEn` from `targetLang` when `glossLang` is `'vi'` or `'en'`.
+ * - Returns the corresponding `native` text from `GAME_LANG_PROFILES[glossLang]` for
+ *   `'kr'`, `'jp'`, `'fr'`, `'cn'`, and `'ru'`.
+ */
+export function getGlossText(
+  audioKey: string,
+  targetLang: GameLangId,
+  glossLang: GlossLang,
+): string {
+  if (!audioKey || glossLang === 'off' || glossLang === targetLang) {
+    return '';
+  }
+  if (glossLang === 'vi') {
+    const targetEntry = LEXICON_INDEX[targetLang]?.[audioKey];
+    return targetEntry?.meaningVi || LEXICON_INDEX.vi?.[audioKey]?.native || '';
+  }
+  if (glossLang === 'en') {
+    const targetEntry = LEXICON_INDEX[targetLang]?.[audioKey];
+    return targetEntry?.meaningEn || LEXICON_INDEX.en?.[audioKey]?.native || '';
+  }
+  return LEXICON_INDEX[glossLang]?.[audioKey]?.native || '';
 }
 
 /** Deterministic Wordle-style Daily Mystery Tò He Order seeded strictly by UTC calendar day (YYYY-MM-DD). */

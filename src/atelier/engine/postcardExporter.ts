@@ -12,7 +12,12 @@ import {
   renderIllustratedWorkbench,
 } from '@/game/engine/claySpriteRenderer';
 import { renderToHe3DSnapshot } from '@/game/engine/tohe3d/ToHe3DScene';
-import { GAME_LANG_PROFILES, getMixedWord, type GameLangId } from '@/game/data/lexicon';
+import {
+  GAME_LANG_PROFILES,
+  getGlossText,
+  getMixedWord,
+  type GameLangId,
+} from '@/game/data/lexicon';
 import { getUiStrings } from '@/game/data/uiStrings';
 import { getUiStringsV6 } from '@/game/data/uiStringsV6';
 import type { GlossLang } from '@/game/store/game-ui-store';
@@ -23,6 +28,7 @@ export interface PostcardPayload {
   titleEn: string;
   nativeLine: string;
   romanization: string;
+  greetingAudioKey?: string;
   glossVi: string;
   glossEn: string;
   culturalNote?: string;
@@ -45,7 +51,7 @@ const SHARE_TEXT: Record<GameLangId, string> = {
   vi: 'Tò He mình tự tay nặn tại Tò He Craft!',
 };
 
-interface PostcardLabels {
+export interface PostcardLabels {
   eyebrow: string;
   title: string;
   subtitle: string;
@@ -54,7 +60,7 @@ interface PostcardLabels {
   footer: string;
 }
 
-function resolvePostcardLabels(payload: PostcardPayload): PostcardLabels {
+export function resolvePostcardLabels(payload: PostcardPayload): PostcardLabels {
   const { dna } = payload;
   const p1 = getPigmentMeta(dna.p1);
   const p2 = getPigmentMeta(dna.p2);
@@ -87,24 +93,41 @@ function resolvePostcardLabels(payload: PostcardPayload): PostcardLabels {
   const acc = dna.accId !== 'none' ? prof.accessories[dna.accId] : null;
   const mixed = getMixedWord(lang, dna.p1, dna.p2);
 
-  const subtitle =
-    glossLang === 'vi' && lang !== 'vi'
-      ? payload.titleVi
-      : glossLang === 'en' && lang !== 'en'
-        ? payload.titleEn
-        : payload.culturalNote ?? '';
+  let subtitle = payload.culturalNote ?? '';
+  if (glossLang !== 'off' && glossLang !== lang) {
+    const glossProf = GAME_LANG_PROFILES[glossLang];
+    if (payload.greetingAudioKey && glossProf) {
+      const glossBase = glossProf.bases[dna.baseId];
+      const glossAcc = dna.accId !== 'none' ? glossProf.accessories[dna.accId] : null;
+      subtitle = glossAcc ? `${glossBase.native} · ${glossAcc.native}` : glossBase.native;
+    } else if (glossLang === 'vi' && payload.titleVi) {
+      subtitle = payload.titleVi;
+    } else if (glossLang === 'en' && payload.titleEn) {
+      subtitle = payload.titleEn;
+    } else if (glossProf) {
+      const glossBase = glossProf.bases[dna.baseId];
+      const glossAcc = dna.accId !== 'none' ? glossProf.accessories[dna.accId] : null;
+      subtitle = glossAcc ? `${glossBase.native} · ${glossAcc.native}` : glossBase.native;
+    }
+  }
+
+  let gloss = '';
+  if (glossLang !== 'off' && glossLang !== lang) {
+    if (payload.greetingAudioKey) {
+      gloss = getGlossText(payload.greetingAudioKey, lang, glossLang);
+    } else if (glossLang === 'vi') {
+      gloss = payload.glossVi;
+    } else if (glossLang === 'en') {
+      gloss = payload.glossEn;
+    }
+  }
 
   return {
     eyebrow: ui.villageEyebrow.toLocaleUpperCase(),
     title: acc ? `${base.native} · ${acc.native}` : base.native,
     subtitle,
     swatches: [prof.dyes[dna.p1].native, prof.dyes[dna.p2].native, mixed.native],
-    gloss:
-      glossLang === 'vi' && lang !== 'vi'
-        ? payload.glossVi
-        : glossLang === 'en' && lang !== 'en'
-          ? payload.glossEn
-          : '',
+    gloss,
     footer: `tohe-ulis.pages.dev · ${ui6.heritageFootnote}`,
   };
 }

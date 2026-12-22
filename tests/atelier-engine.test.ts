@@ -12,6 +12,7 @@ import {
   GAME_LANG_ORDER,
   GAME_LANG_PROFILES,
   getDailyOrder,
+  getGlossText,
   getMixedWord,
 } from '@/game/data/lexicon';
 import {
@@ -49,7 +50,13 @@ import { foldGain, mapVideoLandmarkToViewfinder } from '@/game/engine/foldMath';
 import { scoreSpokenMatch } from '@/game/audio/voiceCoach';
 import { getCulturalBridge } from '@/game/data/culturalBridges';
 import { getUiStrings, UI_STRINGS } from '@/game/data/uiStrings';
-import { getUiStringsV6, UI_STRINGS_V6 } from '@/game/data/uiStringsV6';
+import { formatGlossLabel, getUiStringsV6, UI_STRINGS_V6 } from '@/game/data/uiStringsV6';
+import {
+  VALID_GLOSS_LANGS,
+  isValidGlossLang,
+  useToHeGameStore,
+  type GlossLang,
+} from '@/game/store/game-ui-store';
 
 import {
   FOLK_PIGMENTS,
@@ -82,7 +89,7 @@ import {
   shouldAutoOpenSpotlight,
 } from '@/atelier/lib/spotlightLayout';
 import { createSafeWebStorage } from '@/atelier/store/atelier-store';
-import { wrapTextByWidth } from '@/atelier/engine/postcardExporter';
+import { resolvePostcardLabels, wrapTextByWidth } from '@/atelier/engine/postcardExporter';
 import {
   ACCESSORY_IDS,
   FOLK_BASE_IDS,
@@ -2631,4 +2638,191 @@ test('root layout stays store-free and each real entry point mounts StoreHydrato
       `src/app/${route}/layout.tsx must not add a second StoreHydrator mount`,
     );
   }
+});
+
+test('seven-language glosses: getGlossText resolves all 31 canonical keys across all 42 distinct language pairs', () => {
+  const enProfile = GAME_LANG_PROFILES.en;
+  const canonicalKeys = [
+    enProfile.orderGreeting.audioKey,
+    enProfile.cheerLine.audioKey,
+    ...enProfile.handoverCards.map((c) => c.audioKey),
+    ...Object.values(enProfile.dyes).map((w) => w.audioKey),
+    ...Object.values(enProfile.mixes).map((w) => w.audioKey),
+    ...Object.values(enProfile.bases).map((w) => w.audioKey),
+    ...Object.values(enProfile.accessories).map((w) => w.audioKey),
+  ];
+  assert.equal(new Set(canonicalKeys).size, 31, 'Expected 31 unique canonical audioKey entries');
+
+  let distinctPairs = 0;
+  for (const targetLang of GAME_LANG_ORDER) {
+    for (const key of canonicalKeys) {
+      assert.equal(getGlossText(key, targetLang, 'off'), '', `off must return empty for ${targetLang}:${key}`);
+      assert.equal(
+        getGlossText(key, targetLang, targetLang),
+        '',
+        `matching glossLang must return empty for ${targetLang}:${key}`,
+      );
+    }
+
+    for (const glossLang of GAME_LANG_ORDER) {
+      if (glossLang === targetLang) continue;
+      distinctPairs += 1;
+      for (const key of canonicalKeys) {
+        const gloss = getGlossText(key, targetLang, glossLang);
+        assert.ok(
+          gloss.trim().length > 0,
+          `Expected non-empty gloss for key=${key} target=${targetLang} gloss=${glossLang}`,
+        );
+      }
+    }
+  }
+  assert.equal(distinctPairs, 42, 'Expected 42 distinct (targetLang, glossLang) pairs');
+
+  // Verify VI/EN preference for meaningVi/meaningEn and native text for KR/JP/FR/CN/RU
+  assert.equal(getGlossText('base_carp', 'jp', 'kr'), GAME_LANG_PROFILES.kr.bases.carp.native);
+  assert.equal(getGlossText('base_carp', 'vi', 'fr'), GAME_LANG_PROFILES.fr.bases.carp.native);
+  assert.equal(getGlossText('greet_friendly', 'kr', 'vi'), GAME_LANG_PROFILES.kr.handoverCards[1].meaningVi);
+  assert.equal(getGlossText('greet_friendly', 'kr', 'en'), GAME_LANG_PROFILES.kr.handoverCards[1].meaningEn);
+  assert.equal(getGlossText('greet_friendly', 'jp', 'ru'), GAME_LANG_PROFILES.ru.handoverCards[1].native);
+  assert.equal(getGlossText('unknown_audio_key', 'jp', 'kr'), '');
+});
+
+test('seven-language glosses: store validates, cycles, and persists all 7 languages + greetingAudioKey', () => {
+  assert.deepEqual(VALID_GLOSS_LANGS, ['off', ...GAME_LANG_ORDER]);
+  for (const g of VALID_GLOSS_LANGS) {
+    assert.equal(isValidGlossLang(g), true);
+  }
+  assert.equal(isValidGlossLang('de'), false);
+  assert.equal(isValidGlossLang(''), false);
+  assert.equal(isValidGlossLang(null), false);
+
+  const store = useToHeGameStore.getState();
+  // Default is 'off'
+  store.setGlossLang('off');
+  assert.equal(useToHeGameStore.getState().glossLang, 'off');
+
+  // Setting each of the 7 languages works; invalid values are ignored
+  for (const lang of GAME_LANG_ORDER) {
+    useToHeGameStore.getState().setGlossLang(lang);
+    assert.equal(useToHeGameStore.getState().glossLang, lang);
+  }
+  useToHeGameStore.getState().setGlossLang('invalid' as GlossLang);
+  assert.equal(useToHeGameStore.getState().glossLang, 'vi');
+
+  // cycleGlossLang visits all 8 states and wraps back to 'off'
+  useToHeGameStore.getState().setGlossLang('off');
+  const visited: GlossLang[] = [];
+  for (let i = 0; i < VALID_GLOSS_LANGS.length; i += 1) {
+    useToHeGameStore.getState().cycleGlossLang();
+    visited.push(useToHeGameStore.getState().glossLang);
+  }
+  assert.deepEqual(visited, [...GAME_LANG_ORDER, 'off']);
+
+  // formatGlossLabel formats all 8 states across all 7 UI languages
+  for (const uiLang of GAME_LANG_ORDER) {
+    for (const g of VALID_GLOSS_LANGS) {
+      const label = formatGlossLabel(uiLang, g);
+      assert.ok(label.trim().length > 0, `Empty gloss label for ui=${uiLang} gloss=${g}`);
+      if (g !== 'off') {
+        assert.ok(label.includes(GAME_LANG_PROFILES[g].code), `Expected code in ${label}`);
+      }
+    }
+  }
+
+  // CollectedToHe persists greetingAudioKey
+  useToHeGameStore.getState().addCollectionItem({
+    dna: createDefaultDna({ baseId: 'phoenix', accId: 'lantern', p1: 'gac', p2: 'hoe', mix: 100 }),
+    lang: 'vi',
+    orderId: 'ord-phoenix-gold',
+    stars: 3,
+    nativeLine: GAME_LANG_PROFILES.vi.handoverCards[2].native,
+    phonetic: GAME_LANG_PROFILES.vi.handoverCards[2].phonetic,
+    greetingAudioKey: 'greet_respectful',
+    glossVi: GAME_LANG_PROFILES.vi.handoverCards[2].meaningVi,
+    glossEn: GAME_LANG_PROFILES.vi.handoverCards[2].meaningEn,
+  });
+  const saved = useToHeGameStore.getState().collection[0];
+  assert.equal(saved?.greetingAudioKey, 'greet_respectful');
+  useToHeGameStore.getState().setGlossLang('off');
+});
+
+test('seven-language glosses: resolvePostcardLabels supports all 7 languages and legacy saved items', () => {
+  const dna = createDefaultDna({ baseId: 'carp', accId: 'nonla', p1: 'gac', p2: 'hoe', mix: 100 });
+
+  // Modern payload with greetingAudioKey across all 7 gloss languages (target = vi)
+  for (const glossLang of GAME_LANG_ORDER) {
+    const labels = resolvePostcardLabels({
+      dna,
+      titleVi: 'Cá Chép · Nón Lá',
+      titleEn: 'Lucky Carp · Conical Hat',
+      nativeLine: GAME_LANG_PROFILES.vi.handoverCards[1].native,
+      romanization: GAME_LANG_PROFILES.vi.handoverCards[1].phonetic,
+      greetingAudioKey: 'greet_friendly',
+      glossVi: GAME_LANG_PROFILES.vi.handoverCards[1].meaningVi,
+      glossEn: GAME_LANG_PROFILES.vi.handoverCards[1].meaningEn,
+      culturalNote: 'Cultural Bridge Note',
+      locale: 'vi',
+      lang: 'vi',
+      glossLang,
+    });
+
+    if (glossLang === 'vi') {
+      assert.equal(labels.gloss, '', 'Matching glossLang must suppress greeting gloss');
+      assert.equal(labels.subtitle, 'Cultural Bridge Note');
+    } else {
+      const gp = GAME_LANG_PROFILES[glossLang];
+      assert.equal(
+        labels.subtitle,
+        `${gp.bases.carp.native} · ${gp.accessories.nonla.native}`,
+        `Subtitle must resolve from GAME_LANG_PROFILES[${glossLang}]`,
+      );
+      assert.equal(
+        labels.gloss,
+        getGlossText('greet_friendly', 'vi', glossLang),
+        `Greeting gloss must resolve via getGlossText for ${glossLang}`,
+      );
+      assert.ok(labels.gloss.length > 0);
+
+      // Verify wrapTextByWidth wraps both space-delimited and CJK glosses without overflow
+      const maxWidth = 180;
+      const wrapped = wrapTextByWidth(labels.gloss, maxWidth, 2, (s) => s.length * 10);
+      assert.ok(wrapped.length >= 1 && wrapped.length <= 2);
+      for (const line of wrapped) {
+        assert.ok(line.length * 10 <= maxWidth, `Line overflowed for ${glossLang}: "${line}"`);
+      }
+    }
+  }
+
+  // Legacy saved item without greetingAudioKey: no runtime errors & safe VI/EN fallback
+  const legacyBase = {
+    dna,
+    titleVi: 'Cá Chép Cổ · Nón Lá',
+    titleEn: 'Legacy Carp · Hat',
+    nativeLine: GAME_LANG_PROFILES.jp.handoverCards[1].native,
+    romanization: GAME_LANG_PROFILES.jp.handoverCards[1].phonetic,
+    glossVi: 'Legacy VI gloss',
+    glossEn: 'Legacy EN gloss',
+    culturalNote: 'Bridge',
+    locale: 'en' as const,
+    lang: 'jp' as const,
+  };
+
+  const legacyVi = resolvePostcardLabels({ ...legacyBase, glossLang: 'vi' });
+  assert.equal(legacyVi.subtitle, 'Cá Chép Cổ · Nón Lá');
+  assert.equal(legacyVi.gloss, 'Legacy VI gloss');
+
+  const legacyEn = resolvePostcardLabels({ ...legacyBase, glossLang: 'en' });
+  assert.equal(legacyEn.subtitle, 'Legacy Carp · Hat');
+  assert.equal(legacyEn.gloss, 'Legacy EN gloss');
+
+  const legacyFr = resolvePostcardLabels({ ...legacyBase, glossLang: 'fr' });
+  assert.equal(
+    legacyFr.subtitle,
+    `${GAME_LANG_PROFILES.fr.bases.carp.native} · ${GAME_LANG_PROFILES.fr.accessories.nonla.native}`,
+  );
+  assert.equal(legacyFr.gloss, '');
+
+  const legacyOff = resolvePostcardLabels({ ...legacyBase, glossLang: 'off' });
+  assert.equal(legacyOff.subtitle, 'Bridge');
+  assert.equal(legacyOff.gloss, '');
 });
