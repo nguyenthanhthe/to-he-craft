@@ -54,11 +54,24 @@ export function buildWorldAccessory3D(
     attachClayThickness(crownCap, 'thick');
     turban.add(crownCap);
 
-    // Golden front medallion ("chữ Thọ")
+    // Golden front medallion ("chữ Thọ") + framed rim & diagonal pleat folds
     const crest = new THREE.Mesh(new THREE.CylinderGeometry(hr * 0.22, hr * 0.22, 0.045, 20), mats.gold);
     crest.rotation.x = Math.PI * 0.5;
     crest.position.set(0, hr * 0.20, r * 0.96);
     turban.add(crest);
+
+    const crestRim = new THREE.Mesh(new THREE.TorusGeometry(hr * 0.23, 0.016, 8, 22), mats.gold);
+    crestRim.name = 'khandong-crest-rim';
+    crestRim.position.set(0, hr * 0.20, r * 0.98);
+    turban.add(crestRim);
+
+    for (const side of [-1, 1]) {
+      const pleat = new THREE.Mesh(new THREE.CapsuleGeometry(0.022, hr * 0.42, 6, 10), mats.gold);
+      pleat.name = 'khandong-pleat';
+      pleat.position.set(side * hr * 0.42, hr * 0.18, r * 0.88);
+      pleat.rotation.z = side * 0.58;
+      turban.add(pleat);
+    }
 
     root.add(turban);
   } else if (accId === 'quaithao') {
@@ -77,6 +90,15 @@ export function buildWorldAccessory3D(
     rim.position.y = hr * 0.04;
     hat.add(rim);
 
+    // Concentric woven palm-leaf top rings
+    for (const frac of [0.45, 0.78]) {
+      const ring = new THREE.Mesh(new THREE.TorusGeometry(brimR * frac, 0.014, 8, 32), mats.bamboo);
+      ring.name = 'quaithao-ring';
+      ring.rotation.x = Math.PI * 0.5;
+      ring.position.y = hr * 0.265;
+      hat.add(ring);
+    }
+
     // Crimson silk tassel cords ("quai thao") draping outside both cheeks
     for (const side of [-1, 1]) {
       const cordCurve = new THREE.CatmullRomCurve3([
@@ -87,6 +109,11 @@ export function buildWorldAccessory3D(
       const cord = new THREE.Mesh(new THREE.TubeGeometry(cordCurve, 14, 0.024, 8, false), mats.crimson);
       attachClayThickness(cord, 'thin');
       hat.add(cord);
+
+      const bead = new THREE.Mesh(new THREE.SphereGeometry(0.044, 10, 10), mats.gold);
+      bead.name = 'quaithao-bead';
+      bead.position.set(side * hr * 1.12, -hr * 0.90, hr * 0.22);
+      hat.add(bead);
 
       const tassel = new THREE.Mesh(new THREE.ConeGeometry(0.068, 0.20, 12), mats.crimson);
       tassel.position.set(side * hr * 1.12, -hr * 1.02, hr * 0.22);
@@ -112,12 +139,18 @@ export function buildWorldAccessory3D(
     attachClayThickness(ridge, 'medium');
     cap.add(ridge);
 
+    const trim = new THREE.Mesh(new THREE.TorusGeometry(hr * 0.86, 0.022, 8, 28), mats.gold);
+    trim.name = 'canhchuon-trim';
+    trim.rotation.x = Math.PI * 0.5;
+    trim.position.y = hr * 0.04;
+    cap.add(trim);
+
     const emblem = new THREE.Mesh(new THREE.OctahedronGeometry(hr * 0.16, 0), mats.gold);
     emblem.scale.set(1, 1.1, 0.4);
     emblem.position.set(0, hr * 0.30, hr * 0.84);
     cap.add(emblem);
 
-    // Twin symmetrical horizontal dragonfly wings
+    // Twin symmetrical horizontal dragonfly wings + gold mounting pins
     for (const side of [-1, 1]) {
       const wing = new THREE.Mesh(new THREE.SphereGeometry(hr * 0.55, 22, 16), mats.charcoal);
       wing.scale.set(1.55, 0.34, 0.16);
@@ -129,6 +162,11 @@ export function buildWorldAccessory3D(
       wingRim.scale.set(2.2, 0.52, 0.5);
       wingRim.position.set(side * hr * 1.38, hr * 0.28, -hr * 0.04);
       cap.add(wingRim);
+
+      const pin = new THREE.Mesh(new THREE.SphereGeometry(0.036, 10, 10), mats.gold);
+      pin.name = 'canhchuon-pin';
+      pin.position.set(side * hr * 0.86, hr * 0.28, -hr * 0.06);
+      cap.add(pin);
     }
 
     root.add(cap);
@@ -156,7 +194,19 @@ export function buildWorldAccessory3D(
     horn.rotation.x = 0.28;
     hood.add(horn);
 
+    // Sculpted festive lion forehead pom & golden brows
+    const pomNose = new THREE.Mesh(new THREE.SphereGeometry(hr * 0.14, 12, 10), mats.gold);
+    pomNose.name = 'mulan-pom';
+    pomNose.position.set(0, hr * 0.42, hr * 0.98);
+    hood.add(pomNose);
+
     for (const side of [-1, 1]) {
+      const brow = new THREE.Mesh(new THREE.CapsuleGeometry(hr * 0.07, hr * 0.26, 6, 10), mats.gold);
+      brow.name = 'mulan-brow';
+      brow.rotation.z = Math.PI * 0.5 - side * 0.24;
+      brow.position.set(side * hr * 0.42, hr * 0.54, hr * 0.88);
+      hood.add(brow);
+
       const ear = new THREE.Mesh(new THREE.SphereGeometry(hr * 0.22, 16, 14), mats.crimson);
       ear.position.set(side * hr * 0.88, hr * 0.66, hr * 0.06);
       attachClayThickness(ear, 'thin');
@@ -184,6 +234,17 @@ export function buildWorldAccessory3D(
       petal.rotation.z = -ang;
       attachClayThickness(petal, 'thin');
       halo.add(petal);
+
+      const ray = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.022, hr * 0.42, 8), mats.gold);
+      ray.name = 'lotushalo-ray';
+      ray.position.set(Math.sin(ang) * hr * 1.12, Math.cos(ang) * hr * 1.12, -0.02);
+      ray.rotation.z = -ang;
+      halo.add(ray);
+
+      const pearl = new THREE.Mesh(new THREE.SphereGeometry(0.032, 10, 10), mats.gold);
+      pearl.name = 'lotushalo-pearl';
+      pearl.position.set(Math.sin(ang) * hr * 1.38, Math.cos(ang) * hr * 1.38, 0.04);
+      halo.add(pearl);
     }
 
     root.add(halo);
@@ -203,12 +264,18 @@ export function buildWorldAccessory3D(
     attachClayThickness(crown, 'medium');
     gat.add(crown);
 
+    const topRim = new THREE.Mesh(new THREE.TorusGeometry(hr * 0.64, 0.018, 8, 24), mats.gold);
+    topRim.name = 'gat-top-rim';
+    topRim.rotation.x = Math.PI * 0.5;
+    topRim.position.y = hr * 0.95;
+    gat.add(topRim);
+
     const band = new THREE.Mesh(new THREE.TorusGeometry(hr * 0.72, 0.022, 10, 28), mats.gold);
     band.rotation.x = Math.PI * 0.5;
     band.position.y = hr * 0.12;
     gat.add(band);
 
-    // Amber bead chin strap (gaskkeun)
+    // Amber bead chin strap (gaskkeun) + crimson silk tassel
     for (const side of [-1, 1]) {
       for (let b = 0; b < 4; b += 1) {
         const bead = new THREE.Mesh(new THREE.SphereGeometry(0.032, 10, 10), mats.gold);
@@ -216,6 +283,11 @@ export function buildWorldAccessory3D(
         gat.add(bead);
       }
     }
+    const gatTassel = new THREE.Mesh(new THREE.ConeGeometry(0.046, 0.16, 10), mats.crimson);
+    gatTassel.name = 'gat-tassel';
+    gatTassel.position.set(0, -hr * 0.74, hr * 0.44);
+    attachClayThickness(gatTassel, 'thin');
+    gat.add(gatTassel);
 
     root.add(gat);
   } else if (accId === 'kabuto') {
@@ -241,6 +313,14 @@ export function buildWorldAccessory3D(
     attachClayThickness(shikoro, 'thin');
     kabuto.add(shikoro);
 
+    // Golden front visor brim (mabizashi) & crest rivet
+    const mabizashi = new THREE.Mesh(new THREE.TorusGeometry(hr * 0.98, 0.028, 8, 24, Math.PI * 0.72), mats.gold);
+    mabizashi.name = 'kabuto-mabizashi';
+    mabizashi.rotation.x = Math.PI * 0.5;
+    mabizashi.rotation.z = Math.PI * 0.14;
+    mabizashi.position.set(0, hr * 0.14, hr * 0.12);
+    kabuto.add(mabizashi);
+
     // Golden crescent horns (kuwagata)
     for (const side of [-1, 1]) {
       const crestCurve = new THREE.CatmullRomCurve3([
@@ -257,6 +337,11 @@ export function buildWorldAccessory3D(
     sunDisc.position.set(0, hr * 0.44, hr * 0.98);
     attachClayThickness(sunDisc, 'thin');
     kabuto.add(sunDisc);
+
+    const rivet = new THREE.Mesh(new THREE.SphereGeometry(0.032, 10, 10), mats.gold);
+    rivet.name = 'kabuto-rivet';
+    rivet.position.set(0, hr * 0.44, hr * 1.02);
+    kabuto.add(rivet);
 
     root.add(kabuto);
   } else if (accId === 'sombrero') {
@@ -286,12 +371,23 @@ export function buildWorldAccessory3D(
     attachClayThickness(band, 'thin');
     hat.add(band);
 
+    const crownCord = new THREE.Mesh(new THREE.TorusGeometry(hr * 0.62, 0.022, 8, 24), mats.gold);
+    crownCord.name = 'sombrero-cord';
+    crownCord.rotation.x = Math.PI * 0.5;
+    crownCord.position.y = hr * 0.42;
+    hat.add(crownCord);
+
     for (let i = 0; i < 12; i += 1) {
       const a = (i / 12) * Math.PI * 2;
       const pom = new THREE.Mesh(new THREE.SphereGeometry(0.042, 10, 10), i % 2 === 0 ? mats.gold : mats.crimson);
       pom.position.set(Math.cos(a) * brimR * 0.96, hr * 0.10, Math.sin(a) * brimR * 0.96);
       attachClayThickness(pom, 'thin');
       hat.add(pom);
+
+      const stitch = new THREE.Mesh(new THREE.SphereGeometry(0.024, 8, 8), mats.gold);
+      stitch.name = 'sombrero-stitch';
+      stitch.position.set(Math.cos(a + 0.26) * brimR * 0.72, hr * 0.03, Math.sin(a + 0.26) * brimR * 0.72);
+      hat.add(stitch);
     }
 
     root.add(hat);
@@ -335,6 +431,19 @@ export function buildWorldAccessory3D(
     uraeus.position.set(0, hr * 0.34, hr * 0.98);
     nemes.add(uraeus);
 
+    const cobraHood = new THREE.Mesh(new THREE.TorusGeometry(hr * 0.14, 0.022, 8, 18), mats.gold);
+    cobraHood.name = 'nemes-cobra-hood';
+    cobraHood.scale.set(1.1, 1.35, 0.6);
+    cobraHood.position.set(0, hr * 0.34, hr * 0.95);
+    nemes.add(cobraHood);
+
+    const tailQueue = new THREE.Mesh(new THREE.CapsuleGeometry(hr * 0.16, hr * 0.62, 8, 14), mats.navy);
+    tailQueue.name = 'nemes-tail';
+    tailQueue.position.set(0, -hr * 0.28, -hr * 0.92);
+    tailQueue.rotation.x = 0.22;
+    attachClayThickness(tailQueue, 'medium');
+    nemes.add(tailQueue);
+
     root.add(nemes);
   } else if (accId === 'marigold') {
     // Festive Indian Marigold floral garland crown ("Vòng Hoa Cúc Vạn Thọ")
@@ -354,12 +463,26 @@ export function buildWorldAccessory3D(
       attachClayThickness(bloom, 'thin');
       garland.add(bloom);
 
+      const stamen = new THREE.Mesh(new THREE.SphereGeometry(hr * 0.075, 10, 8), mats.gold);
+      stamen.name = 'marigold-stamen';
+      stamen.position.set(Math.cos(a) * (ringR * 1.08), hr * 0.14, Math.sin(a) * (ringR * 1.08));
+      garland.add(stamen);
+
       const leaf = new THREE.Mesh(new THREE.SphereGeometry(hr * 0.13, 12, 10), mats.jade);
       leaf.scale.set(1.3, 0.45, 0.7);
       leaf.position.set(Math.cos(a + 0.3) * (ringR * 1.06), hr * 0.02, Math.sin(a + 0.3) * (ringR * 1.06));
       leaf.rotation.y = -(a + 0.3);
       attachClayThickness(leaf, 'thin');
       garland.add(leaf);
+    }
+
+    for (const side of [-1, 1]) {
+      const ribbon = new THREE.Mesh(new THREE.CapsuleGeometry(0.022, hr * 0.48, 6, 10), mats.crimson);
+      ribbon.name = 'marigold-ribbon';
+      ribbon.position.set(side * hr * 0.24, -hr * 0.28, -ringR * 0.96);
+      ribbon.rotation.z = side * 0.18;
+      attachClayThickness(ribbon, 'thin');
+      garland.add(ribbon);
     }
 
     root.add(garland);
@@ -379,6 +502,17 @@ export function buildWorldAccessory3D(
       curl.position.set(side * hr * 0.24, hr * 0.16, hr * 0.94);
       curl.rotation.z = side * 0.45;
       circlet.add(curl);
+
+      // Twin phoenix-feather crest plumes sweeping behind the circlet
+      const plumeCurve = new THREE.CatmullRomCurve3([
+        new THREE.Vector3(side * hr * 0.20, hr * 0.12, -hr * 0.72),
+        new THREE.Vector3(side * hr * 0.58, hr * 0.78, -hr * 0.96),
+        new THREE.Vector3(side * hr * 0.88, hr * 1.24, -hr * 0.80),
+      ]);
+      const plume = new THREE.Mesh(new THREE.TubeGeometry(plumeCurve, 12, 0.026, 8, false), mats.crimson);
+      plume.name = 'kimco-plume';
+      attachClayThickness(plume, 'thin');
+      circlet.add(plume);
     }
 
     const gem = new THREE.Mesh(new THREE.SphereGeometry(hr * 0.14, 16, 14), mats.crimson);
@@ -410,11 +544,24 @@ export function buildWorldAccessory3D(
     attachClayThickness(headFace, 'thin');
     drum.add(headFace);
 
+    const centerDot = new THREE.Mesh(new THREE.CylinderGeometry(0.068, 0.068, 0.175, 18), mats.crimson);
+    centerDot.name = 'drum-center';
+    centerDot.rotation.x = Math.PI * 0.5;
+    centerDot.position.y = 0.16;
+    attachClayThickness(centerDot, 'thin');
+    drum.add(centerDot);
+
     const rim = new THREE.Mesh(new THREE.TorusGeometry(0.23, 0.025, 10, 26), mats.gold);
     rim.position.set(0, 0.16, 0.075);
     drum.add(rim);
 
     for (const side of [-1, 1]) {
+      const cord = new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.008, 0.18, 6), mats.gold);
+      cord.name = 'drum-cord';
+      cord.position.set(side * 0.27, 0.09, 0);
+      cord.rotation.z = side * 0.35;
+      drum.add(cord);
+
       const bead = new THREE.Mesh(new THREE.SphereGeometry(0.055, 14, 12), mats.accent);
       bead.position.set(side * 0.31, 0.02, 0);
       attachClayThickness(bead, 'thin');
@@ -432,6 +579,20 @@ export function buildWorldAccessory3D(
     const tube = new THREE.Mesh(new THREE.CylinderGeometry(0.042, 0.042, 1.05, 16), mats.bamboo);
     tube.rotation.z = Math.PI * 0.5;
     flute.add(tube);
+
+    // Authentic bamboo node rings & embouchure rim
+    for (const nx of [-0.36, 0.34]) {
+      const node = new THREE.Mesh(new THREE.TorusGeometry(0.046, 0.010, 8, 18), mats.gold);
+      node.name = 'flute-node';
+      node.rotation.y = Math.PI * 0.5;
+      node.position.x = nx;
+      flute.add(node);
+    }
+    const embouchure = new THREE.Mesh(new THREE.TorusGeometry(0.020, 0.006, 8, 14), mats.gold);
+    embouchure.name = 'flute-embouchure';
+    embouchure.rotation.x = Math.PI * 0.5;
+    embouchure.position.set(-0.42, 0.042, 0.01);
+    flute.add(embouchure);
 
     for (let i = -2; i <= 2; i += 1) {
       const hole = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.015, 0.02, 10), mats.charcoal);
@@ -470,12 +631,24 @@ export function buildWorldAccessory3D(
       plume.rotation.z = -angle * 0.65;
       attachClayThickness(plume, 'thin');
       crown.add(plume);
+
+      const ray = new THREE.Mesh(new THREE.ConeGeometry(0.024, hr * 0.24, 8), mats.gold);
+      ray.name = 'feathered-ray';
+      ray.position.set(Math.sin(angle) * hr * 0.96, hr * 0.32, Math.cos(angle) * hr * 0.22);
+      ray.rotation.z = -angle * 0.7;
+      crown.add(ray);
     }
 
     const sunDisc = new THREE.Mesh(new THREE.CylinderGeometry(hr * 0.22, hr * 0.22, 0.045, 18), mats.gold);
     sunDisc.rotation.x = Math.PI * 0.5;
     sunDisc.position.set(0, hr * 0.16, hr * 0.96);
     crown.add(sunDisc);
+
+    const centerGem = new THREE.Mesh(new THREE.SphereGeometry(hr * 0.10, 12, 10), mats.jade);
+    centerGem.name = 'feathered-gem';
+    centerGem.position.set(0, hr * 0.16, hr * 1.00);
+    attachClayThickness(centerGem, 'thin');
+    crown.add(centerGem);
 
     root.add(crown);
   }

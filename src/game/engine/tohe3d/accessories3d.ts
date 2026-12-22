@@ -270,6 +270,21 @@ export function buildAccessory3D(
       hat.add(rib);
     }
 
+    // Radial stitched bamboo palm-leaf spokes ("nan nón") & inner crown ring
+    for (let i = 0; i < 6; i += 1) {
+      const a = (i / 6) * Math.PI;
+      const spoke = new THREE.Mesh(new THREE.BoxGeometry(rimR * 1.92, 0.008, 0.012), mats.bamboo);
+      spoke.name = 'nonla-spoke';
+      spoke.position.set(0, coneH * 0.04, 0);
+      spoke.rotation.y = a;
+      hat.add(spoke);
+    }
+    const crownRing = new THREE.Mesh(new THREE.TorusGeometry(hr * 0.68, 0.018, 8, 24), mats.bamboo);
+    crownRing.name = 'nonla-crown-ring';
+    crownRing.rotation.x = Math.PI * 0.5;
+    crownRing.position.y = 0.06;
+    hat.add(crownRing);
+
     // Crimson silk top-knot ("chóp nón")
     const topKnot = new THREE.Mesh(new THREE.SphereGeometry(0.055, 14, 12), mats.crimson);
     topKnot.scale.set(1, 0.78, 1);
@@ -342,6 +357,20 @@ export function buildAccessory3D(
       crown.add(gem);
     }
 
+    // Traditional golden binyeo hairpin piercing the back & pearl garland trim
+    const binyeo = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, r * 3.1, 10), mats.gold);
+    binyeo.name = 'hanbok-binyeo';
+    binyeo.rotation.z = Math.PI * 0.5;
+    binyeo.position.set(0, h * 0.24, -r * 0.56);
+    crown.add(binyeo);
+    for (const side of [-1, 1]) {
+      const pearl = new THREE.Mesh(new THREE.SphereGeometry(0.036, 10, 10), mats.cream);
+      pearl.name = 'hanbok-pearl-trim';
+      pearl.position.set(side * r * 1.56, h * 0.24, -r * 0.56);
+      attachClayThickness(pearl, 'thin');
+      crown.add(pearl);
+    }
+
     // Twin flowing crimson silk ribbons draping behind the head
     for (const side of [-1, 1]) {
       const ribCurve = new THREE.CatmullRomCurve3([
@@ -375,6 +404,19 @@ export function buildAccessory3D(
     puff.position.set(-hr * 0.08, hr * 0.26, 0);
     beret.add(puff);
 
+    // Golden artist enamel pin & subtle folded welt seam
+    const badge = new THREE.Mesh(new THREE.CylinderGeometry(hr * 0.14, hr * 0.14, 0.032, 16), mats.gold);
+    badge.name = 'beret-badge';
+    badge.rotation.x = Math.PI * 0.42;
+    badge.position.set(hr * 0.48, hr * 0.24, hr * 0.86);
+    beret.add(badge);
+
+    const welt = new THREE.Mesh(new THREE.TorusGeometry(hr * 0.80, 0.018, 8, 26), mats.gold);
+    welt.name = 'beret-welt';
+    welt.rotation.x = Math.PI * 0.5;
+    welt.position.y = 0.06;
+    beret.add(welt);
+
     // Iconic curved French beret stem on top
     const stemCurve = new THREE.CatmullRomCurve3([
       new THREE.Vector3(-hr * 0.08, hr * 0.64, 0),
@@ -399,6 +441,12 @@ export function buildAccessory3D(
     dome.scale.set(1.04, 0.82, 1.02);
     dome.position.y = -hr * 0.08;
     hat.add(dome);
+
+    // Quilted crown seam ridge
+    const seam = new THREE.Mesh(new THREE.TorusGeometry(r * 0.96, 0.018, 8, 24, Math.PI), mats.gold);
+    seam.name = 'ushanka-seam';
+    seam.position.y = -hr * 0.06;
+    hat.add(seam);
 
     // Plush cream fur front cuff perched neatly above brows
     const cuff = new THREE.Mesh(new THREE.CapsuleGeometry(hr * 0.26, hr * 1.08, 10, 18), mats.fur);
@@ -433,6 +481,13 @@ export function buildAccessory3D(
       furLining.scale.set(0.45, 0.96, 0.96);
       furLining.position.set(-side * hr * 0.055, 0, 0.02);
       flapGroup.add(furLining);
+
+      // Braided earflap tie cord with bead tip
+      const cord = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.014, hr * 0.30, 8), mats.crimson);
+      cord.name = 'ushanka-cord';
+      cord.position.set(0, -hr * 0.46, 0.02);
+      attachClayThickness(cord, 'thin');
+      flapGroup.add(cord);
 
       hat.add(flapGroup);
     }
@@ -487,6 +542,18 @@ export function buildAccessory3D(
     sun.position.set(0, fanR * 0.64, 0.018);
     fan.add(sun);
 
+    // Golden outer arc rim & dangling crimson silk tassel from pivot
+    const fanRim = new THREE.Mesh(new THREE.TorusGeometry(fanR * 0.96, 0.014, 8, 28, totalSpan), mats.gold);
+    fanRim.name = 'sensu-rim';
+    fanRim.rotation.z = (Math.PI - totalSpan) * 0.5;
+    fan.add(fanRim);
+
+    const fanTassel = new THREE.Mesh(new THREE.ConeGeometry(0.042, 0.16, 10), mats.crimson);
+    fanTassel.name = 'sensu-tassel';
+    fanTassel.position.set(0, -0.14, 0.01);
+    attachClayThickness(fanTassel, 'thin');
+    fan.add(fanTassel);
+
     root.add(fan);
   } else if (accId === 'lantern') {
     // REAL curved miniature bamboo arm clamped straight onto the main bamboo skewer!
@@ -538,19 +605,31 @@ export function buildAccessory3D(
       lanternGroup.add(rib);
     }
 
-    // Gold top & bottom lantern caps
+    // Gold top & bottom lantern caps + hanging hoop ring
     const topCap = new THREE.Mesh(new THREE.CylinderGeometry(0.095, 0.105, 0.045, 16), mats.gold);
     topCap.position.y = 0.185;
     lanternGroup.add(topCap);
+
+    const hookRing = new THREE.Mesh(new THREE.TorusGeometry(0.036, 0.009, 8, 16), mats.gold);
+    hookRing.name = 'lantern-hook-ring';
+    hookRing.position.y = 0.225;
+    lanternGroup.add(hookRing);
 
     const botCap = new THREE.Mesh(new THREE.CylinderGeometry(0.105, 0.095, 0.045, 16), mats.gold);
     botCap.position.y = -0.185;
     lanternGroup.add(botCap);
 
-    // Hanging crimson silk tassel + gold bead
+    // Hanging crimson silk tassel + silk knot collar + gold bead
     const bead = new THREE.Mesh(new THREE.SphereGeometry(0.032, 10, 10), mats.gold);
     bead.position.y = -0.235;
     lanternGroup.add(bead);
+
+    const knot = new THREE.Mesh(new THREE.TorusGeometry(0.038, 0.012, 8, 16), mats.crimson);
+    knot.name = 'lantern-knot';
+    knot.rotation.x = Math.PI * 0.5;
+    knot.position.y = -0.265;
+    attachClayThickness(knot, 'thin');
+    lanternGroup.add(knot);
 
     const tassel = new THREE.Mesh(new THREE.ConeGeometry(0.048, 0.18, 12), mats.crimson);
     tassel.position.y = -0.34;
