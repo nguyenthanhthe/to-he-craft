@@ -1,63 +1,43 @@
-# Tò He Craft — Interactive Vietnamese Folk Clay & 7-Language Web Game
+# Tò He Studio — 3D Vietnamese Folk Rice-Dough Sculpting Game
 
 [![Play Live](https://img.shields.io/badge/Play%20Live-tohe--ulis.pages.dev-C93B2B?style=for-the-badge&logo=cloudflarepages&logoColor=white)](https://tohe-ulis.pages.dev)
 [![License: AGPL-3.0-only](https://img.shields.io/badge/License-AGPL--3.0--only-FDBA49?style=for-the-badge)](./LICENSE)
-[![Languages: 7](https://img.shields.io/badge/Languages-EN%20%7C%20KR%20%7C%20JP%20%7C%20FR%20%7C%20CN%20%7C%20RU%20%7C%20VI-2E7D4F?style=for-the-badge)](#7-languages-with-217-native-neural-voices)
-[![Mascots: 10](https://img.shields.io/badge/Sculpted%20Mascots-10%20Folk%20Figurines-8F2418?style=for-the-badge)](#10-hand-sculpted-folk-clay-mascots)
+[![3D Engine: Three.js](https://img.shields.io/badge/3D%20Workshop-Three.js%20WebGL-2E7D4F?style=for-the-badge)](#3d-clay-workshop)
+[![Figurines: 10](https://img.shields.io/badge/Sculpted%20Figurines-10%20Folk%20Mascots-8F2418?style=for-the-badge)](#10-hand-sculpted-3d-folk-figurines)
 
-> **Sculpt Vietnamese folk rice-dough figurines on a woven bamboo tray, blend 5 natural plant dyes, carve bamboo-comb patterns, toggle silk glaze shimmer, and play across 7 languages with 217 studio-mastered neural voice clips.**
+> **Knead natural plant dyes into soft rice dough, shape 10 traditional Vietnamese folk Tò He figurines in a live Three.js 3D workshop, carve bamboo-comb grooves, toggle silk glaze shimmer, and hand over your creation.**
 
 **Play instantly in any desktop or mobile browser — zero install, zero login:**
 **[https://tohe-ulis.pages.dev](https://tohe-ulis.pages.dev)**
 
-![Tò He Craft v6 Landing](docs/showcase/landing-v6.png)
-
 ---
 
-## Highlights (v6 Studio Release)
+## Highlights
 
-### 10 Hand-Sculpted Folk Clay Mascots
-Sculpt and dynamically dye 10 folk figurines mounted on bamboo skewers with traditional crimson *còi tò te* whistles, paired with 6 cultural props (*Nón Lá*, *Sensu Fan*, *French Beret*, *Hanbok Crown*, *Festival Lantern*, *Ushanka*) and toggleable **Clay Glaze Shimmer**:
+### 3D Clay Workshop
+- **Opening Craft Film (`CraftFilm`):** Optimized AVIF photographic intro sequence with responsive portrait/landscape framing, reduced-motion support, and instant click/keyboard skip.
+- **Real-Time Three.js PBR Bench (`GameBenchCanvas` + `ToHe3DStudio`):** Deformable marbled rice dough during kneading, guided 2-stroke shaping, interactive 360° turntable rotation, bamboo-comb 3D groove carving with undo, plumpness sculpting slider, ceramic glaze shimmer, and 3 festival lighting moods (*Morning*, *Golden Hour*, *Lantern Night*).
+- **Explicit WebGL Recovery:** Studio requires a real WebGL/Three.js context and gracefully pauses the challenge timer and surfaces retry controls if WebGL is unavailable or context is lost.
+- **Bilingual UI (`VI` / `EN`):** Switch cleanly between Vietnamese and English at any time.
 
-| Classic 6 Mascots | New in v6 (4 Folk Legends) |
-| :--- | :--- |
-| Lucky Carp (*Cá Chép*) · Lotus (*Hoa Sen*) · Dragon (*Rồng*) · Lucky Cat (*Mèo May Mắn*) · Dragonfly (*Chuồn Chuồn*) · Moon Rabbit (*Thỏ Ngọc*) | **Folk Phoenix** (*Phượng Hoàng*) · **Golden Buffalo** (*Trâu Vàng*) · **Chú Tễu** (*Folk Jester*) · **Monkey King** (*Tôn Ngộ Không*) |
+### 10 Hand-Sculpted 3D Folk Figurines
+Mounted on a bamboo skewer with a traditional crimson *còi tò te* whistle, customizable with 5 natural plant pigments (*Rice White*, *Gấc Red*, *Hoa Hòe Gold*, *Chàm Indigo*, *Nhọ Nồi Charcoal*), 4 clay expressions, and 6 cultural props (*Nón Lá*, *Sensu Fan*, *French Beret*, *Hanbok Crown*, *Festival Lantern*, *Ushanka*):
 
-![4 New Clay Mascots](docs/showcase/mascots-v6.png)
+- **Classic 6:** Lucky Carp (*Cá Chép*) · Lotus (*Hoa Sen*) · Dragon (*Rồng*) · Lucky Cat (*Mèo May Mắn*) · Dragonfly (*Chuồn Chuồn*) · Moon Rabbit (*Thỏ Ngọc*)
+- **Folk Legends:** Folk Phoenix (*Phượng Hoàng*) · Golden Buffalo (*Trâu Vàng*) · Chú Tễu (*Folk Jester*) · Monkey King (*Tôn Ngộ Không*)
 
-### 4 Playable Game Modes
-- **Village Orders (Story Mode):** Serve 7 international guests, decode their natural-dye + mascot + prop requests, unlock **7-language Cultural Bridge folklore cards**, and collect keepsake postcards.
-- **60s Festival Rush (Arcade Mode):** Beat a real 60-second clock with fast-serve combos (`×1` → `×4 FEVER!`) and persistent personal high scores.
-- **Daily Mystery Tò He:** A deterministic UTC daily folk order shared by all players worldwide, with daily completion stamps and streak tracking.
-- **Free Sculpt & Live Auditorium Stage Wall (`/stage`):** Create freely, take **MediaPipe Hand-Tracked AR Photo Booth** snapshots holding your figurine in your palm, export crisp PNG postcards, or plant your creation onto a real-time Cloudflare D1 Stage Wall.
-
-| 60s Festival Rush — Folk Phoenix (Desktop) | Mobile 60s Rush — Japanese (`孫悟空`) |
-| :---: | :---: |
-| ![Festival Rush Desktop](docs/showcase/rush-phoenix-v6.png) | ![Festival Rush Mobile](docs/showcase/mobile-rush-v6.png) |
-
-### 7 Languages with 217 Native Neural Voices
-Switch seamlessly between **English (`EN`)**, **Korean (`KR`)**, **Japanese (`JP`)**, **French (`FR`)**, **Chinese (`CN`)**, **Russian (`RU`)**, and **Vietnamese (`VI`)** with full 100%-localized UI (`AUTO / VI / EN` toggle), phonetic guides, and **217 pre-baked neural MP3 voice clips** played through a low-latency **Web Audio API** engine with pentatonic folk SFX.
-
-Browse every mascot, natural dye, prop, and greeting anytime in the built-in **7-Language Artisan Phrasebook & Audio Mastery Passport** (`31` words per language × `7` languages):
-
-| 7-Language Artisan Phrasebook | 5-Star Zero-PII GitHub Feedback |
-| :---: | :---: |
-| ![7-Language Phrasebook](docs/showcase/phrasebook-v6.png) | ![5-Star Feedback Modal](docs/showcase/feedback-v6.png) |
-
-### Built-in 5-Star Player Rating → GitHub Issues
-Players can rate Tò He Craft (1–5★) and report bugs, translation tweaks, audio feedback, or new mascot ideas directly from inside the game (`functions/api/feedback.js`):
-- **Zero login, zero personal data collected** (strict same-origin check, honeypot field, per-IP rate limit, automated zero-PII sanitizer).
-- Persists to **Cloudflare D1** and automatically opens a labeled issue (`user-feedback`, `cat:*`, `rating:1..5`) in [`nguyenthanhthe/to-he-craft/issues`](https://github.com/nguyenthanhthe/to-he-craft/issues) when `GITHUB_FEEDBACK_TOKEN` is configured, with a guaranteed one-click pre-filled GitHub Issue fallback.
+### 2 Studio Modes
+- **Challenge (60s):** Receive a two-dye folk order, knead the dough to readiness, sculpt and style the figurine, and hand it over with a warm greeting before the timer runs out.
+- **Free Mode:** Untimed sandbox workshop to experiment freely with pigments, shapes, expressions, accessories, comb carving, glaze, and lighting.
 
 ---
 
 ## Tech Stack
 
-- **Frontend:** Next.js 16 (App Router, static export `output: "export"`), React 19, TypeScript 5, Tailwind CSS 4, Framer Motion, Zustand
-- **2D Clay & Physics Engine:** HTML5 Canvas (`claySpriteRenderer.ts`, `figurineRenderer.ts`, spring-mass squash/stretch kneading, bamboo-comb groove carving, dynamic glaze shimmer)
-- **Audio Engine:** Pure Web Audio API (`soundEngine.ts`) decoding 217 static neural MP3 voice clips + pentatonic folk sound effects
-- **AR Hand Tracking:** `@mediapipe/tasks-vision` live webcam hand-landmark overlay (`PhotoBoothModal.tsx`)
-- **Edge Backend:** Cloudflare Pages Functions (`functions/api/wall.js`, `functions/api/feedback.js`, `functions/api/tts.js`) + Cloudflare D1
+- **Frontend:** Next.js 16 (App Router, static export `output: "export"`), React 19, TypeScript 5, Tailwind CSS 4, Framer Motion
+- **3D Sculpting Engine:** Three.js PBR WebGL (`src/game/engine/tohe3d/*`), spring-mass kneading physics (`src/atelier/engine/clayPhysics.ts`), deterministic figurine DNA (`src/atelier/engine/figurineDna.ts`), pigment blending (`src/atelier/engine/pigmentRecipes.ts`), and craft session state machine (`src/game/engine/craftSession.ts`, `src/game/engine/craftLoopEngine.ts`)
+- **Audio & Keepsakes:** Web Audio API folk SFX/BGM (`src/game/audio/soundEngine.ts`, `src/atelier/engine/folkAudio.ts`) and PNG postcard snapshot exporter (`src/atelier/engine/postcardExporter.ts`)
+- **Deployment:** Pure static export (`out/`) hosted on Cloudflare Pages (`wrangler.jsonc`), hardened with post-build secret scanning (`scripts/harden-out.mjs`)
 
 ---
 
@@ -75,24 +55,16 @@ Open [http://localhost:3000](http://localhost:3000).
 ### Verification Commands
 
 ```bash
-npm test            # 19 unit & integrity tests (DNA, 7-lang zero-leak i18n, audio/art assets, D1 wall & feedback API)
-npx tsc --noEmit    # Strict TypeScript check
-npm run lint        # ESLint + React Compiler hooks check
-npm run build:plain # Production static export into out/
-```
-
-### Enabling Automatic GitHub Issue Creation on Cloudflare Pages
-
-Create a **Fine-Grained Personal Access Token** on GitHub scoped strictly to **this repository only** with **`Issues: Read and write`** permission, then bind it as a Cloudflare Pages secret:
-
-```bash
-npx wrangler pages secret put GITHUB_FEEDBACK_TOKEN --project-name <your-pages-project>
+npm test                               # Studio, 3D bench contract, craft session & clay engine tests
+npx next typegen && npx tsc --noEmit   # Strict TypeScript check
+npm run lint                           # ESLint check
+npm run build                          # Production static export into out/ + secret scan
 ```
 
 ---
 
 ## Cultural Note & License
 
-Tò He Craft is lovingly inspired by traditional Vietnamese folk rice-dough figurine artistry (*nặn tò he*). It is an independent open-source software project created by **Nguyễn Thanh Thế** ([`@nguyenthanhthe`](https://github.com/nguyenthanhthe)).
+Tò He Studio is lovingly inspired by traditional Vietnamese folk rice-dough figurine artistry (*nặn tò he*). It is an independent open-source software project created by **Nguyễn Thanh Thế** ([`@nguyenthanhthe`](https://github.com/nguyenthanhthe)).
 
 Licensed under **[GNU Affero General Public License v3.0 (`AGPL-3.0-only`)](./LICENSE)**. See [NOTICE](./NOTICE) for attribution and network-deployment requirements.

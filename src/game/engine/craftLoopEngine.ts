@@ -23,7 +23,16 @@ import {
   type PolitenessTier,
 } from '@/atelier/engine/figurineDna';
 import { getRecipeKey, type PigmentId } from '@/atelier/engine/pigmentRecipes';
-import type { GameOrderPreset } from '@/game/data/lexicon';
+
+export interface GameOrderPreset {
+  id: string;
+  targetP1: PigmentId;
+  targetP2: PigmentId;
+  targetBase: FolkBaseId;
+  targetAcc: Exclude<AccessoryId, 'none'>;
+  role: 'peer' | 'elder';
+  targetTier: PolitenessTier;
+}
 
 export type CraftPhase = 'dye' | 'sculpt' | 'style' | 'serve';
 export type FestivalTimeOfDay = 'morning' | 'golden' | 'lantern';

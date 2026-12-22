@@ -16,7 +16,7 @@
  *    fallback success.
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ArrowUp, Hand, RotateCw, Sparkles, Volume2, Wand2 } from 'lucide-react';
+import { ArrowUp, Hand, RotateCw, Sparkles, Wand2 } from 'lucide-react';
 import {
   applyAutoKneadBurst,
   applyPointerImpulse,
@@ -65,20 +65,10 @@ import type {
   KneadMetrics,
   SculptChallengeState,
 } from '@/game/engine/craftLoopEngine';
-import type { GameLangId, WordEntry } from '@/game/data/lexicon';
-import { getUiStrings } from '@/game/data/uiStrings';
-import { getUiStringsV6 } from '@/game/data/uiStringsV6';
-import type { GlossLang } from '@/game/store/game-ui-store';
+import { STUDIO_COPY, type StudioLang } from '@/studio/copy';
 import { cn } from '@/lib/utils';
 
 type PropId = Exclude<AccessoryId, 'none'>;
-
-export interface FloatingWordCue {
-  id: number;
-  word: WordEntry;
-  lang: GameLangId;
-  accentHex?: string;
-}
 
 /** Accessory drag driven from the tray (client/viewport coordinates). */
 export interface AccDragState {
@@ -89,13 +79,12 @@ export interface AccDragState {
 }
 
 interface GameBenchCanvasProps {
-  sounds: Pick<typeof import('@/game/audio/soundEngine'), 'playGameSfx' | 'playNativeVoice' | 'unlockAndStartBgm'> | null;
+  sounds: Pick<typeof import('@/game/audio/soundEngine'), 'playGameSfx' | 'unlockAndStartBgm'> | null;
   normalizedFolds?: boolean;
   phase: CraftPhase;
   dyeReady: boolean;
   dna: FigurineDNA;
-  lang: GameLangId;
-  glossLang: GlossLang;
+  lang: StudioLang;
   timeOfDay: FestivalTimeOfDay;
   combActive: boolean;
   glaze?: boolean;
@@ -103,7 +92,6 @@ interface GameBenchCanvasProps {
   celebrationTick: number;
   popTick?: number;
   resetSimTick: number;
-  floatingWord: FloatingWordCue | null;
   mascotPicked?: boolean;
   sculptChallenge?: SculptChallengeState | null;
   onSculptStroke?: (accuracy01: number) => void;
@@ -133,7 +121,6 @@ export function GameBenchCanvas({
   dyeReady,
   dna,
   lang,
-  glossLang,
   timeOfDay,
   combActive,
   glaze = false,
@@ -141,7 +128,6 @@ export function GameBenchCanvas({
   celebrationTick,
   popTick = 0,
   resetSimTick,
-  floatingWord,
   mascotPicked = true,
   sculptChallenge = null,
   onSculptStroke,
@@ -157,8 +143,7 @@ export function GameBenchCanvas({
   onRendererStateChange,
   className,
 }: GameBenchCanvasProps) {
-  const ui = getUiStrings(lang);
-  const ui6 = getUiStringsV6(lang);
+  const benchCopy = STUDIO_COPY[lang].bench;
   const glCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const overlayCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -1041,45 +1026,6 @@ export function GameBenchCanvas({
         </button>
       )}
 
-      {/* Floating word bubble: target word + phonetic; meaning only per gloss setting */}
-      {floatingWord &&
-        (() => {
-          const gloss =
-            glossLang === 'vi' && floatingWord.lang !== 'vi'
-              ? floatingWord.word.meaningVi
-              : glossLang === 'en' && floatingWord.lang !== 'en'
-                ? floatingWord.word.meaningEn
-                : '';
-          return (
-            <button
-              key={floatingWord.id}
-              type="button"
-              onClick={() => {
-                sounds?.unlockAndStartBgm();
-                sounds?.playNativeVoice(floatingWord.lang, floatingWord.word.audioKey, floatingWord.word.native, {
-                  forceUnmute: true,
-                });
-              }}
-              className="word-popup-glow absolute left-2 top-2 z-20 inline-flex max-w-[70%] cursor-pointer items-center gap-1.5 rounded-full border border-[#DFD2B8] bg-[#FFFDF8]/96 px-2.5 py-1 text-left shadow-[0_3px_0_#CBB896] transition-transform active:translate-y-px sm:left-3 sm:top-3 sm:max-w-[54%] sm:gap-2 sm:px-3.5 sm:py-1.5"
-            >
-              <span
-                className="size-2.5 shrink-0 rounded-full ring-2 ring-white sm:size-3"
-                style={{ backgroundColor: floatingWord.accentHex ?? blend.hex }}
-              />
-              <span className="min-w-0 leading-tight">
-                <span className="block truncate font-serif text-xs font-bold text-[#1C140D] sm:text-sm">
-                  {floatingWord.word.native}
-                  {gloss && <span className="ml-1.5 font-sans text-[11px] font-medium text-[#5C4A38] sm:text-xs">— {gloss}</span>}
-                </span>
-                <span className="block truncate font-mono text-[9px] font-semibold text-[#916033] sm:text-[10px]">
-                  {floatingWord.word.phonetic}
-                </span>
-              </span>
-              <Volume2 className="size-3.5 shrink-0 text-[#C93B2B] sm:size-4" aria-hidden="true" />
-            </button>
-          );
-        })()}
-
       {/* Dye: kneading bar + Quick Knead assist */}
       {phase === 'dye' &&
         interactive &&
@@ -1089,7 +1035,7 @@ export function GameBenchCanvas({
               <span className="size-3 shrink-0 rounded-full border border-black/15" style={{ backgroundColor: blend.hex }} />
               <span className="font-mono font-extrabold tabular-nums text-[#C93B2B]">{displayMix}%</span>
               <Hand className="size-3.5 shrink-0 text-[#916033]" aria-hidden="true" />
-              <span className="truncate">{displayMix >= 80 ? ui.doughReadyHint : ui6.kneadSwirlCta}</span>
+              <span className="truncate">{displayMix >= 80 ? benchCopy.doughReadyHint : benchCopy.kneadSwirlCta}</span>
             </span>
             <button
               type="button"
@@ -1098,13 +1044,13 @@ export function GameBenchCanvas({
               className="teak-btn inline-flex min-h-10 shrink-0 items-center gap-1.5 rounded-xl px-3 text-xs font-bold"
             >
               <Wand2 className="size-4" aria-hidden="true" />
-              <span>{ui.quickKneadBtn}</span>
+              <span>{benchCopy.quickKneadBtn}</span>
             </button>
           </div>
         ) : (
           <div className={cn(pill, 'absolute bottom-2.5 left-1/2 z-20 max-w-[92%] -translate-x-1/2')}>
             <Sparkles className="size-3.5 shrink-0 text-[#D7A764]" aria-hidden="true" />
-            <span className="truncate">{ui.dyePrompt}</span>
+            <span className="truncate">{benchCopy.dyePrompt}</span>
           </div>
         ))}
 
@@ -1114,8 +1060,8 @@ export function GameBenchCanvas({
           <Hand className="size-3.5 shrink-0 text-[#916033]" aria-hidden="true" />
           <span className="truncate">
             {!mascotPicked
-              ? ui6.sculptPickMascotFirst
-              : `${ui6.sculptStepProgress(sculptChallenge?.stepIndex ?? 0, 2)} · ${ui6.sculptGestureHints[dna.baseId]}`}
+              ? benchCopy.sculptPickMascotFirst
+              : `${benchCopy.sculptStepProgress(sculptChallenge?.stepIndex ?? 0, 2)} · ${benchCopy.sculptGestureHints[dna.baseId]}`}
           </span>
         </div>
       )}
@@ -1124,15 +1070,15 @@ export function GameBenchCanvas({
       {phase === 'style' && interactive && dragAcc && !dragAcc.released && (
         <div className={cn(pill, 'absolute bottom-2.5 left-1/2 z-20 max-w-[92%] -translate-x-1/2')}>
           <Sparkles className="size-3.5 shrink-0 text-[#D7A764]" aria-hidden="true" />
-          <span className="truncate">{ui6.dropAccHere}</span>
+          <span className="truncate">{benchCopy.dropAccHere}</span>
         </div>
       )}
 
-      {/* Stage Express upward-flick hint */}
+      {/* Upward-flick hint */}
       {allowFlickToPlant && interactive && phase === 'style' && !combActive && !dragAcc && (
         <div className="pointer-events-none absolute bottom-2.5 left-1/2 z-20 inline-flex -translate-x-1/2 items-center gap-1.5 whitespace-nowrap rounded-full bg-[#C93B2B] px-3.5 py-1.5 text-xs font-bold text-white shadow-lg">
           <ArrowUp className="size-3.5 shrink-0 animate-bounce" aria-hidden="true" />
-          <span>{ui.flickUpHint}</span>
+          <span>{benchCopy.flickUpHint}</span>
         </div>
       )}
     </div>

@@ -14,7 +14,6 @@ import {
 import { CLAY_FACES, CULTURAL_ACCESSORIES, FOLK_BASES } from '@/atelier/data/atelierCatalog';
 import { FOLK_PIGMENTS } from '@/atelier/engine/pigmentRecipes';
 import { FESTIVAL_ORDERS } from '@/game/engine/craftLoopEngine';
-import { GAME_LANG_PROFILES } from '@/game/data/lexicon';
 
 const ORIGIN = 'https://tohe.example';
 
@@ -374,31 +373,11 @@ test('studio 3D contract: both modes require Three.js, surface recovery outside 
   assert.equal(film.includes('stitch-renderer-state'), false);
 });
 
-test('studio entry: default and unknown queries open Studio', () => {
+test('studio entry: all queries including former legacy params open Studio directly', () => {
   assert.deepEqual(resolveStudioEntry('', ORIGIN), { kind: 'studio' });
   assert.deepEqual(resolveStudioEntry('?foo=bar', ORIGIN), { kind: 'studio' });
-  assert.deepEqual(resolveStudioEntry('?pin=12345', ORIGIN), { kind: 'studio' });
-  assert.deepEqual(resolveStudioEntry('?wall=abc', ORIGIN), { kind: 'studio' });
-});
-
-test('studio entry: classroom pin keeps the /study handoff', () => {
-  assert.deepEqual(resolveStudioEntry('?pin=123456', ORIGIN), {
-    kind: 'pin',
-    href: 'https://tohe.example/study?pin=123456',
-  });
-  assert.deepEqual(resolveStudioEntry('?pin=12-34-56', `${ORIGIN}/`), {
-    kind: 'pin',
-    href: 'https://tohe.example/study?pin=123456',
-  });
-  assert.deepEqual(resolveStudioEntry('?pin=123456&wall=ABCDEF', ORIGIN), {
-    kind: 'pin',
-    href: 'https://tohe.example/study?pin=123456',
-  });
-});
-
-test('studio entry: wall code keeps the lazy Stage Express join', () => {
-  assert.deepEqual(resolveStudioEntry('?wall=ab12cd', ORIGIN), { kind: 'wall', wallCode: 'AB12CD' });
-  assert.deepEqual(resolveStudioEntry('?wall=ab-12-cd', ORIGIN), { kind: 'wall', wallCode: 'AB12CD' });
+  assert.deepEqual(resolveStudioEntry('?pin=123456', ORIGIN), { kind: 'studio' });
+  assert.deepEqual(resolveStudioEntry('?wall=AB12CD', ORIGIN), { kind: 'studio' });
 });
 
 function leafKeys(value: object, prefix = ''): string[] {
@@ -431,6 +410,11 @@ function allCopyStrings(copy: StudioCopy): string[] {
     copy.plumpnessLabel, copy.carve, copy.rotate, copy.glaze,
     copy.carveHint(1, 6), copy.rotateHint, copy.undoCarve, copy.handOver,
     copy.greetingPrompt, copy.greetingRetry,
+    ...copy.greetingCards.map((card) => card.label),
+    copy.bench.doughReadyHint, copy.bench.kneadSwirlCta, copy.bench.quickKneadBtn,
+    copy.bench.dyePrompt, copy.bench.sculptPickMascotFirst,
+    copy.bench.sculptStepProgress(1, 2), ...Object.values(copy.bench.sculptGestureHints),
+    copy.bench.dropAccHere, copy.bench.flickUpHint,
     copy.webglUnavailableTitle, copy.webglUnavailableBody,
     copy.webglLostTitle, copy.webglLostBody, copy.webglRetry,
   ];
@@ -473,11 +457,11 @@ test('studio catalog: all 10 shapes, faces, accessories, pigments and VI/EN gree
   }
   const challenge = FESTIVAL_ORDERS[0];
   for (const lang of STUDIO_LANGS) {
-    const profile = GAME_LANG_PROFILES[lang];
-    assert.equal(profile.handoverCards.length, 3);
-    assert.ok(profile.handoverCards.some((card) => card.tier === challenge.targetTier));
-    for (const card of profile.handoverCards) {
-      assert.ok(card.native.trim());
+    const cards = STUDIO_COPY[lang].greetingCards;
+    assert.equal(cards.length, 3);
+    assert.ok(cards.some((card) => card.tier === challenge.targetTier));
+    for (const card of cards) {
+      assert.ok(card.label.trim());
     }
   }
 });

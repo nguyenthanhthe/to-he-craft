@@ -1,5 +1,12 @@
+import type { FolkBaseId, PolitenessTier } from '@/atelier/engine/figurineDna';
+
 export const STUDIO_LANGS = ['vi', 'en'] as const;
 export type StudioLang = (typeof STUDIO_LANGS)[number];
+
+export interface StudioGreetingCard {
+  tier: PolitenessTier;
+  label: string;
+}
 
 export interface StudioRecipeParts {
   first: string;
@@ -56,6 +63,18 @@ export interface StudioCopy {
   handOver: string;
   greetingPrompt: string;
   greetingRetry: string;
+  greetingCards: readonly [StudioGreetingCard, StudioGreetingCard, StudioGreetingCard];
+  bench: {
+    doughReadyHint: string;
+    kneadSwirlCta: string;
+    quickKneadBtn: string;
+    dyePrompt: string;
+    sculptPickMascotFirst: string;
+    sculptStepProgress: (done: number, total: number) => string;
+    sculptGestureHints: Record<FolkBaseId, string>;
+    dropAccHere: string;
+    flickUpHint: string;
+  };
   webglUnavailableTitle: string;
   webglUnavailableBody: string;
   webglLostTitle: string;
@@ -115,6 +134,33 @@ export const STUDIO_COPY: Record<StudioLang, StudioCopy> = {
     handOver: 'Trao tặng',
     greetingPrompt: 'Bạn sẽ nói gì với người bạn?',
     greetingRetry: 'Hãy thử lời chào ấm áp hơn cho một người bạn.',
+    greetingCards: [
+      { tier: 'blunt', label: 'Cầm lấy đi!' },
+      { tier: 'friendly', label: 'Của bạn đây! Chúc bạn thật nhiều may mắn nhé!' },
+      { tier: 'respectful', label: 'Cháu kính biếu que Tò He thủ công ạ!' },
+    ],
+    bench: {
+      doughReadyHint: 'Bột mịn rồi!',
+      kneadSwirlCta: 'Xoay nhào bột',
+      quickKneadBtn: 'Nhào nhanh',
+      dyePrompt: 'Chạm 2 viên bột thảo mộc để pha màu:',
+      sculptPickMascotFirst: 'Chọn một linh vật bên dưới trước khi bắt đầu nặn nhé!',
+      sculptStepProgress: (done, total) => `Nét ${done}/${total}`,
+      sculptGestureHints: {
+        carp: 'Vuốt đuôi chẻ cong mềm, rồi uốn cong vây lưng cá chép',
+        lotus: 'Tách nhẹ cánh sen trái, rồi mở rộng cánh sen phải',
+        dragon: 'Vẽ đường cổ chữ S uyển chuyển, rồi dựng mào rồng',
+        cat: 'Véo nhọn tai trái, rồi nặn tiếp tai phải chú mèo',
+        dragonfly: 'Kéo rộng cánh trái mảnh mai, rồi cân xứng cánh phải',
+        rabbit: 'Vuốt cao đôi tai dài mềm mại của chú Thỏ Ngọc',
+        phoenix: 'Quét dài đuôi phượng rực rỡ, rồi dựng mào vương miện',
+        buffalo: 'Uốn cong sừng trái ra ngoài, rồi vuốt cân sừng phải',
+        teu: 'Vê tròn đôi má hóm hỉnh, rồi dựng chỏm tóc Chú Tễu',
+        monkey: 'Nặn vòng kim cô vàng óng, rồi uốn gậy như ý mây bay',
+      },
+      dropAccHere: 'Thả vào đây để gắn!',
+      flickUpHint: 'Vuốt lên để cắm vào Mẹt!',
+    },
     webglUnavailableTitle: 'Không thể mở xưởng 3D',
     webglUnavailableBody:
       'Studio cần WebGL/Three.js thật để nặn Tò He. Hãy bật tăng tốc phần cứng hoặc dùng trình duyệt hỗ trợ WebGL rồi thử lại.',
@@ -174,6 +220,33 @@ export const STUDIO_COPY: Record<StudioLang, StudioCopy> = {
     handOver: 'Hand over',
     greetingPrompt: 'What will you say to your friend?',
     greetingRetry: 'Try a warmer greeting for a friend.',
+    greetingCards: [
+      { tier: 'blunt', label: 'Take it. Next!' },
+      { tier: 'friendly', label: 'Here you go! Enjoy your lucky Tò He!' },
+      { tier: 'respectful', label: 'Please accept this handmade Tò He with my warm respects.' },
+    ],
+    bench: {
+      doughReadyHint: 'Silky dough ready!',
+      kneadSwirlCta: 'Swirl to Knead',
+      quickKneadBtn: 'Quick Knead',
+      dyePrompt: 'Tap 2 natural dyes to blend:',
+      sculptPickMascotFirst: 'Pick a mascot silhouette first to begin sculpting!',
+      sculptStepProgress: (done, total) => `Stroke ${done}/${total}`,
+      sculptGestureHints: {
+        carp: 'Pull the forked tail out, then arch the dorsal fin',
+        lotus: 'Spread the left petal, then sweep the right petal open',
+        dragon: 'Trace the S-curved neck, then lift the dragon crest',
+        cat: 'Pinch up the left ear, then shape the right pointed ear',
+        dragonfly: 'Stretch the left wing wide, then balance the right wing',
+        rabbit: 'Pull both long moon-rabbit ears gracefully upward',
+        phoenix: 'Sweep the flowing tail plumes, then lift the royal crest',
+        buffalo: 'Curve the left horn outward, then sweep the right horn',
+        teu: 'Round out the jolly cheeks, then raise the playful topknot',
+        monkey: 'Shape the golden headband, then swirl the cloud staff',
+      },
+      dropAccHere: 'Drop here to snap!',
+      flickUpHint: 'Flick up to plant on tray!',
+    },
     webglUnavailableTitle: '3D workshop unavailable',
     webglUnavailableBody:
       'Studio needs real WebGL/Three.js to shape Tò He. Enable hardware acceleration or use a WebGL-capable browser, then try again.',

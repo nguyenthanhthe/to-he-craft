@@ -11,9 +11,6 @@ import ts from 'typescript';
 
 const root = process.cwd();
 const testEntry = resolve(root, 'tests', 'atelier-engine.test.ts');
-const wallApiFile = resolve(root, 'functions', 'api', 'wall.js');
-const ttsApiFile = resolve(root, 'functions', 'api', 'tts.js');
-const telemetryApiFile = resolve(root, 'functions', 'api', 'telemetry.js');
 
 async function walkFiles(dir) {
   const entries = await readdir(dir, { withFileTypes: true });
@@ -59,14 +56,6 @@ const workDir = await mkdtemp(join(tmpdir(), 'tohe-atelier-tests-'));
 
 try {
   const rootFiles = [testEntry];
-  for (const apiFile of [wallApiFile, ttsApiFile, telemetryApiFile]) {
-    try {
-      await readFile(apiFile, 'utf8');
-      rootFiles.push(apiFile);
-    } catch {
-      // Optional API file
-    }
-  }
 
   const options = {
     target: ts.ScriptTarget.ES2022,
