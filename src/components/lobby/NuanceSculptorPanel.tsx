@@ -25,7 +25,7 @@ import {
   Volume2,
   Wand2,
 } from 'lucide-react';
-import { useRef, useState } from 'react';
+import { useRef, useState, type CSSProperties } from 'react';
 import type { FacultyTrackId } from '@/data/ulisMultilangData';
 import { TOHE_FIGURINES, TOHE_PIGMENT_STEPS } from '@/lib/artCatalog';
 import {
@@ -274,7 +274,7 @@ export function NuanceSculptorPanel({
                 maxLength={240}
                 placeholder="VD: Thầy ơi cho em lùi deadline báo cáo sang thứ Sáu được không ạ?"
                 aria-label="Nhập câu muốn nặn sắc thái"
-                className="min-h-11 w-full rounded-xl border border-[#CBD5E1] bg-white py-2.5 pl-3.5 pr-11 text-sm text-[#0F172A] placeholder:text-[#64748B] outline-none transition-colors focus:border-[#1D4ED8] focus:ring-2 focus:ring-[#1D4ED8]/20"
+                className="min-h-11 w-full rounded-xl border border-[var(--border-control)] bg-white py-2.5 pl-3.5 pr-11 text-sm text-[#0F172A] placeholder:text-[#64748B] outline-none transition-colors focus:border-[#1D4ED8] focus:ring-2 focus:ring-[#1D4ED8]/20"
               />
               <button
                 type="button"
@@ -368,8 +368,14 @@ export function NuanceSculptorPanel({
             value={tierIdx}
             onChange={(e) => handleTierSelect(Number(e.target.value))}
             aria-label="Kéo chọn mức độ trang trọng từ A2 đến C2"
-            style={{ accentColor: activePigment.hex }}
-            className="h-2.5 w-full cursor-pointer rounded-full bg-[#E2DFD5]"
+            style={
+              {
+                accentColor: activePigment.hex,
+                '--slider-accent': activePigment.hex,
+                '--slider-fill': `${(tierIdx / 4) * 100}%`,
+              } as CSSProperties
+            }
+            className="eq-volume-range nuance-pigment-range h-2.5 w-full cursor-pointer rounded-full bg-[var(--track-control)]"
           />
 
           <div className="grid grid-cols-5 gap-1.5">

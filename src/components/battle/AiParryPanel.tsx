@@ -423,7 +423,7 @@ export function AiParryPanel({
             }
           }}
           placeholder="Nhập câu phản hồi tự nhiên (Enter để gửi)..."
-          className="border-[#CBD5E1] bg-[#F7F5EE] focus:border-[#1D4ED8] focus:bg-white"
+          className="bg-[#F7F5EE] focus:border-[#1D4ED8] focus:bg-white"
         />
       </div>
 

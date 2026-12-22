@@ -480,8 +480,10 @@ export function Input({
     <input
       required={required}
       className={cn(
-        'min-h-11 w-full rounded-xl border border-[#CBD5E1] bg-white px-3.5 py-2.5 text-base text-[#0F172A] placeholder:text-[#64748B] outline-none transition-colors duration-150 focus:border-[#1D4ED8] focus:ring-2 focus:ring-[#1D4ED8]/20 sm:text-sm',
-        isInvalid && 'border-[#E11D48] focus:border-[#E11D48] focus:ring-[#E11D48]/20',
+        'min-h-11 w-full rounded-xl border bg-white px-3.5 py-2.5 text-base text-[#0F172A] placeholder:text-[#64748B] outline-none transition-colors duration-150 focus:ring-2 sm:text-sm',
+        isInvalid
+          ? 'border-[#E11D48] focus:border-[#E11D48] focus:ring-[#E11D48]/20'
+          : 'border-[var(--border-control)] focus:border-[#1D4ED8] focus:ring-[#1D4ED8]/20',
         className,
       )}
       {...props}
@@ -514,8 +516,10 @@ export function Textarea({
     <textarea
       required={required}
       className={cn(
-        'w-full resize-none rounded-xl border border-[#CBD5E1] bg-white px-3.5 py-2.5 text-base text-[#0F172A] placeholder:text-[#64748B] outline-none transition-colors duration-150 focus:border-[#1D4ED8] focus:ring-2 focus:ring-[#1D4ED8]/20 sm:text-sm',
-        isInvalid && 'border-[#E11D48] focus:border-[#E11D48] focus:ring-[#E11D48]/20',
+        'w-full resize-none rounded-xl border bg-white px-3.5 py-2.5 text-base text-[#0F172A] placeholder:text-[#64748B] outline-none transition-colors duration-150 focus:ring-2 sm:text-sm',
+        isInvalid
+          ? 'border-[#E11D48] focus:border-[#E11D48] focus:ring-[#E11D48]/20'
+          : 'border-[var(--border-control)] focus:border-[#1D4ED8] focus:ring-[#1D4ED8]/20',
         className,
       )}
       {...props}
@@ -549,8 +553,10 @@ export function Select({
     <select
       required={required}
       className={cn(
-        'min-h-11 w-full cursor-pointer rounded-xl border border-[#CBD5E1] bg-white px-3.5 py-2.5 text-base text-[#0F172A] outline-none transition-colors duration-150 focus:border-[#1D4ED8] focus:ring-2 focus:ring-[#1D4ED8]/20 sm:text-sm',
-        isInvalid && 'border-[#E11D48] focus:border-[#E11D48] focus:ring-[#E11D48]/20',
+        'min-h-11 w-full cursor-pointer rounded-xl border bg-white px-3.5 py-2.5 text-base text-[#0F172A] outline-none transition-colors duration-150 focus:ring-2 sm:text-sm',
+        isInvalid
+          ? 'border-[#E11D48] focus:border-[#E11D48] focus:ring-[#E11D48]/20'
+          : 'border-[var(--border-control)] focus:border-[#1D4ED8] focus:ring-[#1D4ED8]/20',
         className,
       )}
       {...props}

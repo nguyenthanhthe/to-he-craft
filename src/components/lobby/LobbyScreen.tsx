@@ -700,7 +700,7 @@ function FeedbackPulseCard({
           onChange={(e) => setComment(e.target.value)}
           placeholder="Góp ý 1 dòng (không bắt buộc)..."
           aria-label="Góp ý 1 dòng"
-          className="min-h-8 flex-1 rounded-lg border border-[#CBD5E1] bg-white px-2.5 py-1 text-xs text-[#0F172A] placeholder:text-[#64748B] outline-none focus:border-[#1D4ED8]"
+          className="min-h-8 flex-1 rounded-lg border border-[var(--border-control)] bg-white px-2.5 py-1 text-xs text-[#0F172A] placeholder:text-[#64748B] outline-none focus:border-[#1D4ED8] focus:ring-2 focus:ring-[#1D4ED8]/20"
         />
         {comment.trim().length > 0 && (
           <button

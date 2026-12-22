@@ -16,6 +16,8 @@
   --bg-elevated: #EFECE3;
   --border-subtle: #E2DFD5;
   --border-strong: #CBD5E1;
+  --border-control: #64748B;
+  --track-control: #767676;
   --text-primary: #0F172A;
   --text-secondary: #475569;
   --accent-primary: #1D4ED8;
@@ -427,9 +429,56 @@ p {
     appearance: none;
     -webkit-appearance: none;
     border-radius: 9999px;
-    background-color: var(--border-subtle);
+    background-color: var(--track-control);
     outline: 2px solid transparent;
     outline-offset: 2px;
+  }
+
+  .eq-volume-range::-webkit-slider-runnable-track {
+    border-radius: 9999px;
+    background-color: var(--track-control);
+  }
+
+  .eq-volume-range::-moz-range-track {
+    height: 100%;
+    border-radius: 9999px;
+    background-color: var(--track-control);
+  }
+
+  .nuance-pigment-range {
+    background-color: var(--track-control);
+    background-image: linear-gradient(
+      to right,
+      var(--slider-accent, var(--accent-primary)) 0%,
+      var(--slider-accent, var(--accent-primary)) var(--slider-fill, 0%),
+      var(--track-control) var(--slider-fill, 0%),
+      var(--track-control) 100%
+    );
+  }
+
+  .nuance-pigment-range::-webkit-slider-runnable-track {
+    border-radius: 9999px;
+    background-color: var(--track-control);
+    background-image: linear-gradient(
+      to right,
+      var(--slider-accent, var(--accent-primary)) 0%,
+      var(--slider-accent, var(--accent-primary)) var(--slider-fill, 0%),
+      var(--track-control) var(--slider-fill, 0%),
+      var(--track-control) 100%
+    );
+  }
+
+  .nuance-pigment-range::-moz-range-track {
+    height: 100%;
+    border-radius: 9999px;
+    background-color: var(--track-control);
+    background-image: linear-gradient(
+      to right,
+      var(--slider-accent, var(--accent-primary)) 0%,
+      var(--slider-accent, var(--accent-primary)) var(--slider-fill, 0%),
+      var(--track-control) var(--slider-fill, 0%),
+      var(--track-control) 100%
+    );
   }
 
   .eq-volume-range:focus-visible,
@@ -466,6 +515,14 @@ p {
     border: 2px solid #FFFFFF;
     box-shadow: 0 1px 2px rgba(15, 23, 42, 0.2);
     cursor: pointer;
+  }
+
+  .nuance-pigment-range::-webkit-slider-thumb {
+    background-color: var(--slider-accent, var(--accent-primary));
+  }
+
+  .nuance-pigment-range::-moz-range-thumb {
+    background-color: var(--slider-accent, var(--accent-primary));
   }
 
   /* ------------------------------------------------------------------

@@ -280,7 +280,7 @@ function SurveyWidget({
           value={comment}
           maxLength={220}
           onChange={(e) => setComment(e.target.value)}
-          className="border-[#CBD5E1] bg-[#F7F5EE] focus:bg-white"
+          className="bg-[#F7F5EE] focus:bg-white"
           placeholder="Điểm bạn thấy hữu ích nhất..."
         />
       </div>
