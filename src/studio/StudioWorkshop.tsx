@@ -5,15 +5,21 @@ import {
   ArrowLeft,
   BookOpen,
   Camera,
+  Check,
   ChevronDown,
   ChevronUp,
   Coins,
   Flame,
+  FlaskConical,
+  Play,
   RotateCcw,
   Share2,
   ShoppingBag,
   Sparkles,
+  Target,
+  Timer,
   Trash2,
+  Zap,
 } from 'lucide-react';
 import { GameBenchCanvas } from '@/game/components/GameBenchCanvas';
 import type { BenchRendererState } from '@/game/engine/benchRenderer';
@@ -58,6 +64,7 @@ import {
   getStudioFestivalMeta,
   type StudioFestivalId,
 } from './culturalCodex';
+import { OrderTargetPreview } from './OrderTargetPreview';
 import { StudioAudioToggle } from './StudioAudioToggle';
 import { StudioCodexModal } from './StudioCodexModal';
 import { StudioLangToggle } from './StudioLangToggle';
@@ -244,6 +251,14 @@ export default function StudioWorkshop({
       noticeTimerRef.current = null;
     }, durationMs);
   }, []);
+
+  const sessionStatus = session.mode === 'orders' ? session.status : 'free';
+
+  useEffect(() => {
+    if (typeof window !== 'undefined') {
+      window.scrollTo(0, 0);
+    }
+  }, [sessionStatus]);
 
   useEffect(() => () => {
     if (noticeTimerRef.current !== null) {
@@ -500,67 +515,132 @@ export default function StudioWorkshop({
       acc: nameOfAccessory(session.order.targetAcc),
     };
     const dailyIndex = getDailyMysteryOrderIndex(todayIso, FESTIVAL_ORDERS.length);
+    const modeIconFor = (id: ChallengeModeId) => {
+      switch (id) {
+        case 'festival_rush':
+          return <Zap size={16} aria-hidden="true" />;
+        case 'precision_trial':
+          return <Target size={16} aria-hidden="true" />;
+        case 'alchemy_sprint':
+          return <FlaskConical size={16} aria-hidden="true" />;
+        default:
+          return <Timer size={16} aria-hidden="true" />;
+      }
+    };
+    const stripDurationPrefix = (tagline: string) =>
+      tagline.replace(/^\d+\s*(?:s|giây)\s*·\s*/i, '');
+    const stripDurationSuffix = (name: string) =>
+      name.replace(/\s*·\s*\d+\s*(?:s|giây)$/i, '');
+
     return (
-      <section className="stitch-ticket">
+      <section className="stitch-ticket" aria-label={copy.briefingTitle}>
         <div className="stitch-ticket-top">
-          {back}
+          <div className="stitch-ticket-nav">{back}</div>
           <div className="stitch-head-right">
             {economyHud}
-            <StudioAudioToggle lang={lang} />
-            <StudioLangToggle lang={lang} onChange={onLangChange} />
+            <div className="stitch-utility-group">
+              <StudioAudioToggle lang={lang} />
+              <StudioLangToggle lang={lang} onChange={onLangChange} />
+            </div>
           </div>
         </div>
         {status === 'briefing' ? (
-          <>
-            <span className="stitch-order-pill">
-              {isDailyMystery
-                ? copy.dailyMysteryBadge
-                : copy.orderNumber((activeOrder.index % FESTIVAL_ORDERS.length) + 1, FESTIVAL_ORDERS.length)}
-            </span>
-            <h1>{copy.briefingTitle}</h1>
-            <strong>{recipe}</strong>
-            <p>{copy.briefingInstructions(parts)}</p>
-            <div
-              className="stitch-challenge-modes"
-              role="radiogroup"
-              aria-label={challengeUi.selectorLabel}
-            >
-              {CHALLENGE_MODES.map((m) => {
-                const active = challengeMode === m.id;
-                return (
-                  <button
-                    key={m.id}
-                    type="button"
-                    role="radio"
-                    aria-checked={active}
-                    className={active ? 'stitch-challenge-pill is-active' : 'stitch-challenge-pill'}
-                    onClick={() => resetBenchForOrder(activeOrder, isDailyMystery, m.id)}
-                  >
-                    <strong>{challengeUi.modeNames[m.id]}</strong>
-                    <small>{lang === 'vi' ? m.taglineVi : m.taglineEn}</small>
-                  </button>
-                );
-              })}
+          <div className="stitch-ticket-body">
+            <div className="stitch-ticket-header">
+              <span className="stitch-order-pill">
+                {isDailyMystery
+                  ? copy.dailyMysteryBadge
+                  : copy.orderNumber((activeOrder.index % FESTIVAL_ORDERS.length) + 1, FESTIVAL_ORDERS.length)}
+              </span>
+              <h1>{copy.briefingTitle}</h1>
             </div>
-            <p>{copy.briefingDuration(session.durationMs / 1000)}</p>
-            <button type="button" className="stitch-action" onClick={() => {
-              unlockAndStartBgm();
-              startOrder();
-            }}>{copy.ready}</button>
-            {!isDailyMystery && (
+
+            <OrderTargetPreview
+              baseId={session.order.targetBase}
+              accId={session.order.targetAcc}
+              recipeTitle={recipe}
+              firstPigment={{ label: parts.first, hex: hint.first.hex }}
+              secondPigment={{ label: parts.second, hex: hint.second.hex }}
+              blendPigment={{ label: parts.blend, hex: hint.blend.hex }}
+              instructions={copy.briefingInstructions(parts)}
+            />
+
+            <div className="stitch-mode-section">
+              <div className="stitch-mode-section-head">
+                <span className="stitch-mode-section-label">{challengeUi.selectorLabel}</span>
+                <span className="stitch-duration-chip">
+                  <Timer size={13} aria-hidden="true" />
+                  <span>{copy.briefingDuration(session.durationMs / 1000)}</span>
+                </span>
+              </div>
+              <div
+                className="stitch-challenge-modes"
+                role="radiogroup"
+                aria-label={challengeUi.selectorLabel}
+              >
+                {CHALLENGE_MODES.map((m) => {
+                  const active = challengeMode === m.id;
+                  const seconds = Math.round(m.durationMs / 1000);
+                  const rawTagline = lang === 'vi' ? m.taglineVi : m.taglineEn;
+                  return (
+                    <button
+                      key={m.id}
+                      type="button"
+                      role="radio"
+                      aria-checked={active}
+                      className={active ? 'stitch-challenge-pill is-active' : 'stitch-challenge-pill'}
+                      onClick={() => resetBenchForOrder(activeOrder, isDailyMystery, m.id)}
+                    >
+                      <span className="stitch-challenge-pill-top">
+                        <span className="stitch-challenge-icon">{modeIconFor(m.id)}</span>
+                        <span className="stitch-challenge-badges">
+                          <span className="stitch-challenge-time">{seconds}s</span>
+                          {active && (
+                            <span className="stitch-challenge-check" aria-hidden="true">
+                              <Check size={12} strokeWidth={3} />
+                            </span>
+                          )}
+                        </span>
+                      </span>
+                      <strong>{stripDurationSuffix(challengeUi.modeNames[m.id])}</strong>
+                      <small>{stripDurationPrefix(rawTagline)}</small>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="stitch-ticket-actions">
               <button
                 type="button"
-                className="stitch-daily-btn"
-                disabled={!dailyAvailable}
-                onClick={() => resetBenchForOrder(FESTIVAL_ORDERS[dailyIndex], true, challengeMode)}
+                className="stitch-action stitch-action-cta"
+                onClick={() => {
+                  unlockAndStartBgm();
+                  startOrder();
+                }}
               >
-                <Sparkles size={15} aria-hidden="true" />
-                <span>{dailyAvailable ? copy.dailyMysteryStart : copy.dailyMysteryDone}</span>
+                <Play size={17} aria-hidden="true" fill="currentColor" />
+                <span>{copy.ready}</span>
               </button>
-            )}
-          </>
+              {!isDailyMystery && (
+                <button
+                  type="button"
+                  className="stitch-daily-btn"
+                  disabled={!dailyAvailable}
+                  onClick={() => resetBenchForOrder(FESTIVAL_ORDERS[dailyIndex], true, challengeMode)}
+                >
+                  <span className="stitch-daily-icon" aria-hidden="true">
+                    <Sparkles size={16} />
+                  </span>
+                  <span className="stitch-daily-text">
+                    <strong>{dailyAvailable ? copy.dailyMysteryStart : copy.dailyMysteryDone}</strong>
+                  </span>
+                </button>
+              )}
+            </div>
+          </div>
         ) : (
-          <>
+          <div className="stitch-ticket-body">
             <h1>{result ? copy.deliveredTitle : copy.expiredTitle}</h1>
             {result && (
               <>
@@ -585,18 +665,24 @@ export default function StudioWorkshop({
                 <p>{result.stars === 3 ? copy.perfectMatch : copy.partialMatch(recipe, parts.blend)}</p>
               </>
             )}
-            <button type="button" className="stitch-action" onClick={() => {
-              unlockAndStartBgm();
-              if (status === 'expired') {
-                setSession((s) => advanceCraftSession(s, { type: 'retry' }));
-                setPhase(retryCraftPhase);
-                setRetryGreeting(false);
-              } else {
-                const nextSpec = getOrderAtCursor(economy.orderCursor);
-                resetBenchForOrder(nextSpec, false, challengeMode);
-              }
-            }}>{status === 'expired' ? copy.tryAgain : copy.nextOrder}</button>
-          </>
+            <button
+              type="button"
+              className="stitch-action stitch-action-cta"
+              onClick={() => {
+                unlockAndStartBgm();
+                if (status === 'expired') {
+                  setSession((s) => advanceCraftSession(s, { type: 'retry' }));
+                  setPhase(retryCraftPhase);
+                  setRetryGreeting(false);
+                } else {
+                  const nextSpec = getOrderAtCursor(economy.orderCursor);
+                  resetBenchForOrder(nextSpec, false, challengeMode);
+                }
+              }}
+            >
+              {status === 'expired' ? copy.tryAgain : copy.nextOrder}
+            </button>
+          </div>
         )}
         {shopModal}
       </section>
@@ -844,7 +930,7 @@ export default function StudioWorkshop({
           {economyHud}
           <button
             type="button"
-            className="stitch-shop-trigger"
+            className="stitch-shop-trigger stitch-codex-trigger"
             onClick={() => setCodexOpen(true)}
           >
             <BookOpen size={15} aria-hidden="true" />
