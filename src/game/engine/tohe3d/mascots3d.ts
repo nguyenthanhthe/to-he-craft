@@ -11,9 +11,15 @@ import type { FaceId, FolkBaseId } from '@/atelier/engine/figurineDna';
 import type { ClayMaterialSet } from './clayMaterials';
 import type { MascotSockets } from './accessories3d';
 
+export interface RigidEyeNode {
+  group: THREE.Group;
+  anchor: readonly [number, number, number];
+}
+
 export interface BuiltMascot3D {
   group: THREE.Group;
   sockets: MascotSockets;
+  rigidEyes: RigidEyeNode[];
 }
 
 interface FaceConfig {
@@ -27,9 +33,10 @@ interface FaceConfig {
   mouthZ?: number;
 }
 
-function addClayFace(parent: THREE.Group, faceId: FaceId, mats: ClayMaterialSet, cfg: FaceConfig): void {
+function addClayFace(parent: THREE.Group, faceId: FaceId, mats: ClayMaterialSet, cfg: FaceConfig): RigidEyeNode[] {
   const { eyeY, eyeZ, eyeSpread, eyeR, cheekY, cheekSpread, mouthY } = cfg;
   const mouthZ = cfg.mouthZ ?? eyeZ + 0.01;
+  const rigidEyes: RigidEyeNode[] = [];
 
   // Glossy black sesame eyes + live 3D expressions
   for (const side of [-1, 1]) {
@@ -43,18 +50,25 @@ function addClayFace(parent: THREE.Group, faceId: FaceId, mats: ClayMaterialSet,
       parent.add(wink);
     } else {
       const r = faceId === 'awe' ? eyeR * 1.24 : eyeR;
+      const anchor: readonly [number, number, number] = [side * eyeSpread, eyeY, eyeZ];
+      const eyeGroup = new THREE.Group();
+      eyeGroup.name = side < 0 ? 'sesame-eye-left' : 'sesame-eye-right';
+      eyeGroup.position.set(anchor[0], anchor[1], anchor[2]);
+
       const eye = new THREE.Mesh(new THREE.SphereGeometry(r, 16, 14), mats.eye);
       eye.scale.set(1, 1.06, 0.72);
-      eye.position.set(side * eyeSpread, eyeY, eyeZ);
-      parent.add(eye);
+      eyeGroup.add(eye);
 
       // Tiny bright white clay catchlight speck
       const glint = new THREE.Mesh(
         new THREE.SphereGeometry(r * 0.28, 8, 8),
         new THREE.MeshBasicMaterial({ color: '#FFFFFF' }),
       );
-      glint.position.set(side * eyeSpread - r * 0.28, eyeY + r * 0.32, eyeZ + r * 0.64);
-      parent.add(glint);
+      glint.position.set(-r * 0.28, r * 0.32, r * 0.64);
+      eyeGroup.add(glint);
+
+      enableShadows(eyeGroup);
+      rigidEyes.push({ group: eyeGroup, anchor });
     }
 
     if (faceId === 'proud') {
@@ -86,6 +100,8 @@ function addClayFace(parent: THREE.Group, faceId: FaceId, mats: ClayMaterialSet,
     smile.position.set(0, mouthY + smileR * 0.32, mouthZ);
     parent.add(smile);
   }
+
+  return rigidEyes;
 }
 
 function enableShadows(group: THREE.Group): void {
@@ -181,7 +197,7 @@ function buildCarp(faceId: FaceId, mats: ClayMaterialSet): BuiltMascot3D {
     g.add(new THREE.Mesh(new THREE.TubeGeometry(barbCurve, 8, 0.018, 6, false), mats.gold));
   }
 
-  addClayFace(g, faceId, mats, {
+  const rigidEyes = addClayFace(g, faceId, mats, {
     eyeY: 0.60,
     eyeZ: 0.35,
     eyeSpread: 0.21,
@@ -195,6 +211,7 @@ function buildCarp(faceId: FaceId, mats: ClayMaterialSet): BuiltMascot3D {
   enableShadows(g);
   return {
     group: g,
+    rigidEyes,
     sockets: {
       headPos: [0, 0.90, 0.0],
       headRadius: 0.40,
@@ -262,7 +279,7 @@ function buildLotus(faceId: FaceId, mats: ClayMaterialSet): BuiltMascot3D {
     g.add(seed);
   }
 
-  addClayFace(g, faceId, mats, {
+  const rigidEyes = addClayFace(g, faceId, mats, {
     eyeY: 0.30,
     eyeZ: 0.48,
     eyeSpread: 0.16,
@@ -276,6 +293,7 @@ function buildLotus(faceId: FaceId, mats: ClayMaterialSet): BuiltMascot3D {
   enableShadows(g);
   return {
     group: g,
+    rigidEyes,
     sockets: {
       headPos: [0, 0.64, 0.10],
       headRadius: 0.42,
@@ -362,7 +380,7 @@ function buildDragon(faceId: FaceId, mats: ClayMaterialSet): BuiltMascot3D {
     g.add(ridge);
   }
 
-  addClayFace(g, faceId, mats, {
+  const rigidEyes = addClayFace(g, faceId, mats, {
     eyeY: 0.66,
     eyeZ: 0.40,
     eyeSpread: 0.18,
@@ -376,6 +394,7 @@ function buildDragon(faceId: FaceId, mats: ClayMaterialSet): BuiltMascot3D {
   enableShadows(g);
   return {
     group: g,
+    rigidEyes,
     sockets: {
       headPos: [0, 0.94, 0.04],
       headRadius: 0.41,
@@ -466,7 +485,7 @@ function buildCat(faceId: FaceId, mats: ClayMaterialSet): BuiltMascot3D {
   nose.position.set(0, 0.55, 0.43);
   g.add(nose);
 
-  addClayFace(g, faceId, mats, {
+  const rigidEyes = addClayFace(g, faceId, mats, {
     eyeY: 0.63,
     eyeZ: 0.39,
     eyeSpread: 0.18,
@@ -480,6 +499,7 @@ function buildCat(faceId: FaceId, mats: ClayMaterialSet): BuiltMascot3D {
   enableShadows(g);
   return {
     group: g,
+    rigidEyes,
     sockets: {
       headPos: [0, 0.94, 0.02],
       headRadius: 0.44,
@@ -538,7 +558,7 @@ function buildDragonfly(faceId: FaceId, mats: ClayMaterialSet): BuiltMascot3D {
     g.add(loWing);
   }
 
-  addClayFace(g, faceId, mats, {
+  const rigidEyes = addClayFace(g, faceId, mats, {
     eyeY: 0.66,
     eyeZ: 0.34,
     eyeSpread: 0.19,
@@ -552,6 +572,7 @@ function buildDragonfly(faceId: FaceId, mats: ClayMaterialSet): BuiltMascot3D {
   enableShadows(g);
   return {
     group: g,
+    rigidEyes,
     sockets: {
       headPos: [0, 0.92, 0.04],
       headRadius: 0.38,
@@ -623,7 +644,7 @@ function buildRabbit(faceId: FaceId, mats: ClayMaterialSet): BuiltMascot3D {
   nose.position.set(0, 0.52, 0.41);
   g.add(nose);
 
-  addClayFace(g, faceId, mats, {
+  const rigidEyes = addClayFace(g, faceId, mats, {
     eyeY: 0.59,
     eyeZ: 0.37,
     eyeSpread: 0.17,
@@ -637,6 +658,7 @@ function buildRabbit(faceId: FaceId, mats: ClayMaterialSet): BuiltMascot3D {
   enableShadows(g);
   return {
     group: g,
+    rigidEyes,
     sockets: {
       headPos: [0, 0.90, 0.02],
       headRadius: 0.40,
@@ -713,7 +735,7 @@ function buildPhoenix(faceId: FaceId, mats: ClayMaterialSet): BuiltMascot3D {
     g.add(eyeSpot);
   }
 
-  addClayFace(g, faceId, mats, {
+  const rigidEyes = addClayFace(g, faceId, mats, {
     eyeY: 0.66,
     eyeZ: 0.35,
     eyeSpread: 0.16,
@@ -727,6 +749,7 @@ function buildPhoenix(faceId: FaceId, mats: ClayMaterialSet): BuiltMascot3D {
   enableShadows(g);
   return {
     group: g,
+    rigidEyes,
     sockets: {
       headPos: [0, 0.92, 0.04],
       headRadius: 0.36,
@@ -790,7 +813,7 @@ function buildBuffalo(faceId: FaceId, mats: ClayMaterialSet): BuiltMascot3D {
     g.add(ear);
   }
 
-  addClayFace(g, faceId, mats, {
+  const rigidEyes = addClayFace(g, faceId, mats, {
     eyeY: 0.62,
     eyeZ: 0.41,
     eyeSpread: 0.20,
@@ -804,6 +827,7 @@ function buildBuffalo(faceId: FaceId, mats: ClayMaterialSet): BuiltMascot3D {
   enableShadows(g);
   return {
     group: g,
+    rigidEyes,
     sockets: {
       headPos: [0, 0.90, 0.04],
       headRadius: 0.43,
@@ -869,7 +893,7 @@ function buildTeu(faceId: FaceId, mats: ClayMaterialSet): BuiltMascot3D {
     g.add(tie);
   }
 
-  addClayFace(g, faceId, mats, {
+  const rigidEyes = addClayFace(g, faceId, mats, {
     eyeY: 0.64,
     eyeZ: 0.39,
     eyeSpread: 0.17,
@@ -883,6 +907,7 @@ function buildTeu(faceId: FaceId, mats: ClayMaterialSet): BuiltMascot3D {
   enableShadows(g);
   return {
     group: g,
+    rigidEyes,
     sockets: {
       headPos: [0, 0.96, 0.02],
       headRadius: 0.42,
@@ -958,7 +983,7 @@ function buildMonkey(faceId: FaceId, mats: ClayMaterialSet): BuiltMascot3D {
     g.add(cap);
   }
 
-  addClayFace(g, faceId, mats, {
+  const rigidEyes = addClayFace(g, faceId, mats, {
     eyeY: 0.61,
     eyeZ: 0.38,
     eyeSpread: 0.15,
@@ -972,6 +997,7 @@ function buildMonkey(faceId: FaceId, mats: ClayMaterialSet): BuiltMascot3D {
   enableShadows(g);
   return {
     group: g,
+    rigidEyes,
     sockets: {
       headPos: [0, 0.92, 0.02],
       headRadius: 0.39,
