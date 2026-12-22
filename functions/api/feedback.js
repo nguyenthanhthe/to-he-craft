@@ -155,15 +155,26 @@ export function buildFeedbackIssue(data, repo = DEFAULT_REPO) {
 }
 
 function isSameOrigin(request) {
+  const secFetchSite = request.headers.get('sec-fetch-site');
+  if (secFetchSite !== null && secFetchSite.trim().toLowerCase() !== 'same-origin') {
+    return false;
+  }
   const origin = request.headers.get('origin');
-  if (!origin) return true;
+  if (!origin) return false;
   try {
     const reqUrl = new URL(request.url);
     const origUrl = new URL(origin);
-    return origUrl.host === reqUrl.host;
+    return origUrl.origin === reqUrl.origin && origUrl.origin !== 'null';
   } catch {
     return false;
   }
+}
+
+function isJsonContentType(request) {
+  const contentType = request.headers.get('content-type');
+  if (!contentType) return false;
+  const mediaType = contentType.split(';', 1)[0].trim().toLowerCase();
+  return mediaType === 'application/json';
 }
 
 function checkRateLimit(request) {
@@ -212,6 +223,9 @@ export async function onRequestPost(context) {
 
   if (!isSameOrigin(request)) {
     return json({ ok: false, error: 'forbidden-origin' }, 403);
+  }
+  if (!isJsonContentType(request)) {
+    return json({ ok: false, error: 'unsupported-media-type' }, 415);
   }
   if (!checkRateLimit(request)) {
     return json({ ok: false, error: 'rate-limited' }, 429);

@@ -1691,6 +1691,239 @@ test('test_v6_daily_order_ui6_zero_vn_leak_and_feedback_api', async () => {
   assert.ok(body.prefillIssueUrl.includes('nguyenthanhthe/to-he-craft/issues/new'));
 });
 
+test('test_feedback_api_strict_origin_and_content_type_checks', async () => {
+  const fb = await import('../functions/api/feedback.js');
+  const payload = JSON.stringify({
+    rating: 5,
+    category: 'ux',
+    lang: 'en',
+    message: 'Great folk clay feedback test',
+    website: '',
+    pagePath: '/',
+    viewport: '1280x800',
+  });
+
+  let githubCalls = 0;
+  let d1Writes = 0;
+  const mockDb = {
+    prepare(sql: string) {
+      return {
+        bind() {
+          return this;
+        },
+        async run() {
+          if (sql.includes('INSERT')) d1Writes += 1;
+          return { success: true };
+        },
+      };
+    },
+  };
+  const env = {
+    ROOMS: mockDb,
+    GITHUB_FEEDBACK_TOKEN: 'test-token',
+    GITHUB_FEEDBACK_REPO: 'nguyenthanhthe/to-he-craft',
+  };
+
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (async () => {
+    githubCalls += 1;
+    return new Response(
+      JSON.stringify({
+        number: 42,
+        html_url: 'https://github.com/nguyenthanhthe/to-he-craft/issues/42',
+      }),
+      { status: 201, headers: { 'Content-Type': 'application/json' } },
+    );
+  }) as typeof fetch;
+
+  try {
+    // 1. Missing Origin header -> 403
+    const missingOriginRes = await fb.onRequestPost({
+      request: new Request('https://app.example/api/feedback', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'cf-connecting-ip': '203.0.113.10' },
+        body: payload,
+      }),
+      env,
+    });
+    assert.equal(missingOriginRes.status, 403);
+    assert.deepEqual(await missingOriginRes.json(), { ok: false, error: 'forbidden-origin' });
+
+    // 2. Foreign Origin -> 403
+    const foreignOriginRes = await fb.onRequestPost({
+      request: new Request('https://app.example/api/feedback', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Origin: 'https://evil.example',
+          'cf-connecting-ip': '203.0.113.11',
+        },
+        body: payload,
+      }),
+      env,
+    });
+    assert.equal(foreignOriginRes.status, 403);
+
+    // 3. Scheme mismatch (http:// against https://) with text/plain -> 403
+    const schemeMismatchTextRes = await fb.onRequestPost({
+      request: new Request('https://app.example/api/feedback', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'text/plain',
+          Origin: 'http://app.example',
+          'cf-connecting-ip': '203.0.113.12',
+        },
+        body: payload,
+      }),
+      env,
+    });
+    assert.equal(schemeMismatchTextRes.status, 403);
+
+    // 4. Scheme mismatch (http:// against https://) with application/json -> 403
+    const schemeMismatchJsonRes = await fb.onRequestPost({
+      request: new Request('https://app.example/api/feedback', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Origin: 'http://app.example',
+          'cf-connecting-ip': '203.0.113.13',
+        },
+        body: payload,
+      }),
+      env,
+    });
+    assert.equal(schemeMismatchJsonRes.status, 403);
+
+    // 5. Port mismatch -> 403
+    const portMismatchRes = await fb.onRequestPost({
+      request: new Request('http://localhost:3000/api/feedback', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Origin: 'http://localhost:8788',
+          'cf-connecting-ip': '203.0.113.14',
+        },
+        body: payload,
+      }),
+      env,
+    });
+    assert.equal(portMismatchRes.status, 403);
+
+    // 6. Sec-Fetch-Site present and not same-origin -> 403 even if Origin matches
+    const badSecFetchRes = await fb.onRequestPost({
+      request: new Request('https://app.example/api/feedback', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Origin: 'https://app.example',
+          'Sec-Fetch-Site': 'cross-site',
+          'cf-connecting-ip': '203.0.113.15',
+        },
+        body: payload,
+      }),
+      env,
+    });
+    assert.equal(badSecFetchRes.status, 403);
+
+    // 7. Same-origin text/plain (CORS-simple) -> 415
+    const textPlainRes = await fb.onRequestPost({
+      request: new Request('https://app.example/api/feedback', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'text/plain; charset=utf-8',
+          Origin: 'https://app.example',
+          'Sec-Fetch-Site': 'same-origin',
+          'cf-connecting-ip': '203.0.113.16',
+        },
+        body: payload,
+      }),
+      env,
+    });
+    assert.equal(textPlainRes.status, 415);
+    assert.deepEqual(await textPlainRes.json(), { ok: false, error: 'unsupported-media-type' });
+
+    // 8. Same-origin missing Content-Type -> 415
+    const missingCtRes = await fb.onRequestPost({
+      request: new Request('https://app.example/api/feedback', {
+        method: 'POST',
+        headers: {
+          Origin: 'https://app.example',
+          'cf-connecting-ip': '203.0.113.17',
+        },
+        body: payload,
+      }),
+      env,
+    });
+    assert.equal(missingCtRes.status, 415);
+
+    // 9. Same-origin application/jsonp prefix trick -> 415
+    const jsonpCtRes = await fb.onRequestPost({
+      request: new Request('https://app.example/api/feedback', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/jsonp',
+          Origin: 'https://app.example',
+          'cf-connecting-ip': '203.0.113.18',
+        },
+        body: payload,
+      }),
+      env,
+    });
+    assert.equal(jsonpCtRes.status, 415);
+
+    // None of the rejected requests should have called GitHub API or written to D1
+    assert.equal(githubCalls, 0);
+    assert.equal(d1Writes, 0);
+
+    // 10. Valid same-origin application/json request (matching FeedbackModal.tsx) -> 200
+    const validHttpsRes = await fb.onRequestPost({
+      request: new Request('https://app.example/api/feedback', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+          Origin: 'https://app.example',
+          'Sec-Fetch-Site': 'same-origin',
+          'cf-connecting-ip': '203.0.113.19',
+        },
+        body: payload,
+      }),
+      env,
+    });
+    assert.equal(validHttpsRes.status, 200);
+    const validBody = (await validHttpsRes.json()) as {
+      ok: boolean;
+      delivered: boolean;
+      issueNumber: number | null;
+    };
+    assert.equal(validBody.ok, true);
+    assert.equal(validBody.delivered, true);
+    assert.equal(validBody.issueNumber, 42);
+    assert.equal(githubCalls, 1);
+    assert.equal(d1Writes, 1);
+
+    // 11. Valid local dev http://localhost request with charset parameter -> 200
+    const validLocalRes = await fb.onRequestPost({
+      request: new Request('http://localhost:3000/api/feedback', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json; charset=utf-8',
+          Origin: 'http://localhost:3000',
+          'Sec-Fetch-Site': 'same-origin',
+          'cf-connecting-ip': '203.0.113.20',
+        },
+        body: payload,
+      }),
+      env,
+    });
+    assert.equal(validLocalRes.status, 200);
+    assert.equal(githubCalls, 2);
+    assert.equal(d1Writes, 2);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
 test('test_guard_zero_legacy_village_name_repo_wide', () => {
   // Guard: the legacy village name must never return to shipped code, assets, or build scripts
   // (all 7 scripts: Latin with/without diacritics, JP katakana, KR hangul, CN simplified/traditional, RU cyrillic).
