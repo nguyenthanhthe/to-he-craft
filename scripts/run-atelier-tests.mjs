@@ -13,6 +13,7 @@ const root = process.cwd();
 const testEntries = [
   resolve(root, 'tests', 'atelier-engine.test.ts'),
   resolve(root, 'tests', 'studio-world.test.ts'),
+  resolve(root, 'tests', 'studio-economy.test.ts'),
 ];
 
 async function walkFiles(dir) {
@@ -98,6 +99,7 @@ try {
     const compiledTests = [
       join(workDir, 'tests', 'atelier-engine.test.js'),
       join(workDir, 'tests', 'studio-world.test.js'),
+      join(workDir, 'tests', 'studio-economy.test.js'),
     ];
     const result = spawnSync(process.execPath, ['--test', ...compiledTests], {
       cwd: root,
