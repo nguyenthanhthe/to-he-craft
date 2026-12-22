@@ -1,8 +1,51 @@
 import type { FolkBaseId, PolitenessTier } from '@/atelier/engine/figurineDna';
 import type { ClayPartChannel } from '@/game/engine/tohe3d/clayMaterials';
+import { EXTENDED_STUDIO_COPY } from './copyLocales';
 
-export const STUDIO_LANGS = ['vi', 'en'] as const;
+export const STUDIO_LANGS = [
+  'vi',
+  'en',
+  'ja',
+  'ko',
+  'zh',
+  'fr',
+  'es',
+  'de',
+  'th',
+  'id',
+  'pt',
+  'ar',
+] as const;
 export type StudioLang = (typeof STUDIO_LANGS)[number];
+
+export interface StudioLangMeta {
+  code: StudioLang;
+  nativeLabel: string;
+  dir: 'ltr' | 'rtl';
+}
+
+export const STUDIO_LANG_META: Record<StudioLang, StudioLangMeta> = {
+  vi: { code: 'vi', nativeLabel: 'Tiếng Việt', dir: 'ltr' },
+  en: { code: 'en', nativeLabel: 'English', dir: 'ltr' },
+  ja: { code: 'ja', nativeLabel: '日本語', dir: 'ltr' },
+  ko: { code: 'ko', nativeLabel: '한국어', dir: 'ltr' },
+  zh: { code: 'zh', nativeLabel: '中文', dir: 'ltr' },
+  fr: { code: 'fr', nativeLabel: 'Français', dir: 'ltr' },
+  es: { code: 'es', nativeLabel: 'Español', dir: 'ltr' },
+  de: { code: 'de', nativeLabel: 'Deutsch', dir: 'ltr' },
+  th: { code: 'th', nativeLabel: 'ไทย', dir: 'ltr' },
+  id: { code: 'id', nativeLabel: 'Bahasa Indonesia', dir: 'ltr' },
+  pt: { code: 'pt', nativeLabel: 'Português', dir: 'ltr' },
+  ar: { code: 'ar', nativeLabel: 'العربية', dir: 'rtl' },
+};
+
+export function isStudioLang(value: string): value is StudioLang {
+  return (STUDIO_LANGS as readonly string[]).includes(value);
+}
+
+export function getStudioLangDir(lang: StudioLang): 'ltr' | 'rtl' {
+  return STUDIO_LANG_META[lang].dir;
+}
 
 export interface StudioGreetingCard {
   tier: PolitenessTier;
@@ -419,4 +462,5 @@ export const STUDIO_COPY: Record<StudioLang, StudioCopy> = {
     craftYourOwn: 'Craft your own Tò He',
     remixInStudio: 'Remix on 3D bench',
   },
+  ...EXTENDED_STUDIO_COPY,
 };

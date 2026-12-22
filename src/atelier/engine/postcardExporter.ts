@@ -29,8 +29,18 @@ export interface PostcardPayload {
 
 /** Localized share-sheet copy. */
 const SHARE_TEXT: Record<StudioLang, string> = {
-  en: 'My handcrafted Tò He Studio figurine!',
   vi: 'Tò He mình tự tay nặn tại Tò He Studio!',
+  en: 'My handcrafted Tò He Studio figurine!',
+  ja: 'Tò He Studioで手作りした3D人形です！',
+  ko: 'Tò He Studio에서 직접 빚은 3D 인형이에요!',
+  zh: '我在 Tò He Studio 亲手捏制的 3D 泥塑作品！',
+  fr: 'Ma figurine Tò He façonnée à la main dans Tò He Studio !',
+  es: '¡Mi figura Tò He hecha a mano en Tò He Studio!',
+  de: 'Meine handgefertigte Tò He-Figur aus dem Tò He Studio!',
+  th: 'ตุ๊กตา Tò He ที่ฉันปั้นเองใน Tò He Studio!',
+  id: 'Figur Tò He buatanku sendiri di Tò He Studio!',
+  pt: 'Minha figura Tò He feita à mão no Tò He Studio!',
+  ar: 'مجسم Tò He الذي صنعته يدوياً في Tò He Studio!',
 };
 
 interface PostcardLabels {

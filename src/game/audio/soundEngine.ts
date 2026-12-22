@@ -1021,7 +1021,8 @@ export function playNativeVoice(
   const ctx = unlockContextSync();
   stopActiveVoice();
   const mySeq = voiceSeq;
-  const url = `/audio/voice/${lang}/${audioKey}.mp3`;
+  const voiceLocale = lang === 'vi' ? 'vi' : 'en';
+  const url = `/audio/voice/${voiceLocale}/${audioKey}.mp3`;
 
   if (!ctx || !voiceGain) {
     playHtmlVoiceFallback(url);
