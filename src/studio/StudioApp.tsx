@@ -4,8 +4,10 @@ import { createContext, useCallback, useContext, useEffect, useState } from 'rea
 import dynamic from 'next/dynamic';
 import { ArrowRight, Hand, Timer } from 'lucide-react';
 import type { CraftSession } from '@/game/engine/craftSession';
+import { ensureMobileAudioUnlock, hydrateGameAudioPrefs, unlockAndStartBgm } from '@/game/audio/soundEngine';
 import { CraftFilm } from './CraftFilm';
 import { STUDIO_COPY, type StudioLang } from './copy';
+import { StudioAudioToggle } from './StudioAudioToggle';
 import { StudioLangToggle } from './StudioLangToggle';
 
 const StudioLanguageContext = createContext<StudioLang>('vi');
@@ -32,6 +34,16 @@ export function StudioApp() {
     document.documentElement.lang = lang;
   }, [lang]);
 
+  useEffect(() => {
+    hydrateGameAudioPrefs();
+    ensureMobileAudioUnlock();
+  }, []);
+
+  const enterMode = useCallback((nextMode: CraftSession['mode']) => {
+    unlockAndStartBgm();
+    setScene(nextMode);
+  }, []);
+
   const copy = STUDIO_COPY[lang];
 
   if (scene === 'film') {
@@ -44,19 +56,20 @@ export function StudioApp() {
         <section className="stitch-modes" aria-labelledby="craft-title">
           <div className="stitch-modes-top">
             <StudioLangToggle lang={lang} onChange={setLang} />
+            <StudioAudioToggle lang={lang} />
           </div>
           <p className="stitch-eyebrow">{copy.studioBadge}</p>
           <h1 id="craft-title">{copy.title}</h1>
           <p className="stitch-tagline">{copy.tagline}</p>
           <div className="stitch-choices">
             <button type="button" aria-label={copy.challenge} aria-describedby="challenge-description"
-              onClick={() => setScene('orders')}>
+              onClick={() => enterMode('orders')}>
               <Timer aria-hidden="true" />
               <span>{copy.challenge}<small id="challenge-description">{copy.challengeDesc}</small></span>
               <ArrowRight aria-hidden="true" />
             </button>
             <button type="button" aria-label={copy.free} aria-describedby="free-description"
-              onClick={() => setScene('free')}>
+              onClick={() => enterMode('free')}>
               <Hand aria-hidden="true" />
               <span>{copy.free}<small id="free-description">{copy.freeDesc}</small></span>
               <ArrowRight aria-hidden="true" />

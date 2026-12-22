@@ -28,6 +28,10 @@ export interface StudioCopy {
   free: string;
   freeDesc: string;
   skipFilm: string;
+  soundOn: string;
+  soundOff: string;
+  soundOnShort: string;
+  soundOffShort: string;
   loadingWorkshop: string;
   backToModes: string;
   timerLabel: string;
@@ -93,6 +97,10 @@ export const STUDIO_COPY: Record<StudioLang, StudioCopy> = {
     free: 'Tự do',
     freeDesc: 'Sáng tạo theo nhịp của riêng bạn.',
     skipFilm: 'Bỏ qua đoạn mở đầu',
+    soundOn: 'Tắt nhạc nền và âm thanh',
+    soundOff: 'Bật nhạc nền và âm thanh',
+    soundOnShort: 'Nhạc',
+    soundOffShort: 'Tắt tiếng',
     loadingWorkshop: 'Đang mở xưởng…',
     backToModes: 'Chế độ',
     timerLabel: 'Thời gian còn lại',
@@ -179,6 +187,10 @@ export const STUDIO_COPY: Record<StudioLang, StudioCopy> = {
     free: 'Free',
     freeDesc: 'Create at your own pace.',
     skipFilm: 'Skip opening',
+    soundOn: 'Mute music and sound effects',
+    soundOff: 'Enable music and sound effects',
+    soundOnShort: 'Sound',
+    soundOffShort: 'Muted',
     loadingWorkshop: 'Opening the workshop…',
     backToModes: 'Modes',
     timerLabel: 'Time left',

@@ -16,8 +16,24 @@ import {
   advanceCraftSession, applyCraftRendererState, countdownMs, createChallengeSession, createFreeSession,
   editCraftGrooves, prepareCraftChallenge, retryCraftPhase, type CraftSession,
 } from '@/game/engine/craftSession';
+import {
+  playGameSfx,
+  startTactileDrag,
+  stopTactileDrag,
+  unlockAndStartBgm,
+  updateTactileDrag,
+} from '@/game/audio/soundEngine';
 import { STUDIO_COPY, type StudioLang } from './copy';
+import { StudioAudioToggle } from './StudioAudioToggle';
 import { StudioLangToggle } from './StudioLangToggle';
+
+const STUDIO_SOUNDS = {
+  playGameSfx,
+  unlockAndStartBgm,
+  startTactileDrag,
+  updateTactileDrag,
+  stopTactileDrag,
+};
 
 // One real festival order, isolated from the player's progression and album.
 const order = FESTIVAL_ORDERS[0];
@@ -137,7 +153,10 @@ export default function StudioWorkshop({ mode, onBack, lang, onLangChange }: Pro
       <section className="stitch-ticket">
         <div className="stitch-ticket-top">
           {back}
-          <StudioLangToggle lang={lang} onChange={onLangChange} />
+          <div className="stitch-head-right">
+            <StudioAudioToggle lang={lang} />
+            <StudioLangToggle lang={lang} onChange={onLangChange} />
+          </div>
         </div>
         {status === 'briefing' ? (
           <>
@@ -145,9 +164,10 @@ export default function StudioWorkshop({ mode, onBack, lang, onLangChange }: Pro
             <strong>{recipe}</strong>
             <p>{copy.briefingInstructions(parts)}</p>
             <p>{copy.briefingDuration(session.durationMs / 1000)}</p>
-            <button type="button" className="stitch-action" onClick={() =>
-              startOrder()
-            }>{copy.ready}</button>
+            <button type="button" className="stitch-action" onClick={() => {
+              unlockAndStartBgm();
+              startOrder();
+            }}>{copy.ready}</button>
           </>
         ) : (
           <>
@@ -159,6 +179,7 @@ export default function StudioWorkshop({ mode, onBack, lang, onLangChange }: Pro
               </>
             )}
             <button type="button" className="stitch-action" onClick={() => {
+              unlockAndStartBgm();
               if (status === 'expired') {
                 setSession((s) => advanceCraftSession(s, { type: 'retry' }));
                 setPhase(retryCraftPhase);
@@ -188,6 +209,7 @@ export default function StudioWorkshop({ mode, onBack, lang, onLangChange }: Pro
         {back}
         <h1>{free ? copy.freeBenchTitle : copy.challengeBenchTitle}</h1>
         <div className="stitch-head-right">
+          <StudioAudioToggle lang={lang} />
           <StudioLangToggle lang={lang} onChange={onLangChange} />
           {remaining !== null && (
             <span role="timer" aria-label={copy.timerLabel}>{Math.ceil(remaining / 1000)}s</span>
@@ -220,7 +242,7 @@ export default function StudioWorkshop({ mode, onBack, lang, onLangChange }: Pro
       <div className="stitch-workspace">
         <div className="stitch-tray">
           <GameBenchCanvas
-            sounds={null}
+            sounds={STUDIO_SOUNDS}
             normalizedFolds
             phase={phase}
             dyeReady

@@ -22,12 +22,64 @@
   pointer-events: none;
 }
 
+.stitch-frame-staged {
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.stitch-film-hud {
+  position: absolute;
+  left: 50%;
+  bottom: max(1rem, env(safe-area-inset-bottom, 0px) + 0.75rem);
+  transform: translateX(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 0.65rem;
+  padding: 0.35rem 0.85rem;
+  border-radius: 999px;
+  background: rgba(34, 18, 10, 0.56);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  color: #fff6e4;
+  font: 600 0.75rem/1 var(--font-sans), sans-serif;
+  letter-spacing: 0.04em;
+  pointer-events: none;
+  z-index: 3;
+}
+
+.stitch-film-dots {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+}
+
+.stitch-film-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: rgba(255, 246, 228, 0.38);
+  transition: width 240ms ease, background-color 240ms ease;
+}
+
+.stitch-film-dot.is-active {
+  width: 18px;
+  background: #f5b95b;
+}
+
+.stitch-film-skip-pill {
+  opacity: 0.92;
+}
+
 @media (orientation: portrait) {
   .stitch-frame[data-shot="1"] img { object-position: 18% 50%; }
+  .stitch-frame[data-shot="2"] img { object-position: 50% 46%; }
+  .stitch-frame[data-shot="3"] img { object-position: 50% 44%; }
+  .stitch-frame[data-shot="4"] img { object-position: 50% 48%; }
 }
 
 @media (prefers-reduced-motion: reduce) {
   .stitch-frame { transform: none !important; }
+  .stitch-film-dot { transition: none; }
 }
 
 .stitch-studio {
@@ -80,6 +132,8 @@
 .stitch-modes-top {
   display: flex;
   justify-content: center;
+  align-items: center;
+  gap: .5rem;
   margin-bottom: 1rem;
 }
 
@@ -169,6 +223,26 @@
   background: var(--red);
   color: var(--cream);
   box-shadow: 0 2px #6d2110;
+}
+
+.stitch-studio .stitch-audio-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: .35rem;
+  min-height: 38px;
+  padding: .25rem .75rem;
+  border-radius: 999px;
+  border: 1px solid #cbac76;
+  background: #f1dfba;
+  color: var(--ink);
+  font-weight: 700;
+  font-size: .78rem;
+}
+
+.stitch-studio .stitch-audio-toggle[aria-pressed="true"] {
+  background: #fff8e8;
+  border-color: #ae7540;
+  color: var(--red);
 }
 
 .stitch-ticket, .stitch-bench {
