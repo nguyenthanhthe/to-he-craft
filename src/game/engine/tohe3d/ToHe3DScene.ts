@@ -33,11 +33,38 @@ import {
   computeScaledAccessoryOffset,
   computeScaledAnchorPosition,
   computeScaledSocketRingPosition,
+  getCarveableClayMeshes,
   type MascotSockets,
   type Scale3D,
   type SkewerAssembly,
 } from './accessories3d';
 import { buildMascot3D, type RigidEyeNode } from './mascots3d';
+import { applyPlasticDoughStamp, DEFAULT_STAMP_RADIUS } from './doughPlasticity';
+import {
+  clampStudioDpr,
+  detectWebGLQualityTier,
+  resolveWebGLQualityProfile,
+  type WebGLQualityProfile,
+  type WebGLQualityTier,
+} from './webglQuality';
+
+export { applyPlasticDoughStamp } from './doughPlasticity';
+export {
+  clampStudioDpr,
+  detectWebGLQualityTier,
+  resolveWebGLQualityProfile,
+  type WebGLQualityProfile,
+  type WebGLQualityTier,
+};
+
+export interface ToHe3DStudioOptions {
+  /** Enable alpha compositing on the WebGL drawing buffer (default false for live opaque canvas). */
+  alpha?: boolean;
+  /** Preserve drawing buffer across frames (default false to avoid mobile framebuffer copies). */
+  preserveDrawingBuffer?: boolean;
+  /** Explicit quality tier override; defaults to runtime detection from viewport and pointer type. */
+  qualityTier?: WebGLQualityTier;
+}
 
 export interface DragPreview3D {
   accId: Exclude<AccessoryId, 'none'>;
@@ -100,7 +127,14 @@ export class ToHe3DStudio {
   private doughGroup: THREE.Group;
   private doughMesh: THREE.Mesh;
   private doughBasePos: Float32Array;
+  private doughPlasticPos: Float32Array;
   private doughBaseThickness: Float32Array;
+  private raycaster = new THREE.Raycaster();
+  private rayNdc = new THREE.Vector2();
+  private doughPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+  private doughPlaneUp = new THREE.Vector3(0, 1, 0);
+  private rayHitWorld = new THREE.Vector3();
+  private rayHitLocal = new THREE.Vector3();
   private doughMat: THREE.ShaderMaterial;
   private doughWhistleRings: THREE.Mesh[];
   private figurinePivot: THREE.Group;
@@ -115,6 +149,7 @@ export class ToHe3DStudio {
   private activeClayMats: ClayMaterialSet | null = null;
   private activeSkewer: SkewerAssembly | null = null;
   private activeSockets: MascotSockets | null = null;
+  private activeMascotGroup: THREE.Group | null = null;
   private activeAccessoryGroup: THREE.Group | null = null;
   private activeAccessoryId: AccessoryId = 'none';
   private activeRigidEyes: RigidEyeNode[] = [];
@@ -123,18 +158,25 @@ export class ToHe3DStudio {
   private lastModelKey = '';
   private lastAtmo: FestivalTimeOfDay | null = null;
   private bgTextures: Partial<Record<FestivalTimeOfDay, THREE.CanvasTexture>> = {};
+  private readonly qualityProfile: WebGLQualityProfile;
   private disposed = false;
 
-  constructor(canvas: HTMLCanvasElement) {
+  constructor(canvas: HTMLCanvasElement, options: ToHe3DStudioOptions = {}) {
+    const tier = options.qualityTier ?? detectWebGLQualityTier();
+    this.qualityProfile = resolveWebGLQualityProfile(tier);
+
     this.renderer = new THREE.WebGLRenderer({
       canvas,
-      antialias: true,
-      alpha: true,
-      preserveDrawingBuffer: true,
+      antialias: this.qualityProfile.antialias,
+      alpha: options.alpha ?? false,
+      preserveDrawingBuffer: options.preserveDrawingBuffer ?? false,
       powerPreference: 'high-performance',
     });
     this.renderer.shadowMap.enabled = true;
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.shadowMap.type =
+      this.qualityProfile.shadowFilter === 'pcf'
+        ? THREE.PCFShadowMap
+        : THREE.PCFSoftShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.08;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -152,7 +194,10 @@ export class ToHe3DStudio {
     this.keyLight = new THREE.DirectionalLight('#FFF5E0', 2.0);
     this.keyLight.position.set(-3.2, 5.4, 4.4);
     this.keyLight.castShadow = true;
-    this.keyLight.shadow.mapSize.set(1024, 1024);
+    this.keyLight.shadow.mapSize.set(
+      this.qualityProfile.shadowMapSize,
+      this.qualityProfile.shadowMapSize,
+    );
     this.keyLight.shadow.camera.near = 1;
     this.keyLight.shadow.camera.far = 16;
     this.keyLight.shadow.camera.left = -3.4;
@@ -196,7 +241,9 @@ export class ToHe3DStudio {
       posAttr.setXYZ(i, x * 1.12, flatY, z * 1.04);
     }
     doughGeo.computeVertexNormals();
+    doughGeo.computeBoundingSphere();
     this.doughBasePos = new Float32Array(posAttr.array);
+    this.doughPlasticPos = new Float32Array(this.doughBasePos);
     this.doughBaseThickness = initDoughThickness(doughGeo);
     this.doughMesh = new THREE.Mesh(doughGeo, this.doughMat);
     this.doughMesh.castShadow = true;
@@ -524,6 +571,12 @@ export class ToHe3DStudio {
     this.scene.background = this.getBackdropTexture(timeOfDay);
     this.scene.environment = getStudioEnvironmentTexture(timeOfDay);
     this.activeClayMats?.applyAtmosphere(timeOfDay);
+    this.clayBodyGroup.traverse((child) => {
+      const m = child as THREE.Mesh;
+      if (m.isMesh && !Array.isArray(m.material) && isClayShaderMaterial(m.material)) {
+        updateClayMaterialAtmosphere(m.material, timeOfDay);
+      }
+    });
     updateClayMaterialAtmosphere(this.doughMat, timeOfDay);
 
     if (timeOfDay === 'morning') {
@@ -574,7 +627,8 @@ export class ToHe3DStudio {
 
   private syncFigurineModel(dna: FigurineDNA, glaze: boolean): void {
     const groovesKey = dna.grooves.map((g) => g.join(',')).join(';');
-    const key = `${dna.baseId}|${dna.p1}|${dna.p2}|${dna.mix}|${dna.seed}|${dna.faceId}|${dna.accId}|${glaze ? 1 : 0}|${groovesKey}`;
+    const squashKey = dna.grooves.length > 0 ? dna.squash : 0;
+    const key = `${dna.baseId}|${dna.p1}|${dna.p2}|${dna.mix}|${dna.seed}|${dna.faceId}|${dna.accId}|${glaze ? 1 : 0}|${squashKey}|${groovesKey}`;
     if (key === this.lastModelKey) return;
     this.lastModelKey = key;
 
@@ -593,6 +647,7 @@ export class ToHe3DStudio {
       disposeObjectTree(c);
     }
     this.activeClayMats?.dispose();
+    this.activeMascotGroup = null;
     this.activeAccessoryGroup = null;
     this.activeAccessoryId = dna.accId;
     this.activeRigidEyes = [];
@@ -606,6 +661,12 @@ export class ToHe3DStudio {
 
     const mascot = buildMascot3D(dna.baseId, dna.faceId, mats);
     this.activeSockets = mascot.sockets;
+    this.activeMascotGroup = mascot.group;
+
+    if (dna.grooves.length > 0) {
+      buildCarvedGrooves3D(dna.grooves, mascot.group, { squash: dna.squash });
+    }
+
     this.clayBodyGroup.add(mascot.group);
     this.activeRigidEyes = mascot.rigidEyes;
     for (const eyeNode of mascot.rigidEyes) {
@@ -617,9 +678,6 @@ export class ToHe3DStudio {
       this.activeAccessoryGroup = acc;
       this.rigidPropsGroup.add(acc);
     }
-
-    const carved = buildCarvedGrooves3D(dna.grooves, mascot.sockets, mats);
-    this.clayBodyGroup.add(carved);
   }
 
   private syncDragPreview(preview: DragPreview3D | null, clayScale: Scale3D): void {
@@ -700,6 +758,31 @@ export class ToHe3DStudio {
     };
   }
 
+  /**
+   * Raycast a normalized [0..1] canvas drag segment against carveable clay meshes in `mascot.group`
+   * at the active turntable orientation so stray drags in empty air are ignored.
+   */
+  hitTestMascotStroke(nx0: number, ny0: number, nx1: number, ny1: number): boolean {
+    if (this.disposed || !this.activeMascotGroup) return false;
+    const clayMeshes = getCarveableClayMeshes(this.activeMascotGroup);
+    if (clayMeshes.length === 0) return false;
+
+    this.figurinePivot.updateMatrixWorld(true);
+    const ndc = new THREE.Vector2();
+    const samples = 5;
+    for (let i = 0; i <= samples; i += 1) {
+      const t = i / samples;
+      const nx = nx0 + (nx1 - nx0) * t;
+      const ny = ny0 + (ny1 - ny0) * t;
+      ndc.set(nx * 2 - 1, 1 - ny * 2);
+      this.raycaster.setFromCamera(ndc, this.camera);
+      if (this.raycaster.intersectObjects(clayMeshes, false).length > 0) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   /** Project whistle position to normalized [0..1] canvas coords for hit-testing whistle clicks. */
   getWhistleNormalized(phase: CraftPhase): { nx: number; ny: number } {
     this.figurinePivot.updateMatrixWorld(true);
@@ -710,14 +793,130 @@ export class ToHe3DStudio {
     return { nx: (wp.x + 1) * 0.5, ny: (1 - wp.y) * 0.5 };
   }
 
+  getQualityProfile(): WebGLQualityProfile {
+    return this.qualityProfile;
+  }
+
+  isContextLost(): boolean {
+    if (this.disposed) return true;
+    return this.renderer.getContext().isContextLost();
+  }
+
   resize(widthCss: number, heightCss: number, dpr: number): void {
     if (this.disposed) return;
     const w = Math.max(1, Math.round(widthCss));
     const h = Math.max(1, Math.round(heightCss));
-    this.renderer.setPixelRatio(Math.min(2, Math.max(1, dpr)));
+    this.renderer.setPixelRatio(clampStudioDpr(dpr, this.qualityProfile));
     this.renderer.setSize(w, h, false);
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
+  }
+
+  /**
+   * Capture a live canvas snapshot on demand. Performs one synchronous render
+   * immediately before 2D canvas readback so snapshots remain non-blank with
+   * `preserveDrawingBuffer: false`.
+   */
+  captureSnapshotDataUrl(
+    maxSize = 512,
+    mimeType = 'image/webp',
+    quality = 0.86,
+  ): string | null {
+    if (this.disposed || typeof document === 'undefined') return null;
+    if (this.renderer.getContext().isContextLost()) return null;
+    this.renderer.render(this.scene, this.camera);
+    const src = this.renderer.domElement;
+    if (src.width === 0 || src.height === 0) return null;
+    const scale = Math.min(1, maxSize / Math.max(src.width, src.height));
+    const outW = Math.max(1, Math.round(src.width * scale));
+    const outH = Math.max(1, Math.round(src.height * scale));
+    const out = document.createElement('canvas');
+    out.width = outW;
+    out.height = outH;
+    const ctx = out.getContext('2d');
+    if (!ctx) return null;
+    ctx.drawImage(src, 0, 0, outW, outH);
+    const url = out.toDataURL(mimeType, quality);
+    if (url && url !== 'data:,') return url;
+    return out.toDataURL('image/png');
+  }
+
+  /**
+   * Raycast a WebGL NDC coordinate onto the Phase 1 3D dough mesh and stamp a persistent
+   * plastic impression into `doughPlasticPos`. Falls back to intersecting the dough's
+   * horizontal plane (clamped to the mound rim) when fast drags overshoot the mesh silhouette.
+   */
+  stampDoughImpression(
+    ndcX: number,
+    ndcY: number,
+    strength: number,
+    radius = DEFAULT_STAMP_RADIUS,
+  ): boolean {
+    if (this.disposed) return false;
+    if (
+      !Number.isFinite(ndcX) ||
+      !Number.isFinite(ndcY) ||
+      !Number.isFinite(strength) ||
+      strength <= 0
+    ) {
+      return false;
+    }
+
+    const clampedX = Math.max(-1.5, Math.min(1.5, ndcX));
+    const clampedY = Math.max(-1.5, Math.min(1.5, ndcY));
+    this.camera.updateMatrixWorld();
+    this.doughGroup.updateMatrixWorld(true);
+    this.rayNdc.set(clampedX, clampedY);
+    this.raycaster.setFromCamera(this.rayNdc, this.camera);
+
+    const hits = this.raycaster.intersectObject(this.doughMesh, false);
+    if (hits.length > 0) {
+      this.rayHitLocal.copy(hits[0].point);
+      this.doughMesh.worldToLocal(this.rayHitLocal);
+    } else {
+      this.doughMesh.getWorldPosition(this.rayHitWorld);
+      this.doughPlane.setFromNormalAndCoplanarPoint(this.doughPlaneUp, this.rayHitWorld);
+      const planeHit = this.raycaster.ray.intersectPlane(this.doughPlane, this.rayHitWorld);
+      if (!planeHit) return false;
+      this.rayHitLocal.copy(this.rayHitWorld);
+      this.doughMesh.worldToLocal(this.rayHitLocal);
+
+      // Clamp fallback plane hit to dough rim so fast off-edge drags never produce wild offsets
+      const xzDist = Math.hypot(this.rayHitLocal.x, this.rayHitLocal.z);
+      const maxRim = 1.05;
+      if (xzDist > maxRim) {
+        const s = maxRim / xzDist;
+        this.rayHitLocal.x *= s;
+        this.rayHitLocal.z *= s;
+      }
+      this.rayHitLocal.y = Math.max(0, Math.min(0.7, this.rayHitLocal.y));
+    }
+
+    if (
+      !Number.isFinite(this.rayHitLocal.x) ||
+      !Number.isFinite(this.rayHitLocal.y) ||
+      !Number.isFinite(this.rayHitLocal.z)
+    ) {
+      return false;
+    }
+
+    return applyPlasticDoughStamp(
+      this.doughBasePos,
+      this.doughPlasticPos,
+      this.rayHitLocal,
+      strength,
+      radius,
+    );
+  }
+
+  /** Restore the 3D rice-dough mesh to its smooth initial mound shape. */
+  resetDoughShape(): void {
+    if (this.disposed) return;
+    this.doughPlasticPos.set(this.doughBasePos);
+    const posAttr = this.doughMesh.geometry.attributes.position as THREE.BufferAttribute;
+    (posAttr.array as Float32Array).set(this.doughBasePos);
+    posAttr.needsUpdate = true;
+    this.doughMesh.geometry.computeVertexNormals();
   }
 
   render(state: Scene3DState, timeSec: number): void {
@@ -755,18 +954,42 @@ export class ToHe3DStudio {
       // Update dynamic 3D domain-warped marbling shader uniforms on the 3D rice dough
       syncDoughClayMaterial(this.doughMat, state.dna, state.swirlAngle, state.glaze);
 
-      // Organic soft-body vertex deformation & dynamic thickness update under kneading fingertip!
+      // Layer subtle elastic rebound, breathing, and dynamic thickness on top of persistent plastic dough shape
       const posAttr = this.doughMesh.geometry.attributes.position as THREE.BufferAttribute;
-      const breathe = 1 + Math.sin(timeSec * 2.4) * 0.018;
+      const breathe = 1 + Math.sin(timeSec * 2.4) * 0.012;
+      const doughRot = state.swirlAngle * 0.35;
+      this.doughMesh.rotation.y = doughRot;
+      const cosR = Math.cos(doughRot);
+      const sinR = Math.sin(doughRot);
+      const rawDentX = state.dentX * 0.85;
+      const rawDentZ = state.dentY * 0.85;
+      const localDentX = rawDentX * cosR - rawDentZ * sinR;
+      const localDentZ = rawDentX * sinR + rawDentZ * cosR;
+      const elasticStrength = state.dentStrength;
+
       for (let i = 0; i < posAttr.count; i += 1) {
-        const bx = this.doughBasePos[i * 3];
-        const by = this.doughBasePos[i * 3 + 1];
-        const bz = this.doughBasePos[i * 3 + 2];
-        const dist = Math.hypot(bx - state.dentX * 0.85, bz - state.dentY * 0.85);
-        const dent = state.dentStrength * Math.exp(-dist * dist * 3.4);
-        const bulge = state.dentStrength * 0.24 * Math.exp(-Math.pow(dist - 0.65, 2) * 3.0);
-        const yOff = by > 0 ? -dent * 0.26 + bulge * 0.14 : 0;
-        posAttr.setXYZ(i, bx * (breathe + bulge * 0.12), by * breathe + yOff, bz * (breathe + bulge * 0.12));
+        const idx = i * 3;
+        const by = this.doughBasePos[idx + 1];
+        const px = this.doughPlasticPos[idx];
+        const py = this.doughPlasticPos[idx + 1];
+        const pz = this.doughPlasticPos[idx + 2];
+
+        if (by <= 0) {
+          posAttr.setXYZ(i, px, py, pz);
+          continue;
+        }
+
+        let yOff = 0;
+        let radialScale = breathe;
+        if (elasticStrength > 0.004) {
+          const dist = Math.hypot(px - localDentX, pz - localDentZ);
+          const dent = elasticStrength * Math.exp(-dist * dist * 3.8);
+          const bulge = elasticStrength * 0.2 * Math.exp(-Math.pow(dist - 0.62, 2) * 3.2);
+          yOff = -dent * 0.085 + bulge * 0.045;
+          radialScale += bulge * 0.045;
+        }
+        const safeY = Math.max(0.02, py * breathe + yOff);
+        posAttr.setXYZ(i, px * radialScale, safeY, pz * radialScale);
       }
       posAttr.needsUpdate = true;
       this.doughMesh.geometry.computeVertexNormals();
@@ -778,7 +1001,6 @@ export class ToHe3DStudio {
         state.dentY,
         state.dentStrength,
       );
-      this.doughMesh.rotation.y = state.swirlAngle * 0.35;
 
       // Animate Phase 1 whistle soundwave rings
       this.doughWhistleRings.forEach((ring, idx) => {
@@ -914,9 +1136,14 @@ export function renderToHe3DSnapshot(
   const size = options.size ?? 320;
 
   try {
-    if (!sharedOffscreenCanvas || !sharedOffscreenStudio) {
+    if (!sharedOffscreenCanvas || !sharedOffscreenStudio || sharedOffscreenStudio.isContextLost()) {
+      sharedOffscreenStudio?.dispose();
       sharedOffscreenCanvas = document.createElement('canvas');
-      sharedOffscreenStudio = new ToHe3DStudio(sharedOffscreenCanvas);
+      sharedOffscreenStudio = new ToHe3DStudio(sharedOffscreenCanvas, {
+        alpha: true,
+        preserveDrawingBuffer: false,
+        qualityTier: 'desktop',
+      });
     }
     sharedOffscreenStudio.resize(size, size, 1);
 
