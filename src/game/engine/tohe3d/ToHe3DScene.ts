@@ -42,6 +42,14 @@ import {
   type SkewerAssembly,
 } from './accessories3d';
 import { buildMascot3D, type RigidEyeNode } from './mascots3d';
+import { buildWorldMascot3D } from './worldMascots3d';
+import { buildWorldAccessory3D } from './worldAccessories3d';
+import {
+  isWorldAccessoryId,
+  isWorldBaseId,
+  type StudioAccessoryId,
+  type StudioBaseId,
+} from '@/studio/worldCatalog';
 import { applyPlasticDoughStamp, DEFAULT_STAMP_RADIUS } from './doughPlasticity';
 import {
   clampStudioDpr,
@@ -123,6 +131,10 @@ export interface Scene3DState {
   zoom?: number;
   /** Optional multi-dough clay channel overrides painted directly in Studio */
   partColors?: ClayPartColors;
+  /** Optional expanded Studio figurine base override (10 Vietnamese + 8 international) */
+  studioBaseId?: StudioBaseId;
+  /** Optional expanded Studio accessory/headwear override (16 cultural styles) */
+  studioAccId?: StudioAccessoryId;
 }
 
 function disposeObjectTree(root: THREE.Object3D): void {
@@ -187,7 +199,7 @@ export class ToHe3DStudio {
   private activeSockets: MascotSockets | null = null;
   private activeMascotGroup: THREE.Group | null = null;
   private activeAccessoryGroup: THREE.Group | null = null;
-  private activeAccessoryId: AccessoryId = 'none';
+  private activeAccessoryId: StudioAccessoryId = 'none';
   private activeRigidEyes: RigidEyeNode[] = [];
   private activePreviewGroup: THREE.Group | null = null;
   private activePreviewKey = '';
@@ -765,14 +777,18 @@ export class ToHe3DStudio {
     dna: FigurineDNA,
     glaze: boolean,
     partColors?: ClayPartColors,
+    studioBaseId?: StudioBaseId,
+    studioAccId?: StudioAccessoryId,
   ): void {
+    const effectiveBaseId: StudioBaseId = studioBaseId ?? dna.baseId;
+    const effectiveAccId: StudioAccessoryId = studioAccId ?? dna.accId;
     const groovesKey = dna.grooves.map((g) => g.join(',')).join(';');
     const squashKey = dna.grooves.length > 0 ? dna.squash : 0;
     const partKey = serializePartColorsKey(partColors);
 
     const materialKey = `${dna.p1}|${dna.p2}|${dna.mix}|${dna.seed}|${glaze ? 1 : 0}|${partKey}`;
-    const geometryKey = `${dna.baseId}|${dna.faceId}|${squashKey}|${groovesKey}`;
-    const accessoryKey = `${dna.accId}`;
+    const geometryKey = `${effectiveBaseId}|${dna.faceId}|${squashKey}|${groovesKey}`;
+    const accessoryKey = `${effectiveAccId}`;
     const fullKey = `${geometryKey}|${accessoryKey}|${materialKey}`;
     if (fullKey === this.lastModelKey) return;
     this.lastModelKey = fullKey;
@@ -811,7 +827,9 @@ export class ToHe3DStudio {
       this.activeMascotGroup = null;
       this.activeRigidEyes = [];
 
-      const mascot = buildMascot3D(dna.baseId, dna.faceId, mats);
+      const mascot = isWorldBaseId(effectiveBaseId)
+        ? buildWorldMascot3D(effectiveBaseId, dna.faceId, mats)
+        : buildMascot3D(effectiveBaseId, dna.faceId, mats);
       this.activeSockets = mascot.sockets;
       this.activeMascotGroup = mascot.group;
 
@@ -833,8 +851,10 @@ export class ToHe3DStudio {
         disposeObjectTree(this.activeAccessoryGroup);
         this.activeAccessoryGroup = null;
       }
-      this.activeAccessoryId = dna.accId;
-      const acc = buildAccessory3D(dna.accId, this.activeSockets, mats);
+      this.activeAccessoryId = effectiveAccId;
+      const acc = isWorldAccessoryId(effectiveAccId)
+        ? buildWorldAccessory3D(effectiveAccId, this.activeSockets, mats)
+        : buildAccessory3D(effectiveAccId, this.activeSockets, mats);
       if (acc) {
         this.activeAccessoryGroup = acc;
         this.rigidPropsGroup.add(acc);
@@ -1187,7 +1207,13 @@ export class ToHe3DStudio {
       this.doughGroup.visible = false;
       this.figurinePivot.visible = true;
       this.figurineContactShadow.visible = true;
-      this.syncFigurineModel(state.dna, state.glaze, state.partColors);
+      this.syncFigurineModel(
+        state.dna,
+        state.glaze,
+        state.partColors,
+        state.studioBaseId,
+        state.studioAccId,
+      );
 
       // Smooth sculpt morph scale during Phase 2 before final step finishes
       const morphT = isMorphingSculpt
@@ -1207,8 +1233,11 @@ export class ToHe3DStudio {
 
       // Keep rigid accessories and sesame eyes at unit scale while tracking the scaled clay surface
       if (this.activeAccessoryGroup && this.activeSockets) {
+        const offsetAccId: AccessoryId = isWorldAccessoryId(this.activeAccessoryId)
+          ? 'nonla'
+          : this.activeAccessoryId;
         const [ox, oy, oz] = computeScaledAccessoryOffset(
-          this.activeAccessoryId,
+          offsetAccId,
           this.activeSockets,
           clayScale,
         );

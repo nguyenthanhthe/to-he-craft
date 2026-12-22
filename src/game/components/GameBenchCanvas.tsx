@@ -78,6 +78,7 @@ import type {
   SculptChallengeState,
 } from '@/game/engine/craftLoopEngine';
 import { STUDIO_COPY, type StudioLang } from '@/studio/copy';
+import type { StudioAccessoryId, StudioBaseId } from '@/studio/worldCatalog';
 import { triggerHaptic } from '@/game/audio/haptics';
 import { cn } from '@/lib/utils';
 
@@ -110,6 +111,8 @@ interface GameBenchCanvasProps {
   combActive: boolean;
   glaze?: boolean;
   partColors?: ClayPartColors;
+  studioBaseId?: StudioBaseId;
+  studioAccId?: StudioAccessoryId;
   allowFlickToPlant?: boolean;
   celebrationTick: number;
   popTick?: number;
@@ -149,6 +152,8 @@ export function GameBenchCanvas({
   combActive,
   glaze = false,
   partColors,
+  studioBaseId,
+  studioAccId,
   allowFlickToPlant = false,
   celebrationTick,
   popTick = 0,
@@ -192,6 +197,8 @@ export function GameBenchCanvas({
   const combRef = useRef<boolean>(combActive);
   const glazeRef = useRef<boolean>(glaze);
   const partColorsRef = useRef<ClayPartColors | undefined>(partColors);
+  const studioBaseIdRef = useRef<StudioBaseId | undefined>(studioBaseId);
+  const studioAccIdRef = useRef<StudioAccessoryId | undefined>(studioAccId);
   const mascotPickedRef = useRef<boolean>(mascotPicked);
   const sculptRef = useRef<SculptChallengeState | null>(sculptChallenge);
   const showSocketRef = useRef<PropId | null>(showSocketForAcc);
@@ -386,7 +393,9 @@ export function GameBenchCanvas({
 
   useEffect(() => {
     dnaRef.current = dna;
-    const snapKey = `${dna.baseId}:${dna.faceId}:${dna.accId}`;
+    studioBaseIdRef.current = studioBaseId;
+    studioAccIdRef.current = studioAccId;
+    const snapKey = `${studioBaseId ?? dna.baseId}:${dna.faceId}:${studioAccId ?? dna.accId}`;
     if (prevSnapKeyRef.current !== snapKey) {
       prevSnapKeyRef.current = snapKey;
       if (phase === 'style' || phase === 'serve') {
@@ -401,7 +410,7 @@ export function GameBenchCanvas({
       }
     }
     wakeRef.current?.();
-  }, [dna, phase]);
+  }, [dna, phase, studioBaseId, studioAccId]);
 
   useEffect(() => {
     phaseRef.current = phase;
@@ -692,6 +701,8 @@ export function GameBenchCanvas({
             reducedMotion,
             zoom: v.zoom,
             partColors: partColorsRef.current,
+            studioBaseId: studioBaseIdRef.current,
+            studioAccId: studioAccIdRef.current,
           },
           timeSec,
         );
