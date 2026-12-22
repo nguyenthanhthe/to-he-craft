@@ -94,6 +94,31 @@ export interface StudioCopy {
   deleteKeepsake: string;
   toggleToolsShow: string;
   toggleToolsHide: string;
+  coinsLabel: string;
+  streakLabel: (count: number) => string;
+  shopButton: string;
+  shopTitle: string;
+  shopSubtitle: string;
+  shopClose: string;
+  shopTabs: {
+    base: string;
+    accessory: string;
+    finish: string;
+  };
+  shopUnlock: (price: number) => string;
+  shopEquip: string;
+  shopEquipped: string;
+  shopNotEnoughCoins: string;
+  nextOrder: string;
+  dailyMysteryBadge: string;
+  dailyMysteryStart: string;
+  dailyMysteryDone: string;
+  orderNumber: (index: number, total: number) => string;
+  rewardEarned: (coins: number) => string;
+  rewardStreakBonus: (bonus: number) => string;
+  rewardDailyBonus: (bonus: number) => string;
+  keepsakeRewardToast: (coins: number) => string;
+  lockedSuffix: (price: number) => string;
 }
 
 export const STUDIO_COPY: Record<StudioLang, StudioCopy> = {
@@ -200,6 +225,31 @@ export const STUDIO_COPY: Record<StudioLang, StudioCopy> = {
     deleteKeepsake: 'Xóa kỷ niệm',
     toggleToolsShow: 'Mở bảng công cụ',
     toggleToolsHide: 'Thu gọn công cụ',
+    coinsLabel: 'Xu xưởng',
+    streakLabel: (count) => `Chuỗi ${count}`,
+    shopButton: 'Cửa hàng',
+    shopTitle: 'Cửa hàng Tò He',
+    shopSubtitle: 'Dùng xu thưởng để mở khóa linh vật thế giới, mũ nón văn hóa và lớp men đặc biệt.',
+    shopClose: 'Đóng cửa hàng',
+    shopTabs: {
+      base: 'Linh vật thế giới',
+      accessory: 'Mũ nón văn hóa',
+      finish: 'Men đặc biệt',
+    },
+    shopUnlock: (price) => `Mở khóa · ${price} xu`,
+    shopEquip: 'Trang bị',
+    shopEquipped: 'Đang dùng',
+    shopNotEnoughCoins: 'Chưa đủ xu',
+    nextOrder: 'Đơn tiếp theo',
+    dailyMysteryBadge: 'Đơn bí ẩn hôm nay (+35 xu)',
+    dailyMysteryStart: 'Thử đơn bí ẩn hôm nay (+35 xu)',
+    dailyMysteryDone: 'Đã nhận thưởng đơn bí ẩn hôm nay',
+    orderNumber: (index, total) => `Đơn #${index} / ${total}`,
+    rewardEarned: (coins) => `+${coins} xu`,
+    rewardStreakBonus: (bonus) => `Thưởng chuỗi +${bonus} xu`,
+    rewardDailyBonus: (bonus) => `Thưởng đơn bí ẩn +${bonus} xu`,
+    keepsakeRewardToast: (coins) => `Đã lưu kệ! +${coins} xu`,
+    lockedSuffix: (price) => `🔒 ${price} xu`,
   },
   en: {
     title: 'Tò He',
@@ -304,5 +354,30 @@ export const STUDIO_COPY: Record<StudioLang, StudioCopy> = {
     deleteKeepsake: 'Remove keepsake',
     toggleToolsShow: 'Show tools',
     toggleToolsHide: 'Hide tools',
+    coinsLabel: 'Studio coins',
+    streakLabel: (count) => `Streak ${count}`,
+    shopButton: 'Shop',
+    shopTitle: 'Tò He Studio Shop',
+    shopSubtitle: 'Spend earned coins to unlock world figurines, cultural headwear, and special studio finishes.',
+    shopClose: 'Close shop',
+    shopTabs: {
+      base: 'World Figurines',
+      accessory: 'Cultural Headwear',
+      finish: 'Special Finishes',
+    },
+    shopUnlock: (price) => `Unlock · ${price} coins`,
+    shopEquip: 'Equip',
+    shopEquipped: 'Equipped',
+    shopNotEnoughCoins: 'Not enough coins',
+    nextOrder: 'Next order',
+    dailyMysteryBadge: 'Daily Mystery (+35 coins)',
+    dailyMysteryStart: 'Try Daily Mystery (+35 coins)',
+    dailyMysteryDone: 'Daily Mystery bonus claimed today',
+    orderNumber: (index, total) => `Order #${index} / ${total}`,
+    rewardEarned: (coins) => `+${coins} coins`,
+    rewardStreakBonus: (bonus) => `Streak bonus +${bonus} coins`,
+    rewardDailyBonus: (bonus) => `Daily Mystery +${bonus} coins`,
+    keepsakeRewardToast: (coins) => `Saved to shelf! +${coins} coins`,
+    lockedSuffix: (price) => `🔒 ${price}`,
   },
 };

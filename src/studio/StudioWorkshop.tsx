@@ -1,7 +1,17 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ArrowLeft, Camera, ChevronDown, ChevronUp, Trash2 } from 'lucide-react';
+import {
+  ArrowLeft,
+  Camera,
+  ChevronDown,
+  ChevronUp,
+  Coins,
+  Flame,
+  ShoppingBag,
+  Sparkles,
+  Trash2,
+} from 'lucide-react';
 import { GameBenchCanvas } from '@/game/components/GameBenchCanvas';
 import type { BenchRendererState } from '@/game/engine/benchRenderer';
 import {
@@ -15,7 +25,7 @@ import { FOLK_PIGMENTS } from '@/atelier/engine/pigmentRecipes';
 import {
   createInitialKneadMetrics, createSculptChallenge, evaluateKneadQuality, FESTIVAL_ORDERS,
   KNEAD_READY_THRESHOLD, recordSculptStroke, SCULPT_TAP_ASSIST_ACCURACY,
-  type CraftPhase, type FestivalTimeOfDay,
+  type CraftPhase, type FestivalOrderSpec, type FestivalTimeOfDay,
 } from '@/game/engine/craftLoopEngine';
 import {
   advanceCraftSession, applyCraftRendererState, countdownMs, createChallengeSession, createFreeSession,
@@ -31,6 +41,23 @@ import {
 import { STUDIO_COPY, type StudioLang } from './copy';
 import { StudioAudioToggle } from './StudioAudioToggle';
 import { StudioLangToggle } from './StudioLangToggle';
+import { StudioShopModal } from './StudioShopModal';
+import {
+  getDailyMysteryOrderIndex,
+  getTodayIsoDate,
+  isDailyMysteryAvailable,
+  isItemUnlocked,
+  KEEPSAKE_REWARD_COINS,
+  loadStudioEconomy,
+  purchaseShopItem,
+  recordKeepsakeReward,
+  recordOrderCompletion,
+  saveStudioEconomy,
+  type OrderRewardBreakdown,
+  type ShopItemKind,
+  type StudioEconomyState,
+  type StudioFinishId,
+} from './studioEconomy';
 import {
   deleteStudioKeepsake,
   loadStudioKeepsakes,
@@ -56,12 +83,6 @@ const STUDIO_SOUNDS = {
   stopTactileDrag,
 };
 
-// One real festival order, isolated from the player's progression and album.
-const order = FESTIVAL_ORDERS[0];
-const target = createDefaultDna({
-  baseId: order.targetBase, accId: order.targetAcc, p1: order.targetP1, p2: order.targetP2, mix: 100,
-});
-
 type Props = {
   mode: CraftSession['mode'];
   onBack: () => void;
@@ -69,21 +90,38 @@ type Props = {
   onLangChange: (lang: StudioLang) => void;
 };
 
-function newOrder() {
-  return createChallengeSession(order, createDefaultDna({ p1: 'rice', p2: 'rice' }));
+function getOrderAtCursor(cursor: number): FestivalOrderSpec {
+  return FESTIVAL_ORDERS[cursor % FESTIVAL_ORDERS.length];
+}
+
+function createOrderSession(orderSpec: FestivalOrderSpec): CraftSession {
+  return createChallengeSession(orderSpec, createDefaultDna({ p1: 'rice', p2: 'rice' }));
 }
 
 export default function StudioWorkshop({ mode, onBack, lang, onLangChange }: Props) {
   const copy = STUDIO_COPY[lang];
-  const [session, setSession] = useState<CraftSession>(() => mode === 'orders'
-    ? newOrder()
-    : createFreeSession(createDefaultDna({ mix: 100 })));
+  const [economy, setEconomy] = useState<StudioEconomyState>(() => loadStudioEconomy());
+  const [isDailyMystery, setIsDailyMystery] = useState(false);
+  const [activeOrder, setActiveOrder] = useState<FestivalOrderSpec>(() =>
+    getOrderAtCursor(loadStudioEconomy().orderCursor),
+  );
+  const [lastReward, setLastReward] = useState<OrderRewardBreakdown | null>(null);
+  const [shopOpen, setShopOpen] = useState(false);
+  const [shopTab, setShopTab] = useState<ShopItemKind>('base');
+  const [activeFinish, setActiveFinish] = useState<StudioFinishId | null>(null);
+  const [session, setSession] = useState<CraftSession>(() =>
+    mode === 'orders'
+      ? createOrderSession(getOrderAtCursor(loadStudioEconomy().orderCursor))
+      : createFreeSession(createDefaultDna({ mix: 100 })),
+  );
   const [phase, setPhase] = useState<CraftPhase>(mode === 'orders' ? 'dye' : 'style');
   const [metrics, setMetrics] = useState(createInitialKneadMetrics);
   const [sculpt, setSculpt] = useState(() => createSculptChallenge(session.dna.baseId));
   const [carving, setCarving] = useState(false);
   const [glaze, setGlaze] = useState(false);
-  const [light, setLight] = useState<FestivalTimeOfDay>(order.timeOfDay);
+  const [light, setLight] = useState<FestivalTimeOfDay>(() =>
+    mode === 'orders' ? getOrderAtCursor(loadStudioEconomy().orderCursor).timeOfDay : 'morning',
+  );
   const [partColors, setPartColors] = useState<ClayPartColors>({});
   const [activePartChannel, setActivePartChannel] = useState<ClayPartChannel>('primary');
   const [studioBaseId, setStudioBaseId] = useState<StudioBaseId>(() => session.dna.baseId);
@@ -101,6 +139,10 @@ export default function StudioWorkshop({ mode, onBack, lang, onLangChange }: Pro
   const rendererFailed = rendererState === 'unavailable' || rendererState === 'context-lost';
   const clockRunning = running && rendererReady;
   const { dna } = session;
+
+  const persistEconomy = useCallback((next: StudioEconomyState) => {
+    setEconomy(saveStudioEconomy(next));
+  }, []);
 
   const handleRegisterSnapshot = useCallback((capture: (() => string | null) | null) => {
     snapshotFnRef.current = capture;
@@ -132,8 +174,8 @@ export default function StudioWorkshop({ mode, onBack, lang, onLangChange }: Pro
     return lang === 'vi' ? meta.nameVi : meta.nameEn;
   };
   const recipe = [
-    nameOfBase(target.baseId),
-    nameOfAccessory(target.accId),
+    nameOfBase(activeOrder.targetBase),
+    nameOfAccessory(activeOrder.targetAcc),
   ].join(' · ');
 
   function edit(change: Partial<FigurineDNA>) {
@@ -151,17 +193,154 @@ export default function StudioWorkshop({ mode, onBack, lang, onLangChange }: Pro
     setSession((s) => prepareCraftChallenge(s, nowMs));
   }
 
+  function resetBenchForOrder(nextOrderSpec: FestivalOrderSpec, dailyFlag: boolean) {
+    setActiveOrder(nextOrderSpec);
+    setIsDailyMystery(dailyFlag);
+    setLastReward(null);
+    setSession(createOrderSession(nextOrderSpec));
+    setPhase('dye');
+    setMetrics(createInitialKneadMetrics());
+    setSculpt(createSculptChallenge(nextOrderSpec.targetBase));
+    setCarving(false);
+    setGlaze(false);
+    setPartColors({});
+    setStudioBaseId('carp');
+    setStudioAccId('none');
+    setLight(nextOrderSpec.timeOfDay);
+    setResetTick((n) => n + 1);
+    setRetryGreeting(false);
+  }
+
   function deliver(pickedTier: PolitenessTier, nowMs: number) {
-    setSession((s) => advanceCraftSession(s, {
-      type: 'deliver', nowMs,
+    const nextSession = advanceCraftSession(session, {
+      type: 'deliver',
+      nowMs,
       delivery: {
-        pickedTier, voiceBadge: false, currentCoins: 0, currentStreak: 0, completedOrderCount: 0,
-        kneadQuality: evaluateKneadQuality(metrics, s.dna.mix).quality,
+        pickedTier,
+        voiceBadge: false,
+        currentCoins: economy.coins,
+        currentStreak: economy.streak,
+        completedOrderCount: economy.completedOrders,
+        kneadQuality: evaluateKneadQuality(metrics, session.dna.mix).quality,
         sculptQuality: sculpt.quality,
       },
-    }));
-    setRetryGreeting(pickedTier !== order.targetTier);
+    });
+    setSession(nextSession);
+    if (nextSession.mode === 'orders' && nextSession.status === 'delivered' && nextSession.result) {
+      const outcome = recordOrderCompletion(
+        economy,
+        nextSession.result.stars,
+        isDailyMystery,
+        getTodayIsoDate(),
+      );
+      persistEconomy(outcome.state);
+      setLastReward(outcome.reward);
+      playGameSfx('sfx-coin-chime');
+    }
+    setRetryGreeting(pickedTier !== activeOrder.targetTier);
   }
+
+  function handleEquipBase(nextBase: StudioBaseId) {
+    setStudioBaseId(nextBase);
+    if (isWorldBaseId(nextBase)) {
+      const meta = getStudioFigurineMeta(nextBase);
+      edit({ p1: meta.defaultP1, p2: meta.defaultP2, mix: 100, grooves: [] });
+    } else {
+      edit({ baseId: nextBase, grooves: [] });
+      if (session.mode !== 'free') {
+        setSculpt(createSculptChallenge(nextBase));
+        setPhase('sculpt');
+      }
+    }
+  }
+
+  function handleEquipAccessory(nextAcc: StudioAccessoryId) {
+    setStudioAccId(nextAcc);
+    if (!isWorldAccessoryId(nextAcc)) {
+      edit({ accId: nextAcc });
+    }
+  }
+
+  function handleEquipFinish(finishId: StudioFinishId) {
+    setActiveFinish(finishId);
+    setGlaze(true);
+    if (finishId === 'festival_gold') {
+      setLight('golden');
+    }
+    playGameSfx('sfx-clay-pop');
+  }
+
+  function handleUnlockShopItem(kind: ShopItemKind, id: string, price: number) {
+    const result = purchaseShopItem(economy, kind, id, price);
+    if (!result.ok) return;
+    persistEconomy(result.state);
+    playGameSfx('sfx-coin-chime');
+    if (session.mode === 'free') {
+      if (kind === 'base') handleEquipBase(id as StudioBaseId);
+      else if (kind === 'accessory') handleEquipAccessory(id as StudioAccessoryId);
+      else handleEquipFinish(id as StudioFinishId);
+    } else if (kind === 'finish') {
+      handleEquipFinish(id as StudioFinishId);
+    }
+  }
+
+  const openShopToTab = (tab: ShopItemKind) => {
+    setShopTab(tab);
+    setShopOpen(true);
+  };
+
+  const todayIso = getTodayIsoDate();
+  const dailyAvailable = isDailyMysteryAvailable(economy, todayIso);
+
+  const economyHud = (
+    <div className="stitch-econ-hud">
+      <span className="stitch-coin-pill" aria-label={copy.coinsLabel}>
+        <Coins size={15} aria-hidden="true" />
+        <strong>{economy.coins}</strong>
+      </span>
+      {economy.streak > 0 && (
+        <span className="stitch-streak-pill" title={copy.streakLabel(economy.streak)}>
+          <Flame size={14} aria-hidden="true" />
+          <span>{economy.streak}</span>
+        </span>
+      )}
+      <button
+        type="button"
+        className="stitch-shop-trigger"
+        onClick={() => openShopToTab('base')}
+      >
+        <ShoppingBag size={15} aria-hidden="true" />
+        <span>{copy.shopButton}</span>
+      </button>
+    </div>
+  );
+
+  const shopModal = (
+    <StudioShopModal
+      open={shopOpen}
+      lang={lang}
+      activeTab={shopTab}
+      onTabChange={setShopTab}
+      economy={economy}
+      equippedBaseId={session.mode === 'free' ? studioBaseId : dna.baseId}
+      equippedAccId={session.mode === 'free' ? studioAccId : dna.accId}
+      equippedFinishId={activeFinish}
+      onUnlock={handleUnlockShopItem}
+      onEquipBase={(id) => {
+        if (session.mode === 'free') handleEquipBase(id);
+        setShopOpen(false);
+      }}
+      onEquipAccessory={(id) => {
+        if (session.mode === 'free') handleEquipAccessory(id);
+        setShopOpen(false);
+      }}
+      onEquipFinish={(id) => {
+        handleEquipFinish(id);
+        setShopOpen(false);
+      }}
+      onClose={() => setShopOpen(false)}
+    />
+  );
 
   const back = (
     <button type="button" className="stitch-back" onClick={onBack}>
@@ -182,17 +361,24 @@ export default function StudioWorkshop({ mode, onBack, lang, onLangChange }: Pro
       base: nameOfBase(session.order.targetBase),
       acc: nameOfAccessory(session.order.targetAcc),
     };
+    const dailyIndex = getDailyMysteryOrderIndex(todayIso, FESTIVAL_ORDERS.length);
     return (
       <section className="stitch-ticket">
         <div className="stitch-ticket-top">
           {back}
           <div className="stitch-head-right">
+            {economyHud}
             <StudioAudioToggle lang={lang} />
             <StudioLangToggle lang={lang} onChange={onLangChange} />
           </div>
         </div>
         {status === 'briefing' ? (
           <>
+            <span className="stitch-order-pill">
+              {isDailyMystery
+                ? copy.dailyMysteryBadge
+                : copy.orderNumber((activeOrder.index % FESTIVAL_ORDERS.length) + 1, FESTIVAL_ORDERS.length)}
+            </span>
             <h1>{copy.briefingTitle}</h1>
             <strong>{recipe}</strong>
             <p>{copy.briefingInstructions(parts)}</p>
@@ -201,6 +387,17 @@ export default function StudioWorkshop({ mode, onBack, lang, onLangChange }: Pro
               unlockAndStartBgm();
               startOrder();
             }}>{copy.ready}</button>
+            {!isDailyMystery && (
+              <button
+                type="button"
+                className="stitch-daily-btn"
+                disabled={!dailyAvailable}
+                onClick={() => resetBenchForOrder(FESTIVAL_ORDERS[dailyIndex], true)}
+              >
+                <Sparkles size={15} aria-hidden="true" />
+                <span>{dailyAvailable ? copy.dailyMysteryStart : copy.dailyMysteryDone}</span>
+              </button>
+            )}
           </>
         ) : (
           <>
@@ -208,6 +405,19 @@ export default function StudioWorkshop({ mode, onBack, lang, onLangChange }: Pro
             {result && (
               <>
                 <strong>{copy.stars(result.stars)}</strong>
+                {lastReward && (
+                  <div className="stitch-reward-box">
+                    <span className="stitch-reward-total">
+                      <Coins size={16} aria-hidden="true" /> {copy.rewardEarned(lastReward.total)}
+                    </span>
+                    {lastReward.streakBonus > 0 && (
+                      <small>{copy.rewardStreakBonus(lastReward.streakBonus)}</small>
+                    )}
+                    {lastReward.dailyBonus > 0 && (
+                      <small>{copy.rewardDailyBonus(lastReward.dailyBonus)}</small>
+                    )}
+                  </div>
+                )}
                 <p>{result.stars === 3 ? copy.perfectMatch : copy.partialMatch(recipe, parts.blend)}</p>
               </>
             )}
@@ -216,23 +426,15 @@ export default function StudioWorkshop({ mode, onBack, lang, onLangChange }: Pro
               if (status === 'expired') {
                 setSession((s) => advanceCraftSession(s, { type: 'retry' }));
                 setPhase(retryCraftPhase);
+                setRetryGreeting(false);
               } else {
-                setSession(newOrder());
-                setPhase('dye');
-                setMetrics(createInitialKneadMetrics());
-                setSculpt(createSculptChallenge(target.baseId));
-                setCarving(false);
-                setGlaze(false);
-                setPartColors({});
-                setStudioBaseId('carp');
-                setStudioAccId('none');
-                setLight(order.timeOfDay);
-                setResetTick((n) => n + 1);
+                const nextSpec = getOrderAtCursor(economy.orderCursor);
+                resetBenchForOrder(nextSpec, false);
               }
-              setRetryGreeting(false);
-            }}>{copy.tryAgain}</button>
+            }}>{status === 'expired' ? copy.tryAgain : copy.nextOrder}</button>
           </>
         )}
+        {shopModal}
       </section>
     );
   }
@@ -255,6 +457,8 @@ export default function StudioWorkshop({ mode, onBack, lang, onLangChange }: Pro
       dataUrl,
     };
     setKeepsakes(saveStudioKeepsake(item));
+    const reward = recordKeepsakeReward(economy);
+    persistEconomy(reward.state);
     setKeepsakeFlash(true);
     playGameSfx('sfx-coin-chime');
     window.setTimeout(() => setKeepsakeFlash(false), 1800);
@@ -266,6 +470,7 @@ export default function StudioWorkshop({ mode, onBack, lang, onLangChange }: Pro
         {back}
         <h1>{free ? copy.freeBenchTitle : copy.challengeBenchTitle}</h1>
         <div className="stitch-head-right">
+          {economyHud}
           <StudioAudioToggle lang={lang} />
           <StudioLangToggle lang={lang} onChange={onLangChange} />
           {remaining !== null && (
@@ -371,26 +576,24 @@ export default function StudioWorkshop({ mode, onBack, lang, onLangChange }: Pro
                 <label>{copy.shapeLabel}
                   <select value={activeBaseId} onChange={(e) => {
                     const nextBase = e.target.value as StudioBaseId;
-                    setStudioBaseId(nextBase);
-                    if (isWorldBaseId(nextBase)) {
-                      const meta = getStudioFigurineMeta(nextBase);
-                      edit({ p1: meta.defaultP1, p2: meta.defaultP2, mix: 100, grooves: [] });
-                    } else {
-                      edit({ baseId: nextBase, grooves: [] });
-                      if (!free) {
-                        setSculpt(createSculptChallenge(nextBase));
-                        setPhase('sculpt');
-                      }
+                    if (free && !isItemUnlocked(economy, 'base', nextBase)) {
+                      openShopToTab('base');
+                      return;
                     }
+                    handleEquipBase(nextBase);
                   }}>
                     {free
-                      ? STUDIO_FIGURINES.map((b) => (
-                          <option key={b.id} value={b.id}>
-                            {lang === 'vi'
-                              ? `${b.nameVi} (${b.countryVi})`
-                              : `${b.nameEn} (${b.countryEn})`}
-                          </option>
-                        ))
+                      ? STUDIO_FIGURINES.map((b) => {
+                          const unlocked = isItemUnlocked(economy, 'base', b.id);
+                          const label = lang === 'vi'
+                            ? `${b.nameVi} (${b.countryVi})`
+                            : `${b.nameEn} (${b.countryEn})`;
+                          return (
+                            <option key={b.id} value={b.id}>
+                              {unlocked ? label : `${label} · ${copy.lockedSuffix(b.price)}`}
+                            </option>
+                          );
+                        })
                       : FOLK_BASES.map((b) => (
                           <option key={b.id} value={b.id}>{lang === 'vi' ? b.nameVi : b.nameEn}</option>
                         ))}
@@ -426,21 +629,26 @@ export default function StudioWorkshop({ mode, onBack, lang, onLangChange }: Pro
                 <label>{copy.accessoryLabel}
                   <select value={activeAccId} onChange={(e) => {
                     const nextAcc = e.target.value as StudioAccessoryId;
-                    setStudioAccId(nextAcc);
-                    if (!isWorldAccessoryId(nextAcc)) {
-                      edit({ accId: nextAcc });
+                    if (free && !isItemUnlocked(economy, 'accessory', nextAcc)) {
+                      openShopToTab('accessory');
+                      return;
                     }
+                    handleEquipAccessory(nextAcc);
                   }}>
                     {free
-                      ? STUDIO_ACCESSORIES.map((a) => (
-                          <option key={a.id} value={a.id}>
-                            {a.id === 'none'
-                              ? lang === 'vi' ? a.nameVi : a.nameEn
-                              : lang === 'vi'
-                                ? `${a.nameVi} · ${a.cultureVi}`
-                                : `${a.nameEn} · ${a.cultureEn}`}
-                          </option>
-                        ))
+                      ? STUDIO_ACCESSORIES.map((a) => {
+                          const unlocked = isItemUnlocked(economy, 'accessory', a.id);
+                          const label = a.id === 'none'
+                            ? lang === 'vi' ? a.nameVi : a.nameEn
+                            : lang === 'vi'
+                              ? `${a.nameVi} · ${a.cultureVi}`
+                              : `${a.nameEn} · ${a.cultureEn}`;
+                          return (
+                            <option key={a.id} value={a.id}>
+                              {unlocked ? label : `${label} · ${copy.lockedSuffix(a.price)}`}
+                            </option>
+                          );
+                        })
                       : CULTURAL_ACCESSORIES.map((a) => (
                           <option key={a.id} value={a.id}>{lang === 'vi' ? a.nameVi : a.nameEn}</option>
                         ))}
@@ -529,7 +737,7 @@ export default function StudioWorkshop({ mode, onBack, lang, onLangChange }: Pro
                 <div className="stitch-keepsake-panel">
                   <button type="button" className="stitch-action stitch-keepsake-btn" onClick={handleSaveKeepsake}>
                     <Camera size={16} aria-hidden="true" />
-                    <span>{keepsakeFlash ? copy.keepsakeSaved : copy.saveKeepsake}</span>
+                    <span>{keepsakeFlash ? copy.keepsakeRewardToast(KEEPSAKE_REWARD_COINS) : copy.saveKeepsake}</span>
                   </button>
                   {keepsakes.length > 0 && (
                     <div className="stitch-keepsakes">
@@ -573,6 +781,7 @@ export default function StudioWorkshop({ mode, onBack, lang, onLangChange }: Pro
           )}
         </fieldset>
       </div>
+      {shopModal}
     </section>
   );
 }
