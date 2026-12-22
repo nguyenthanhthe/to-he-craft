@@ -58,7 +58,7 @@ function resolvePostcardLabels(payload: PostcardPayload): PostcardLabels {
   const { dna } = payload;
   const p1 = getPigmentMeta(dna.p1);
   const p2 = getPigmentMeta(dna.p2);
-  const blend = mixPigments(dna.p1, dna.p2, 1);
+  const blend = mixPigments(dna.p1, dna.p2, dna.mix / 100);
 
   if (!payload.lang) {
     const vi = payload.locale === 'vi';
@@ -343,7 +343,7 @@ export async function renderPostcardImage(
   // 3. Natural botanical pigment swatches & title
   const p1 = getPigmentMeta(payload.dna.p1);
   const p2 = getPigmentMeta(payload.dna.p2);
-  const blend = mixPigments(payload.dna.p1, payload.dna.p2, 1);
+  const blend = mixPigments(payload.dna.p1, payload.dna.p2, payload.dna.mix / 100);
 
   const infoY = 895;
   ctx.textAlign = 'left';

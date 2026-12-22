@@ -53,10 +53,12 @@ import { getUiStringsV6, UI_STRINGS_V6 } from '@/game/data/uiStringsV6';
 
 import {
   FOLK_PIGMENTS,
+  getPigmentMeta,
   isDarkClayHex,
   mixPigments,
   type PigmentId,
 } from '@/atelier/engine/pigmentRecipes';
+import { resolveClayPaletteColors } from '@/game/engine/tohe3d/clayMaterials';
 import {
   drawStaticBackdrop,
   getFigurineAccessoryBounds,
@@ -2632,3 +2634,166 @@ test('root layout stays store-free and each real entry point mounts StoreHydrato
     );
   }
 });
+
+test('test_asymmetric_pigment_ratios_and_3_stop_interpolation', () => {
+  const gac = getPigmentMeta('gac');
+  const hoe = getPigmentMeta('hoe');
+
+  const r0 = mixPigments('gac', 'hoe', 0);
+  const r25 = mixPigments('gac', 'hoe', 0.25);
+  const r50 = mixPigments('gac', 'hoe', 0.5);
+  const rDefault = mixPigments('gac', 'hoe');
+  const r75 = mixPigments('gac', 'hoe', 0.75);
+  const r100 = mixPigments('gac', 'hoe', 1);
+
+  assert.equal(r0.hex.toUpperCase(), gac.hex.toUpperCase());
+  assert.equal(r50.hex.toUpperCase(), '#F97316');
+  assert.deepEqual(rDefault, r50);
+  assert.equal(r100.hex.toUpperCase(), hoe.hex.toUpperCase());
+
+  // Intermediate ratios produce distinct shades between endpoints and curated midpoint
+  assert.notEqual(r25.hex.toUpperCase(), r0.hex.toUpperCase());
+  assert.notEqual(r25.hex.toUpperCase(), r50.hex.toUpperCase());
+  assert.notEqual(r75.hex.toUpperCase(), r50.hex.toUpperCase());
+  assert.notEqual(r75.hex.toUpperCase(), r100.hex.toUpperCase());
+  assert.notEqual(r25.hex.toUpperCase(), r75.hex.toUpperCase());
+
+  // Reversing pigments mirrors the ratio across 0.5
+  assert.equal(
+    mixPigments('gac', 'hoe', 0.25).hex.toUpperCase(),
+    mixPigments('hoe', 'gac', 0.75).hex.toUpperCase(),
+  );
+  assert.deepEqual(mixPigments('gac', 'hoe', 0.5), mixPigments('hoe', 'gac', 0.5));
+});
+
+test('test_part_slot_dna_schema_wall_validation_and_clay_palette', () => {
+  const maxGrooves: GrooveStroke[] = [
+    [12, 34, 240, 210],
+    [25, 45, 220, 190],
+    [35, 55, 200, 175],
+    [45, 65, 185, 160],
+    [55, 75, 170, 145],
+    [100, 110, 255, 255],
+  ];
+
+  // Legacy 12-key v1 payload remains valid and has no extra keys added
+  const legacyV1 = createDefaultDna({
+    baseId: 'carp',
+    p1: 'gac',
+    p2: 'hoe',
+    mix: 50,
+    accId: 'nonla',
+    grooves: maxGrooves,
+  });
+  assert.equal(Object.keys(legacyV1).length, 12);
+  assert.equal(validateStrictDnaPayload(legacyV1).ok, true);
+  const legacyWall = validateWallPostBody({ code: 'ULIS26', dna: legacyV1 });
+  assert.equal(legacyWall.ok, true);
+  if (legacyWall.ok) {
+    assert.equal(Object.keys(legacyWall.dna).length, 12);
+  }
+
+  // Extended payload with all 3 part-color overrides + 6 max grooves stays <= 400B
+  const extended = createDefaultDna({
+    baseId: 'dragonfly',
+    p1: 'gac',
+    p2: 'hoe',
+    mix: 25,
+    squash: -28,
+    faceId: 'proud',
+    accId: 'ushanka',
+    grooves: maxGrooves,
+    lang: 'ru',
+    tier: 'respectful',
+    seed: 4294967295,
+    accent: 'cham',
+    belly: 'hoe',
+    trim: 'mix',
+  });
+  const serialized = serializeFigurineDna(extended);
+  const bytes = Buffer.byteLength(serialized, 'utf8');
+  assert.ok(bytes <= MAX_DNA_BYTES, `Extended max DNA must be <= ${MAX_DNA_BYTES}B, got ${bytes}B`);
+  assert.deepEqual(parseFigurineDna(JSON.parse(serialized)), extended);
+
+  const strictOk = validateStrictDnaPayload(extended);
+  assert.equal(strictOk.ok, true);
+  if (strictOk.ok) {
+    assert.equal(strictOk.dna.accent, 'cham');
+    assert.equal(strictOk.dna.belly, 'hoe');
+    assert.equal(strictOk.dna.trim, 'mix');
+  }
+
+  const wallOk = validateWallPostBody({ code: 'ULIS26', dna: extended });
+  assert.equal(wallOk.ok, true);
+  if (wallOk.ok) {
+    assert.equal(wallOk.dna.accent, 'cham');
+    assert.equal(wallOk.dna.belly, 'hoe');
+    assert.equal(wallOk.dna.trim, 'mix');
+    assert.ok(Buffer.byteLength(wallOk.dnaJson, 'utf8') <= MAX_DNA_BYTES);
+  }
+
+  // Reject invalid part color IDs and unknown keys in both validators
+  assert.equal(validateStrictDnaPayload({ ...extended, accent: 'purple' }).ok, false);
+  assert.equal(validateStrictDnaPayload({ ...extended, belly: '#FF0000' }).ok, false);
+  assert.equal(validateStrictDnaPayload({ ...extended, trim: 123 }).ok, false);
+  assert.equal(validateStrictDnaPayload({ ...extended, extraSlot: 'gac' }).ok, false);
+
+  assert.equal(validateWallPostBody({ code: 'ULIS26', dna: { ...extended, accent: 'purple' } }).ok, false);
+  assert.equal(validateWallPostBody({ code: 'ULIS26', dna: { ...extended, belly: '#FF0000' } }).ok, false);
+  assert.equal(validateWallPostBody({ code: 'ULIS26', dna: { ...extended, trim: '' } }).ok, false);
+  assert.equal(validateWallPostBody({ code: 'ULIS26', dna: { ...extended, extraSlot: 'gac' } }).ok, false);
+
+  // parseFigurineDna safely drops invalid part colors without throwing
+  const sanitized = parseFigurineDna({ ...legacyV1, accent: 'invalid', belly: 'cham', trim: 42 });
+  assert.equal(sanitized.accent, undefined);
+  assert.equal(sanitized.belly, 'cham');
+  assert.equal(sanitized.trim, undefined);
+
+  // resolveClayPaletteColors preserves ratio and honors overrides vs automatic defaults
+  const autoPalette = resolveClayPaletteColors(legacyV1);
+  assert.equal(autoPalette.primaryHex.toUpperCase(), '#F97316');
+  assert.equal(autoPalette.accentIsCustom, false);
+  assert.equal(autoPalette.bellyHex.toUpperCase(), '#FFF5E2');
+  assert.equal(autoPalette.trimHex.toUpperCase(), '#F3B63A');
+
+  const customPalette = resolveClayPaletteColors(extended);
+  const expectedCoral = mixPigments('gac', 'hoe', 0.25).hex.toUpperCase();
+  assert.equal(customPalette.primaryHex.toUpperCase(), expectedCoral);
+  assert.equal(customPalette.accentHex.toUpperCase(), getPigmentMeta('cham').hex.toUpperCase());
+  assert.equal(customPalette.bellyHex.toUpperCase(), getPigmentMeta('hoe').hex.toUpperCase());
+  assert.equal(customPalette.trimHex.toUpperCase(), expectedCoral);
+  assert.equal(customPalette.accentIsCustom, true);
+  assert.equal(customPalette.bellyIsCustom, true);
+  assert.equal(customPalette.trimIsCustom, true);
+});
+
+test('test_festival_order_scoring_ignores_custom_ratio_and_part_overrides', () => {
+  const order = FESTIVAL_ORDERS[0];
+  const customDna = createDefaultDna({
+    baseId: order.targetBase,
+    p1: order.targetP1,
+    p2: order.targetP2,
+    mix: 22,
+    accId: order.targetAcc,
+    accent: 'cham',
+    belly: 'rice',
+    trim: 'gac',
+  });
+  const res = evaluateCraftDelivery({
+    order,
+    dna: customDna,
+    pickedTier: order.targetTier,
+    kneadQuality: 'master',
+    sculptQuality: 'masterpiece',
+    voiceBadge: false,
+    currentStreak: 0,
+    completedOrderCount: 0,
+    currentCoins: 0,
+    elapsedSec: 20,
+  });
+  assert.equal(res.colorMatched, true);
+  assert.equal(res.baseMatched, true);
+  assert.equal(res.accMatched, true);
+  assert.equal(res.stars, 3);
+});
+

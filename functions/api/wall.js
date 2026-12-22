@@ -30,6 +30,7 @@ const VALID_BASES = new Set([
   'monkey',
 ]);
 const VALID_PIGMENTS = new Set(['rice', 'gac', 'hoe', 'cham', 'nhonoi']);
+const VALID_PART_COLORS = new Set(['rice', 'gac', 'hoe', 'cham', 'nhonoi', 'mix']);
 const VALID_FACES = new Set(['smile', 'wink', 'proud', 'awe']);
 const VALID_ACCESSORIES = new Set([
   'none',
@@ -42,7 +43,7 @@ const VALID_ACCESSORIES = new Set([
 ]);
 const VALID_LANGS = new Set(['en', 'kr', 'jp', 'fr', 'cn', 'ru']);
 const VALID_TIERS = new Set(['blunt', 'friendly', 'respectful']);
-const ALLOWED_DNA_KEYS = new Set([
+const REQUIRED_DNA_KEYS = new Set([
   'v',
   'baseId',
   'p1',
@@ -56,6 +57,7 @@ const ALLOWED_DNA_KEYS = new Set([
   'tier',
   'seed',
 ]);
+const OPTIONAL_DNA_KEYS = new Set(['accent', 'belly', 'trim']);
 
 const ipBuckets = new Map();
 const initializedDbs = new WeakSet();
@@ -149,12 +151,14 @@ export function validateWallPostBody(body) {
   }
 
   const keys = Object.keys(dnaObj);
-  if (keys.length !== ALLOWED_DNA_KEYS.size) {
-    return { ok: false, status: 400, error: 'dna_unexpected_keys' };
-  }
   for (const k of keys) {
-    if (!ALLOWED_DNA_KEYS.has(k)) {
+    if (!REQUIRED_DNA_KEYS.has(k) && !OPTIONAL_DNA_KEYS.has(k)) {
       return { ok: false, status: 400, error: 'dna_unknown_key' };
+    }
+  }
+  for (const reqKey of REQUIRED_DNA_KEYS) {
+    if (!Object.prototype.hasOwnProperty.call(dnaObj, reqKey)) {
+      return { ok: false, status: 400, error: 'dna_unexpected_keys' };
     }
   }
 
@@ -162,6 +166,13 @@ export function validateWallPostBody(body) {
   if (!VALID_BASES.has(dnaObj.baseId)) return { ok: false, status: 400, error: 'dna_bad_base' };
   if (!VALID_PIGMENTS.has(dnaObj.p1) || !VALID_PIGMENTS.has(dnaObj.p2)) {
     return { ok: false, status: 400, error: 'dna_bad_pigment' };
+  }
+  for (const optKey of OPTIONAL_DNA_KEYS) {
+    if (Object.prototype.hasOwnProperty.call(dnaObj, optKey) && dnaObj[optKey] !== undefined) {
+      if (!VALID_PART_COLORS.has(dnaObj[optKey])) {
+        return { ok: false, status: 400, error: 'dna_bad_part_color' };
+      }
+    }
   }
   if (!VALID_FACES.has(dnaObj.faceId)) return { ok: false, status: 400, error: 'dna_bad_face' };
   if (!VALID_ACCESSORIES.has(dnaObj.accId)) return { ok: false, status: 400, error: 'dna_bad_acc' };
@@ -208,6 +219,9 @@ export function validateWallPostBody(body) {
     tier: dnaObj.tier,
     seed: dnaObj.seed,
   };
+  if (dnaObj.accent !== undefined) cleanDna.accent = dnaObj.accent;
+  if (dnaObj.belly !== undefined) cleanDna.belly = dnaObj.belly;
+  if (dnaObj.trim !== undefined) cleanDna.trim = dnaObj.trim;
 
   const dnaJson = JSON.stringify(cleanDna);
   if (utf8Bytes(dnaJson) > MAX_DNA_BYTES) {

@@ -501,8 +501,18 @@ export function renderIllustratedWorkbench(
 
 // ----------------------------------------------------------------------------- tinted clay
 
-function getTintKey(baseId: FolkBaseId, tintHex: string, isRawWhite: boolean): string {
-  return `${baseId}:${isRawWhite ? 'raw' : tintHex}`;
+function getTintKey(
+  baseId: FolkBaseId,
+  tintHex: string,
+  isRawWhite: boolean,
+  accentHex?: string,
+  bellyHex?: string,
+  trimHex?: string,
+): string {
+  const partSuffix = accentHex || bellyHex || trimHex
+    ? `|a:${accentHex ?? ''}|b:${bellyHex ?? ''}|t:${trimHex ?? ''}`
+    : '';
+  return `${baseId}:${isRawWhite ? 'raw' : tintHex}${partSuffix}`;
 }
 
 /**
@@ -514,11 +524,14 @@ function getTintedClaySprite(
   tintHex: string,
   highlightHex: string,
   isRawWhite: boolean,
+  accentHex?: string,
+  bellyHex?: string,
+  trimHex?: string,
 ): HTMLCanvasElement | null {
   const srcImg = getReadyImage(baseId);
   if (!srcImg) return null;
 
-  const key = getTintKey(baseId, tintHex, isRawWhite);
+  const key = getTintKey(baseId, tintHex, isRawWhite, accentHex, bellyHex, trimHex);
   const cached = tintedSpriteCache.get(key);
   if (cached) return cached;
 
@@ -541,9 +554,37 @@ function getTintedClaySprite(
 
       // Subsurface highlight boost so dark dyes still look rich & handmade
       tctx.globalCompositeOperation = 'soft-light';
-      tctx.fillStyle = highlightHex;
-      tctx.globalAlpha = 0.32;
+      tctx.fillStyle = accentHex ?? highlightHex;
+      tctx.globalAlpha = accentHex ? 0.44 : 0.32;
       tctx.fillRect(0, 0, size, size);
+
+      // Optional semantic part-slot tint zones clipped cleanly inside the clay silhouette
+      if (bellyHex) {
+        tctx.globalCompositeOperation = 'source-atop';
+        const bg = tctx.createRadialGradient(
+          size * 0.5,
+          size * 0.52,
+          size * 0.04,
+          size * 0.5,
+          size * 0.52,
+          size * 0.22,
+        );
+        bg.addColorStop(0, bellyHex);
+        bg.addColorStop(1, 'rgba(0,0,0,0)');
+        tctx.globalAlpha = 0.55;
+        tctx.fillStyle = bg;
+        tctx.fillRect(0, 0, size, size);
+      }
+
+      if (trimHex) {
+        tctx.globalCompositeOperation = 'source-atop';
+        const tg = tctx.createLinearGradient(0, size * 0.14, 0, size * 0.36);
+        tg.addColorStop(0, trimHex);
+        tg.addColorStop(1, 'rgba(0,0,0,0)');
+        tctx.globalAlpha = 0.48;
+        tctx.fillStyle = tg;
+        tctx.fillRect(0, 0, size, size);
+      }
 
       // Restore crisp alpha cutout
       tctx.globalAlpha = 1;
@@ -636,7 +677,15 @@ function getLowerClayMask(
 
 function getFigureBlend(dna: FigurineDNA): { blend: PigmentBlendResult; isRawWhite: boolean } {
   const isRawWhite = dna.p1 === 'rice' && dna.p2 === 'rice';
-  return { blend: mixPigments(dna.p1, dna.p2, Math.max(0.55, dna.mix / 100)), isRawWhite };
+  return { blend: mixPigments(dna.p1, dna.p2, dna.mix / 100), isRawWhite };
+}
+
+function resolveSpritePartHex(
+  part: FigurineDNA['accent'],
+  mixedHex: string,
+): string | undefined {
+  if (!part) return undefined;
+  return part === 'mix' ? mixedHex : getPigmentMeta(part).hex;
 }
 
 /** Visible clay colour of a tinted sprite, sampled once from its body pixels (for dough lumps / patches). */
@@ -1094,7 +1143,18 @@ export function renderIllustratedFigurine(
   anim: IllustratedFigurineAnim,
 ): void {
   const { blend, isRawWhite } = getFigureBlend(dna);
-  const tinted = getTintedClaySprite(dna.baseId, blend.hex, blend.highlightHex, isRawWhite);
+  const accentHex = resolveSpritePartHex(dna.accent, blend.hex);
+  const bellyHex = resolveSpritePartHex(dna.belly, blend.hex);
+  const trimHex = resolveSpritePartHex(dna.trim, blend.hex);
+  const tinted = getTintedClaySprite(
+    dna.baseId,
+    blend.hex,
+    blend.highlightHex,
+    isRawWhite,
+    accentHex,
+    bellyHex,
+    trimHex,
+  );
 
   if (!tinted) {
     renderFallbackVectorFigurine(ctx, dna, rect, anim);
@@ -1171,7 +1231,7 @@ export function renderIllustratedFigurine(
   const figureCanvas = getCarvedFigureCanvas(
     dna,
     tinted,
-    getTintKey(dna.baseId, blend.hex, isRawWhite),
+    getTintKey(dna.baseId, blend.hex, isRawWhite, accentHex, bellyHex, trimHex),
     frontSpec,
     frontSpec ? accId : null,
     size * getDeviceScale(ctx),
@@ -1540,7 +1600,7 @@ function paintTactileDough({ layout, timeSec, sim, dna, timeOfDay }: DoughPaintI
   // Rice-dough base keeps every dye slightly creamy & handmade
   const p1 = { hex: pastel(p1Raw.hex), highlightHex: pastel(p1Raw.highlightHex, 0.1), shadowHex: pastel(p1Raw.shadowHex, 0.08) };
   const p2 = { hex: pastel(p2Raw.hex), highlightHex: pastel(p2Raw.highlightHex, 0.1), shadowHex: pastel(p2Raw.shadowHex, 0.08) };
-  const final = dna ? mixPigments(dna.p1, dna.p2, 1) : mixPigments('rice', 'rice', 1);
+  const final = dna ? mixPigments(dna.p1, dna.p2, dna.mix / 100) : mixPigments('rice', 'rice', 0.5);
   const live = {
     hex: interpolateHex(p1.hex, pastel(final.hex), progress),
     highlightHex: interpolateHex(p1.highlightHex, pastel(final.highlightHex, 0.1), progress),

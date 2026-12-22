@@ -110,6 +110,8 @@ interface GameBenchCanvasProps {
   dragAcc?: AccDragState | null;
   onAccDrop?: (accId: PropId, snapped: boolean) => void;
   showSocketForAcc?: PropId | null;
+  /** Optional 0..100 kneading progress decoupled from dna.mix pigment ratio. */
+  kneadPct?: number;
   onMixChange: (mix: number) => void;
   onKneadMetrics?: (metrics: KneadMetrics) => void;
   onAddGroove: (stroke: GrooveStroke) => void;
@@ -148,6 +150,7 @@ export function GameBenchCanvas({
   dragAcc = null,
   onAccDrop,
   showSocketForAcc = null,
+  kneadPct,
   onMixChange,
   onKneadMetrics,
   onAddGroove,
@@ -173,6 +176,7 @@ export function GameBenchCanvas({
 
   const simRef = useRef<ClaySimState>(createClaySim(require3D ? dna.mix / 100 : 0));
   const dnaRef = useRef<FigurineDNA>(dna);
+  const kneadPctPropRef = useRef<number | undefined>(kneadPct);
   const phaseRef = useRef<CraftPhase>(phase);
   const dyeReadyRef = useRef<boolean>(dyeReady);
   const timeOfDayRef = useRef<FestivalTimeOfDay>(timeOfDay);
@@ -247,10 +251,10 @@ export function GameBenchCanvas({
 
   const [mixTracker, setMixTracker] = useState<{ tick: number; pct: number }>({
     tick: resetSimTick,
-    pct: dna.mix,
+    pct: kneadPct ?? dna.mix,
   });
 
-  const blend = mixPigments(dna.p1, dna.p2, 1);
+  const blend = mixPigments(dna.p1, dna.p2, dna.mix / 100);
 
   useEffect(() => {
     onAccDropRef.current = onAccDrop;
@@ -314,6 +318,7 @@ export function GameBenchCanvas({
 
   useEffect(() => {
     dnaRef.current = dna;
+    kneadPctPropRef.current = kneadPct;
     const snapKey = `${dna.baseId}:${dna.faceId}:${dna.accId}`;
     if (prevSnapKeyRef.current !== snapKey) {
       prevSnapKeyRef.current = snapKey;
@@ -321,12 +326,13 @@ export function GameBenchCanvas({
         triggerClaySnapPop(simRef.current, 1);
       }
     }
-    if (phase === 'dye' && (dna.mix === 0 || Math.abs(simRef.current.kneadProgress * 100 - dna.mix) > 15)) {
-      simRef.current.kneadProgress = dna.mix / 100;
-      lastReportedMixRef.current = dna.mix;
+    const targetKnead = kneadPct ?? dna.mix;
+    if (phase === 'dye' && (targetKnead === 0 || Math.abs(simRef.current.kneadProgress * 100 - targetKnead) > 15)) {
+      simRef.current.kneadProgress = targetKnead / 100;
+      lastReportedMixRef.current = targetKnead;
     }
     wakeRef.current?.();
-  }, [dna, phase]);
+  }, [dna, kneadPct, phase]);
 
   useEffect(() => {
     phaseRef.current = phase;
@@ -370,14 +376,14 @@ export function GameBenchCanvas({
   useEffect(() => {
     if (popTick === 0) return;
     triggerClaySnapPop(simRef.current, 1.15);
-    const b = mixPigments(dnaRef.current.p1, dnaRef.current.p2, 1);
+    const b = mixPigments(dnaRef.current.p1, dnaRef.current.p2, dnaRef.current.mix / 100);
     spawnCelebrationBurst(simRef.current, b.hex, '#F59E0B');
     wakeRef.current?.();
   }, [popTick]);
 
   useEffect(() => {
     if (celebrationTick === 0) return;
-    const b = mixPigments(dnaRef.current.p1, dnaRef.current.p2, 1);
+    const b = mixPigments(dnaRef.current.p1, dnaRef.current.p2, dnaRef.current.mix / 100);
     spawnCelebrationBurst(simRef.current, b.hex, '#F59E0B');
     whistlePulseRef.current = 1;
     viewRef.current.yawVel = 2.4; // celebratory gentle 3D spin!
@@ -586,6 +592,10 @@ export function GameBenchCanvas({
             timeOfDay: atmo,
             glaze: glazeRef.current,
             swirlAngle: simRef.current.swirlAngle,
+            kneadPct:
+              kneadPctPropRef.current !== undefined
+                ? Math.round(simRef.current.kneadProgress * 100)
+                : undefined,
             dentX: v.dentX,
             dentY: v.dentY,
             dentStrength: v.dentStrength,
@@ -773,7 +783,7 @@ export function GameBenchCanvas({
       kneadSampleRef.current.lastX = x;
       kneadSampleRef.current.lastY = y;
       kneadSampleRef.current.hasDir = false;
-      const accentHex = mixPigments(dnaRef.current.p1, dnaRef.current.p2, 1).highlightHex;
+      const accentHex = mixPigments(dnaRef.current.p1, dnaRef.current.p2, dnaRef.current.mix / 100).highlightHex;
       applyPointerImpulse(simRef.current, nx, ny, 0.08, -0.05, accentHex);
       pushPointerTrail(simRef.current, x / w, y / h, accentHex);
       sounds?.playGameSfx('sfx-clay-squish', 0.55, 80);
@@ -811,7 +821,7 @@ export function GameBenchCanvas({
           )
         : foldGain(dx, dy, rad, KNEAD_GAIN);
       if (gain > 0) {
-        const accentHex = mixPigments(dnaRef.current.p1, dnaRef.current.p2, 1).highlightHex;
+        const accentHex = mixPigments(dnaRef.current.p1, dnaRef.current.p2, dnaRef.current.mix / 100).highlightHex;
         const prevProg = simRef.current.kneadProgress;
         applyPointerImpulse(simRef.current, nx, ny, (dx / Math.max(1, w)) * 6, (dy / Math.max(1, h)) * 6, accentHex);
         simRef.current.kneadProgress = Math.min(1, prevProg + gain);
@@ -842,7 +852,7 @@ export function GameBenchCanvas({
       }
 
       if (Math.hypot(x - p.lastTrailX, y - p.lastTrailY) >= 8) {
-        pushPointerTrail(simRef.current, x / w, y / h, mixPigments(dnaRef.current.p1, dnaRef.current.p2, 1).highlightHex);
+        pushPointerTrail(simRef.current, x / w, y / h, mixPigments(dnaRef.current.p1, dnaRef.current.p2, dnaRef.current.mix / 100).highlightHex);
         p.lastTrailX = x;
         p.lastTrailY = y;
       }
@@ -986,7 +996,7 @@ export function GameBenchCanvas({
     wakeRef.current?.();
   };
 
-  const displayMix = mixTracker.tick === resetSimTick ? mixTracker.pct : dna.mix;
+  const displayMix = mixTracker.tick === resetSimTick ? mixTracker.pct : (kneadPct ?? dna.mix);
   const sculptActive = phase === 'sculpt' && mascotPicked && sculptChallenge && !sculptChallenge.completed;
 
   const pill =

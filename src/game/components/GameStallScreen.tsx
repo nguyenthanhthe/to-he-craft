@@ -69,15 +69,18 @@ import {
   type FigurineDNA,
   type FolkBaseId,
   type GrooveStroke,
+  type PartColorId,
   type PolitenessTier,
 } from '@/atelier/engine/figurineDna';
 import {
+  getPigmentMeta,
   getRecipeKey,
   mixPigments,
   PIGMENT_IDS,
   FOLK_PIGMENTS,
   type PigmentId,
 } from '@/atelier/engine/pigmentRecipes';
+import { resolveClayPaletteColors } from '@/game/engine/tohe3d/clayMaterials';
 import type { PostcardPayload } from '@/atelier/engine/postcardExporter';
 import { PostcardModal } from '@/atelier/components/PostcardModal';
 import { submitFigurineToWall } from '@/atelier/lib/wallChannel';
@@ -135,7 +138,8 @@ import { InlineStarRatingBar } from './FeedbackModal';
 import { cn } from '@/lib/utils';
 
 export type PlayMode = 'orders' | 'rush' | 'daily' | 'free' | 'stage-express';
-type StyleTab = 'acc' | 'comb' | 'face';
+type StyleTab = 'acc' | 'parts' | 'comb' | 'face';
+type PartSlotKey = 'accent' | 'belly' | 'trim';
 type PropId = Exclude<AccessoryId, 'none'>;
 type GuestMood = 'happy' | 'neutral' | 'waiting';
 
@@ -190,6 +194,7 @@ interface CraftSnapshot {
   dna: FigurineDNA;
   dyeA: PigmentId | null;
   dyeB: PigmentId | null;
+  kneadPct: number;
   mascotPicked: boolean;
   sculpt: SculptChallengeState | null;
 }
@@ -263,7 +268,7 @@ function createOrderDna(lang: GameLangId, seed: number): FigurineDNA {
     baseId: 'carp',
     p1: 'rice',
     p2: 'rice',
-    mix: 0,
+    mix: 50,
     accId: 'none',
     lang: toStageLang(lang),
     seed,
@@ -367,9 +372,11 @@ export function GameStallScreen({
     playMode === 'stage-express' ? 'style' : 'dye',
   );
   const [styleTab, setStyleTab] = useState<StyleTab>('acc');
+  const [activePartSlot, setActivePartSlot] = useState<PartSlotKey>('accent');
   const [dyeA, setDyeA] = useState<PigmentId | null>(() => (isFree ? 'gac' : null));
   const [dyeB, setDyeB] = useState<PigmentId | null>(() => (isFree ? 'hoe' : null));
   const [activeSlot, setActiveSlot] = useState<'A' | 'B'>('A');
+  const [kneadPct, setKneadPct] = useState<number>(() => (isFree ? 100 : 0));
   const [kneadMetrics, setKneadMetrics] = useState<KneadMetrics>(createInitialKneadMetrics);
   const [kneadResult, setKneadResult] = useState<KneadEvaluation | null>(null);
   const [mascotPicked, setMascotPicked] = useState<boolean>(isFree);
@@ -380,7 +387,7 @@ export function GameStallScreen({
           baseId: 'carp',
           p1: 'gac',
           p2: 'hoe',
-          mix: playMode === 'stage-express' ? 100 : 0,
+          mix: 50,
           accId: playMode === 'stage-express' ? 'nonla' : 'none',
           lang: toStageLang(lang),
           seed: 20260831,
@@ -424,6 +431,7 @@ export function GameStallScreen({
   const benchWrapRef = useRef<HTMLDivElement | null>(null);
   const orderCompletedRef = useRef<boolean>(false);
   const squashUndoRecordedRef = useRef<boolean>(false);
+  const balanceUndoRecordedRef = useRef<boolean>(false);
   const orderStartRef = useRef<number>(0);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const toastSeqRef = useRef(0);
@@ -494,9 +502,11 @@ export function GameStallScreen({
       orderCompletedRef.current = false;
       setPhase('dye');
       setStyleTab('acc');
+      setActivePartSlot('accent');
       setDyeA(null);
       setDyeB(null);
       setActiveSlot('A');
+      setKneadPct(0);
       setKneadMetrics(createInitialKneadMetrics());
       setKneadResult(null);
       setMascotPicked(false);
@@ -553,12 +563,12 @@ export function GameStallScreen({
 
   /* ───────────── Derived recipe matching (defaults never auto-satisfy) ───────────── */
   const dyeReady = dyeA !== null && dyeB !== null;
-  const targetBlend = mixPigments(currentOrder.targetP1, currentOrder.targetP2, 1);
+  const targetBlend = mixPigments(currentOrder.targetP1, currentOrder.targetP2);
   const colorMatched =
     dyeReady && getRecipeKey(dna.p1, dna.p2) === getRecipeKey(currentOrder.targetP1, currentOrder.targetP2);
   const baseMatched = mascotPicked && dna.baseId === currentOrder.targetBase;
   const accMatched = dna.accId === currentOrder.targetAcc;
-  const kneadEval = evaluateKneadQuality(kneadMetrics, dna.mix);
+  const kneadEval = evaluateKneadQuality(kneadMetrics, kneadPct);
   const kneadReady = dyeReady && kneadEval.readyToSculpt;
   const sculptDone = Boolean(sculpt?.completed);
   const effectiveUnlocked: readonly FolkBaseId[] =
@@ -620,7 +630,7 @@ export function GameStallScreen({
   }, [langProfile.nameNative, micEvent, ui]);
 
   /* ───────────── Undo ───────────── */
-  const snapshot = (): CraftSnapshot => ({ dna, dyeA, dyeB, mascotPicked, sculpt });
+  const snapshot = (): CraftSnapshot => ({ dna, dyeA, dyeB, kneadPct, mascotPicked, sculpt });
   const pushUndo = () => setUndoStack((prev) => [...prev.slice(-19), snapshot()]);
 
   const handleGlobalUndo = () => {
@@ -633,8 +643,9 @@ export function GameStallScreen({
       getRecipeKey(prev.dna.p1, prev.dna.p2) !== getRecipeKey(dna.p1, dna.p2) ||
       prev.dyeA !== dyeA ||
       prev.dyeB !== dyeB;
-    const restoredMix = recipeChanged ? 0 : prev.dna.mix;
-    setDna({ ...prev.dna, lang: toStageLang(lang), mix: restoredMix });
+    const restoredKnead = recipeChanged ? 0 : prev.kneadPct;
+    setDna({ ...prev.dna, lang: toStageLang(lang) });
+    setKneadPct(restoredKnead);
     setDyeA(prev.dyeA);
     setDyeB(prev.dyeB);
     setMascotPicked(prev.mascotPicked);
@@ -644,7 +655,7 @@ export function GameStallScreen({
       setResetSimTick((t) => t + 1);
     }
     if (!isFree) {
-      const restoredDyeReady = prev.dyeA !== null && prev.dyeB !== null && restoredMix >= 80;
+      const restoredDyeReady = prev.dyeA !== null && prev.dyeB !== null && restoredKnead >= 80;
       const restoredSculptDone = Boolean(prev.mascotPicked && prev.sculpt?.completed);
       if (!restoredDyeReady && phase !== 'dye') {
         setPhase('dye');
@@ -690,7 +701,7 @@ export function GameStallScreen({
     onSelectLang(nextLang);
     setDna((prev) => ({ ...prev, lang: toStageLang(nextLang) }));
     const nextProf = GAME_LANG_PROFILES[nextLang];
-    const blendHex = mixPigments(dna.p1, dna.p2, 1).hex;
+    const blendHex = mixPigments(dna.p1, dna.p2, dna.mix / 100).hex;
     if (phase === 'dye') {
       const w = dyeReady
         ? getMixedWord(nextLang, dna.p1, dna.p2)
@@ -721,14 +732,16 @@ export function GameStallScreen({
     const p1 = nextA ?? nextB ?? 'rice';
     const p2 = nextB ?? nextA ?? 'rice';
     const changed = getRecipeKey(p1, p2) !== getRecipeKey(dna.p1, dna.p2) || !dyeReady;
-    setDna((prev) => ({ ...prev, p1, p2, mix: changed ? 0 : prev.mix }));
+    const nextMix = changed ? 50 : dna.mix;
+    setDna((prev) => ({ ...prev, p1, p2, mix: changed ? 50 : prev.mix }));
     if (changed) {
+      setKneadPct(0);
       setKneadMetrics(createInitialKneadMetrics());
       setKneadResult(null);
       setResetSimTick((t) => t + 1);
     }
     const bothPicked = nextA !== null && nextB !== null;
-    const blend = mixPigments(p1, p2, 1);
+    const blend = mixPigments(p1, p2, nextMix / 100);
     const word = bothPicked && p1 !== p2 ? getMixedWord(lang, p1, p2) : langProfile.dyes[pigment];
     announceWord(word, lang, blend.hex, true);
   };
@@ -738,12 +751,11 @@ export function GameStallScreen({
     unlockAndStartBgm();
     playGameSfx('sfx-clay-pop', 0.68);
     setKneadResult(kneadEval);
-    setDna((prev) => ({ ...prev, mix: Math.max(prev.mix, 100) }));
     if (kneadEval.quality === 'master') pushToast(ui6.kneadMasterBadge, 'gold');
     else if (kneadEval.quality === 'silky') pushToast(ui6.kneadSilkyBadge, 'gold');
     setPhase('sculpt');
     if (mascotPicked) {
-      announceWord(langProfile.bases[dna.baseId], lang, mixPigments(dna.p1, dna.p2, 1).hex, true);
+      announceWord(langProfile.bases[dna.baseId], lang, mixPigments(dna.p1, dna.p2, dna.mix / 100).hex, true);
     }
   };
 
@@ -753,11 +765,11 @@ export function GameStallScreen({
     unlockAndStartBgm();
     playGameSfx('sfx-clay-pop', 0.72);
     pushUndo();
-    setDna((prev) => ({ ...prev, baseId, mix: Math.max(prev.mix, 100) }));
+    setDna((prev) => ({ ...prev, baseId }));
     setMascotPicked(true);
     if (!sculpt || sculpt.baseId !== baseId) setSculpt(createSculptChallenge(baseId));
     setPopTick((t) => t + 1);
-    announceWord(langProfile.bases[baseId], lang, mixPigments(dna.p1, dna.p2, 1).hex, true);
+    announceWord(langProfile.bases[baseId], lang, mixPigments(dna.p1, dna.p2, dna.mix / 100).hex, true);
   };
 
   const handleSculptStroke = (accuracy01: number) => {
@@ -1028,6 +1040,7 @@ export function GameStallScreen({
     const faceId = FACE_IDS[Math.floor(Math.random() * FACE_IDS.length)];
     setDyeA(p1);
     setDyeB(p2);
+    setKneadPct(100);
     setMascotPicked(true);
     setSculpt(null);
     setDna(
@@ -1035,7 +1048,7 @@ export function GameStallScreen({
         baseId,
         p1,
         p2,
-        mix: 100,
+        mix: 50,
         accId,
         faceId,
         grooves: [PRESET_CARVES[0]],
@@ -1044,7 +1057,7 @@ export function GameStallScreen({
       }),
     );
     setPopTick((t) => t + 1);
-    announceWord(langProfile.bases[baseId], lang, mixPigments(p1, p2, 1).hex, true);
+    announceWord(langProfile.bases[baseId], lang, mixPigments(p1, p2, 0.5).hex, true);
   };
 
   const handleCycleAtmosphere = () => {
@@ -1080,7 +1093,7 @@ export function GameStallScreen({
     if (!wallCode || stageSubmitting || stagePlanted) return;
     setStageSubmitting(true);
     playGameSfx('sfx-whistle-tote', 0.72);
-    const res = await submitFigurineToWall(wallCode, { ...dna, mix: 100, lang: toStageLang(lang) });
+    const res = await submitFigurineToWall(wallCode, { ...dna, lang: toStageLang(lang) });
     setStageSubmitting(false);
     if (res.ok) {
       setStagePlanted(true);
@@ -1128,8 +1141,39 @@ export function GameStallScreen({
   const glossLabel =
     glossLang === 'off' ? ui6.glossOffLabel : glossLang === 'vi' ? ui6.glossViLabel : ui6.glossEnLabel;
   const mixedWord = getMixedWord(lang, dna.p1, dna.p2);
-  const blendNow = mixPigments(dna.p1, dna.p2, 1);
+  const blendNow = mixPigments(dna.p1, dna.p2, dna.mix / 100);
+  const resolvedPalette = useMemo(() => resolveClayPaletteColors(dna), [dna]);
+  const hasPartOverrides = Boolean(dna.accent || dna.belly || dna.trim);
   const showRecipeChips = clueTier === 'clear' || clueRevealed;
+
+  const handleSetPartColor = (slot: PartSlotKey, color: PartColorId | undefined) => {
+    unlockAndStartBgm();
+    playGameSfx('sfx-clay-pop', 0.6);
+    pushUndo();
+    setDna((prev) => {
+      const next: FigurineDNA = { ...prev };
+      if (color === undefined) {
+        delete next[slot];
+      } else {
+        next[slot] = color;
+      }
+      return next;
+    });
+  };
+
+  const handleResetAllParts = () => {
+    if (!hasPartOverrides) return;
+    unlockAndStartBgm();
+    playGameSfx('sfx-bamboo-tap', 0.55);
+    pushUndo();
+    setDna((prev) => {
+      const next: FigurineDNA = { ...prev };
+      delete next.accent;
+      delete next.belly;
+      delete next.trim;
+      return next;
+    });
+  };
 
   /** Hide the DOM drag ghost over the canvas (the canvas draws its own preview + snap ring). */
   const isOverBench = (clientX: number, clientY: number) => {
@@ -1404,7 +1448,8 @@ export function GameStallScreen({
             dragAcc={dragAcc}
             onAccDrop={handleAccDrop}
             showSocketForAcc={phase === 'style' && styleTab === 'acc' && dna.accId === 'none' ? currentOrder.targetAcc : null}
-            onMixChange={(mix) => setDna((prev) => (prev.mix === mix ? prev : { ...prev, mix }))}
+            kneadPct={kneadPct}
+            onMixChange={(pct) => setKneadPct(pct)}
             onKneadMetrics={setKneadMetrics}
             onAddGroove={addGroove}
             onFlickPlant={handlePlantToStage}
@@ -1840,6 +1885,74 @@ export function GameStallScreen({
                   })}
                 </div>
 
+                {dyeReady && dna.p1 !== dna.p2 && (
+                  <div className="paper-inset flex flex-col gap-1.5 rounded-xl px-2.5 py-2 sm:px-3" data-testid="dye-balance-control">
+                    <div className="flex items-center justify-between gap-2 text-[10px] font-bold text-[#3A2A1C] sm:text-[11px]">
+                      <span className="truncate">{ui6.dyeBalanceLabel}</span>
+                      <div className="flex items-center gap-1.5">
+                        <span className="font-mono text-[10px] tabular-nums text-[#6B5440]" data-testid="dye-balance-readout">
+                          {100 - dna.mix}% / {dna.mix}%
+                        </span>
+                        <button
+                          type="button"
+                          data-testid="dye-balance-reset"
+                          disabled={dna.mix === 50}
+                          onClick={() => {
+                            unlockAndStartBgm();
+                            playGameSfx('sfx-bamboo-tap', 0.45);
+                            pushUndo();
+                            setDna((prev) => ({ ...prev, mix: 50 }));
+                          }}
+                          className="teak-btn inline-flex min-h-7 cursor-pointer items-center rounded-lg px-2 font-mono text-[10px] font-extrabold disabled:opacity-45"
+                        >
+                          {ui6.dyeBalanceResetBtn}
+                        </button>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <span
+                        className="size-4 shrink-0 rounded-full ring-1 ring-black/15"
+                        style={{ backgroundColor: getPigmentMeta(dna.p1).hex }}
+                        aria-hidden="true"
+                      />
+                      <input
+                        type="range"
+                        min={0}
+                        max={100}
+                        step={1}
+                        value={dna.mix}
+                        data-testid="dye-balance-slider"
+                        aria-label={ui6.dyeBalanceLabel}
+                        onPointerDown={() => {
+                          balanceUndoRecordedRef.current = false;
+                        }}
+                        onKeyDown={() => {
+                          if (!balanceUndoRecordedRef.current) {
+                            balanceUndoRecordedRef.current = true;
+                            pushUndo();
+                          }
+                        }}
+                        onBlur={() => {
+                          balanceUndoRecordedRef.current = false;
+                        }}
+                        onChange={(e) => {
+                          if (!balanceUndoRecordedRef.current) {
+                            balanceUndoRecordedRef.current = true;
+                            pushUndo();
+                          }
+                          setDna((prev) => ({ ...prev, mix: Number(e.target.value) }));
+                        }}
+                        className="h-2 min-w-0 flex-1 cursor-pointer accent-[#C93B2B]"
+                      />
+                      <span
+                        className="size-4 shrink-0 rounded-full ring-1 ring-black/15"
+                        style={{ backgroundColor: getPigmentMeta(dna.p2).hex }}
+                        aria-hidden="true"
+                      />
+                    </div>
+                  </div>
+                )}
+
                 {dyeReady && (
                   <div className="paper-inset flex flex-col gap-1 rounded-xl px-2.5 py-1.5 sm:gap-1.5 sm:px-3 sm:py-2" data-testid="knead-meters">
                     <div className="flex items-center justify-between gap-2">
@@ -1855,7 +1968,7 @@ export function GameStallScreen({
                       )}
                     </div>
                     {[
-                      { label: stripStepNumber(ui6.phaseMixLabel), pct: dna.mix, color: blendNow.hex, testid: 'mix-meter' },
+                      { label: stripStepNumber(ui6.phaseMixLabel), pct: kneadPct, color: blendNow.hex, testid: 'mix-meter' },
                       { label: ui6.kneadSmoothnessLabel, pct: kneadEval.smoothnessPct, color: '#2E7D4F', testid: 'smooth-meter' },
                     ].map((m) => (
                       <div key={m.testid} className="flex items-center gap-2 text-[10px] font-bold text-[#5C4A38]">
@@ -1982,12 +2095,13 @@ export function GameStallScreen({
                 </button>
               </div>
             ) : phase === 'style' ? (
-              /* STAGE 3: STYLE (drag props, comb, plumpness, glaze, mood) */
+              /* STAGE 3: STYLE (drag props, clay parts, comb, plumpness, glaze, mood) */
               <div className="flex min-h-0 flex-1 flex-col gap-2 lg:gap-3">
-                <div className="grid shrink-0 grid-cols-3 gap-1">
+                <div className="grid shrink-0 grid-cols-4 gap-1">
                   {(
                     [
                       { id: 'acc', label: ui.sculptTabAcc, icon: Sparkles },
+                      { id: 'parts', label: ui6.styleTabParts, icon: Palette },
                       { id: 'comb', label: ui.sculptTabComb, icon: Scissors },
                       { id: 'face', label: ui.sculptTabMood, icon: Smile },
                     ] as const
@@ -2002,11 +2116,11 @@ export function GameStallScreen({
                         setStyleTab(id);
                       }}
                       className={cn(
-                        'bamboo-chip inline-flex min-h-9 cursor-pointer items-center justify-center gap-1 rounded-xl text-[11px] font-bold lg:min-h-10 lg:text-xs',
+                        'bamboo-chip inline-flex min-h-11 cursor-pointer items-center justify-center gap-1 rounded-xl px-1 text-[11px] font-bold lg:min-h-10 lg:text-xs',
                         styleTab === id && 'is-active',
                       )}
                     >
-                      <Icon className="size-3.5" aria-hidden="true" />
+                      <Icon className="size-3.5 shrink-0" aria-hidden="true" />
                       <span className="truncate">{label}</span>
                     </button>
                   ))}
@@ -2081,6 +2195,125 @@ export function GameStallScreen({
                     </div>
                   </div>
                 )}
+
+                {styleTab === 'parts' && (() => {
+                  const activeSlotValue = dna[activePartSlot];
+                  const partSlots: ReadonlyArray<{
+                    key: PartSlotKey;
+                    label: string;
+                    previewHex: string;
+                    isCustom: boolean;
+                  }> = [
+                    { key: 'accent', label: ui6.partSlotAccent, previewHex: resolvedPalette.accentHex, isCustom: resolvedPalette.accentIsCustom },
+                    { key: 'belly', label: ui6.partSlotBelly, previewHex: resolvedPalette.bellyHex, isCustom: resolvedPalette.bellyIsCustom },
+                    { key: 'trim', label: ui6.partSlotTrim, previewHex: resolvedPalette.trimHex, isCustom: resolvedPalette.trimIsCustom },
+                  ];
+                  return (
+                    <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto p-0.5" data-testid="clay-parts-panel">
+                      <div className="grid grid-cols-3 gap-1.5" role="group" aria-label={ui6.styleTabParts}>
+                        {partSlots.map((slot) => {
+                          const selected = activePartSlot === slot.key;
+                          return (
+                            <button
+                              key={slot.key}
+                              type="button"
+                              data-part-slot={slot.key}
+                              aria-pressed={selected}
+                              onClick={() => {
+                                playGameSfx('sfx-bamboo-tap', 0.45);
+                                setActivePartSlot(slot.key);
+                              }}
+                              className={cn(
+                                'bamboo-chip flex min-h-11 cursor-pointer items-center justify-center gap-1.5 rounded-xl px-2 text-xs font-bold',
+                                selected && 'is-active',
+                              )}
+                            >
+                              <span
+                                className="size-4 shrink-0 rounded-full ring-1 ring-black/20"
+                                style={{ backgroundColor: slot.previewHex }}
+                                aria-hidden="true"
+                              />
+                              <span className="truncate">{slot.label}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      <div className="paper-inset grid grid-cols-4 gap-1.5 rounded-xl p-2 sm:gap-2">
+                        {FOLK_PIGMENTS.map((pig) => {
+                          const selected = activeSlotValue === pig.id;
+                          const dyeWord = langProfile.dyes[pig.id];
+                          return (
+                            <button
+                              key={pig.id}
+                              type="button"
+                              data-part-swatch={pig.id}
+                              aria-pressed={selected}
+                              onClick={() => handleSetPartColor(activePartSlot, pig.id)}
+                              className={cn(
+                                'flex min-h-11 min-w-11 cursor-pointer flex-col items-center justify-center gap-1 rounded-xl px-1 py-1.5 transition-transform active:scale-95',
+                                selected && 'bg-[#FFFDF8] ring-2 ring-[#C93B2B]',
+                              )}
+                            >
+                              <span
+                                className="size-7 rounded-full ring-1 ring-black/15"
+                                style={{ background: DYE_SPHERE_GRADIENTS[pig.id] }}
+                                aria-hidden="true"
+                              />
+                              <span className="max-w-full truncate text-[10px] font-bold">{dyeWord.native}</span>
+                            </button>
+                          );
+                        })}
+
+                        <button
+                          type="button"
+                          data-part-swatch="mix"
+                          aria-pressed={activeSlotValue === 'mix'}
+                          onClick={() => handleSetPartColor(activePartSlot, 'mix')}
+                          className={cn(
+                            'flex min-h-11 min-w-11 cursor-pointer flex-col items-center justify-center gap-1 rounded-xl px-1 py-1.5 transition-transform active:scale-95',
+                            activeSlotValue === 'mix' && 'bg-[#FFFDF8] ring-2 ring-[#C93B2B]',
+                          )}
+                        >
+                          <span
+                            className="size-7 rounded-full ring-2 ring-[#D7A764]"
+                            style={{ backgroundColor: blendNow.hex }}
+                            aria-hidden="true"
+                          />
+                          <span className="max-w-full truncate text-[10px] font-bold">{ui6.partMixedSwatch}</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          data-part-swatch="auto"
+                          aria-pressed={activeSlotValue === undefined}
+                          onClick={() => handleSetPartColor(activePartSlot, undefined)}
+                          className={cn(
+                            'flex min-h-11 min-w-11 cursor-pointer flex-col items-center justify-center gap-1 rounded-xl px-1 py-1.5 transition-transform active:scale-95',
+                            activeSlotValue === undefined && 'bg-[#FFFDF8] ring-2 ring-[#C93B2B]',
+                          )}
+                        >
+                          <span className="inline-flex size-7 items-center justify-center rounded-full border border-dashed border-[#916033] bg-[#FAF6EE] text-[#916033]">
+                            <Undo2 className="size-3.5" aria-hidden="true" />
+                          </span>
+                          <span className="max-w-full truncate text-[10px] font-bold">{ui6.partAutoBtn}</span>
+                        </button>
+                      </div>
+
+                      {hasPartOverrides && (
+                        <button
+                          type="button"
+                          data-testid="reset-all-parts-btn"
+                          onClick={handleResetAllParts}
+                          className="teak-btn inline-flex min-h-11 w-full cursor-pointer items-center justify-center gap-1.5 rounded-xl px-3 text-xs font-bold"
+                        >
+                          <Undo2 className="size-3.5" aria-hidden="true" />
+                          <span>{ui6.partResetAllBtn}</span>
+                        </button>
+                      )}
+                    </div>
+                  );
+                })()}
 
                 {styleTab === 'comb' && (
                   <div className="paper-inset space-y-2 rounded-xl p-2">

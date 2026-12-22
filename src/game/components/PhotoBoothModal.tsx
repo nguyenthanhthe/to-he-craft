@@ -281,7 +281,7 @@ export function PhotoBoothModal({
       const figBox = Math.min(w, h) * 0.66 * scaleRef.current;
       const cx = posRef.current.x * w;
       const cy = posRef.current.y * h;
-      const dnaKey = `${dna.baseId}|${dna.p1}|${dna.p2}|${dna.mix}|${dna.faceId}|${dna.accId}|${dna.squash}|${dna.grooves.length}`;
+      const dnaKey = `${dna.baseId}|${dna.p1}|${dna.p2}|${dna.mix}|${dna.accent ?? ''}|${dna.belly ?? ''}|${dna.trim ?? ''}|${dna.faceId}|${dna.accId}|${dna.squash}|${dna.grooves.length}`;
       if (snap3dRef.current.key !== dnaKey) {
         snap3dRef.current = {
           key: dnaKey,

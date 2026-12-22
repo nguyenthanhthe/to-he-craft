@@ -3145,19 +3145,26 @@ export function renderFigurine(
   drawBambooStickAndWhistle(ctx, cx, stickTopY, stickBottomY, whistleY, unit, whistlePulse);
 
   // 2. Sculpted clay figurine body with volume-preserving squash/stretch
-  const mixFactor = Math.max(0.25, Math.min(1, dna.mix / 100));
+  const mixFactor = Math.max(0, Math.min(1, dna.mix / 100));
   const primaryBlend = mixPigments(dna.p1, dna.p2, mixFactor);
   const darkClay = isDarkClayHex(primaryBlend.hex);
-  const secondaryMeta = getPigmentMeta(dna.p2 === dna.p1 ? 'hoe' : dna.p2);
-  const secondaryBlend: PigmentBlendResult = {
-    hex: secondaryMeta.hex,
-    highlightHex: secondaryMeta.highlightHex,
-    shadowHex: secondaryMeta.shadowHex,
-    rimHex: secondaryMeta.rimHex,
-    nameVi: secondaryMeta.nameVi,
-    nameEn: secondaryMeta.nameEn,
-    recipeKey: secondaryMeta.id,
-  };
+  const secondaryBlend: PigmentBlendResult =
+    dna.accent === 'mix'
+      ? primaryBlend
+      : (() => {
+          const secondaryMeta = getPigmentMeta(
+            dna.accent ?? (dna.p2 === dna.p1 ? 'hoe' : dna.p2),
+          );
+          return {
+            hex: secondaryMeta.hex,
+            highlightHex: secondaryMeta.highlightHex,
+            shadowHex: secondaryMeta.shadowHex,
+            rimHex: secondaryMeta.rimHex,
+            nameVi: secondaryMeta.nameVi,
+            nameEn: secondaryMeta.nameEn,
+            recipeKey: secondaryMeta.id,
+          };
+        })();
 
   const userSquashX = 1 + dna.squash / 120;
   const bounceSquashX = 1 + Math.sin(anim.timeSec * 12) * bounce * 0.1;

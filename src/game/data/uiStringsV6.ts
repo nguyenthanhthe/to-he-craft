@@ -134,6 +134,16 @@ export interface GameUiStringsV6 {
   feedbackSuccessSaved: (refId: string) => string;
   feedbackOpenGithubBtn: string;
   feedbackDoneBtn: string;
+  // Pigment balance & Stage 3 Clay Parts
+  dyeBalanceLabel: string;
+  dyeBalanceResetBtn: string;
+  styleTabParts: string;
+  partSlotAccent: string;
+  partSlotBelly: string;
+  partSlotTrim: string;
+  partMixedSwatch: string;
+  partAutoBtn: string;
+  partResetAllBtn: string;
 }
 
 export const UI_STRINGS_V6: Record<GameLangId, GameUiStringsV6> = {
@@ -274,6 +284,15 @@ export const UI_STRINGS_V6: Record<GameLangId, GameUiStringsV6> = {
     feedbackSuccessSaved: (id) => `Saved safely (Ref: ${id})`,
     feedbackOpenGithubBtn: 'Open on GitHub Issues',
     feedbackDoneBtn: 'Back to Game',
+    dyeBalanceLabel: 'Pigment Balance',
+    dyeBalanceResetBtn: '50/50',
+    styleTabParts: 'Clay Parts',
+    partSlotAccent: 'Accent',
+    partSlotBelly: 'Belly',
+    partSlotTrim: 'Trim',
+    partMixedSwatch: 'Mixed',
+    partAutoBtn: 'Auto',
+    partResetAllBtn: 'Reset palette',
   },
 
   kr: {
@@ -413,6 +432,15 @@ export const UI_STRINGS_V6: Record<GameLangId, GameUiStringsV6> = {
     feedbackSuccessSaved: (id) => `안전하게 저장되었습니다 (${id})`,
     feedbackOpenGithubBtn: 'GitHub Issues 열기',
     feedbackDoneBtn: '게임으로 돌아가기',
+    dyeBalanceLabel: '색소 비율',
+    dyeBalanceResetBtn: '50/50',
+    styleTabParts: '부위 색상',
+    partSlotAccent: '포인트',
+    partSlotBelly: '배·중심',
+    partSlotTrim: '장식',
+    partMixedSwatch: '혼합색',
+    partAutoBtn: '자동',
+    partResetAllBtn: '기본 복원',
   },
 
   jp: {
@@ -552,6 +580,15 @@ export const UI_STRINGS_V6: Record<GameLangId, GameUiStringsV6> = {
     feedbackSuccessSaved: (id) => `安全に記録されました (${id})`,
     feedbackOpenGithubBtn: 'GitHub Issues で開く',
     feedbackDoneBtn: 'ゲームへ戻る',
+    dyeBalanceLabel: '色のバランス',
+    dyeBalanceResetBtn: '50/50',
+    styleTabParts: 'パーツ色',
+    partSlotAccent: 'アクセント',
+    partSlotBelly: 'おなか',
+    partSlotTrim: 'かざり',
+    partMixedSwatch: 'まぜ色',
+    partAutoBtn: '自動',
+    partResetAllBtn: '元に戻す',
   },
 
   fr: {
@@ -691,6 +728,15 @@ export const UI_STRINGS_V6: Record<GameLangId, GameUiStringsV6> = {
     feedbackSuccessSaved: (id) => `Bien enregistré (Réf : ${id})`,
     feedbackOpenGithubBtn: 'Ouvrir sur GitHub Issues',
     feedbackDoneBtn: 'Retour au jeu',
+    dyeBalanceLabel: 'Dosage des pigments',
+    dyeBalanceResetBtn: '50/50',
+    styleTabParts: 'Zones',
+    partSlotAccent: 'Accent',
+    partSlotBelly: 'Ventre',
+    partSlotTrim: 'Ornement',
+    partMixedSwatch: 'Mélange',
+    partAutoBtn: 'Auto',
+    partResetAllBtn: 'Réinitialiser',
   },
 
   cn: {
@@ -830,6 +876,15 @@ export const UI_STRINGS_V6: Record<GameLangId, GameUiStringsV6> = {
     feedbackSuccessSaved: (id) => `已安全保存 (${id})`,
     feedbackOpenGithubBtn: '在 GitHub Issues 查看',
     feedbackDoneBtn: '返回游戏',
+    dyeBalanceLabel: '颜料比例',
+    dyeBalanceResetBtn: '50/50',
+    styleTabParts: '分色部位',
+    partSlotAccent: '点缀',
+    partSlotBelly: '肚腹',
+    partSlotTrim: '饰边',
+    partMixedSwatch: '调和色',
+    partAutoBtn: '自动',
+    partResetAllBtn: '恢复默认',
   },
 
   ru: {
@@ -969,6 +1024,15 @@ export const UI_STRINGS_V6: Record<GameLangId, GameUiStringsV6> = {
     feedbackSuccessSaved: (id) => `Сохранено (код: ${id})`,
     feedbackOpenGithubBtn: 'Открыть GitHub Issues',
     feedbackDoneBtn: 'Вернуться в игру',
+    dyeBalanceLabel: 'Баланс пигментов',
+    dyeBalanceResetBtn: '50/50',
+    styleTabParts: 'Детали',
+    partSlotAccent: 'Акцент',
+    partSlotBelly: 'Животик',
+    partSlotTrim: 'Отделка',
+    partMixedSwatch: 'Смесь',
+    partAutoBtn: 'Авто',
+    partResetAllBtn: 'Сбросить',
   },
 
   vi: {
@@ -1108,6 +1172,15 @@ export const UI_STRINGS_V6: Record<GameLangId, GameUiStringsV6> = {
     feedbackSuccessSaved: (id) => `Đã lưu an toàn (Mã: ${id})`,
     feedbackOpenGithubBtn: 'Mở trên GitHub Issues',
     feedbackDoneBtn: 'Quay lại chơi',
+    dyeBalanceLabel: 'Tỉ lệ pha màu',
+    dyeBalanceResetBtn: '50/50',
+    styleTabParts: 'Màu bộ phận',
+    partSlotAccent: 'Điểm nhấn',
+    partSlotBelly: 'Bụng·Nhụy',
+    partSlotTrim: 'Viền·Mào',
+    partMixedSwatch: 'Màu pha',
+    partAutoBtn: 'Tự động',
+    partResetAllBtn: 'Đặt lại màu',
   },
 };
 

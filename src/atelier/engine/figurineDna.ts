@@ -40,6 +40,9 @@ export type AtelierLangId = (typeof ATELIER_LANG_IDS)[number];
 export const POLITENESS_TIERS = ['blunt', 'friendly', 'respectful'] as const;
 export type PolitenessTier = (typeof POLITENESS_TIERS)[number];
 
+export const PART_COLOR_IDS = [...PIGMENT_IDS, 'mix'] as const;
+export type PartColorId = (typeof PART_COLOR_IDS)[number];
+
 export type GrooveStroke = [number, number, number, number];
 
 export interface FigurineDNA {
@@ -55,6 +58,9 @@ export interface FigurineDNA {
   lang: AtelierLangId;
   tier: PolitenessTier;
   seed: number;
+  accent?: PartColorId;
+  belly?: PartColorId;
+  trim?: PartColorId;
 }
 
 export const MAX_DNA_BYTES = 400;
@@ -82,6 +88,9 @@ export const FigurineDnaSchema = z
     lang: z.enum(ATELIER_LANG_IDS),
     tier: z.enum(POLITENESS_TIERS),
     seed: z.number().int().min(0).max(4294967295),
+    accent: z.enum(PART_COLOR_IDS).optional(),
+    belly: z.enum(PART_COLOR_IDS).optional(),
+    trim: z.enum(PART_COLOR_IDS).optional(),
   })
   .strict();
 
@@ -103,6 +112,15 @@ function pickEnum<T extends string>(
   return typeof value === 'string' && (allowed as readonly string[]).includes(value)
     ? (value as T)
     : fallback;
+}
+
+function pickOptionalEnum<T extends string>(
+  value: unknown,
+  allowed: readonly T[],
+): T | undefined {
+  return typeof value === 'string' && (allowed as readonly string[]).includes(value)
+    ? (value as T)
+    : undefined;
 }
 
 export function createDefaultDna(overrides?: Partial<FigurineDNA>): FigurineDNA {
@@ -181,7 +199,7 @@ export function parseFigurineDna(raw: unknown): FigurineDNA {
     }
   }
 
-  return {
+  const result: FigurineDNA = {
     v: 1,
     baseId: pickEnum(obj.baseId, FOLK_BASE_IDS, 'carp'),
     p1: pickEnum(obj.p1, PIGMENT_IDS, 'gac'),
@@ -195,6 +213,15 @@ export function parseFigurineDna(raw: unknown): FigurineDNA {
     tier: pickEnum(obj.tier, POLITENESS_TIERS, 'friendly'),
     seed: clampInt(obj.seed, 0, 4294967295, 20260831),
   };
+
+  const accent = pickOptionalEnum(obj.accent, PART_COLOR_IDS);
+  const belly = pickOptionalEnum(obj.belly, PART_COLOR_IDS);
+  const trim = pickOptionalEnum(obj.trim, PART_COLOR_IDS);
+  if (accent !== undefined) result.accent = accent;
+  if (belly !== undefined) result.belly = belly;
+  if (trim !== undefined) result.trim = trim;
+
+  return result;
 }
 
 /** Serialize DNA to compact canonical JSON guaranteed <= 400 UTF-8 bytes. */
@@ -250,6 +277,9 @@ export function validateStrictDnaPayload(
     tier: parsed.data.tier,
     seed: parsed.data.seed,
   };
+  if (parsed.data.accent !== undefined) dna.accent = parsed.data.accent;
+  if (parsed.data.belly !== undefined) dna.belly = parsed.data.belly;
+  if (parsed.data.trim !== undefined) dna.trim = parsed.data.trim;
 
   return { ok: true, dna, json };
 }

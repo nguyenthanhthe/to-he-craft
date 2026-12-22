@@ -46,6 +46,8 @@ export interface Scene3DState {
   glaze: boolean;
   /** 0..1 kneading mix swirl angle */
   swirlAngle: number;
+  /** Optional 0..100 kneading completion decoupled from dna.mix pigment ratio */
+  kneadPct?: number;
   /** Last knead finger dent in -1..1 tray space */
   dentX: number;
   dentY: number;
@@ -568,7 +570,8 @@ export class ToHe3DStudio {
 
   private syncFigurineModel(dna: FigurineDNA, glaze: boolean): void {
     const groovesKey = dna.grooves.map((g) => g.join(',')).join(';');
-    const key = `${dna.baseId}|${dna.p1}|${dna.p2}|${Math.round(dna.mix / 5)}|${dna.faceId}|${dna.accId}|${glaze ? 1 : 0}|${groovesKey}`;
+    const partsKey = `${dna.accent ?? ''}|${dna.belly ?? ''}|${dna.trim ?? ''}`;
+    const key = `${dna.baseId}|${dna.p1}|${dna.p2}|${dna.mix}|${partsKey}|${dna.faceId}|${dna.accId}|${glaze ? 1 : 0}|${groovesKey}`;
     if (key === this.lastModelKey) return;
     this.lastModelKey = key;
 
@@ -722,11 +725,12 @@ export class ToHe3DStudio {
       // Update dynamic swirling marbled texture on the 3D rice dough
       const p1Hex = getPigmentMeta(state.dna.p1).hex;
       const p2Hex = getPigmentMeta(state.dna.p2).hex;
-      const blendHex = mixPigments(state.dna.p1, state.dna.p2, 1).hex;
-      const paintKey = `${p1Hex}|${p2Hex}|${Math.round(state.dna.mix / 2)}|${Math.round(state.swirlAngle * 10)}`;
+      const blendHex = mixPigments(state.dna.p1, state.dna.p2, state.dna.mix / 100).hex;
+      const doughKnead = state.kneadPct ?? state.dna.mix;
+      const paintKey = `${p1Hex}|${p2Hex}|${blendHex}|${Math.round(doughKnead / 2)}|${Math.round(state.swirlAngle * 10)}`;
       if (paintKey !== this.lastDoughPaintKey) {
         this.lastDoughPaintKey = paintKey;
-        paintMarbledDoughCanvas(this.doughCanvas, p1Hex, p2Hex, blendHex, state.dna.mix, state.swirlAngle);
+        paintMarbledDoughCanvas(this.doughCanvas, p1Hex, p2Hex, blendHex, doughKnead, state.swirlAngle);
         this.doughTexture.needsUpdate = true;
       }
 

@@ -4,7 +4,7 @@
  * so every figurine shares one unified tactile hand-sculpted material world.
  */
 import * as THREE from 'three';
-import type { FigurineDNA } from '@/atelier/engine/figurineDna';
+import type { FigurineDNA, PartColorId } from '@/atelier/engine/figurineDna';
 import { getPigmentMeta, mixPigments } from '@/atelier/engine/pigmentRecipes';
 
 export interface ClayMaterialSet {
@@ -308,28 +308,73 @@ export function paintMarbledDoughCanvas(
   ctx.restore();
 }
 
+export interface ResolvedClayPalette {
+  primaryHex: string;
+  accentHex: string;
+  bellyHex: string;
+  trimHex: string;
+  accentIsCustom: boolean;
+  bellyIsCustom: boolean;
+  trimIsCustom: boolean;
+}
+
+export function resolvePartColorHex(colorId: PartColorId, mixedHex: string): string {
+  return colorId === 'mix' ? mixedHex : getPigmentMeta(colorId).hex;
+}
+
+/**
+ * Pure palette resolver for 3D clay materials (exported for unit testing without WebGL/DOM).
+ * Preserves automatic contrast derivation when part-slot overrides are omitted.
+ */
+export function resolveClayPaletteColors(dna: FigurineDNA): ResolvedClayPalette {
+  const blend = mixPigments(dna.p1, dna.p2, dna.mix / 100);
+  const p2Meta = getPigmentMeta(dna.p2);
+
+  let accentHex: string;
+  if (dna.accent) {
+    accentHex = resolvePartColorHex(dna.accent, blend.hex);
+  } else {
+    const primaryCol = new THREE.Color(blend.hex);
+    const accentCol = new THREE.Color(
+      dna.p1 !== dna.p2 ? blend.highlightHex : p2Meta.highlightHex,
+    );
+    if (accentCol.getHSL({ h: 0, s: 0, l: 0 }).l < 0.35) {
+      accentCol.lerp(new THREE.Color('#FFF1D6'), 0.48);
+    }
+    if (
+      Math.abs(primaryCol.r - accentCol.r) +
+        Math.abs(primaryCol.g - accentCol.g) +
+        Math.abs(primaryCol.b - accentCol.b) <
+      0.22
+    ) {
+      accentCol.lerp(new THREE.Color('#FFE4AE'), 0.55);
+    }
+    accentHex = `#${accentCol.getHexString().toUpperCase()}`;
+  }
+
+  const bellyHex = dna.belly ? resolvePartColorHex(dna.belly, blend.hex) : '#FFF5E2';
+  const trimHex = dna.trim ? resolvePartColorHex(dna.trim, blend.hex) : '#F3B63A';
+
+  return {
+    primaryHex: blend.hex,
+    accentHex,
+    bellyHex,
+    trimHex,
+    accentIsCustom: Boolean(dna.accent),
+    bellyIsCustom: Boolean(dna.belly),
+    trimIsCustom: Boolean(dna.trim),
+  };
+}
+
 /**
  * Derive a lively, multi-tone hand-sculpted Tò He clay palette from `FigurineDNA`.
  * Never washes the whole figurine in flat monochrome: preserves contrasting accent fins,
- * warm cream bellies, rosy cheeks, glossy sesame eyes, and golden folk trim!
+ * warm cream bellies, rosy cheeks, glossy sesame eyes, and golden folk trim, while
+ * honoring optional semantic part-slot overrides (`accent`, `belly`, `trim`).
  */
 export function createClayMaterials(dna: FigurineDNA, glaze = false): ClayMaterialSet {
   const bump = getClayBumpTexture();
-  const blend = mixPigments(dna.p1, dna.p2, Math.max(0.65, dna.mix / 100));
-  const p2Meta = getPigmentMeta(dna.p2);
-
-  const primaryCol = new THREE.Color(blend.hex);
-  // Warm, readable accent color: blend highlight or second pigment lifted cleanly
-  const accentCol = new THREE.Color(
-    dna.p1 !== dna.p2 ? blend.highlightHex : p2Meta.highlightHex,
-  );
-  if (accentCol.getHSL({ h: 0, s: 0, l: 0 }).l < 0.35) {
-    accentCol.lerp(new THREE.Color('#FFF1D6'), 0.48);
-  }
-  // Ensure clear tonal separation between primary & accent
-  if (Math.abs(primaryCol.r - accentCol.r) + Math.abs(primaryCol.g - accentCol.g) + Math.abs(primaryCol.b - accentCol.b) < 0.22) {
-    accentCol.lerp(new THREE.Color('#FFE4AE'), 0.55);
-  }
+  const palette = resolveClayPaletteColors(dna);
 
   const clayRough = glaze ? 0.24 : 0.48;
   const clayClearcoat = glaze ? 0.72 : 0.16;
@@ -349,9 +394,9 @@ export function createClayMaterials(dna: FigurineDNA, glaze = false): ClayMateri
       bumpScale: 0.015,
     });
 
-  const primary = makeClay(primaryCol);
-  const accent = makeClay(accentCol, -0.02);
-  const cream = makeClay('#FFF5E2', 0.04);
+  const primary = makeClay(palette.primaryHex);
+  const accent = makeClay(palette.accentHex, -0.02);
+  const cream = makeClay(palette.bellyHex, 0.04);
   const blush = makeClay('#F27885', 0.08);
   const crimson = makeClay('#D63228', -0.03);
   const jade = makeClay('#2D9A61', 0.0);
@@ -359,11 +404,11 @@ export function createClayMaterials(dna: FigurineDNA, glaze = false): ClayMateri
   const charcoal = makeClay('#2B2626', 0.06);
 
   const gold = new THREE.MeshStandardMaterial({
-    color: '#F3B63A',
-    roughness: 0.32,
-    metalness: 0.24,
+    color: palette.trimHex,
+    roughness: palette.trimIsCustom ? clayRough : 0.32,
+    metalness: palette.trimIsCustom ? 0.04 : 0.24,
     bumpMap: bump,
-    bumpScale: 0.008,
+    bumpScale: palette.trimIsCustom ? 0.015 : 0.008,
   });
 
   const eye = new THREE.MeshPhysicalMaterial({
