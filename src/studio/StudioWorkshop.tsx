@@ -176,6 +176,7 @@ export default function StudioWorkshop({
   const [sculpt, setSculpt] = useState(() => createSculptChallenge(session.dna.baseId));
   const [carving, setCarving] = useState(false);
   const [glaze, setGlaze] = useState(() => initialSnapshot?.glaze ?? false);
+  const [swirlAngle, setSwirlAngle] = useState(0);
   const [light, setLight] = useState<FestivalTimeOfDay>(() =>
     initialSnapshot
       ? initialSnapshot.light
@@ -706,6 +707,7 @@ export default function StudioWorkshop({
               lang={lang}
               timeOfDay={light}
               glaze={glaze}
+              activeFinish={activeFinish}
               combActive={false}
               sculptChallenge={null}
               onSculptStroke={() => {}}
@@ -841,6 +843,8 @@ export default function StudioWorkshop({
             lang={lang}
             timeOfDay={light}
             glaze={glaze}
+            activeFinish={activeFinish}
+            swirlAngle={free && phase === 'style' ? swirlAngle : undefined}
             combActive={phase === 'style' && carving}
             sculptChallenge={free ? null : sculpt}
             onSculptStroke={stroke}
@@ -876,7 +880,7 @@ export default function StudioWorkshop({
                   <label key={key}>{copy.pigmentLabel(i + 1)}
                     <select value={dna[key]} onChange={(e) => {
                       const pigment = e.target.value as FigurineDNA['p1'];
-                      const mix = free ? 100 : 0;
+                      const mix = free ? dna.mix : 0;
                       edit(key === 'p1' ? { p1: pigment, mix } : { p2: pigment, mix });
                       if (!free) {
                         setMetrics(createInitialKneadMetrics());
@@ -890,9 +894,49 @@ export default function StudioWorkshop({
                   </label>
                 ))}
               </div>
+              {free && (
+                <>
+                  <div className="stitch-row">
+                    <label>
+                      {lang === 'vi' ? `Vân bột màu (${dna.mix}%)` : `Clay Marbling (${dna.mix}%)`}
+                      <input
+                        type="range"
+                        min="0"
+                        max="100"
+                        value={dna.mix}
+                        onChange={(e) => edit({ mix: e.target.valueAsNumber })}
+                      />
+                    </label>
+                    <label>
+                      {lang === 'vi' ? `Xoáy vân (${Math.round((swirlAngle / (Math.PI * 2)) * 360)}°)` : `Swirl Twist (${Math.round((swirlAngle / (Math.PI * 2)) * 360)}°)`}
+                      <input
+                        type="range"
+                        min="0"
+                        max="6.28"
+                        step="0.05"
+                        value={swirlAngle}
+                        onChange={(e) => setSwirlAngle(e.target.valueAsNumber)}
+                      />
+                    </label>
+                  </div>
+                  <div className="stitch-row">
+                    <button
+                      type="button"
+                      aria-pressed={phase === 'dye'}
+                      onClick={() => setPhase(phase === 'dye' ? 'style' : 'dye')}
+                    >
+                      {phase === 'dye'
+                        ? copy.shapeDough
+                        : lang === 'vi'
+                          ? 'Nhào bột trực tiếp'
+                          : 'Knead Clay Dough'}
+                    </button>
+                  </div>
+                </>
+              )}
             </>
           )}
-          {phase === 'dye' && (
+          {phase === 'dye' && !free && (
             <button type="button" className="stitch-action" disabled={dna.mix < KNEAD_READY_THRESHOLD}
               onClick={() => setPhase('sculpt')}>{copy.shapeDough}</button>
           )}
@@ -1051,7 +1095,17 @@ export default function StudioWorkshop({
                 <button type="button" aria-pressed={carving} onClick={() => setCarving(!carving)}>
                   {carving ? copy.rotate : copy.carve}
                 </button>
-                <button type="button" aria-pressed={glaze} onClick={() => setGlaze(!glaze)}>{copy.glaze}</button>
+                <button
+                  type="button"
+                  aria-pressed={glaze}
+                  onClick={() => {
+                    const nextGlaze = !glaze;
+                    setGlaze(nextGlaze);
+                    if (!nextGlaze) setActiveFinish(null);
+                  }}
+                >
+                  {copy.glaze}
+                </button>
               </div>
               <p>{carving ? copy.carveHint(dna.grooves.length, MAX_GROOVES) : copy.rotateHint}</p>
               {dna.grooves.length > 0 && (
