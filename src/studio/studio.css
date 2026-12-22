@@ -998,3 +998,49 @@
   align-items: center;
   gap: .35rem;
 }
+
+.stitch-challenge-modes {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: .5rem;
+  width: min(100%, 460px);
+  margin: .35rem auto .2rem;
+}
+
+.stitch-studio .stitch-challenge-pill {
+  display: grid;
+  gap: .15rem;
+  text-align: left;
+  padding: .55rem .7rem;
+  border-radius: .7rem;
+  border: 1px solid #d4b681;
+  background: #fffaf0;
+  color: var(--ink);
+  cursor: pointer;
+}
+
+.stitch-studio .stitch-challenge-pill strong {
+  font-size: .84rem;
+}
+
+.stitch-studio .stitch-challenge-pill small {
+  font-size: .72rem;
+  color: #6b4325;
+  line-height: 1.3;
+}
+
+.stitch-studio .stitch-challenge-pill.is-active {
+  background: var(--red);
+  border-color: #75200e;
+  color: var(--cream);
+}
+
+.stitch-studio .stitch-challenge-pill.is-active small {
+  color: #fdebd0;
+}
+
+@media (max-width: 560px) {
+  .stitch-challenge-modes {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

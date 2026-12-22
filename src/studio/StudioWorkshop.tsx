@@ -52,6 +52,15 @@ import { StudioCodexModal } from './StudioCodexModal';
 import { StudioLangToggle } from './StudioLangToggle';
 import { StudioShopModal } from './StudioShopModal';
 import {
+  CHALLENGE_MODES,
+  calculateChallengeModeBonus,
+  getChallengeModeMeta,
+  getChallengeModeUi,
+  type ChallengeModeBonusResult,
+  type ChallengeModeId,
+} from './challengeModes';
+import {
+  applyBonusCoins,
   getDailyMysteryOrderIndex,
   getTodayIsoDate,
   isDailyMysteryAvailable,
@@ -112,8 +121,16 @@ function getOrderAtCursor(cursor: number): FestivalOrderSpec {
   return FESTIVAL_ORDERS[cursor % FESTIVAL_ORDERS.length];
 }
 
-function createOrderSession(orderSpec: FestivalOrderSpec): CraftSession {
-  return createChallengeSession(orderSpec, createDefaultDna({ p1: 'rice', p2: 'rice' }));
+function createOrderSession(
+  orderSpec: FestivalOrderSpec,
+  modeId: ChallengeModeId = 'classic',
+): CraftSession {
+  const durationMs = getChallengeModeMeta(modeId).durationMs;
+  return createChallengeSession(
+    orderSpec,
+    createDefaultDna({ p1: 'rice', p2: 'rice' }),
+    durationMs,
+  );
 }
 
 export default function StudioWorkshop({
@@ -129,12 +146,15 @@ export default function StudioWorkshop({
 }: Props) {
   const copy = STUDIO_COPY[lang];
   const codexUi = getCodexUi(lang);
+  const challengeUi = getChallengeModeUi(lang);
   const [economy, setEconomy] = useState<StudioEconomyState>(() => loadStudioEconomy());
+  const [challengeMode, setChallengeMode] = useState<ChallengeModeId>('classic');
   const [isDailyMystery, setIsDailyMystery] = useState(false);
   const [activeOrder, setActiveOrder] = useState<FestivalOrderSpec>(() =>
     getOrderAtCursor(loadStudioEconomy().orderCursor),
   );
   const [lastReward, setLastReward] = useState<OrderRewardBreakdown | null>(null);
+  const [lastModeBonus, setLastModeBonus] = useState<ChallengeModeBonusResult | null>(null);
   const [shopOpen, setShopOpen] = useState(false);
   const [codexOpen, setCodexOpen] = useState(false);
   const [shopTab, setShopTab] = useState<ShopItemKind>('base');
@@ -146,7 +166,7 @@ export default function StudioWorkshop({
       return createFreeSession(initialSnapshot.dna);
     }
     return mode === 'orders'
-      ? createOrderSession(getOrderAtCursor(loadStudioEconomy().orderCursor))
+      ? createOrderSession(getOrderAtCursor(loadStudioEconomy().orderCursor), 'classic')
       : createFreeSession(createDefaultDna({ mix: 100 }));
   });
   const [phase, setPhase] = useState<CraftPhase>(
@@ -221,7 +241,7 @@ export default function StudioWorkshop({
     setRendererState(next);
     const nowMs = performance.now();
     setSession((s) => applyCraftRendererState(s, next, nowMs));
-  }, []);
+  }, [setSession]);
 
   useEffect(() => {
     if (!clockRunning) return;
@@ -260,11 +280,17 @@ export default function StudioWorkshop({
     setSession((s) => prepareCraftChallenge(s, nowMs));
   }
 
-  function resetBenchForOrder(nextOrderSpec: FestivalOrderSpec, dailyFlag: boolean) {
+  function resetBenchForOrder(
+    nextOrderSpec: FestivalOrderSpec,
+    dailyFlag: boolean,
+    modeOverride: ChallengeModeId = challengeMode,
+  ) {
     setActiveOrder(nextOrderSpec);
+    setChallengeMode(modeOverride);
     setIsDailyMystery(dailyFlag);
     setLastReward(null);
-    setSession(createOrderSession(nextOrderSpec));
+    setLastModeBonus(null);
+    setSession(createOrderSession(nextOrderSpec, modeOverride));
     setPhase('dye');
     setMetrics(createInitialKneadMetrics());
     setSculpt(createSculptChallenge(nextOrderSpec.targetBase));
@@ -300,8 +326,24 @@ export default function StudioWorkshop({
         isDailyMystery,
         getTodayIsoDate(),
       );
-      persistEconomy(outcome.state);
+      const pigmentMatched =
+        (nextSession.dna.p1 === activeOrder.targetP1 && nextSession.dna.p2 === activeOrder.targetP2) ||
+        (nextSession.dna.p1 === activeOrder.targetP2 && nextSession.dna.p2 === activeOrder.targetP1);
+      const sculptPrecision =
+        sculpt.quality === 'masterpiece' ? 0.95 : sculpt.quality === 'great' ? 0.85 : 0.65;
+      const modeBonus = calculateChallengeModeBonus({
+        modeId: challengeMode,
+        stars: nextSession.result.stars,
+        baseRewardTotal: outcome.reward.total,
+        sculptQuality: sculptPrecision,
+        grooveCount: nextSession.dna.grooves.length,
+        elapsedSec: nextSession.elapsedMs / 1000,
+        pigmentMatched,
+      });
+      const finalEconomy = applyBonusCoins(outcome.state, modeBonus.extraCoins);
+      persistEconomy(finalEconomy);
       setLastReward(outcome.reward);
+      setLastModeBonus(modeBonus);
       playGameSfx('sfx-coin-chime');
     }
     setRetryGreeting(pickedTier !== activeOrder.targetTier);
@@ -449,6 +491,28 @@ export default function StudioWorkshop({
             <h1>{copy.briefingTitle}</h1>
             <strong>{recipe}</strong>
             <p>{copy.briefingInstructions(parts)}</p>
+            <div
+              className="stitch-challenge-modes"
+              role="radiogroup"
+              aria-label={challengeUi.selectorLabel}
+            >
+              {CHALLENGE_MODES.map((m) => {
+                const active = challengeMode === m.id;
+                return (
+                  <button
+                    key={m.id}
+                    type="button"
+                    role="radio"
+                    aria-checked={active}
+                    className={active ? 'stitch-challenge-pill is-active' : 'stitch-challenge-pill'}
+                    onClick={() => resetBenchForOrder(activeOrder, isDailyMystery, m.id)}
+                  >
+                    <strong>{challengeUi.modeNames[m.id]}</strong>
+                    <small>{lang === 'vi' ? m.taglineVi : m.taglineEn}</small>
+                  </button>
+                );
+              })}
+            </div>
             <p>{copy.briefingDuration(session.durationMs / 1000)}</p>
             <button type="button" className="stitch-action" onClick={() => {
               unlockAndStartBgm();
@@ -459,7 +523,7 @@ export default function StudioWorkshop({
                 type="button"
                 className="stitch-daily-btn"
                 disabled={!dailyAvailable}
-                onClick={() => resetBenchForOrder(FESTIVAL_ORDERS[dailyIndex], true)}
+                onClick={() => resetBenchForOrder(FESTIVAL_ORDERS[dailyIndex], true, challengeMode)}
               >
                 <Sparkles size={15} aria-hidden="true" />
                 <span>{dailyAvailable ? copy.dailyMysteryStart : copy.dailyMysteryDone}</span>
@@ -475,13 +539,17 @@ export default function StudioWorkshop({
                 {lastReward && (
                   <div className="stitch-reward-box">
                     <span className="stitch-reward-total">
-                      <Coins size={16} aria-hidden="true" /> {copy.rewardEarned(lastReward.total)}
+                      <Coins size={16} aria-hidden="true" />{' '}
+                      {copy.rewardEarned(lastReward.total + (lastModeBonus?.extraCoins ?? 0))}
                     </span>
                     {lastReward.streakBonus > 0 && (
                       <small>{copy.rewardStreakBonus(lastReward.streakBonus)}</small>
                     )}
                     {lastReward.dailyBonus > 0 && (
                       <small>{copy.rewardDailyBonus(lastReward.dailyBonus)}</small>
+                    )}
+                    {lastModeBonus && lastModeBonus.extraCoins > 0 && (
+                      <small>{challengeUi.modeBonusLabel(lastModeBonus.extraCoins)}</small>
                     )}
                   </div>
                 )}
@@ -496,7 +564,7 @@ export default function StudioWorkshop({
                 setRetryGreeting(false);
               } else {
                 const nextSpec = getOrderAtCursor(economy.orderCursor);
-                resetBenchForOrder(nextSpec, false);
+                resetBenchForOrder(nextSpec, false, challengeMode);
               }
             }}>{status === 'expired' ? copy.tryAgain : copy.nextOrder}</button>
           </>
