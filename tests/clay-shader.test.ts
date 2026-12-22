@@ -35,6 +35,9 @@ import {
   updateDoughThickness,
 } from '@/game/engine/tohe3d/clayThickness';
 import { buildMascot3D } from '@/game/engine/tohe3d/mascots3d';
+import { buildWorldMascot3D } from '@/game/engine/tohe3d/worldMascots3d';
+import { WORLD_BASE_IDS } from '@/studio/worldCatalog';
+import { STUDIO_FINISHES, STUDIO_FINISH_IDS } from '@/studio/studioEconomy';
 import {
   buildAccessory3D,
   buildBambooSkewerAndWhistle,
@@ -561,5 +564,77 @@ test('milestone 11: all 10 Vietnamese folk figurines carry smooth clay-neck-fill
     }
   } finally {
     mats.dispose();
+  }
+});
+
+test('milestone 12: all 12 world & legendary figurines carry valid aThickness, smooth neck fillets, and signature cultural sculpt details', () => {
+  const dna = createDefaultDna({ p1: 'gac', p2: 'hoe', mix: 40, seed: 2026 });
+  const mats = createClayMaterials(dna, false, 'morning');
+  const expectedDetails: Record<(typeof WORLD_BASE_IDS)[number], string[]> = {
+    maneki: ['clay-neck-fillet', 'maneki-koban-emboss', 'maneki-paw-pad', 'maneki-tail'],
+    haetae: ['clay-neck-fillet', 'haetae-brow-tuft', 'haetae-tail'],
+    panda: ['clay-neck-fillet', 'panda-foot', 'panda-bamboo-leaf'],
+    rooster: ['clay-neck-fillet', 'rooster-ruff', 'rooster-spur'],
+    matryoshka: ['matryoshka-shawl-trim', 'matryoshka-hem'],
+    elephant: ['clay-neck-fillet', 'elephant-blanket-trim', 'elephant-foot'],
+    axolotl: ['clay-neck-fillet', 'axolotl-tail-fin', 'axolotl-dorsal-crest'],
+    bastet: ['clay-neck-fillet', 'bastet-paw', 'bastet-anklet'],
+    giong: ['clay-neck-fillet', 'giong-pauldron', 'giong-boot'],
+    turtle: ['clay-neck-fillet', 'turtle-tail'],
+    daruma: ['daruma-gold-stripe', 'daruma-collar-trim'],
+    llama: ['clay-neck-fillet', 'llama-leg', 'llama-tail'],
+  };
+
+  try {
+    for (const baseId of WORLD_BASE_IDS) {
+      const built = buildWorldMascot3D(baseId, 'smile', mats);
+      const clayCount = assertAllClayMeshesHaveValidThickness(built.group, `m12:${baseId}`);
+      assert.ok(clayCount >= 4, `m12:${baseId} should have multiple clay meshes, got ${clayCount}`);
+      for (const partName of expectedDetails[baseId]) {
+        assert.ok(
+          built.group.getObjectByName(partName),
+          `milestone 12 figurine ${baseId} missing signature sculpted detail '${partName}'`,
+        );
+      }
+    }
+  } finally {
+    mats.dispose();
+  }
+});
+
+test('milestone 12: celadon_porcelain and lacquer_vermilion finishes register in studioEconomy and sync clayShader uniforms in-place', () => {
+  assert.equal(STUDIO_FINISH_IDS.length, 4);
+  assert.equal(STUDIO_FINISHES.length, 4);
+  assert.ok(STUDIO_FINISH_IDS.includes('celadon_porcelain'));
+  assert.ok(STUDIO_FINISH_IDS.includes('lacquer_vermilion'));
+
+  const celadonProfile = getClayFinishProfile(true, 'celadon_porcelain');
+  const lacquerProfile = getClayFinishProfile(true, 'lacquer_vermilion');
+
+  assert.ok(celadonProfile.clearcoat >= 0.95 && celadonProfile.roughness <= 0.22);
+  assert.ok(celadonProfile.finishSheen > 0.25);
+  assert.ok(lacquerProfile.clearcoat >= 0.98 && lacquerProfile.roughness <= 0.16);
+  assert.ok(lacquerProfile.finishSheen > celadonProfile.finishSheen);
+  assert.notEqual(celadonProfile.finishTint, lacquerProfile.finishTint);
+
+  const dna = createDefaultDna({ p1: 'gac', p2: 'hoe', mix: 35, seed: 2026 });
+  const mats = createClayMaterials(dna, true, 'lantern', undefined, 'celadon_porcelain', 0.75);
+  const doughMat = createDoughClayMaterial(dna, 'lantern', true, 'celadon_porcelain');
+  const primaryRef = mats.primary;
+
+  try {
+    assert.ok(Math.abs((mats.primary.uniforms.uFinishSheen.value as number) - celadonProfile.finishSheen) < 1e-6);
+    assert.ok(Math.abs((doughMat.uniforms.uFinishSheen.value as number) - celadonProfile.finishSheen) < 1e-6);
+
+    syncClayMaterials(mats, dna, true, undefined, 'lacquer_vermilion', 1.5);
+    assert.equal(mats.primary, primaryRef, 'lacquer_vermilion swap must reuse ShaderMaterial in-place');
+    assert.ok(Math.abs((mats.primary.uniforms.uFinishSheen.value as number) - lacquerProfile.finishSheen) < 1e-6);
+    assert.ok((mats.primary.uniforms.uRoughness.value as number) <= 0.16);
+
+    syncDoughClayMaterial(doughMat, dna, 1.5, true, 'lacquer_vermilion');
+    assert.ok(Math.abs((doughMat.uniforms.uFinishSheen.value as number) - lacquerProfile.finishSheen) < 1e-6);
+  } finally {
+    mats.dispose();
+    doughMat.dispose();
   }
 });
