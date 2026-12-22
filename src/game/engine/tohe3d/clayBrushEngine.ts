@@ -13,6 +13,43 @@
  *    progressive dyed-clay-blank-to-mascot anatomical emergence.
  */
 import * as THREE from 'three';
+import {
+  BRUSH_MAX_RADIUS,
+  BRUSH_MAX_STRENGTH,
+  BRUSH_MIN_RADIUS,
+  BRUSH_MIN_STRENGTH,
+  BRUSH_WORLD_EXTENT,
+  CLAY_BRUSH_TOOL_CODES,
+  CLAY_BRUSH_TOOLS,
+  CODE_TO_CLAY_BRUSH_TOOL,
+  decodeClaySculptOp,
+  encodeClaySculptOp,
+  isValidClaySculptOp,
+  MAX_SCULPT_OPS,
+  sanitizeClaySculptOps,
+  type ClayBrushTool,
+  type ClaySculptOp,
+  type DecodedClaySculptOp,
+} from './clayTypes';
+
+export {
+  BRUSH_MAX_RADIUS,
+  BRUSH_MAX_STRENGTH,
+  BRUSH_MIN_RADIUS,
+  BRUSH_MIN_STRENGTH,
+  BRUSH_WORLD_EXTENT,
+  CLAY_BRUSH_TOOL_CODES,
+  CLAY_BRUSH_TOOLS,
+  CODE_TO_CLAY_BRUSH_TOOL,
+  decodeClaySculptOp,
+  encodeClaySculptOp,
+  isValidClaySculptOp,
+  MAX_SCULPT_OPS,
+  sanitizeClaySculptOps,
+  type ClayBrushTool,
+  type ClaySculptOp,
+  type DecodedClaySculptOp,
+};
 
 function getCarveableClayMeshes(root: THREE.Object3D): THREE.Mesh[] {
   const meshes: THREE.Mesh[] = [];
@@ -31,34 +68,6 @@ function getCarveableClayMeshes(root: THREE.Object3D): THREE.Mesh[] {
   };
   visit(root);
   return meshes;
-}
-
-export const CLAY_BRUSH_TOOLS = ['push', 'inflate', 'pinch', 'smooth'] as const;
-export type ClayBrushTool = (typeof CLAY_BRUSH_TOOLS)[number];
-
-export const CLAY_BRUSH_TOOL_CODES: Record<ClayBrushTool, number> = {
-  push: 0,
-  inflate: 1,
-  pinch: 2,
-  smooth: 3,
-};
-
-export const CODE_TO_CLAY_BRUSH_TOOL: readonly ClayBrushTool[] = CLAY_BRUSH_TOOLS;
-
-/**
- * Compact quantized sculpt brush operation in mascot-local space:
- * `[toolCode (0..3), xQ (0..255), yQ (0..255), zQ (0..255), radiusQ (1..255), strengthQ (1..255), symmetry (0|1)]`
- */
-export type ClaySculptOp = [number, number, number, number, number, number, number];
-
-export interface DecodedClaySculptOp {
-  tool: ClayBrushTool;
-  x: number;
-  y: number;
-  z: number;
-  radius: number;
-  strength: number;
-  symmetry: boolean;
 }
 
 export interface ClayBrushApplyResult {
@@ -90,109 +99,9 @@ export interface Phase2SculptEmergence {
   complete: boolean;
 }
 
-export const MAX_SCULPT_OPS = 64;
-export const BRUSH_WORLD_EXTENT = 2.0;
-export const BRUSH_MIN_RADIUS = 0.08;
-export const BRUSH_MAX_RADIUS = 0.72;
-export const BRUSH_MIN_STRENGTH = 0.01;
-export const BRUSH_MAX_STRENGTH = 0.28;
-
 function clamp(v: number, min: number, max: number): number {
   if (!Number.isFinite(v)) return min;
   return Math.max(min, Math.min(max, v));
-}
-
-function quantizeCoord(v: number): number {
-  const norm = (clamp(v, -BRUSH_WORLD_EXTENT, BRUSH_WORLD_EXTENT) + BRUSH_WORLD_EXTENT) / (2 * BRUSH_WORLD_EXTENT);
-  return Math.max(0, Math.min(255, Math.round(norm * 255)));
-}
-
-function dequantizeCoord(q: number): number {
-  const safe = Math.max(0, Math.min(255, Math.round(Number.isFinite(q) ? q : 128)));
-  return (safe / 255) * (2 * BRUSH_WORLD_EXTENT) - BRUSH_WORLD_EXTENT;
-}
-
-function quantizeRange(v: number, min: number, max: number): number {
-  const norm = (clamp(v, min, max) - min) / (max - min);
-  return Math.max(1, Math.min(255, Math.round(1 + norm * 254)));
-}
-
-function dequantizeRange(q: number, min: number, max: number): number {
-  const safe = Math.max(1, Math.min(255, Math.round(Number.isFinite(q) ? q : 128)));
-  return min + ((safe - 1) / 254) * (max - min);
-}
-
-/** Encode a mascot-local brush stamp into a compact quantized 7-integer tuple. */
-export function encodeClaySculptOp(input: {
-  tool: ClayBrushTool;
-  x: number;
-  y: number;
-  z: number;
-  radius: number;
-  strength: number;
-  symmetry?: boolean;
-}): ClaySculptOp {
-  return [
-    CLAY_BRUSH_TOOL_CODES[input.tool],
-    quantizeCoord(input.x),
-    quantizeCoord(input.y),
-    quantizeCoord(input.z),
-    quantizeRange(input.radius, BRUSH_MIN_RADIUS, BRUSH_MAX_RADIUS),
-    quantizeRange(input.strength, BRUSH_MIN_STRENGTH, BRUSH_MAX_STRENGTH),
-    input.symmetry ? 1 : 0,
-  ];
-}
-
-/** Decode a quantized 7-integer `ClaySculptOp` back into mascot-local brush parameters. */
-export function decodeClaySculptOp(op: ClaySculptOp): DecodedClaySculptOp {
-  const toolCode = Math.max(0, Math.min(CODE_TO_CLAY_BRUSH_TOOL.length - 1, Math.round(op[0])));
-  return {
-    tool: CODE_TO_CLAY_BRUSH_TOOL[toolCode] ?? 'push',
-    x: dequantizeCoord(op[1]),
-    y: dequantizeCoord(op[2]),
-    z: dequantizeCoord(op[3]),
-    radius: dequantizeRange(op[4], BRUSH_MIN_RADIUS, BRUSH_MAX_RADIUS),
-    strength: dequantizeRange(op[5], BRUSH_MIN_STRENGTH, BRUSH_MAX_STRENGTH),
-    symmetry: op[6] === 1,
-  };
-}
-
-/** Strict runtime validator for a single `ClaySculptOp` tuple. */
-export function isValidClaySculptOp(raw: unknown): raw is ClaySculptOp {
-  if (!Array.isArray(raw) || raw.length !== 7) return false;
-  for (let i = 0; i < 7; i += 1) {
-    if (typeof raw[i] !== 'number' || !Number.isInteger(raw[i])) return false;
-  }
-  const [tool, x, y, z, radius, strength, sym] = raw as number[];
-  return (
-    tool >= 0 &&
-    tool <= 3 &&
-    x >= 0 &&
-    x <= 255 &&
-    y >= 0 &&
-    y <= 255 &&
-    z >= 0 &&
-    z <= 255 &&
-    radius >= 1 &&
-    radius <= 255 &&
-    strength >= 1 &&
-    strength <= 255 &&
-    (sym === 0 || sym === 1)
-  );
-}
-
-/** Sanitize an untrusted array of sculpt ops into bounded valid `ClaySculptOp[]`. */
-export function sanitizeClaySculptOps(raw: unknown, maxOps = MAX_SCULPT_OPS): ClaySculptOp[] {
-  if (!Array.isArray(raw)) return [];
-  const cap = Math.max(0, Math.min(MAX_SCULPT_OPS, maxOps));
-  const out: ClaySculptOp[] = [];
-  for (const item of raw) {
-    if (out.length >= cap) break;
-    if (isValidClaySculptOp(item)) {
-      out.push([item[0], item[1], item[2], item[3], item[4], item[5], item[6]]);
-    }
-  }
-  return out;
 }
 
 /**
@@ -233,21 +142,46 @@ export function computeMeshHalfThicknessMap(
  * Apply a single quantized `ClaySculptOp` directly onto carveable clay meshes in `mascotGroup`.
  * Operates in `mascotGroup`-local space so deformations are invariant to turntable yaw/pitch/zoom.
  */
+export interface ClayBrushApplyOptions {
+  /** Reuse a precomputed carveable mesh list across a batch replay */
+  precomputedMeshes?: readonly THREE.Mesh[];
+  /** Defer vertex normal and bounding-sphere recomputation until batch completion */
+  deferNormalUpdate?: boolean;
+  /** Optional accumulator collecting every mesh mutated during a deferred batch */
+  modifiedMeshSet?: Set<THREE.Mesh>;
+}
+
+/**
+ * Compute the maximum axis scale factor encoded in a 4x4 affine transform matrix
+ * without allocating temporary Vector3/Quaternion objects.
+ */
+function maxMatrixAxisScale(mat: THREE.Matrix4): number {
+  const e = mat.elements;
+  const sxSq = e[0] * e[0] + e[1] * e[1] + e[2] * e[2];
+  const sySq = e[4] * e[4] + e[5] * e[5] + e[6] * e[6];
+  const szSq = e[8] * e[8] + e[9] * e[9] + e[10] * e[10];
+  return Math.sqrt(Math.max(sxSq, sySq, szSq));
+}
+
 export function applyClayBrushToMeshes(
   mascotGroup: THREE.Group,
   op: ClaySculptOp,
   halfThicknessMap?: Map<THREE.Mesh, number>,
+  options?: ClayBrushApplyOptions,
 ): ClayBrushApplyResult {
   const result: ClayBrushApplyResult = {
     modifiedMeshes: 0,
     displacedVertices: 0,
     maxAppliedDisplacement: 0,
   };
-  const meshes = getCarveableClayMeshes(mascotGroup);
+  const meshes = options?.precomputedMeshes ?? getCarveableClayMeshes(mascotGroup);
   if (meshes.length === 0) return result;
 
   const decoded = decodeClaySculptOp(op);
   const thicknessMap = halfThicknessMap ?? computeMeshHalfThicknessMap(meshes, mascotGroup);
+  const deferNormalUpdate = options?.deferNormalUpdate === true;
+  // Conservative slack when bounding spheres are deferred across a multi-op replay batch
+  const cullSlack = deferNormalUpdate ? 0.16 : 0;
 
   mascotGroup.updateMatrixWorld(true);
   const rootWorld = mascotGroup.matrixWorld;
@@ -268,11 +202,37 @@ export function applyClayBrushToMeshes(
   const nRoot = new THREE.Vector3();
   const deltaRoot = new THREE.Vector3();
   const worldPt = new THREE.Vector3();
+  const sphereCenter = new THREE.Vector3();
 
   for (const mesh of meshes) {
     const geo = mesh.geometry;
     const posAttr = geo.attributes.position as THREE.BufferAttribute | undefined;
     if (!posAttr) continue;
+
+    meshToRoot.multiplyMatrices(invRootWorld, mesh.matrixWorld);
+
+    // Coarse spatial culling: skip meshes whose mascot-local bounding sphere cannot
+    // intersect any active brush center (including X-symmetry mirror center).
+    if (!geo.boundingSphere) {
+      geo.computeBoundingSphere();
+    }
+    const bs = geo.boundingSphere;
+    let sphereRadius = 0;
+    if (bs) {
+      sphereCenter.copy(bs.center).applyMatrix4(meshToRoot);
+      sphereRadius = bs.radius * maxMatrixAxisScale(meshToRoot) + cullSlack;
+      const reach = sphereRadius + decoded.radius;
+      const reachSq = reach * reach;
+      let anyCenterInRange = false;
+      for (const center of centers) {
+        if (center.distanceToSquared(sphereCenter) <= reachSq) {
+          anyCenterInRange = true;
+          break;
+        }
+      }
+      if (!anyCenterInRange) continue;
+    }
+
     let normAttr = geo.attributes.normal as THREE.BufferAttribute | undefined;
     if (!normAttr) {
       geo.computeVertexNormals();
@@ -280,7 +240,6 @@ export function applyClayBrushToMeshes(
     }
     if (!normAttr) continue;
 
-    meshToRoot.multiplyMatrices(invRootWorld, mesh.matrixWorld);
     invMeshWorld.copy(mesh.matrixWorld).invert();
     normalMat.getNormalMatrix(meshToRoot);
 
@@ -289,6 +248,11 @@ export function applyClayBrushToMeshes(
     let meshModified = false;
 
     for (const center of centers) {
+      if (bs) {
+        const reach = sphereRadius + decoded.radius;
+        if (center.distanceToSquared(sphereCenter) > reach * reach) continue;
+      }
+
       if (decoded.tool === 'smooth') {
         // Gather affected vertices and compute their Gaussian-weighted centroid in mascot-local space
         let sumX = 0;
@@ -383,9 +347,13 @@ export function applyClayBrushToMeshes(
     }
 
     if (meshModified) {
-      posAttr.needsUpdate = true;
-      geo.computeVertexNormals();
-      geo.computeBoundingSphere();
+      if (deferNormalUpdate) {
+        options?.modifiedMeshSet?.add(mesh);
+      } else {
+        posAttr.needsUpdate = true;
+        geo.computeVertexNormals();
+        geo.computeBoundingSphere();
+      }
       result.modifiedMeshes += 1;
     }
   }
@@ -395,6 +363,8 @@ export function applyClayBrushToMeshes(
 
 /**
  * Deterministically replay a saved `ClaySculptOp[]` sequence onto a freshly built `mascotGroup`.
+ * Uses bounding-sphere spatial culling and defers vertex-normal/bounding-sphere recomputation
+ * to a single pass per modified mesh at the end of the replay.
  */
 export function replayClaySculptOps(
   mascotGroup: THREE.Group,
@@ -420,15 +390,26 @@ export function replayClaySculptOps(
   mascotGroup.scale.set(1, 1, 1);
   mascotGroup.updateMatrixWorld(true);
 
-  const touched = new Set<number>();
+  const modifiedMeshes = new Set<THREE.Mesh>();
+  const batchOptions: ClayBrushApplyOptions = {
+    precomputedMeshes: meshes,
+    deferNormalUpdate: true,
+    modifiedMeshSet: modifiedMeshes,
+  };
   for (const op of ops) {
     if (!isValidClaySculptOp(op)) continue;
-    const step = applyClayBrushToMeshes(mascotGroup, op, thicknessMap);
+    const step = applyClayBrushToMeshes(mascotGroup, op, thicknessMap, batchOptions);
     result.appliedOps += 1;
     result.displacedVertices += step.displacedVertices;
-    if (step.modifiedMeshes > 0) touched.add(step.modifiedMeshes);
   }
-  result.modifiedMeshes = touched.size > 0 ? Math.max(...touched) : 0;
+
+  for (const mesh of modifiedMeshes) {
+    const posAttr = mesh.geometry.attributes.position as THREE.BufferAttribute | undefined;
+    if (posAttr) posAttr.needsUpdate = true;
+    mesh.geometry.computeVertexNormals();
+    mesh.geometry.computeBoundingSphere();
+  }
+  result.modifiedMeshes = modifiedMeshes.size;
 
   mascotGroup.position.copy(savedPos);
   mascotGroup.rotation.copy(savedRot);
