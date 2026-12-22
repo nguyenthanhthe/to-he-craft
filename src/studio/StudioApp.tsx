@@ -2,17 +2,26 @@
 
 import { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import dynamic from 'next/dynamic';
-import { ArrowRight, Hand, Timer } from 'lucide-react';
+import { ArrowRight, Hand, RotateCcw, Timer } from 'lucide-react';
 import type { CraftSession } from '@/game/engine/craftSession';
 import { ensureMobileAudioUnlock, hydrateGameAudioPrefs, unlockAndStartBgm } from '@/game/audio/soundEngine';
 import { CraftFilm } from './CraftFilm';
 import { STUDIO_COPY, type StudioLang } from './copy';
 import { StudioAudioToggle } from './StudioAudioToggle';
 import { StudioLangToggle } from './StudioLangToggle';
+import {
+  loadStudioKeepsakes,
+  readStudioShareFromLocation,
+  snapshotFromKeepsake,
+  STUDIO_SHARE_PARAM,
+  type StudioKeepsake,
+  type StudioKeepsakeSnapshot,
+} from './studioKeepsakes';
+import { getStudioFigurineMeta } from './worldCatalog';
 
 const StudioLanguageContext = createContext<StudioLang>('vi');
 
-// No Three.js download or graphics context until the player chooses a mode.
+// No Three.js download or graphics context until the player chooses a mode or opens a shared figurine.
 const StudioWorkshop = dynamic(() => import('./StudioWorkshop'), {
   ssr: false,
   loading: () => <StudioLoading />,
@@ -23,12 +32,33 @@ function StudioLoading() {
   return <p role="status" className="stitch-status">{STUDIO_COPY[lang].loadingWorkshop}</p>;
 }
 
-type Scene = 'film' | 'modes' | CraftSession['mode'];
+type Scene = 'film' | 'modes' | 'viewer' | CraftSession['mode'];
+
+function clearShareParamFromUrl() {
+  if (typeof window === 'undefined') return;
+  try {
+    const url = new URL(window.location.href);
+    if (url.searchParams.has(STUDIO_SHARE_PARAM)) {
+      url.searchParams.delete(STUDIO_SHARE_PARAM);
+      window.history.replaceState(null, '', url.toString());
+    }
+  } catch {
+    // Ignore history API errors in restricted environments.
+  }
+}
 
 export function StudioApp() {
   const [lang, setLang] = useState<StudioLang>('vi');
   const [scene, setScene] = useState<Scene>('film');
-  const finish = useCallback(() => setScene('modes'), []);
+  const [activeSnapshot, setActiveSnapshot] = useState<StudioKeepsakeSnapshot | null>(null);
+  const [savedKeepsakes, setSavedKeepsakes] = useState<StudioKeepsake[]>([]);
+
+  const finish = useCallback(() => {
+    clearShareParamFromUrl();
+    setActiveSnapshot(null);
+    setSavedKeepsakes(loadStudioKeepsakes());
+    setScene('modes');
+  }, []);
 
   useEffect(() => {
     document.documentElement.lang = lang;
@@ -37,11 +67,38 @@ export function StudioApp() {
   useEffect(() => {
     hydrateGameAudioPrefs();
     ensureMobileAudioUnlock();
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (cancelled) return;
+      const shared = readStudioShareFromLocation(window.location.search, window.location.hash);
+      if (shared) {
+        setActiveSnapshot(shared);
+        setScene('viewer');
+      } else {
+        setSavedKeepsakes(loadStudioKeepsakes());
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   const enterMode = useCallback((nextMode: CraftSession['mode']) => {
     unlockAndStartBgm();
+    setActiveSnapshot(null);
     setScene(nextMode);
+  }, []);
+
+  const openSavedKeepsake = useCallback((item: StudioKeepsake) => {
+    unlockAndStartBgm();
+    setActiveSnapshot(snapshotFromKeepsake(item));
+    setScene('free');
+  }, []);
+
+  const remixSharedSnapshot = useCallback((snapshot: StudioKeepsakeSnapshot) => {
+    clearShareParamFromUrl();
+    setActiveSnapshot(snapshot);
+    setScene('free');
   }, []);
 
   const copy = STUDIO_COPY[lang];
@@ -75,10 +132,46 @@ export function StudioApp() {
               <ArrowRight aria-hidden="true" />
             </button>
           </div>
+          {savedKeepsakes.length > 0 && (
+            <div className="stitch-modes-keepsakes">
+              <span className="stitch-keepsakes-label">
+                {copy.modesKeepsakesTitle} ({savedKeepsakes.length})
+              </span>
+              <div className="stitch-modes-keepsake-row">
+                {savedKeepsakes.slice(0, 4).map((item) => {
+                  const meta = getStudioFigurineMeta(item.baseId);
+                  const baseName = lang === 'vi' ? meta.nameVi : meta.nameEn;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      className="stitch-modes-keepsake-chip"
+                      aria-label={`${copy.reopenKeepsake}: ${baseName}`}
+                      onClick={() => openSavedKeepsake(item)}
+                    >
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img src={item.dataUrl} alt={baseName} />
+                      <span>{baseName}</span>
+                      <RotateCcw size={13} aria-hidden="true" />
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
         </section>
       ) : (
         <StudioLanguageContext.Provider value={lang}>
-          <StudioWorkshop mode={scene} onBack={finish} lang={lang} onLangChange={setLang} />
+          <StudioWorkshop
+            key={scene === 'viewer' ? 'viewer' : activeSnapshot ? `reopen-${activeSnapshot.studioBaseId}-${activeSnapshot.dna.seed}` : scene}
+            mode={scene === 'viewer' ? 'free' : scene}
+            onBack={finish}
+            lang={lang}
+            onLangChange={setLang}
+            initialSnapshot={activeSnapshot}
+            readOnlyViewer={scene === 'viewer'}
+            onRemixSnapshot={remixSharedSnapshot}
+          />
         </StudioLanguageContext.Provider>
       )}
     </main>

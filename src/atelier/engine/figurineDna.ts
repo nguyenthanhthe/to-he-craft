@@ -34,7 +34,7 @@ export const ACCESSORY_IDS = [
 ] as const;
 export type AccessoryId = (typeof ACCESSORY_IDS)[number];
 
-export const ATELIER_LANG_IDS = ['en', 'kr', 'jp', 'fr', 'cn', 'ru'] as const;
+export const ATELIER_LANG_IDS = ['vi', 'en', 'kr', 'jp', 'fr', 'cn', 'ru'] as const;
 export type AtelierLangId = (typeof ATELIER_LANG_IDS)[number];
 
 export const POLITENESS_TIERS = ['blunt', 'friendly', 'respectful'] as const;

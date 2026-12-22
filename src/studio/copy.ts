@@ -119,6 +119,19 @@ export interface StudioCopy {
   rewardDailyBonus: (bonus: number) => string;
   keepsakeRewardToast: (coins: number) => string;
   lockedSuffix: (price: number) => string;
+  reopenKeepsake: string;
+  shareKeepsake: string;
+  shareLinkCopied: string;
+  shareLinkFailed: string;
+  keepsakeStorageQuotaError: string;
+  keepsakeStorageUnavailableError: string;
+  keepsakeReopenedToast: string;
+  modesKeepsakesTitle: string;
+  sharedViewerBadge: string;
+  sharedViewerTitle: string;
+  sharedViewerHint: string;
+  craftYourOwn: string;
+  remixInStudio: string;
 }
 
 export const STUDIO_COPY: Record<StudioLang, StudioCopy> = {
@@ -250,6 +263,19 @@ export const STUDIO_COPY: Record<StudioLang, StudioCopy> = {
     rewardDailyBonus: (bonus) => `Thưởng đơn bí ẩn +${bonus} xu`,
     keepsakeRewardToast: (coins) => `Đã lưu kệ! +${coins} xu`,
     lockedSuffix: (price) => `🔒 ${price} xu`,
+    reopenKeepsake: 'Mở lại 3D',
+    shareKeepsake: 'Sao chép liên kết 3D',
+    shareLinkCopied: 'Đã sao chép liên kết 3D!',
+    shareLinkFailed: 'Không thể sao chép tự động — hãy thử lại.',
+    keepsakeStorageQuotaError: 'Bộ nhớ trình duyệt đã đầy — hãy xóa bớt kỷ niệm cũ rồi lưu lại.',
+    keepsakeStorageUnavailableError: 'Trình duyệt đang chặn bộ nhớ cục bộ — kỷ niệm chỉ giữ trong phiên này.',
+    keepsakeReopenedToast: 'Đã mở lại tượng trên bàn xoay 3D!',
+    modesKeepsakesTitle: 'Kệ kỷ niệm đã lưu',
+    sharedViewerBadge: 'Quà tặng Tò He 3D',
+    sharedViewerTitle: 'Tượng Tò He được chia sẻ',
+    sharedViewerHint: 'Kéo để xoay và ngắm tượng 3D ở mọi góc độ.',
+    craftYourOwn: 'Tự nặn Tò He của bạn',
+    remixInStudio: 'Chỉnh sửa trên bàn xoay',
   },
   en: {
     title: 'Tò He',
@@ -379,5 +405,18 @@ export const STUDIO_COPY: Record<StudioLang, StudioCopy> = {
     rewardDailyBonus: (bonus) => `Daily Mystery +${bonus} coins`,
     keepsakeRewardToast: (coins) => `Saved to shelf! +${coins} coins`,
     lockedSuffix: (price) => `🔒 ${price}`,
+    reopenKeepsake: 'Reopen in 3D',
+    shareKeepsake: 'Copy 3D link',
+    shareLinkCopied: '3D link copied!',
+    shareLinkFailed: 'Could not copy automatically — please try again.',
+    keepsakeStorageQuotaError: 'Browser storage is full — remove an older keepsake and try again.',
+    keepsakeStorageUnavailableError: 'Local storage is unavailable — kept for this session only.',
+    keepsakeReopenedToast: 'Reopened on the 3D bench!',
+    modesKeepsakesTitle: 'Saved keepsakes',
+    sharedViewerBadge: 'Shared 3D Tò He',
+    sharedViewerTitle: 'A Handmade Tò He Gift',
+    sharedViewerHint: 'Drag to orbit and inspect this 3D clay figurine from every angle.',
+    craftYourOwn: 'Craft your own Tò He',
+    remixInStudio: 'Remix on 3D bench',
   },
 };
