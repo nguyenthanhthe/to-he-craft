@@ -96,10 +96,16 @@ varying vec3 vNormalView;
 varying vec3 vWorldNormal;
 varying vec3 vWorldPos;
 varying vec3 vViewPosition;
+#ifdef USE_COLOR
+varying vec3 vColor;
+#endif
 
 void main() {
   vThickness = clamp(aThickness, 0.05, 1.0);
   vClayPos = position;
+  #ifdef USE_COLOR
+  vColor = color;
+  #endif
 
   vec3 objectNormal = normalize(normal);
   vec3 transformedNormal = normalize(normalMatrix * objectNormal);
@@ -159,6 +165,9 @@ varying vec3 vNormalView;
 varying vec3 vWorldNormal;
 varying vec3 vWorldPos;
 varying vec3 vViewPosition;
+#ifdef USE_COLOR
+varying vec3 vColor;
+#endif
 
 // --- Fast deterministic 3D value noise & FBM for UV-free marbling and rice-flour grain ---
 float hash31(vec3 p) {
@@ -334,6 +343,9 @@ void main() {
   // Subtle powdery rice-flour dust lift on unglazed clay
   float flourSpeck = smoothstep(0.76, 0.96, flourGrain) * mix(0.045, 0.012, uGlaze);
   baseAlbedo = mix(baseAlbedo, vec3(0.98, 0.95, 0.89), flourSpeck);
+  #ifdef USE_COLOR
+  baseAlbedo *= vColor;
+  #endif
 
   // Spatially varying roughness (powdery flour patches vs thumb-smoothed satin clay)
   float roughVar = (kneadWave - 0.5) * 0.11 + (flourGrain - 0.5) * 0.06;

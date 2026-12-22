@@ -40,7 +40,11 @@ export type AtelierLangId = (typeof ATELIER_LANG_IDS)[number];
 export const POLITENESS_TIERS = ['blunt', 'friendly', 'respectful'] as const;
 export type PolitenessTier = (typeof POLITENESS_TIERS)[number];
 
-export type GrooveStroke = [number, number, number, number];
+export type GrooveStroke =
+  | [number, number, number, number]
+  | [number, number, number, number, number, number];
+
+export const MAX_GROOVE_PITCH = 0.5;
 
 export interface FigurineDNA {
   v: 1;
@@ -61,12 +65,21 @@ export const MAX_DNA_BYTES = 400;
 export const MAX_GROOVES = 6;
 
 const grooveCoordSchema = z.number().int().min(0).max(255);
-const grooveStrokeSchema = z.tuple([
+const grooveStroke4Schema = z.tuple([
   grooveCoordSchema,
   grooveCoordSchema,
   grooveCoordSchema,
   grooveCoordSchema,
 ]);
+const grooveStroke6Schema = z.tuple([
+  grooveCoordSchema,
+  grooveCoordSchema,
+  grooveCoordSchema,
+  grooveCoordSchema,
+  grooveCoordSchema,
+  grooveCoordSchema,
+]);
+const grooveStrokeSchema = z.union([grooveStroke4Schema, grooveStroke6Schema]);
 
 export const FigurineDnaSchema = z
   .object({
@@ -124,17 +137,59 @@ export function createDefaultDna(overrides?: Partial<FigurineDNA>): FigurineDNA 
   return parseFigurineDna({ ...base, ...overrides });
 }
 
-/** Quantize normalized [0..1] figurine-box coordinates into compact [0..255] integers. */
+/** Quantize turntable yaw (radians, wrapped to [0, 2π)) into [0..255]. */
+export function encodeGrooveYaw(yaw: number): number {
+  const finite = Number.isFinite(yaw) ? yaw : 0;
+  const twoPi = Math.PI * 2;
+  const wrapped = ((finite % twoPi) + twoPi) % twoPi;
+  return Math.round((wrapped / twoPi) * 256) % 256;
+}
+
+/** Decode quantized [0..255] yaw back to radians in [0, 2π). */
+export function decodeGrooveYaw(yawQ: number): number {
+  const q = Math.max(0, Math.min(255, Math.round(Number.isFinite(yawQ) ? yawQ : 0)));
+  return (q / 256) * Math.PI * 2;
+}
+
+/** Quantize turntable pitch (radians, clamped to [-MAX_GROOVE_PITCH, MAX_GROOVE_PITCH]) into [0..255] with 0 -> 128. */
+export function encodeGroovePitch(pitch: number): number {
+  const finite = Number.isFinite(pitch) ? pitch : 0;
+  const clamped = Math.max(-MAX_GROOVE_PITCH, Math.min(MAX_GROOVE_PITCH, finite));
+  return Math.max(0, Math.min(255, Math.round(128 + (clamped / MAX_GROOVE_PITCH) * 127)));
+}
+
+/** Decode quantized [0..255] pitch back to radians in [-MAX_GROOVE_PITCH, MAX_GROOVE_PITCH]. */
+export function decodeGroovePitch(pitchQ: number): number {
+  const q = Math.max(0, Math.min(255, Math.round(Number.isFinite(pitchQ) ? pitchQ : 128)));
+  return Math.max(
+    -MAX_GROOVE_PITCH,
+    Math.min(MAX_GROOVE_PITCH, ((q - 128) / 127) * MAX_GROOVE_PITCH),
+  );
+}
+
+/** Quantize normalized [0..1] stroke coordinates (and optional turntable yaw/pitch) into compact [0..255] integers. */
 export function normalizeGrooveStroke(
   x0: number,
   y0: number,
   x1: number,
   y1: number,
+  yaw?: number,
+  pitch?: number,
 ): GrooveStroke {
   const q = (v: number): number => {
     const clamped = Math.max(0, Math.min(1, Number.isFinite(v) ? v : 0));
     return Math.round(clamped * 255);
   };
+  if (yaw !== undefined || pitch !== undefined) {
+    return [
+      q(x0),
+      q(y0),
+      q(x1),
+      q(y1),
+      encodeGrooveYaw(yaw ?? 0),
+      encodeGroovePitch(pitch ?? 0),
+    ];
+  }
   return [q(x0), q(y0), q(x1), q(y1)];
 }
 
@@ -169,7 +224,7 @@ export function parseFigurineDna(raw: unknown): FigurineDNA {
   const cleanGrooves: GrooveStroke[] = [];
   for (const stroke of rawGrooves) {
     if (cleanGrooves.length >= MAX_GROOVES) break;
-    if (Array.isArray(stroke) && stroke.length === 4) {
+    if (Array.isArray(stroke) && (stroke.length === 4 || stroke.length === 6)) {
       const nums = stroke.map((v) =>
         typeof v === 'number' && Number.isFinite(v)
           ? Math.max(0, Math.min(255, Math.round(v)))
@@ -245,7 +300,12 @@ export function validateStrictDnaPayload(
     squash: parsed.data.squash,
     faceId: parsed.data.faceId,
     accId: parsed.data.accId,
-    grooves: parsed.data.grooves.map((g): GrooveStroke => [g[0], g[1], g[2], g[3]]),
+    grooves: parsed.data.grooves.map(
+      (g): GrooveStroke =>
+        g.length === 6
+          ? [g[0], g[1], g[2], g[3], g[4], g[5]]
+          : [g[0], g[1], g[2], g[3]],
+    ),
     lang: parsed.data.lang,
     tier: parsed.data.tier,
     seed: parsed.data.seed,
