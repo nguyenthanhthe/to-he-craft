@@ -55,6 +55,11 @@ import {
 } from '@/game/engine/accessoryAnchors';
 import { ToHe3DStudio, type DragPreview3D } from '@/game/engine/tohe3d/ToHe3DScene';
 import {
+  computeTangentStrokeOffsets,
+  resolveBenchCursorClass,
+  shouldPerformSurfaceRaycast,
+} from '@/game/engine/tohe3d/surfaceCursorMath';
+import {
   createBenchRendererSession,
   usesIllustratedBench,
   type BenchRendererState,
@@ -165,6 +170,8 @@ export function GameBenchCanvas({
   const studioRef = useRef<ToHe3DStudio | null>(null);
   const [rendererState, setRendererState] = useState<BenchRendererState>('initializing');
   const rendererStateRef = useRef<BenchRendererState>('initializing');
+  const [overClay3D, setOverClay3D] = useState<boolean>(false);
+  const overClay3DRef = useRef<boolean>(false);
   const stopLoopRef = useRef<(() => void) | null>(null);
   const onRendererStateChangeRef = useRef(onRendererStateChange);
   const require3DRef = useRef(require3D);
@@ -245,6 +252,17 @@ export function GameBenchCanvas({
     isOrbiting: false,
   });
 
+  const hoverRef = useRef({
+    over: false,
+    nx: 0.5,
+    ny: 0.5,
+    lastX: 0,
+    lastY: 0,
+    strokeDirX: 1,
+    strokeDirY: 0,
+    pointerType: '',
+  });
+
   const [mixTracker, setMixTracker] = useState<{ tick: number; pct: number }>({
     tick: resetSimTick,
     pct: dna.mix,
@@ -285,6 +303,11 @@ export function GameBenchCanvas({
           ptrRef.current.isCarving = false;
           ptrRef.current.isOrbiting = false;
           ptrRef.current.isKneading = false;
+          hoverRef.current.over = false;
+          if (overClay3DRef.current) {
+            overClay3DRef.current = false;
+            setOverClay3D(false);
+          }
           sculptDragRef.current = { active: false, samples: [], progress: 0, pointer: null };
           dragPreviewRef.current = null;
           if (require3D) stopLoopRef.current?.();
@@ -578,6 +601,8 @@ export function GameBenchCanvas({
       const sc = sculptRef.current;
 
       // 1. Render real-time 3D WebGL scene only while its context is live
+      const p = ptrRef.current;
+      const hv = hoverRef.current;
       if (studioRef.current && rendererStateRef.current === 'active') {
         studioRef.current.render(
           {
@@ -598,9 +623,26 @@ export function GameBenchCanvas({
             flickOffset: launchRef.current.offset / Math.max(1, height),
             showSocketForAcc: curPhase === 'style' ? showSocketRef.current : null,
             dragPreviewAcc: curPhase === 'style' ? dragPreviewRef.current : null,
+            combActive: combRef.current,
+            pointerNx: hv.nx,
+            pointerNy: hv.ny,
+            pointerOver: hv.over,
+            pointerDown: p.active,
+            strokeDirX: hv.strokeDirX,
+            strokeDirY: hv.strokeDirY,
+            isOrbiting: p.isOrbiting,
+            reducedMotion,
           },
           timeSec,
         );
+        const nextOverClay = studioRef.current.hasSurfaceHit();
+        if (nextOverClay !== overClay3DRef.current) {
+          overClay3DRef.current = nextOverClay;
+          setOverClay3D(nextOverClay);
+        }
+      } else if (overClay3DRef.current) {
+        overClay3DRef.current = false;
+        setOverClay3D(false);
       }
 
       // 2. Render transparent 2D HUD overlay. Legacy routes keep their illustrated
@@ -613,7 +655,8 @@ export function GameBenchCanvas({
         y: rectRef.current.y - launchRef.current.offset,
       };
 
-      if (usesIllustratedBench(require3DRef.current, rendererStateRef.current)) {
+      const use2DFallback = usesIllustratedBench(require3DRef.current, rendererStateRef.current);
+      if (use2DFallback) {
         renderIllustratedWorkbench(ctx, width, height, timeSec, atmo);
         if (curPhase === 'dye') {
           renderTactileRawDoughBench(ctx, rectRef.current, timeSec, simRef.current, curDna, whistlePulseRef.current, atmo);
@@ -641,19 +684,37 @@ export function GameBenchCanvas({
         drawSculptGuidesOverlay(timeSec);
       }
 
-      // Live 3-tooth bamboo comb preview stroke in Style + Comb tab
-      const p = ptrRef.current;
-      if (curPhase === 'style' && combRef.current && p.isCarving) {
+      // Tangent-aligned 2D fallback comb preview (only when WebGL fallback is active or pointer leaves 3D mesh)
+      if (curPhase === 'style' && combRef.current && p.isCarving && (use2DFallback || !overClay3DRef.current)) {
+        const lines = computeTangentStrokeOffsets(p.carveStartX, p.carveStartY, p.carveCurX, p.carveCurY);
         ctx.save();
         ctx.strokeStyle = 'rgba(28, 20, 13, 0.55)';
         ctx.lineCap = 'round';
         ctx.lineWidth = 2.4;
-        for (const offset of [-4, 0, 4]) {
+        for (const line of lines) {
           ctx.beginPath();
-          ctx.moveTo(p.carveStartX, p.carveStartY + offset);
-          ctx.lineTo(p.carveCurX, p.carveCurY + offset);
+          ctx.moveTo(line.x1, line.y1);
+          ctx.lineTo(line.x2, line.y2);
           ctx.stroke();
         }
+        ctx.restore();
+      }
+
+      // 2D overlay cursor ring when falling back to illustrated 2D mode
+      if (use2DFallback && shouldPerformSurfaceRaycast(curPhase, combRef.current, hv.over, p.isOrbiting)) {
+        const rx = hv.nx * width;
+        const ry = hv.ny * height;
+        ctx.save();
+        ctx.strokeStyle = 'rgba(255, 253, 248, 0.92)';
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.arc(rx, ry, p.active ? 10 : 13, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.strokeStyle = curPhase === 'dye' ? '#C93B2B' : '#F59E0B';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(rx, ry, p.active ? 8 : 11, 0, Math.PI * 2);
+        ctx.stroke();
         ctx.restore();
       }
 
@@ -730,6 +791,13 @@ export function GameBenchCanvas({
     const { x, y, w, h } = toLocal(e);
     const curPhase = phaseRef.current;
 
+    hoverRef.current.over = true;
+    hoverRef.current.nx = Math.max(0, Math.min(1, x / Math.max(1, w)));
+    hoverRef.current.ny = Math.max(0, Math.min(1, y / Math.max(1, h)));
+    hoverRef.current.lastX = x;
+    hoverRef.current.lastY = y;
+    hoverRef.current.pointerType = e.pointerType;
+
     // 1. Tap the 3D crimson "tò te" whistle for a joyful two-note flute call!
     if (!combRef.current) {
       const wPos = studioRef.current?.getWhistleNormalized(curPhase) ?? { nx: 0.72, ny: 0.78 };
@@ -787,9 +855,20 @@ export function GameBenchCanvas({
 
   const handlePointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
     if (require3DRef.current && rendererStateRef.current !== 'active') return;
-    const p = ptrRef.current;
-    if (!p.active || p.id !== e.pointerId) return;
     const { x, y, w, h } = toLocal(e);
+    const hv = hoverRef.current;
+    hv.over = true;
+    hv.nx = Math.max(0, Math.min(1, x / Math.max(1, w)));
+    hv.ny = Math.max(0, Math.min(1, y / Math.max(1, h)));
+    hv.lastX = x;
+    hv.lastY = y;
+    hv.pointerType = e.pointerType;
+
+    const p = ptrRef.current;
+    if (!p.active || p.id !== e.pointerId) {
+      wakeRef.current?.();
+      return;
+    }
     const curPhase = phaseRef.current;
     const dx = x - p.lastX;
     const dy = y - p.lastY;
@@ -869,6 +948,18 @@ export function GameBenchCanvas({
     } else if (curPhase === 'style' && p.isCarving && combRef.current) {
       p.carveCurX = x;
       p.carveCurY = y;
+      const segLen = Math.hypot(dx, dy);
+      if (segLen >= 2) {
+        const ndx = dx / segLen;
+        const ndy = dy / segLen;
+        hv.strokeDirX = hv.strokeDirX * 0.45 + ndx * 0.55;
+        hv.strokeDirY = hv.strokeDirY * 0.45 + ndy * 0.55;
+        const norm = Math.hypot(hv.strokeDirX, hv.strokeDirY);
+        if (norm > 1e-4) {
+          hv.strokeDirX /= norm;
+          hv.strokeDirY /= norm;
+        }
+      }
     } else if (p.isOrbiting) {
       // Smooth 360° interactive 3D turntable rotation!
       viewRef.current.yaw += (dx / Math.max(1, w)) * 5.2;
@@ -882,8 +973,14 @@ export function GameBenchCanvas({
   };
 
   const handlePointerUp = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (e.pointerType !== 'mouse') {
+      hoverRef.current.over = false;
+    }
     const p = ptrRef.current;
-    if (!p.active || p.id !== e.pointerId) return;
+    if (!p.active || p.id !== e.pointerId) {
+      wakeRef.current?.();
+      return;
+    }
     p.active = false;
     p.isOrbiting = false;
     e.currentTarget.releasePointerCapture?.(e.pointerId);
@@ -952,8 +1049,12 @@ export function GameBenchCanvas({
 
   /** Dedicated cancel path: never commits grooves, sculpt strokes or flicks. */
   const handlePointerCancel = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    hoverRef.current.over = false;
     const p = ptrRef.current;
-    if (p.id !== e.pointerId) return;
+    if (p.id !== e.pointerId) {
+      wakeRef.current?.();
+      return;
+    }
     p.active = false;
     p.isCarving = false;
     p.isOrbiting = false;
@@ -965,6 +1066,13 @@ export function GameBenchCanvas({
     sculptDragRef.current = { active: false, samples: [], progress: 0, pointer: null };
     e.currentTarget.releasePointerCapture?.(e.pointerId);
     wakeRef.current?.();
+  };
+
+  const handlePointerLeave = () => {
+    if (!ptrRef.current.active) {
+      hoverRef.current.over = false;
+      wakeRef.current?.();
+    }
   };
 
   const handleAutoKnead = () => {
@@ -1018,13 +1126,14 @@ export function GameBenchCanvas({
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
         onPointerCancel={handlePointerCancel}
+        onPointerLeave={handlePointerLeave}
         onLostPointerCapture={(e) => {
           if (ptrRef.current.active && ptrRef.current.id === e.pointerId) handlePointerCancel(e);
         }}
         data-testid="bench-canvas"
         className={cn(
           'clay-canvas-surface relative z-10 block h-full w-full touch-none',
-          interactive ? 'cursor-grab active:cursor-grabbing' : 'pointer-events-none cursor-default',
+          resolveBenchCursorClass(interactive, phase, combActive, overClay3D),
         )}
       />
 

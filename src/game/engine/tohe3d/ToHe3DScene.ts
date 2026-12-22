@@ -30,6 +30,10 @@ import {
   type SkewerAssembly,
 } from './accessories3d';
 import { buildMascot3D } from './mascots3d';
+import {
+  computeCombOrientationBasis,
+  shouldPerformSurfaceRaycast,
+} from './surfaceCursorMath';
 
 export interface DragPreview3D {
   accId: Exclude<AccessoryId, 'none'>;
@@ -63,6 +67,20 @@ export interface Scene3DState {
   /** Glowing magnetic socket halo */
   showSocketForAcc: Exclude<AccessoryId, 'none'> | null;
   dragPreviewAcc: DragPreview3D | null;
+  /** Active bamboo comb tool state in Style mode */
+  combActive: boolean;
+  /** Normalized canvas pointer hover coordinates (0..1) */
+  pointerNx: number;
+  pointerNy: number;
+  pointerOver: boolean;
+  pointerDown: boolean;
+  /** Normalized 2D screen drag tangent vector */
+  strokeDirX: number;
+  strokeDirY: number;
+  /** True while player is actively orbiting the turntable */
+  isOrbiting?: boolean;
+  /** True when prefers-reduced-motion is enabled (snaps tool/reticle poses) */
+  reducedMotion?: boolean;
 }
 
 function disposeObjectTree(root: THREE.Object3D): void {
@@ -96,8 +114,12 @@ export class ToHe3DStudio {
   private doughTexture: THREE.CanvasTexture;
   private doughMat: THREE.MeshPhysicalMaterial;
   private doughWhistleRings: THREE.Mesh[];
+  private bambooCombGroup: THREE.Group;
   private figurinePivot: THREE.Group;
   private socketRing: THREE.Mesh;
+  private surfaceReticle: THREE.Group;
+  private reticleOuterMat: THREE.MeshBasicMaterial;
+  private reticleInnerMat: THREE.MeshBasicMaterial;
   private particlePoints: THREE.Points;
   private particlePositions: Float32Array;
   private particleSeeds: Float32Array;
@@ -106,13 +128,36 @@ export class ToHe3DStudio {
   private activeClayMats: ClayMaterialSet | null = null;
   private activeSkewer: SkewerAssembly | null = null;
   private activeSockets: MascotSockets | null = null;
+  private activeMascotGroup: THREE.Group | null = null;
   private activePreviewGroup: THREE.Group | null = null;
   private activePreviewKey = '';
   private lastModelKey = '';
   private lastDoughPaintKey = '';
   private lastAtmo: FestivalTimeOfDay | null = null;
   private bgTextures: Partial<Record<FestivalTimeOfDay, THREE.CanvasTexture>> = {};
+  private lastSurfaceHit = false;
   private disposed = false;
+
+  // Reusable raycaster and scratch math objects (zero per-frame allocations)
+  private readonly raycaster = new THREE.Raycaster();
+  private readonly rayHits: THREE.Intersection[] = [];
+  private readonly scratchNdc = new THREE.Vector2();
+  private readonly scratchPos = new THREE.Vector3();
+  private readonly scratchNormal = new THREE.Vector3();
+  private readonly scratchNormalMatrix = new THREE.Matrix3();
+  private readonly scratchBasisX = new THREE.Vector3();
+  private readonly scratchBasisY = new THREE.Vector3();
+  private readonly scratchBasisZ = new THREE.Vector3();
+  private readonly scratchCamRight = new THREE.Vector3();
+  private readonly scratchCamUp = new THREE.Vector3();
+  private readonly scratchMat4 = new THREE.Matrix4();
+  private readonly scratchQuat = new THREE.Quaternion();
+  private readonly scratchRakeQuat = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), 0.24);
+  private readonly unitZ = new THREE.Vector3(0, 0, 1);
+  private readonly combRestPos = new THREE.Vector3(0.96, -1.56, -0.53);
+  private readonly combRestQuat = new THREE.Quaternion().setFromEuler(
+    new THREE.Euler(Math.PI * 0.48, 0.18, -0.58),
+  );
 
   constructor(canvas: HTMLCanvasElement) {
     this.renderer = new THREE.WebGLRenderer({
@@ -208,15 +253,48 @@ export class ToHe3DStudio {
     this.doughMesh.castShadow = true;
     this.doughMesh.receiveShadow = true;
 
-    const { group: doughGroup, whistleRings } = this.buildDoughBenchGroup(this.doughMesh);
+    const { group: doughGroup, whistleRings, comb } = this.buildDoughBenchGroup(this.doughMesh);
     this.doughGroup = doughGroup;
     this.doughWhistleRings = whistleRings;
     this.stageRoot.add(this.doughGroup);
+
+    // Reparent 3D bamboo comb directly onto stageRoot so it persists into Style carving
+    this.bambooCombGroup = comb;
+    this.bambooCombGroup.position.copy(this.combRestPos);
+    this.bambooCombGroup.quaternion.copy(this.combRestQuat);
+    this.stageRoot.add(this.bambooCombGroup);
 
     // Phase 3/4 Figurine turntable pivot
     this.figurinePivot = new THREE.Group();
     this.figurinePivot.position.set(0, 0.34, 0.15);
     this.stageRoot.add(this.figurinePivot);
+
+    // Surface-aligned 3D brush reticle (world space)
+    this.surfaceReticle = new THREE.Group();
+    this.reticleOuterMat = new THREE.MeshBasicMaterial({
+      color: '#FFFDF8',
+      transparent: true,
+      opacity: 0.92,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+    });
+    this.reticleInnerMat = new THREE.MeshBasicMaterial({
+      color: '#C93B2B',
+      transparent: true,
+      opacity: 0.78,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+    });
+    const reticleOuter = new THREE.Mesh(new THREE.RingGeometry(0.115, 0.148, 32), this.reticleOuterMat);
+    const reticleInner = new THREE.Mesh(new THREE.RingGeometry(0.088, 0.115, 32), this.reticleInnerMat);
+    this.surfaceReticle.add(reticleOuter);
+    this.surfaceReticle.add(reticleInner);
+    this.surfaceReticle.visible = false;
+    this.scene.add(this.surfaceReticle);
 
     // Glowing 3D magnetic socket ring for drag-and-snap accessory fitting
     const ringMat = new THREE.MeshBasicMaterial({
@@ -360,6 +438,7 @@ export class ToHe3DStudio {
   private buildDoughBenchGroup(doughMesh: THREE.Mesh): {
     group: THREE.Group;
     whistleRings: THREE.Mesh[];
+    comb: THREE.Group;
   } {
     const group = new THREE.Group();
     group.position.set(0, -1.32, 0.05);
@@ -379,10 +458,8 @@ export class ToHe3DStudio {
       bumpScale: 0.012,
     });
 
-    // Real 3D wooden bamboo comb resting cleanly at back-right on the tray
+    // Real 3D wooden bamboo comb (parented to stageRoot by constructor so it stays available in Style mode)
     const comb = new THREE.Group();
-    comb.position.set(0.96, -0.24, -0.58);
-    comb.rotation.set(Math.PI * 0.48, 0.18, -0.58);
     const spine = new THREE.Mesh(new THREE.CapsuleGeometry(0.08, 0.92, 8, 12), bambooMat);
     spine.rotation.z = Math.PI * 0.5;
     spine.position.y = 0.16;
@@ -398,7 +475,6 @@ export class ToHe3DStudio {
         c.receiveShadow = true;
       }
     });
-    group.add(comb);
 
     // Real 3D bamboo skewer + crimson clay "tò te" whistle resting at lower-right on the tray
     const restStick = new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.052, 1.55, 14), bambooMat);
@@ -435,7 +511,7 @@ export class ToHe3DStudio {
     }
     group.add(whistle);
 
-    return { group, whistleRings };
+    return { group, whistleRings, comb };
   }
 
   private getBackdropTexture(timeOfDay: FestivalTimeOfDay): THREE.CanvasTexture {
@@ -589,6 +665,7 @@ export class ToHe3DStudio {
 
     const mascot = buildMascot3D(dna.baseId, dna.faceId, mats);
     this.activeSockets = mascot.sockets;
+    this.activeMascotGroup = mascot.group;
     this.figurinePivot.add(mascot.group);
 
     const acc = buildAccessory3D(dna.accId, mascot.sockets, mats);
@@ -675,6 +752,165 @@ export class ToHe3DStudio {
       : new THREE.Vector3(0.08, -1.32, 0.08).applyMatrix4(this.figurinePivot.matrixWorld);
     wp.project(this.camera);
     return { nx: (wp.x + 1) * 0.5, ny: (1 - wp.y) * 0.5 };
+  }
+
+  /** Returns true when the latest render frame raycasted a hit on the active clay mesh. */
+  hasSurfaceHit(): boolean {
+    return this.lastSurfaceHit;
+  }
+
+  private updateSurfaceCursorAndComb(state: Scene3DState): void {
+    const canRaycast =
+      shouldPerformSurfaceRaycast(
+        state.phase,
+        state.combActive,
+        state.pointerOver,
+        Boolean(state.isOrbiting),
+      ) && !state.dragPreviewAcc;
+
+    let hit: THREE.Intersection | null = null;
+    if (canRaycast) {
+      this.camera.updateMatrixWorld();
+      this.scratchNdc.set(state.pointerNx * 2 - 1, -(state.pointerNy * 2 - 1));
+      this.raycaster.setFromCamera(this.scratchNdc, this.camera);
+      this.rayHits.length = 0;
+
+      if (state.phase === 'dye') {
+        this.doughGroup.updateMatrixWorld(true);
+        this.raycaster.intersectObject(this.doughMesh, false, this.rayHits);
+      } else if (this.activeMascotGroup) {
+        this.figurinePivot.updateMatrixWorld(true);
+        this.raycaster.intersectObject(this.activeMascotGroup, true, this.rayHits);
+      }
+
+      if (this.rayHits.length > 0 && this.rayHits[0].face) {
+        hit = this.rayHits[0];
+      }
+    }
+
+    const reducedMotion = Boolean(state.reducedMotion);
+
+    if (hit && hit.face) {
+      this.lastSurfaceHit = true;
+
+      // Compute accurate world-space normal (safe under non-uniform mascot scaling)
+      this.scratchNormalMatrix.getNormalMatrix(hit.object.matrixWorld);
+      this.scratchNormal.copy(hit.face.normal).applyMatrix3(this.scratchNormalMatrix).normalize();
+      if (this.scratchNormal.dot(this.raycaster.ray.direction) > 0) {
+        this.scratchNormal.negate();
+      }
+
+      // Position & align 3D reticle flush with curved clay surface
+      const isDye = state.phase === 'dye';
+      const isCombCarve = state.phase === 'style' && state.combActive;
+      const normalOffset = isDye && state.pointerDown ? 0.008 : 0.018;
+      this.scratchPos.copy(hit.point).addScaledVector(this.scratchNormal, normalOffset);
+      this.scratchQuat.setFromUnitVectors(this.unitZ, this.scratchNormal);
+
+      if (reducedMotion || !this.surfaceReticle.visible) {
+        this.surfaceReticle.position.copy(this.scratchPos);
+        this.surfaceReticle.quaternion.copy(this.scratchQuat);
+      } else {
+        this.surfaceReticle.position.lerp(this.scratchPos, 0.45);
+        this.surfaceReticle.quaternion.slerp(this.scratchQuat, 0.45);
+      }
+
+      const targetScale = isDye
+        ? state.pointerDown
+          ? 0.76
+          : Math.max(0.82, 1.08 - state.dentStrength * 0.24)
+        : isCombCarve
+          ? state.pointerDown
+            ? 0.72
+            : 0.88
+          : state.pointerDown
+            ? 0.84
+            : 0.96;
+
+      if (reducedMotion || !this.surfaceReticle.visible) {
+        this.surfaceReticle.scale.setScalar(targetScale);
+      } else {
+        const nextScale = this.surfaceReticle.scale.x + (targetScale - this.surfaceReticle.scale.x) * 0.32;
+        this.surfaceReticle.scale.setScalar(nextScale);
+      }
+
+      if (isDye) {
+        this.reticleInnerMat.color.set('#C93B2B');
+        this.reticleInnerMat.opacity = state.pointerDown ? 0.92 : 0.68;
+        this.reticleOuterMat.opacity = state.pointerDown ? 0.96 : 0.86;
+      } else if (isCombCarve) {
+        this.reticleInnerMat.color.set('#F59E0B');
+        this.reticleInnerMat.opacity = state.pointerDown ? 0.88 : 0.56;
+        this.reticleOuterMat.opacity = 0.76;
+      } else {
+        this.reticleInnerMat.color.set('#F59E0B');
+        this.reticleInnerMat.opacity = state.pointerDown ? 0.92 : 0.75;
+        this.reticleOuterMat.opacity = 0.9;
+      }
+      this.surfaceReticle.visible = true;
+    } else {
+      this.lastSurfaceHit = false;
+      this.surfaceReticle.visible = false;
+    }
+
+    // Animate or park the reparented 3D bamboo comb
+    if (state.phase === 'dye') {
+      this.bambooCombGroup.visible = true;
+      this.bambooCombGroup.position.copy(this.combRestPos);
+      this.bambooCombGroup.quaternion.copy(this.combRestQuat);
+      this.bambooCombGroup.scale.setScalar(1);
+    } else if (state.phase === 'style' && state.combActive) {
+      this.bambooCombGroup.visible = true;
+      if (hit && hit.face) {
+        const activeScale = 0.78;
+        // Tooth tips sit at local y = -0.19; keep spine outside mascot core while pressing teeth lightly on drag
+        const toothTipDist = 0.19 * activeScale;
+        const hoverOrPressGap = state.pointerDown ? -0.015 : 0.085;
+        this.scratchPos.copy(hit.point).addScaledVector(this.scratchNormal, toothTipDist + hoverOrPressGap);
+
+        this.scratchCamRight.setFromMatrixColumn(this.camera.matrixWorld, 0).normalize();
+        this.scratchCamUp.setFromMatrixColumn(this.camera.matrixWorld, 1).normalize();
+        computeCombOrientationBasis(
+          this.scratchNormal,
+          state.strokeDirX,
+          state.strokeDirY,
+          this.scratchCamRight,
+          this.scratchCamUp,
+          this.scratchBasisX,
+          this.scratchBasisY,
+          this.scratchBasisZ,
+        );
+        this.scratchMat4.makeBasis(this.scratchBasisX, this.scratchBasisY, this.scratchBasisZ);
+        this.scratchQuat.setFromRotationMatrix(this.scratchMat4);
+        // Subtle ergonomic rake tilt so spine & teeth stay clearly readable from camera
+        this.scratchQuat.multiply(this.scratchRakeQuat);
+
+        if (reducedMotion) {
+          this.bambooCombGroup.position.copy(this.scratchPos);
+          this.bambooCombGroup.quaternion.copy(this.scratchQuat);
+          this.bambooCombGroup.scale.setScalar(activeScale);
+        } else {
+          this.bambooCombGroup.position.lerp(this.scratchPos, 0.3);
+          this.bambooCombGroup.quaternion.slerp(this.scratchQuat, 0.26);
+          const s = this.bambooCombGroup.scale.x + (activeScale - this.bambooCombGroup.scale.x) * 0.24;
+          this.bambooCombGroup.scale.setScalar(s);
+        }
+      } else if (reducedMotion) {
+        this.bambooCombGroup.position.copy(this.combRestPos);
+        this.bambooCombGroup.quaternion.copy(this.combRestQuat);
+        this.bambooCombGroup.scale.setScalar(1);
+      } else {
+        this.bambooCombGroup.position.lerp(this.combRestPos, 0.18);
+        this.bambooCombGroup.quaternion.slerp(this.combRestQuat, 0.18);
+        const s = this.bambooCombGroup.scale.x + (1 - this.bambooCombGroup.scale.x) * 0.18;
+        this.bambooCombGroup.scale.setScalar(s);
+      }
+    } else {
+      this.bambooCombGroup.visible = false;
+      this.bambooCombGroup.position.copy(this.combRestPos);
+      this.bambooCombGroup.quaternion.copy(this.combRestQuat);
+      this.bambooCombGroup.scale.setScalar(1);
+    }
   }
 
   resize(widthCss: number, heightCss: number, dpr: number): void {
@@ -827,6 +1063,7 @@ export class ToHe3DStudio {
       }
     }
 
+    this.updateSurfaceCursorAndComb(state);
     this.renderer.render(this.scene, this.camera);
   }
 
@@ -911,6 +1148,15 @@ export function renderToHe3DSnapshot(
         flickOffset: 0,
         showSocketForAcc: options.showSocketForAcc ?? null,
         dragPreviewAcc: null,
+        combActive: false,
+        pointerNx: 0.5,
+        pointerNy: 0.5,
+        pointerOver: false,
+        pointerDown: false,
+        strokeDirX: 0,
+        strokeDirY: 0,
+        isOrbiting: false,
+        reducedMotion: true,
       },
       0,
     );
