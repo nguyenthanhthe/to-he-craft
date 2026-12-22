@@ -92,6 +92,7 @@ import {
 import { getUiStrings } from '@/game/data/uiStrings';
 import { getUiStringsV6 } from '@/game/data/uiStringsV6';
 import { playGameSfx, playNativeVoice, unlockAndStartBgm } from '@/game/audio/soundEngine';
+import { haptics } from '@/game/audio/haptics';
 import {
   isVoiceRecognitionSupported,
   scoreSpokenMatch,
@@ -764,13 +765,18 @@ export function GameStallScreen({
     if (!sculpt || sculpt.completed) return;
     const res = recordSculptStroke(sculpt, accuracy01);
     if (!res.stepJustCompleted) {
-      playGameSfx('sfx-oops-wood', 0.5);
+      playGameSfx('sfx-oops-wood', 0.5, 65, { pitchJitter: 0.04 });
+      haptics.oops();
       pushToast(ui6.sculptGestureHints[sculpt.baseId], 'red');
       return;
     }
     setSculpt(res.next);
     setPopTick((t) => t + 1);
-    playGameSfx('sfx-sculpt-pop', 0.75);
+    playGameSfx('sfx-sculpt-pop', 0.75, 65, {
+      playbackRate: res.finishedNow ? 1.06 : 1.0,
+      pitchJitter: 0.045,
+    });
+    haptics.sculptStep();
     if (res.finishedNow) {
       const q = res.next.quality;
       const label =
@@ -796,7 +802,8 @@ export function GameStallScreen({
       playGameSfx('sfx-bamboo-tap', 0.5);
       return;
     }
-    playGameSfx('sfx-acc-snap', 0.75);
+    playGameSfx('sfx-acc-snap', 0.75, 65, { pitchJitter: 0.04 });
+    haptics.snap();
     setPopTick((t) => t + 1);
     if (viaSnap) pushToast(ui6.accSnappedToast, 'green');
     announceWord(langProfile.accessories[accId], lang, '#D7A764', true);
@@ -811,7 +818,8 @@ export function GameStallScreen({
     if (snapped) {
       fitAccessory(accId, true);
     } else {
-      playGameSfx('sfx-oops-wood', 0.4);
+      playGameSfx('sfx-oops-wood', 0.4, 65, { pitchJitter: 0.04 });
+      haptics.oops();
       pushToast(ui6.dragAccPrompt, 'red');
     }
   };
@@ -833,7 +841,8 @@ export function GameStallScreen({
   const handleAutoCarve = () => {
     unlockAndStartBgm();
     addGroove(PRESET_CARVES[dna.grooves.length % PRESET_CARVES.length]);
-    playGameSfx('sfx-comb-carve', 0.72);
+    playGameSfx('sfx-comb-carve', 0.72, 65, { pitchJitter: 0.05 });
+    haptics.press();
   };
 
   const handleUndoGroove = () => {

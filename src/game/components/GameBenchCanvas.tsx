@@ -69,6 +69,7 @@ import type { GameLangId, WordEntry } from '@/game/data/lexicon';
 import { getUiStrings } from '@/game/data/uiStrings';
 import { getUiStringsV6 } from '@/game/data/uiStringsV6';
 import type { GlossLang } from '@/game/store/game-ui-store';
+import { haptics } from '@/game/audio/haptics';
 import { cn } from '@/lib/utils';
 
 type PropId = Exclude<AccessoryId, 'none'>;
@@ -235,7 +236,10 @@ export function GameBenchCanvas({
     lastTrailY: 0,
     lastSquishX: 0,
     lastSquishY: 0,
+    lastCarveSfxX: 0,
+    lastCarveSfxY: 0,
     startTime: 0,
+    lastMoveTime: 0,
     carveStartX: 0,
     carveStartY: 0,
     carveCurX: 0,
@@ -754,7 +758,10 @@ export function GameBenchCanvas({
       lastTrailY: y,
       lastSquishX: x,
       lastSquishY: y,
+      lastCarveSfxX: x,
+      lastCarveSfxY: y,
       startTime: now,
+      lastMoveTime: now,
       carveStartX: x,
       carveStartY: y,
       carveCurX: x,
@@ -776,11 +783,23 @@ export function GameBenchCanvas({
       const accentHex = mixPigments(dnaRef.current.p1, dnaRef.current.p2, 1).highlightHex;
       applyPointerImpulse(simRef.current, nx, ny, 0.08, -0.05, accentHex);
       pushPointerTrail(simRef.current, x / w, y / h, accentHex);
-      sounds?.playGameSfx('sfx-clay-squish', 0.55, 80);
+      sounds?.playGameSfx('sfx-clay-squish', 0.55, 80, {
+        playbackRate: 0.96,
+        pitchJitter: 0.05,
+        lowpassHz: 2200,
+      });
+      haptics.press();
       syncMixProgress();
     } else if (curPhase === 'sculpt' && mascotPickedRef.current && sculptRef.current && !sculptRef.current.completed) {
       sculptDragRef.current = { active: true, samples: [{ x, y }], progress: 0, pointer: { x, y } };
-      sounds?.playGameSfx('sfx-clay-squish', 0.45, 70);
+      sounds?.playGameSfx('sfx-clay-squish', 0.45, 70, {
+        playbackRate: 1.0,
+        pitchJitter: 0.05,
+        lowpassHz: 2400,
+      });
+      haptics.press();
+    } else if (curPhase === 'style' && combRef.current) {
+      haptics.press();
     }
     wakeRef.current?.();
   };
@@ -793,6 +812,11 @@ export function GameBenchCanvas({
     const curPhase = phaseRef.current;
     const dx = x - p.lastX;
     const dy = y - p.lastY;
+    const now = performance.now();
+    const dt = Math.max(0.008, (now - p.lastMoveTime) / 1000);
+    const refDim = Math.max(120, Math.min(w, h));
+    const normSpeed = Math.hypot(dx, dy) / refDim / dt;
+    const speed01 = Math.max(0, Math.min(1, (normSpeed - 0.15) / 2.6));
 
     if (curPhase === 'dye' && p.isKneading) {
       const nx = ((x / Math.max(1, w)) - 0.5) * 2.2;
@@ -846,8 +870,19 @@ export function GameBenchCanvas({
         p.lastTrailX = x;
         p.lastTrailY = y;
       }
-      if (Math.hypot(x - p.lastSquishX, y - p.lastSquishY) >= 48) {
-        sounds?.playGameSfx('sfx-clay-squish', 0.42, 110);
+      const squishDist = 48 - speed01 * 22;
+      if (Math.hypot(x - p.lastSquishX, y - p.lastSquishY) >= squishDist) {
+        sounds?.playGameSfx(
+          'sfx-clay-squish',
+          0.28 + speed01 * 0.34,
+          Math.round(135 - speed01 * 55),
+          {
+            playbackRate: 0.86 + speed01 * 0.34,
+            pitchJitter: 0.045,
+            lowpassHz: Math.round(1200 + speed01 * 2600),
+          },
+        );
+        haptics.dragTick();
         p.lastSquishX = x;
         p.lastSquishY = y;
       }
@@ -866,9 +901,41 @@ export function GameBenchCanvas({
         p.lastTrailX = x;
         p.lastTrailY = y;
       }
+      const sculptSquishDist = 44 - speed01 * 18;
+      if (Math.hypot(x - p.lastSquishX, y - p.lastSquishY) >= sculptSquishDist) {
+        sounds?.playGameSfx(
+          'sfx-clay-squish',
+          0.22 + speed01 * 0.28,
+          Math.round(145 - speed01 * 50),
+          {
+            playbackRate: 0.92 + speed01 * 0.28,
+            pitchJitter: 0.04,
+            lowpassHz: Math.round(1500 + speed01 * 2400),
+          },
+        );
+        haptics.dragTick();
+        p.lastSquishX = x;
+        p.lastSquishY = y;
+      }
     } else if (curPhase === 'style' && p.isCarving && combRef.current) {
       p.carveCurX = x;
       p.carveCurY = y;
+      const carveDist = 34 - speed01 * 14;
+      if (Math.hypot(x - p.lastCarveSfxX, y - p.lastCarveSfxY) >= carveDist) {
+        sounds?.playGameSfx(
+          'sfx-comb-carve',
+          0.26 + speed01 * 0.34,
+          Math.round(125 - speed01 * 45),
+          {
+            playbackRate: 0.9 + speed01 * 0.32,
+            pitchJitter: 0.05,
+            lowpassHz: Math.round(2200 + speed01 * 3200),
+          },
+        );
+        haptics.dragTick();
+        p.lastCarveSfxX = x;
+        p.lastCarveSfxY = y;
+      }
     } else if (p.isOrbiting) {
       // Smooth 360° interactive 3D turntable rotation!
       viewRef.current.yaw += (dx / Math.max(1, w)) * 5.2;
@@ -878,6 +945,7 @@ export function GameBenchCanvas({
 
     p.lastX = x;
     p.lastY = y;
+    p.lastMoveTime = now;
     wakeRef.current?.();
   };
 
@@ -933,7 +1001,11 @@ export function GameBenchCanvas({
           (y - gy) / gh,
         );
         onAddGroove(stroke);
-        sounds?.playGameSfx('sfx-comb-carve', 0.7);
+        sounds?.playGameSfx('sfx-comb-carve', 0.65, 65, {
+          playbackRate: 1.02,
+          pitchJitter: 0.04,
+        });
+        haptics.press();
       }
       wakeRef.current?.();
       return;
@@ -973,7 +1045,8 @@ export function GameBenchCanvas({
     applyAutoKneadBurst(simRef.current);
     viewRef.current.dentStrength = 0.7;
     metricsRef.current.usedAutoAssist = true;
-    sounds?.playGameSfx('sfx-clay-squish', 0.72, 60);
+    sounds?.playGameSfx('sfx-clay-squish', 0.72, 60, { pitchJitter: 0.05 });
+    haptics.press();
     syncMixProgress();
     reportMetrics(true);
     wakeRef.current?.();

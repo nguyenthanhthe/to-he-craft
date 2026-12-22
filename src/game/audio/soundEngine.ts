@@ -31,6 +31,41 @@ export type GameSfxId =
   | 'sfx-coin-chime'
   | 'sfx-fever-up';
 
+export interface GameSfxOptions {
+  /** Base playback rate multiplier (clamped to `[0.78, 1.32]`). Defaults to `1.0`. */
+  playbackRate?: number;
+  /** Symmetric random pitch jitter (+/- amount applied before clamping). */
+  pitchJitter?: number;
+  /** Optional lowpass filter cutoff in Hz (clamped to `[250, 18000]`). */
+  lowpassHz?: number;
+}
+
+export const SFX_MIN_PLAYBACK_RATE = 0.78;
+export const SFX_MAX_PLAYBACK_RATE = 1.32;
+const SFX_MIN_LOWPASS_HZ = 250;
+const SFX_MAX_LOWPASS_HZ = 18000;
+
+export const PRELOAD_SFX_URLS = [
+  '/audio/sfx/sfx-clay-squish.mp3',
+  '/audio/sfx/sfx-comb-carve.mp3',
+] as const;
+
+export function resolveSfxPlaybackRate(
+  options?: Pick<GameSfxOptions, 'playbackRate' | 'pitchJitter'>,
+  random: () => number = Math.random,
+): number {
+  const base =
+    typeof options?.playbackRate === 'number' && Number.isFinite(options.playbackRate)
+      ? options.playbackRate
+      : 1;
+  const jitter =
+    typeof options?.pitchJitter === 'number' && Number.isFinite(options.pitchJitter)
+      ? Math.max(0, options.pitchJitter)
+      : 0;
+  const delta = jitter > 0 ? (random() * 2 - 1) * jitter : 0;
+  return Math.max(SFX_MIN_PLAYBACK_RATE, Math.min(SFX_MAX_PLAYBACK_RATE, base + delta));
+}
+
 const BGM_URL = '/audio/sfx/bgm-folk-stall.mp3';
 const MUTE_KEY = 'tohe_v4_muted';
 const BGM_KEY = 'tohe_v4_bgm';
@@ -261,26 +296,28 @@ export function hydrateGameAudioPrefs(): { muted: boolean; bgm: boolean } {
     }
     Howler.mute(muted);
 
-    document.addEventListener('visibilitychange', () => {
-      if (document.visibilityState === 'hidden') {
-        stopActiveVoice();
-        if (audioCtx && audioCtx.state === 'running') {
-          void audioCtx.suspend().catch(() => {});
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'hidden') {
+          stopActiveVoice();
+          if (audioCtx && audioCtx.state === 'running') {
+            void audioCtx.suspend().catch(() => {});
+          }
+          if (bgmHowlFallback) {
+            try {
+              bgmHowlFallback.pause();
+            } catch {}
+          }
+        } else if (!muted && bgmWanted && bgmPlaying) {
+          if (audioCtx && audioCtx.state === 'suspended') {
+            void audioCtx.resume().catch(() => {});
+          }
+          if (!bgmSource && bgmBuffer) {
+            startBgmBuffer();
+          }
         }
-        if (bgmHowlFallback) {
-          try {
-            bgmHowlFallback.pause();
-          } catch {}
-        }
-      } else if (!muted && bgmWanted && bgmPlaying) {
-        if (audioCtx && audioCtx.state === 'suspended') {
-          void audioCtx.resume().catch(() => {});
-        }
-        if (!bgmSource && bgmBuffer) {
-          startBgmBuffer();
-        }
-      }
-    });
+      });
+    }
   }
   return { muted, bgm: bgmWanted };
 }
@@ -296,12 +333,22 @@ export function getGameAudioState(): { muted: boolean; bgm: boolean } {
   return { muted, bgm: bgmWanted };
 }
 
+function preloadCoreSfxBuffers(): void {
+  for (const url of PRELOAD_SFX_URLS) {
+    void loadAudioBuffer(url);
+  }
+}
+
 /** Call inside any user gesture to unlock Web Audio & smoothly start cozy Đàn Tranh village BGM. */
 export function unlockAndStartBgm(): void {
   if (typeof window === 'undefined') return;
   hydrateGameAudioPrefs();
   const ctx = unlockContextSync();
-  if (muted || !bgmWanted) return;
+  if (muted) return;
+  if (ctx) {
+    preloadCoreSfxBuffers();
+  }
+  if (!bgmWanted) return;
 
   if (!ctx) {
     // Fallback to Howler only on environments without Web Audio API
@@ -331,7 +378,7 @@ export function unlockAndStartBgm(): void {
     bgmLoading = false;
     if (buf) {
       bgmBuffer = buf;
-      if (!muted && bgmWanted && document.visibilityState !== 'hidden') {
+      if (!muted && bgmWanted && (typeof document === 'undefined' || document.visibilityState !== 'hidden')) {
         startBgmBuffer();
       }
     }
@@ -398,8 +445,10 @@ function playSynthSfx(
   dest: GainNode,
   id: 'sfx-sculpt-pop' | 'sfx-acc-snap' | 'sfx-coin-chime' | 'sfx-fever-up',
   volume: number,
+  playbackRate = 1,
 ): void {
   const vol = Math.max(0.05, Math.min(1, volume));
+  const rate = Math.max(SFX_MIN_PLAYBACK_RATE, Math.min(SFX_MAX_PLAYBACK_RATE, playbackRate));
   const t0 = ctx.currentTime + 0.005;
   try {
     if (id === 'sfx-sculpt-pop') {
@@ -409,10 +458,10 @@ function playSynthSfx(
       const g = ctx.createGain();
       osc.type = 'sine';
       harm.type = 'triangle';
-      osc.frequency.setValueAtTime(240, t0);
-      osc.frequency.exponentialRampToValueAtTime(590, t0 + 0.095);
-      harm.frequency.setValueAtTime(480, t0);
-      harm.frequency.exponentialRampToValueAtTime(1180, t0 + 0.085);
+      osc.frequency.setValueAtTime(240 * rate, t0);
+      osc.frequency.exponentialRampToValueAtTime(590 * rate, t0 + 0.095);
+      harm.frequency.setValueAtTime(480 * rate, t0);
+      harm.frequency.exponentialRampToValueAtTime(1180 * rate, t0 + 0.085);
       g.gain.setValueAtTime(0.001, t0);
       g.gain.linearRampToValueAtTime(vol * 0.42, t0 + 0.015);
       g.gain.exponentialRampToValueAtTime(0.001, t0 + 0.13);
@@ -434,8 +483,8 @@ function playSynthSfx(
       const click = ctx.createOscillator();
       const cg = ctx.createGain();
       click.type = 'triangle';
-      click.frequency.setValueAtTime(1180, t0);
-      click.frequency.exponentialRampToValueAtTime(420, t0 + 0.032);
+      click.frequency.setValueAtTime(1180 * rate, t0);
+      click.frequency.exponentialRampToValueAtTime(420 * rate, t0 + 0.032);
       cg.gain.setValueAtTime(vol * 0.36, t0);
       cg.gain.exponentialRampToValueAtTime(0.001, t0 + 0.038);
       click.connect(cg);
@@ -446,8 +495,8 @@ function playSynthSfx(
       const lock = ctx.createOscillator();
       const lg = ctx.createGain();
       lock.type = 'sine';
-      lock.frequency.setValueAtTime(660, t0 + 0.018);
-      lock.frequency.exponentialRampToValueAtTime(990, t0 + 0.11);
+      lock.frequency.setValueAtTime(660 * rate, t0 + 0.018);
+      lock.frequency.exponentialRampToValueAtTime(990 * rate, t0 + 0.11);
       lg.gain.setValueAtTime(0.001, t0 + 0.018);
       lg.gain.linearRampToValueAtTime(vol * 0.32, t0 + 0.03);
       lg.gain.exponentialRampToValueAtTime(0.001, t0 + 0.15);
@@ -512,18 +561,25 @@ function playSynthSfx(
   } catch {}
 }
 
-export function playGameSfx(id: GameSfxId, volume = 0.65, minGapMs = 65): void {
+export function playGameSfx(
+  id: GameSfxId,
+  volume = 0.65,
+  minGapMs = 65,
+  options?: GameSfxOptions,
+): void {
   if (typeof window === 'undefined') return;
   hydrateGameAudioPrefs();
   if (muted) return;
 
   const now = performance.now();
-  const prev = lastPlayAt.get(id) ?? 0;
-  if (now - prev < minGapMs) return;
+  const prev = lastPlayAt.get(id);
+  if (prev !== undefined && now - prev < minGapMs) return;
   lastPlayAt.set(id, now);
 
   const ctx = unlockContextSync();
   if (!ctx || !sfxGain) return;
+
+  const rate = resolveSfxPlaybackRate(options);
 
   if (
     id === 'sfx-sculpt-pop' ||
@@ -531,7 +587,7 @@ export function playGameSfx(id: GameSfxId, volume = 0.65, minGapMs = 65): void {
     id === 'sfx-coin-chime' ||
     id === 'sfx-fever-up'
   ) {
-    playSynthSfx(ctx, sfxGain, id, volume);
+    playSynthSfx(ctx, sfxGain, id, volume, rate);
     return;
   }
 
@@ -544,7 +600,25 @@ export function playGameSfx(id: GameSfxId, volume = 0.65, minGapMs = 65): void {
       const g = ctx.createGain();
       g.gain.value = Math.max(0.05, Math.min(1, volume));
       src.buffer = buf;
-      src.connect(g);
+      src.playbackRate.value = rate;
+      if (
+        typeof options?.lowpassHz === 'number' &&
+        Number.isFinite(options.lowpassHz) &&
+        options.lowpassHz > 0 &&
+        typeof ctx.createBiquadFilter === 'function'
+      ) {
+        const filter = ctx.createBiquadFilter();
+        filter.type = 'lowpass';
+        filter.frequency.value = Math.max(
+          SFX_MIN_LOWPASS_HZ,
+          Math.min(SFX_MAX_LOWPASS_HZ, options.lowpassHz),
+        );
+        filter.Q.value = 0.7;
+        src.connect(filter);
+        filter.connect(g);
+      } else {
+        src.connect(g);
+      }
       g.connect(sfxGain);
       src.start(0);
     } catch {}
@@ -629,4 +703,24 @@ export function playNativeVoice(
       playHtmlVoiceFallback(url, lang, fallbackText);
     }
   });
+}
+
+/** @internal Reset module audio state between unit tests. */
+export function __resetSoundEngineForTests(): void {
+  stopAllGameAudio();
+  muted = false;
+  bgmWanted = true;
+  hydrated = false;
+  audioCtx = null;
+  contextPrimed = false;
+  masterGain = null;
+  bgmGain = null;
+  voiceGain = null;
+  sfxGain = null;
+  bgmBuffer = null;
+  bgmLoading = false;
+  bgmHowlFallback = null;
+  bufferCache.clear();
+  inflightLoads.clear();
+  lastPlayAt.clear();
 }
