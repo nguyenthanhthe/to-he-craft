@@ -210,7 +210,7 @@ export function enableShadows(group: THREE.Group): void {
  * Smoothly blends head-to-torso clay transitions with a softly flared collar fillet
  * so figurines read as hand-pinched continuous rice dough rather than stacked spheres.
  */
-function addNeckFillet(
+export function addNeckFillet(
   parent: THREE.Group,
   y: number,
   z: number,
