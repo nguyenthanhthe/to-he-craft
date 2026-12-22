@@ -25,7 +25,6 @@ import {
   Share2,
   Shuffle,
   Sparkles,
-  Timer,
   Trophy,
   Volume2,
   X,
@@ -33,6 +32,7 @@ import {
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import Link from 'next/link';
 import { RichText } from '@/components/RichText';
+import { RoomCountdownBadge } from '@/components/RoomCountdownBadge';
 import {
   ULIS_FACULTY_TRACKS,
   type FacultyTrackId,
@@ -949,25 +949,11 @@ export function LobbyScreen({ onOpenRoom }: { onOpenRoom?: () => void } = {}) {
   const ladderAttemptsRef = useRef<number>(0);
   const ladderFirstTryAccRef = useRef<number | null>(null);
   const lastRoomRoundKeyRef = useRef<string>('');
-  const [roomNow, setRoomNow] = useState<number>(0);
 
   /* ---------------- Học nhanh 60 giây (game tự giải thích) ---------------- */
-  const emptySubscribe = () => () => {};
-  const tutorialEligible = useSyncExternalStore(
-    emptySubscribe,
-    () => {
-      try {
-        return window.localStorage.getItem(TUTORIAL_DONE_KEY) !== '1';
-      } catch {
-        return false;
-      }
-    },
-    () => false,
-  );
   const [tutorialStepOverride, setTutorialStep] = useState<number | null>(null);
   // Không tự bật đè lên nút Kiểm tra thứ tự lúc mới mở trang; người chơi bấm ? để mở Coach 60s.
   const tutorialStep = tutorialStepOverride;
-  void tutorialEligible;
   const finishTutorial = () => {
     setTutorialStep(null);
     try {
@@ -1142,16 +1128,6 @@ export function LobbyScreen({ onOpenRoom }: { onOpenRoom?: () => void } = {}) {
       unsub();
     };
   }, []);
-
-  useEffect(() => {
-    if (roomSnapshot?.phase !== 'live') return;
-    const raf = window.requestAnimationFrame(() => setRoomNow(Date.now()));
-    const interval = window.setInterval(() => setRoomNow(Date.now()), 500);
-    return () => {
-      window.cancelAnimationFrame(raf);
-      window.clearInterval(interval);
-    };
-  }, [roomSnapshot?.phase]);
 
   /* ---------------- Track & Puzzle Navigation Helpers ---------------- */
   const handleSelectTrack = (trackId: FacultyTrackId, resetToMode?: NuanceModeId) => {
@@ -2150,18 +2126,6 @@ export function LobbyScreen({ onOpenRoom }: { onOpenRoom?: () => void } = {}) {
 
   const maxCupSessions = Math.max(1, ...facultyCupRows.map((r) => r.sessions));
 
-  const liveRoomRemainingSec =
-    roomSnapshot &&
-    roomSnapshot.phase === 'live' &&
-    roomSnapshot.startedAt > 0 &&
-    roomNow > 0
-      ? Math.max(
-          0,
-          (roomSnapshot.durationSec || 60) -
-            Math.floor((roomNow - roomSnapshot.startedAt) / 1000),
-        )
-      : (roomSnapshot?.durationSec ?? 60);
-
   return (
     <div
       id="tohe-workbench"
@@ -2178,10 +2142,15 @@ export function LobbyScreen({ onOpenRoom }: { onOpenRoom?: () => void } = {}) {
             <span className="font-mono font-black text-[#9F1239]">
               Phòng #{roomSnapshot.pin}
             </span>
-            <span className="inline-flex items-center gap-1 rounded-full bg-white px-2 py-0.5 font-mono font-bold tabular-nums text-[#E11D48]">
-              <Timer className="size-3.5" aria-hidden="true" />
-              Còn {liveRoomRemainingSec}s
-            </span>
+            <RoomCountdownBadge
+              mode="live"
+              startedAt={roomSnapshot.startedAt}
+              durationSec={roomSnapshot.durationSec || 60}
+              prefix="Còn "
+              suffix="s"
+              iconClassName="size-3.5"
+              className="inline-flex items-center gap-1 rounded-full bg-white px-2 py-0.5 font-mono font-bold tabular-nums text-[#E11D48]"
+            />
             <span className="hidden truncate font-semibold text-[#0F172A] sm:inline">
               {roomSnapshot.topic}
             </span>

@@ -16,7 +16,6 @@ import {
   Radio,
   RotateCcw,
   Sparkles,
-  Timer,
   Trophy,
   Users,
   WifiOff,
@@ -28,6 +27,7 @@ import {
 } from '@/data/ulisMultilangData';
 import { TOHE_FIGURINES } from '@/lib/artCatalog';
 import { ToHeArtifact, ToHeSealStamp } from '@/components/ToHeArtifact';
+import { RoomCountdownBadge } from '@/components/RoomCountdownBadge';
 import {
   createRoom,
   getRoomSnapshot,
@@ -405,7 +405,7 @@ function ShowdownPanels({ snapshot }: { snapshot: RoomSnapshot }) {
 
 /* ----------------------------- Room ----------------------------- */
 
-function RoomScreen({
+export function RoomScreen({
   onClose,
   projectorMode,
   onToggleProjector,
@@ -415,19 +415,28 @@ function RoomScreen({
   onToggleProjector: () => void;
 }) {
   const snapshot = useSyncExternalStore(subscribeRoom, getRoomSnapshot, getServerRoomSnapshot);
-  const [now, setNow] = useState(() => Date.now());
   const [copied, setCopied] = useState(false);
-  const [mountedAt] = useState(() => Date.now());
+  const [timedOutPin, setTimedOutPin] = useState<string | null>(null);
   const origin = useSyncExternalStore(emptySubscribe, readWindowOrigin, () => '');
   const prevMembersRef = useRef(0);
   const prevPhaseRef = useRef<string | null>(null);
   const prevScoreIdsRef = useRef<Set<string>>(new Set());
   const refsSeededRef = useRef(false);
 
+  const pin = snapshot?.pin ?? null;
+  const waitingForRoom = Boolean(snapshot && !snapshot.isHost && snapshot.members.length === 0);
+  const activeFaculty = snapshot?.faculty ?? 'en';
+  const activeMode = snapshot?.mode ?? 'ladder';
+  const puzzleOptions = useMemo(
+    () => getPuzzleOptions(activeFaculty, activeMode),
+    [activeFaculty, activeMode],
+  );
+
   useEffect(() => {
-    const timer = window.setInterval(() => setNow(Date.now()), 250);
-    return () => window.clearInterval(timer);
-  }, []);
+    if (!waitingForRoom || !pin) return;
+    const timer = window.setTimeout(() => setTimedOutPin(pin), JOIN_FOUND_TIMEOUT_MS);
+    return () => window.clearTimeout(timer);
+  }, [waitingForRoom, pin]);
 
   useEffect(() => {
     if (!snapshot) return;
@@ -462,10 +471,7 @@ function RoomScreen({
   if (!snapshot) return null;
 
   const isHost = snapshot.isHost;
-  const activeFaculty = snapshot.faculty;
-  const activeMode = snapshot.mode;
   const activeDuration = snapshot.durationSec || 60;
-  const puzzleOptions = getPuzzleOptions(activeFaculty, activeMode);
   const activePuzzleId =
     puzzleOptions.some((opt) => opt.id === snapshot.puzzleId)
       ? snapshot.puzzleId
@@ -475,19 +481,7 @@ function RoomScreen({
   const activeFigurine = TOHE_FIGURINES[activeFaculty] ?? TOHE_FIGURINES.en;
 
   const joinUrl = origin ? `${origin}/?pin=${snapshot.pin}` : '';
-  const countdownSeconds =
-    snapshot.phase === 'countdown' && snapshot.countdownEndsAt > 0
-      ? Math.max(0, Math.ceil((snapshot.countdownEndsAt - now) / 1000))
-      : null;
-  const liveRemainingSec =
-    snapshot.phase === 'live' && snapshot.startedAt > 0
-      ? Math.max(0, activeDuration - Math.floor((now - snapshot.startedAt) / 1000))
-      : activeDuration;
-
-  const roomNotFound =
-    !isHost &&
-    snapshot.members.length === 0 &&
-    now - mountedAt > JOIN_FOUND_TIMEOUT_MS;
+  const roomNotFound = waitingForRoom && timedOutPin === snapshot.pin;
 
   const handleCopy = async () => {
     try {
@@ -637,15 +631,17 @@ function RoomScreen({
       </div>
 
       {/* Countdown đồng bộ */}
-      {snapshot.phase === 'countdown' && countdownSeconds !== null && (
+      {snapshot.phase === 'countdown' && snapshot.countdownEndsAt > 0 && (
         <div className="flex flex-col items-center justify-center py-6 text-center">
           <ToHeArtifact trackId={activeFaculty} variant="stage" size={96} state="molding" />
           <span className="mt-2 text-xs font-bold uppercase tracking-widest text-[#1D4ED8]">
             Chuẩn bị vào vòng thi · {activeFigurine.code} · {getModeLabel(activeMode)}
           </span>
-          <div className="mt-3 flex size-24 items-center justify-center rounded-full border-4 border-[#1D4ED8] bg-[#EFF6FF] font-mono text-5xl font-black text-[#1D4ED8]">
-            {countdownSeconds}
-          </div>
+          <RoomCountdownBadge
+            mode="countdown"
+            countdownEndsAt={snapshot.countdownEndsAt}
+            className="mt-3 flex size-24 items-center justify-center rounded-full border-4 border-[#1D4ED8] bg-[#EFF6FF] font-mono text-5xl font-black text-[#1D4ED8]"
+          />
           <p className="mt-3 max-w-md text-xs font-semibold text-[#0F172A]">
             {activePuzzleLabel} ({activeDuration}s)
           </p>
@@ -918,10 +914,14 @@ function RoomScreen({
                 </p>
               </div>
             </div>
-            <span className="inline-flex items-center gap-1.5 rounded-full bg-white px-3 py-1 font-mono text-sm font-black tabular-nums text-[#E11D48]">
-              <Timer className="size-4" aria-hidden="true" />
-              {liveRemainingSec}s
-            </span>
+            <RoomCountdownBadge
+              mode="live"
+              startedAt={snapshot.startedAt}
+              durationSec={activeDuration}
+              suffix="s"
+              iconClassName="size-4"
+              className="inline-flex items-center gap-1.5 rounded-full bg-white px-3 py-1 font-mono text-sm font-black tabular-nums text-[#E11D48]"
+            />
           </div>
 
           <ShowdownPanels snapshot={snapshot} />

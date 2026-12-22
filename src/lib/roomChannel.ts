@@ -228,8 +228,62 @@ function sortedMistakesList(): RoomMistakeStat[] {
   );
 }
 
+function areSnapshotsEqual(prev: RoomSnapshot, next: RoomSnapshot): boolean {
+  if (
+    prev.pin !== next.pin ||
+    prev.selfId !== next.selfId ||
+    prev.isHost !== next.isHost ||
+    prev.connected !== next.connected ||
+    prev.phase !== next.phase ||
+    prev.topic !== next.topic ||
+    prev.faculty !== next.faculty ||
+    prev.mode !== next.mode ||
+    prev.puzzleId !== next.puzzleId ||
+    prev.durationSec !== next.durationSec ||
+    prev.startedAt !== next.startedAt ||
+    prev.countdownEndsAt !== next.countdownEndsAt
+  ) {
+    return false;
+  }
+  if (prev.members.length !== next.members.length) return false;
+  for (let i = 0; i < prev.members.length; i += 1) {
+    const a = prev.members[i];
+    const b = next.members[i];
+    if (a.id !== b.id || a.name !== b.name || a.faculty !== b.faculty || a.isHost !== b.isHost) {
+      return false;
+    }
+  }
+  if (prev.scores.length !== next.scores.length) return false;
+  for (let i = 0; i < prev.scores.length; i += 1) {
+    const a = prev.scores[i];
+    const b = next.scores[i];
+    if (
+      a.id !== b.id ||
+      a.name !== b.name ||
+      a.faculty !== b.faculty ||
+      a.score !== b.score ||
+      a.solved !== b.solved ||
+      a.accuracy !== b.accuracy ||
+      a.elapsedMs !== b.elapsedMs ||
+      a.updatedAt !== b.updatedAt
+    ) {
+      return false;
+    }
+  }
+  if (prev.mistakes.length !== next.mistakes.length) return false;
+  for (let i = 0; i < prev.mistakes.length; i += 1) {
+    const a = prev.mistakes[i];
+    const b = next.mistakes[i];
+    if (a.itemKey !== b.itemKey || a.label !== b.label || a.count !== b.count) {
+      return false;
+    }
+  }
+  return true;
+}
+
 function emit(): void {
   if (!session) {
+    if (snapshotCache === null) return;
     snapshotCache = null;
     listeners.forEach((listener) => listener());
     return;
@@ -256,7 +310,7 @@ function emit(): void {
       ? startedAt || (countdownEndsAt > 0 ? countdownEndsAt : now)
       : startedAt;
 
-  snapshotCache = Object.freeze({
+  const nextSnapshot: RoomSnapshot = {
     pin: session.pin,
     selfId: session.self.id,
     isHost: session.isHost,
@@ -277,7 +331,13 @@ function emit(): void {
     })),
     scores: sortedScoresList(),
     mistakes: sortedMistakesList(),
-  });
+  };
+
+  if (snapshotCache !== null && areSnapshotsEqual(snapshotCache, nextSnapshot)) {
+    return;
+  }
+
+  snapshotCache = Object.freeze(nextSnapshot);
   listeners.forEach((listener) => listener());
 }
 

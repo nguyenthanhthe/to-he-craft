@@ -74,6 +74,7 @@ try {
     moduleResolution: ts.ModuleResolutionKind.Node10,
     esModuleInterop: true,
     allowJs: true,
+    jsx: ts.JsxEmit.ReactJSX,
     resolveJsonModule: true,
     skipLibCheck: true,
     strict: true,
