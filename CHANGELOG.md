@@ -2,6 +2,24 @@
 
 All notable milestones and upgrades to **Tò He Studio** are documented in this file.
 
+## Milestone 12 — World & Legendary Figurine Sculpting Pass + Celadon Porcelain & Vermilion Lacquer Clay Finishes
+- Shared the hand-pinched `addNeckFillet` helper (`src/game/engine/tohe3d/mascots3d.ts` -> `src/game/engine/tohe3d/worldMascots3d.ts`) across all jointed international & legendary figurines to eliminate hard sphere-to-torso seams.
+- Completed a deep proportion, silhouette, and signature cultural sculpt pass across all **12 world & legendary figurines** in `src/game/engine/tohe3d/worldMascots3d.ts`:
+  - **Maneki Neko (`maneki`)**: smooth neck fillet, embossed golden oval koban coin (`maneki-koban-emboss`), rosy raised paw pad (`maneki-paw-pad`), and curled clay tail (`maneki-tail`).
+  - **Haetae (`haetae`)**: smooth neck fillet, sculpted curled brow tufts (`haetae-brow-tuft`), and upright guardian tail (`haetae-tail`).
+  - **Panda (`panda`)**: smooth neck fillet, sculpted seated hind feet (`panda-foot`), and bamboo stalk leaf blades (`panda-bamboo-leaf`).
+  - **Barcelos Rooster (`rooster`)**: smooth neck fillet, scalloped golden neck ruff (`rooster-ruff`), and sculpted heel spurs (`rooster-spur`).
+  - **Matryoshka (`matryoshka`)**: ornamental golden shawl border (`matryoshka-shawl-trim`) and braided folk skirt hem (`matryoshka-hem`).
+  - **Festival Elephant (`elephant`)**: smooth neck fillet, golden saddle-blanket border trim (`elephant-blanket-trim`), and sculpted toenail-rimmed feet (`elephant-foot`).
+  - **Axolotl (`axolotl`)**: smooth neck fillet, translucent dorsal crest (`axolotl-dorsal-crest`), and curved swimming tail fin (`axolotl-tail-fin`).
+  - **Bastet (`bastet`)**: smooth neck fillet, sculpted regal forepaws (`bastet-paw`), and twin golden anklets (`bastet-anklet`).
+  - **Thánh Gióng (`giong`)**: smooth neck fillet, armored shoulder pauldrons (`giong-pauldron`), and riding boots (`giong-boot`).
+  - **Rùa Vàng Hồ Gươm (`turtle`)**: smooth neck fillet and sculpted sacred turtle tail (`turtle-tail`).
+  - **Daruma (`daruma`)**: auspicious golden belly stripes (`daruma-gold-stripe`) and golden collar trim (`daruma-collar-trim`).
+  - **Andean Llama (`llama`)**: smooth neck fillet, sculpted standing legs (`llama-leg`), and fluffy curved tail (`llama-tail`).
+- Expanded procedural clay finishes in `src/studio/studioEconomy.ts` and `src/game/engine/tohe3d/clayShader.ts` from 2 to **4 museum-grade finishes**, adding **Men Ngọc Lý–Trần (`celadon_porcelain`)** (jade-tinted crackle porcelain clearcoat) and **Sơn Mài Son Thếp (`lacquer_vermilion`)** (deep Vietnamese vermilion lacquer mirror gloss with warm gold sheen).
+- Added Milestone 12 unit tests in `tests/clay-shader.test.ts` covering all 12 world figurines' `aThickness` + signature sculpted parts and the new `celadon_porcelain` & `lacquer_vermilion` shader finish profiles (94/94 tests passing).
+
 ## Milestone 11 — Deep Silhouette, Smooth Clay Neck Fillets & Folk Anatomical Sculpting Across All 10 Vietnamese Figurines
 - Added a reusable hand-pinched `addNeckFillet` (`LatheGeometry` with baked thick `aThickness`) in `src/game/engine/tohe3d/mascots3d.ts` to eliminate hard sphere-to-torso seams across all jointed Vietnamese folk figurines.
 - Completed a deep proportion, silhouette, and signature folk detail sculpting pass across all **10 Vietnamese folk figurines** in `src/game/engine/tohe3d/mascots3d.ts`:

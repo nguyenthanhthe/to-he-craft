@@ -1,6 +1,6 @@
 # Specification: 3D Figurine Soul, Studio Rendering Sharpness & Illustrated Folkloric Intro
 
-> **Status:** Active (Milestones 10–11 complete; Milestone 12 queued)  
+> **Status:** Active (Milestones 10–12 complete; Milestone 13 queued)  
 > **Owner Directive:** *"Tạo hình 3D chuẩn chỉnh, đúng nhân vật, có hồn và sắc nét; Intro mang phong cách minh họa dân gian ấm áp như `docs/showcase/landing-v6.png` (KHÔNG pixel-art, KHÔNG bàn tay người thật), có luồng ánh sáng uốn lượn bay vào Tò He để thổi hồn."*
 
 ---
@@ -79,5 +79,7 @@ Previously, `addClayFace` rendered flat black spheres with a single white dot an
   - Full unit test coverage, `CHANGELOG.md`, `docs/VERIFICATION.md`, direct commit to `main`, CI + Cloudflare Pages `tohe-ulis` live verification.
 - **Milestone 11 (Completed):**
   - Deep silhouette, proportion, and smooth part-joint sculpting pass (`addNeckFillet` + signature anatomical folk details) across all **10 Vietnamese folk figurines** (`src/game/engine/tohe3d/mascots3d.ts`: carp, lotus, dragon, cat, dragonfly, rabbit, phoenix, buffalo, teu, monkey), verified by `tests/clay-shader.test.ts` (92/92 tests).
-- **Milestone 12 (Next):**
-  - Deep proportion & joint sculpting pass across the **12 international & legendary figurines** (`src/game/engine/tohe3d/worldMascots3d.ts`) + expanded procedural clay finishes (`celadon_porcelain`, `lacquer_vermilion`) and turntable keepsake studio lighting polish.
+- **Milestone 12 (Completed):**
+  - Deep proportion, `addNeckFillet`, and signature cultural sculpt pass across all **12 international & legendary figurines** (`src/game/engine/tohe3d/worldMascots3d.ts`) + expanded procedural clay finishes (`celadon_porcelain` Men Ngọc Lý–Trần & `lacquer_vermilion` Sơn Mài Son Thếp in `studioEconomy.ts` & `clayShader.ts`), verified by `tests/clay-shader.test.ts` (94/94 tests).
+- **Milestone 13 (Next):**
+  - Deep cultural detail & silhouette sculpting pass across all **20 headwear & festival accessories** (`src/game/engine/tohe3d/accessories3d.ts` & `worldAccessories3d.ts`) + interactive turntable keepsake lighting & pedestal showcase polish.
