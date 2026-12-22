@@ -24,8 +24,9 @@ npm run build     # TypeScript check + static Next.js export (`out/`) + secret s
 ### Key Property & Invariant Sweeps
 - **`tests/studio-invariants.test.ts`**
   - `studioEconomy`: 120 seeded state transitions verifying `coins >= 0`, `streak >= 0`, monotonic `completedOrders`, non-negative prices, and idempotent unlocks.
-  - `?keepsake=` URL codec: round-trip integrity across all 18 figurines, 16 headwear/accessories, pigments, lighting, and fail-closed handling for malformed/oversized payloads.
+  - `?keepsake=` URL codec: round-trip integrity across all 22 figurines, 20 headwear/accessories, pigments, lighting, and fail-closed handling for malformed/oversized payloads.
   - `craftSession`: countdown never goes negative; WebGL `context-lost` pauses the Challenge timer cleanly.
+- **`tests/studio-world.test.ts`**: Validates all 22 multicultural/folkloric figurines, 20 cultural headwear/props, baked `aThickness` attributes, rigid sesame eyes, and `shouldRebuildDoughGeometry` idle-frame guard.
 - **`tests/studio-entry.test.ts`**: 100% translation key parity across all 12 playable languages (`vi`, `en`, `ja`, `ko`, `zh`, `fr`, `es`, `de`, `th`, `id`, `pt`, `ar`) + RTL metadata.
 - **`tests/studio-codex.test.ts`**: Cultural Heritage Codex chapters, 10 curated botanical dye recipes, 4 seasonal festival themes, and storage fallback invariants.
 - **`tests/studio-sculpt-brushes.test.ts`**: 3D clay sculpting brush quantization/deformation (`push`, `inflate`, `pinch`, `smooth`, X-symmetry, thin-mesh clamping), deterministic replay, Phase 2 progressive clay-to-mascot emergence, DNA v2 strict validation, keepsake/share round-trip, and 12-language brush copy.
@@ -47,6 +48,6 @@ npm run dev
 
 Each landed milestone records:
 1. Exact `main` commit SHA
-2. Local `npm test` (89/89), `npx tsc --noEmit`, `npm run lint`, and `npm run build` pass counts
+2. Local `npm test` (90/90), `npx tsc --noEmit`, `npm run lint`, and `npm run build` pass counts
 3. GitHub Actions CI (`test-and-build`) `success` status
 4. Verified Cloudflare Pages deployment of static `out/` to `tohe-ulis` (`https://tohe-ulis.pages.dev`) with deployment ID and live HTTP/status check

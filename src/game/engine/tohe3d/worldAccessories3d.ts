@@ -1,9 +1,10 @@
 /**
- * 10 Expanded Vietnamese & Multicultural 3D Clay Headwear & Festival Accessories.
+ * 14 Expanded Vietnamese & Multicultural 3D Clay Headwear & Festival Accessories.
  *
- * Includes traditional Vietnamese headwear (Khăn Đóng, Nón Quai Thao, Mũ Cánh Chuồn,
- * Mũ Lân, Hào Quang Sen) and world cultural headwear (Gat, Kabuto, Sombrero, Nemes,
- * Marigold Garland Crown), all with baked clay thickness for subsurface scattering.
+ * Includes traditional Vietnamese headwear & festival props (Khăn Đóng, Nón Quai Thao,
+ * Mũ Cánh Chuồn, Mũ Lân, Hào Quang Sen, Vòng Kim Cô, Trống Bỏi, Sáo Trúc) and world
+ * cultural headwear (Gat, Kabuto, Sombrero, Nemes, Marigold Garland Crown, Andean Sun
+ * Crown), all with baked clay thickness for subsurface scattering.
  */
 import * as THREE from 'three';
 import type { WorldAccessoryId } from '@/studio/worldCatalog';
@@ -362,6 +363,121 @@ export function buildWorldAccessory3D(
     }
 
     root.add(garland);
+  } else if (accId === 'kimco') {
+    // Iconic Monkey King curled golden headband ("Vòng Kim Cô")
+    const circlet = new THREE.Group();
+    circlet.position.set(hx, hy - hr * 0.08, hz);
+    circlet.rotation.x = sockets.headTiltX * 0.65;
+
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(hr * 0.96, 0.048, 12, 34), mats.gold);
+    ring.rotation.x = Math.PI * 0.5;
+    circlet.add(ring);
+
+    // Symmetrical forehead spiral curls
+    for (const side of [-1, 1]) {
+      const curl = new THREE.Mesh(new THREE.TorusGeometry(hr * 0.22, 0.042, 10, 22, Math.PI * 1.45), mats.gold);
+      curl.position.set(side * hr * 0.24, hr * 0.16, hr * 0.94);
+      curl.rotation.z = side * 0.45;
+      circlet.add(curl);
+    }
+
+    const gem = new THREE.Mesh(new THREE.SphereGeometry(hr * 0.14, 16, 14), mats.crimson);
+    gem.position.set(0, hr * 0.14, hr * 0.99);
+    attachClayThickness(gem, 'thin');
+    circlet.add(gem);
+
+    root.add(circlet);
+  } else if (accId === 'drum') {
+    // Traditional Vietnamese festival rattle drum ("Trống Bỏi") mounted beside the figurine
+    const drum = new THREE.Group();
+    const [fx, fy, fz] = sockets.fanPos;
+    drum.position.set(fx, fy + 0.06, fz + 0.04);
+    drum.rotation.set(0.08, sockets.fanRot[1], sockets.fanRot[2] * 0.6);
+
+    const handle = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.036, 0.72, 12), mats.bamboo);
+    handle.position.y = -0.26;
+    drum.add(handle);
+
+    const shell = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.24, 0.15, 26), mats.crimson);
+    shell.rotation.x = Math.PI * 0.5;
+    shell.position.y = 0.16;
+    attachClayThickness(shell, 'medium');
+    drum.add(shell);
+
+    const headFace = new THREE.Mesh(new THREE.CylinderGeometry(0.21, 0.21, 0.165, 24), mats.cream);
+    headFace.rotation.x = Math.PI * 0.5;
+    headFace.position.y = 0.16;
+    attachClayThickness(headFace, 'thin');
+    drum.add(headFace);
+
+    const rim = new THREE.Mesh(new THREE.TorusGeometry(0.23, 0.025, 10, 26), mats.gold);
+    rim.position.set(0, 0.16, 0.075);
+    drum.add(rim);
+
+    for (const side of [-1, 1]) {
+      const bead = new THREE.Mesh(new THREE.SphereGeometry(0.055, 14, 12), mats.accent);
+      bead.position.set(side * 0.31, 0.02, 0);
+      attachClayThickness(bead, 'thin');
+      drum.add(bead);
+    }
+
+    root.add(drum);
+  } else if (accId === 'flute') {
+    // Pastoral Vietnamese bamboo flute ("Sáo Trúc") with crimson silk tassel
+    const flute = new THREE.Group();
+    const [fx, fy, fz] = sockets.fanPos;
+    flute.position.set(fx * 0.92, fy + 0.04, fz + 0.12);
+    flute.rotation.set(0.12, -0.18, 0.42);
+
+    const tube = new THREE.Mesh(new THREE.CylinderGeometry(0.042, 0.042, 1.05, 16), mats.bamboo);
+    tube.rotation.z = Math.PI * 0.5;
+    flute.add(tube);
+
+    for (let i = -2; i <= 2; i += 1) {
+      const hole = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.015, 0.02, 10), mats.charcoal);
+      hole.position.set(i * 0.13, 0.036, 0.01);
+      flute.add(hole);
+    }
+
+    const knot = new THREE.Mesh(new THREE.SphereGeometry(0.052, 14, 12), mats.crimson);
+    knot.position.set(0.46, -0.05, 0);
+    attachClayThickness(knot, 'thin');
+    flute.add(knot);
+
+    const tassel = new THREE.Mesh(new THREE.ConeGeometry(0.068, 0.24, 12), mats.crimson);
+    tassel.position.set(0.46, -0.20, 0);
+    attachClayThickness(tassel, 'thin');
+    flute.add(tassel);
+
+    root.add(flute);
+  } else if (accId === 'feathered') {
+    // Andean Inti Raymi golden sun crown with radiant festival plumes
+    const crown = new THREE.Group();
+    crown.position.set(hx, hy - hr * 0.04, hz);
+    crown.rotation.x = sockets.headTiltX * 0.7;
+
+    const band = new THREE.Mesh(new THREE.CylinderGeometry(hr * 0.94, hr * 0.96, hr * 0.28, 28), mats.gold);
+    band.position.y = hr * 0.12;
+    crown.add(band);
+
+    const plumeMats = [mats.crimson, mats.accent, mats.jade, mats.navy, mats.crimson, mats.accent, mats.jade];
+    for (let i = 0; i < plumeMats.length; i += 1) {
+      const t = (i / (plumeMats.length - 1)) - 0.5;
+      const angle = t * Math.PI * 0.78;
+      const plume = new THREE.Mesh(new THREE.CapsuleGeometry(hr * 0.10, hr * 0.54, 10, 14), plumeMats[i]);
+      plume.scale.set(0.85, 1.0, 0.38);
+      plume.position.set(Math.sin(angle) * hr * 0.82, hr * (0.48 - Math.abs(t) * 0.18), -hr * 0.12 + Math.cos(angle) * hr * 0.18);
+      plume.rotation.z = -angle * 0.65;
+      attachClayThickness(plume, 'thin');
+      crown.add(plume);
+    }
+
+    const sunDisc = new THREE.Mesh(new THREE.CylinderGeometry(hr * 0.22, hr * 0.22, 0.045, 18), mats.gold);
+    sunDisc.rotation.x = Math.PI * 0.5;
+    sunDisc.position.set(0, hr * 0.16, hr * 0.96);
+    crown.add(sunDisc);
+
+    root.add(crown);
   }
 
   enableShadows(root);

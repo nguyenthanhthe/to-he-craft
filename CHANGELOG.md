@@ -2,6 +2,12 @@
 
 All notable milestones and upgrades to **Tò He Studio** are documented in this file.
 
+## Milestone 9 — Folkloric & World 3D Figurine Expansion (22 Figurines, 20 Props) + Idle 3D Dough Performance Guard
+- Expanded the 3D figurine catalog (`src/studio/worldCatalog.ts`, `src/game/engine/tohe3d/worldMascots3d.ts`) from 18 to **22 figurines** with 4 new hand-sculpted 3D folkloric & world archetypes: **Thánh Gióng** (Saint Gióng with golden bamboo staff), **Rùa Vàng Hồ Gươm** (Sacred Golden Turtle / Kim Quy), **Búp Bê Daruma** (Japanese Daruma Doll), and **Lạc Đà Andes** (Andean Festival Llama).
+- Expanded 3D cultural headwear & festival props (`src/game/engine/tohe3d/worldAccessories3d.ts`) from 16 to **20 accessories** (21 total including `none`) with **Vòng Kim Cô** (Monkey King Golden Circlet), **Trống Bỏi Trung Thu** (Mid-Autumn Rattle Drum), **Sáo Trúc Đồng Quê** (Pastoral Bamboo Flute), and **Mão Lông Vũ Andes** (Andean Sun Crown).
+- Eliminated idle per-frame 3D rice-dough vertex/normal/thickness buffer rebuilds in `ToHe3DScene.ts` (`shouldRebuildDoughGeometry` in `doughPlasticity.ts`) by animating idle breathing via transform scale and only recomputing dough geometry buffers when a plastic stamp or elastic dent is active.
+- Updated `tests/studio-world.test.ts` and `tests/studio-invariants.test.ts` (90/90 tests passing).
+
 ## Milestone 8 — Direct 3D Clay Sculpting Brushes, Phase 2 Emergence & DNA v2 Persistence
 - Added pure 3D clay sculpting brush engine (`src/game/engine/tohe3d/clayBrushEngine.ts`) with four tactile tools (**Push**, **Inflate**, **Pinch**, **Smooth**), Gaussian falloff, optional bilateral X-symmetry, thin-mesh `halfThickness` clamping, and deterministic replay across fresh mesh builds.
 - Replaced uniform Phase 2 mascot scaling with progressive dyed-clay-blank-to-mascot emergence (`computePhase2SculptEmergence` + deformable `sculptBlankMesh` in `ToHe3DScene.ts`), revealing core body/head ahead of wings, ears, fins, and rigid sesame eyes.

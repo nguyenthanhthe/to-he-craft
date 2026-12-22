@@ -119,3 +119,18 @@ export function applyPlasticDoughStamp(
 
   return modified;
 }
+
+export const DOUGH_ELASTIC_EPSILON = 0.004;
+
+/**
+ * Pure dirty-check helper for Phase 1 3D dough rendering:
+ * Avoids rebuilding 999 vertices, recomputing 1,800 triangle normals, and uploading
+ * GPU geometry buffers on idle frames when no plastic stamp or elastic dent is active.
+ */
+export function shouldRebuildDoughGeometry(
+  plasticDirty: boolean,
+  elasticStrength: number,
+  wasElasticActive: boolean,
+): boolean {
+  return plasticDirty || elasticStrength > DOUGH_ELASTIC_EPSILON || wasElasticActive;
+}

@@ -2,8 +2,9 @@
  * Expanded 3D Tò He Studio Multicultural Figurine & Cultural Headwear Catalog.
  *
  * Combines the 10 classic Vietnamese rice-dough figurines and 6 classic accessories
- * with 8 international Tò He figurines and 10 Vietnamese & world cultural headwear/props,
- * each grounded in authentic craft heritage and priced for the Studio Coin Shop.
+ * with 12 Vietnamese folkloric & international Tò He figurines and 14 Vietnamese &
+ * world cultural headwear/props, each grounded in authentic craft heritage and priced
+ * for the Studio Coin Shop.
  */
 import { CULTURAL_ACCESSORIES, FOLK_BASES } from '@/atelier/data/atelierCatalog';
 import type { AccessoryId, FolkBaseId } from '@/atelier/engine/figurineDna';
@@ -18,6 +19,10 @@ export const WORLD_BASE_IDS = [
   'elephant',
   'axolotl',
   'bastet',
+  'giong',
+  'turtle',
+  'daruma',
+  'llama',
 ] as const;
 export type WorldBaseId = (typeof WORLD_BASE_IDS)[number];
 export type StudioBaseId = FolkBaseId | WorldBaseId;
@@ -33,6 +38,10 @@ export const WORLD_ACCESSORY_IDS = [
   'sombrero',
   'nemes',
   'marigold',
+  'kimco',
+  'drum',
+  'flute',
+  'feathered',
 ] as const;
 export type WorldAccessoryId = (typeof WORLD_ACCESSORY_IDS)[number];
 export type StudioAccessoryId = AccessoryId | WorldAccessoryId;
@@ -195,6 +204,58 @@ const INTERNATIONAL_WORLD_FIGURINES: readonly StudioFigurineMeta[] = [
     isWorld: true,
     price: 85,
   },
+  {
+    id: 'giong',
+    nameVi: 'Thánh Gióng',
+    nameEn: 'Saint Gióng',
+    countryVi: 'Việt Nam',
+    countryEn: 'Vietnam',
+    meaningVi: 'Anh hùng làng Phù Đổng cưỡi ngựa sắt cầm gậy tre vàng bảo vệ quê hương.',
+    meaningEn: 'Legendary Vietnamese hero of Phù Đổng with iron armor and golden bamboo staff.',
+    defaultP1: 'gac',
+    defaultP2: 'hoe',
+    isWorld: true,
+    price: 75,
+  },
+  {
+    id: 'turtle',
+    nameVi: 'Rùa Vàng Hồ Gươm',
+    nameEn: 'Golden Turtle (Kim Quy)',
+    countryVi: 'Việt Nam',
+    countryEn: 'Vietnam',
+    meaningVi: 'Thần Kim Quy linh thiêng gắn với truyền thuyết Hoàn Kiếm và bốn linh vật Tứ Linh.',
+    meaningEn: 'Sacred Golden Turtle of Hoàn Kiếm Lake, one of the Four Mythical Guardians (Tứ Linh).',
+    defaultP1: 'hoe',
+    defaultP2: 'cham',
+    isWorld: true,
+    price: 65,
+  },
+  {
+    id: 'daruma',
+    nameVi: 'Búp Bê Daruma',
+    nameEn: 'Daruma Doll',
+    countryVi: 'Nhật Bản',
+    countryEn: 'Japan',
+    meaningVi: 'Búp bê lật đật đỏ cầu chúc kiên trì vượt khó và đạt trọn ước nguyện.',
+    meaningEn: 'Traditional Japanese red roly-poly talisman symbolizing perseverance and fulfilled wishes.',
+    defaultP1: 'gac',
+    defaultP2: 'hoe',
+    isWorld: true,
+    price: 55,
+  },
+  {
+    id: 'llama',
+    nameVi: 'Lạc Đà Andes',
+    nameEn: 'Andean Festival Llama',
+    countryVi: 'Peru',
+    countryEn: 'Peru',
+    meaningVi: 'Chú lạc đà Nam Mỹ khoác tấm thảm dệt thổ cẩm và tua len sặc sỡ vùng Andes.',
+    meaningEn: 'Cheerful Andean llama draped in a woven highland blanket and colorful tassels.',
+    defaultP1: 'rice',
+    defaultP2: 'gac',
+    isWorld: true,
+    price: 70,
+  },
 ] as const;
 
 export const STUDIO_FIGURINES: readonly StudioFigurineMeta[] = [
@@ -334,6 +395,50 @@ const EXPANDED_CULTURAL_ACCESSORIES: readonly StudioAccessoryMeta[] = [
     heritageEn: 'Bright golden-orange marigold garland crown for Indian festival celebrations.',
     isWorld: true,
     price: 40,
+  },
+  {
+    id: 'kimco',
+    nameVi: 'Vòng Kim Cô',
+    nameEn: 'Golden Monkey Circlet',
+    cultureVi: 'Đông Á · Dân Gian',
+    cultureEn: 'East Asian Folklore',
+    heritageVi: 'Vòng kim cô vàng óng uốn lượn đặc trưng của Tôn Ngộ Không trên mâm Tò He truyền thống.',
+    heritageEn: 'Iconic curled golden headband of the Monkey King from classic Tò He village stalls.',
+    isWorld: true,
+    price: 45,
+  },
+  {
+    id: 'drum',
+    nameVi: 'Trống Bỏi Trung Thu',
+    nameEn: 'Mid-Autumn Rattle Drum',
+    cultureVi: 'Việt Nam',
+    cultureEn: 'Vietnam',
+    heritageVi: 'Chiếc trống bỏi mặt vàng viền đỏ rung lên tiếng tùng cắc rộn ràng mùa lễ hội.',
+    heritageEn: 'Traditional crimson-and-gold hand rattle drum sounded at Vietnamese village festivals.',
+    isWorld: true,
+    price: 40,
+  },
+  {
+    id: 'flute',
+    nameVi: 'Sáo Trúc Đồng Quê',
+    nameEn: 'Pastoral Bamboo Flute',
+    cultureVi: 'Việt Nam',
+    cultureEn: 'Vietnam',
+    heritageVi: 'Ống sáo trúc buộc tua lụa đỏ gắn liền hình ảnh mục đồng cưỡi trâu thổi sáo.',
+    heritageEn: 'Hand-carved bamboo flute with a crimson tassel celebrating rural folk melodies.',
+    isWorld: true,
+    price: 35,
+  },
+  {
+    id: 'feathered',
+    nameVi: 'Mão Lông Vũ Andes',
+    nameEn: 'Andean Sun Crown',
+    cultureVi: 'Peru',
+    cultureEn: 'Peru',
+    heritageVi: 'Chiếc mão vàng gắn lông vũ ngũ sắc rực rỡ trong lễ hội mặt trời Inti Raymi.',
+    heritageEn: 'Radiant golden headband crowned with colorful plumes for Andean sun festivals.',
+    isWorld: true,
+    price: 60,
   },
 ] as const;
 

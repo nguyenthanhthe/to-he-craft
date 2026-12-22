@@ -16,12 +16,13 @@ import {
   WORLD_ACCESSORY_IDS,
   WORLD_BASE_IDS,
 } from '@/studio/worldCatalog';
+import { shouldRebuildDoughGeometry } from '@/game/engine/tohe3d/doughPlasticity';
 
-test('worldCatalog exposes 18 multicultural figurines and 17 cultural accessories with bilingual heritage notes', () => {
-  assert.equal(STUDIO_FIGURINES.length, 18);
-  assert.equal(WORLD_BASE_IDS.length, 8);
-  assert.equal(STUDIO_ACCESSORIES.length, 17); // none + 6 classic + 10 expanded
-  assert.equal(WORLD_ACCESSORY_IDS.length, 10);
+test('worldCatalog exposes 22 multicultural figurines and 21 cultural accessories with bilingual heritage notes', () => {
+  assert.equal(STUDIO_FIGURINES.length, 22);
+  assert.equal(WORLD_BASE_IDS.length, 12);
+  assert.equal(STUDIO_ACCESSORIES.length, 21); // none + 6 classic + 14 expanded
+  assert.equal(WORLD_ACCESSORY_IDS.length, 14);
 
   for (const fig of STUDIO_FIGURINES) {
     assert.ok(fig.nameVi.length > 0 && fig.nameEn.length > 0, `Missing name for ${fig.id}`);
@@ -40,7 +41,7 @@ test('worldCatalog exposes 18 multicultural figurines and 17 cultural accessorie
   }
 });
 
-test('buildWorldMascot3D builds valid 3D clay groups with baked aThickness and rigid eyes for all 8 world figurines', () => {
+test('buildWorldMascot3D builds valid 3D clay groups with baked aThickness and rigid eyes for all 12 world & folkloric figurines', () => {
   const dna = createDefaultDna({ mix: 100 });
   const mats = createClayMaterials(dna, false, 'morning');
 
@@ -72,7 +73,7 @@ test('buildWorldMascot3D builds valid 3D clay groups with baked aThickness and r
   mats.dispose();
 });
 
-test('buildWorldAccessory3D builds valid 3D cultural headwear with baked aThickness for all 10 expanded accessories', () => {
+test('buildWorldAccessory3D builds valid 3D cultural headwear & props with baked aThickness for all 14 expanded accessories', () => {
   const dna = createDefaultDna({ mix: 100 });
   const mats = createClayMaterials(dna, false, 'morning');
   const sampleSockets = buildWorldMascot3D('maneki', 'smile', mats).sockets;
@@ -98,4 +99,12 @@ test('buildWorldAccessory3D builds valid 3D cultural headwear with baked aThickn
   }
 
   mats.dispose();
+});
+
+test('shouldRebuildDoughGeometry skips idle vertex/normal rebuilds and triggers on plastic stamps or elastic transitions', () => {
+  assert.equal(shouldRebuildDoughGeometry(false, 0, false), false);
+  assert.equal(shouldRebuildDoughGeometry(false, 0.002, false), false);
+  assert.equal(shouldRebuildDoughGeometry(true, 0, false), true);
+  assert.equal(shouldRebuildDoughGeometry(false, 0.25, false), true);
+  assert.equal(shouldRebuildDoughGeometry(false, 0, true), true);
 });
