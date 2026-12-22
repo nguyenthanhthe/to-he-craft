@@ -11,12 +11,7 @@ import type { FaceId, FolkBaseId } from '@/atelier/engine/figurineDna';
 import type { ClayMaterialSet } from './clayMaterials';
 import type { MascotSockets } from './accessories3d';
 
-export interface BuiltMascot3D {
-  group: THREE.Group;
-  sockets: MascotSockets;
-}
-
-interface FaceConfig {
+export interface FaceConfig {
   eyeY: number;
   eyeZ: number;
   eyeSpread: number;
@@ -25,6 +20,19 @@ interface FaceConfig {
   cheekSpread: number;
   mouthY: number;
   mouthZ?: number;
+}
+
+export interface BuiltMascot3D {
+  group: THREE.Group;
+  faceGroup: THREE.Group;
+  sockets: MascotSockets;
+  faceConfig: FaceConfig;
+}
+
+interface BuiltMascotBody3D {
+  group: THREE.Group;
+  sockets: MascotSockets;
+  faceConfig: FaceConfig;
 }
 
 function addClayFace(parent: THREE.Group, faceId: FaceId, mats: ClayMaterialSet, cfg: FaceConfig): void {
@@ -51,7 +59,7 @@ function addClayFace(parent: THREE.Group, faceId: FaceId, mats: ClayMaterialSet,
       // Tiny bright white clay catchlight speck
       const glint = new THREE.Mesh(
         new THREE.SphereGeometry(r * 0.28, 8, 8),
-        new THREE.MeshBasicMaterial({ color: '#FFFFFF' }),
+        mats.whiteGlint,
       );
       glint.position.set(side * eyeSpread - r * 0.28, eyeY + r * 0.32, eyeZ + r * 0.64);
       parent.add(glint);
@@ -97,7 +105,22 @@ function enableShadows(group: THREE.Group): void {
   });
 }
 
-function buildCarp(faceId: FaceId, mats: ClayMaterialSet): BuiltMascot3D {
+/**
+ * Build a mascot's detachable 3D facial expression group using shared `ClayMaterialSet` instances.
+ */
+export function buildClayFace3D(
+  faceId: FaceId,
+  mats: ClayMaterialSet,
+  cfg: FaceConfig,
+): THREE.Group {
+  const faceGroup = new THREE.Group();
+  faceGroup.name = 'mascot-face-3d';
+  addClayFace(faceGroup, faceId, mats, cfg);
+  enableShadows(faceGroup);
+  return faceGroup;
+}
+
+function buildCarp(mats: ClayMaterialSet): BuiltMascotBody3D {
   const g = new THREE.Group();
 
   // Plump teardrop clay fish body (lathe profile from tail waist to rounded head)
@@ -181,20 +204,19 @@ function buildCarp(faceId: FaceId, mats: ClayMaterialSet): BuiltMascot3D {
     g.add(new THREE.Mesh(new THREE.TubeGeometry(barbCurve, 8, 0.018, 6, false), mats.gold));
   }
 
-  addClayFace(g, faceId, mats, {
-    eyeY: 0.60,
-    eyeZ: 0.35,
-    eyeSpread: 0.21,
-    eyeR: 0.068,
-    cheekY: 0.49,
-    cheekSpread: 0.29,
-    mouthY: 0.46,
-    mouthZ: 0.40,
-  });
-
   enableShadows(g);
   return {
     group: g,
+    faceConfig: {
+      eyeY: 0.60,
+      eyeZ: 0.35,
+      eyeSpread: 0.21,
+      eyeR: 0.068,
+      cheekY: 0.49,
+      cheekSpread: 0.29,
+      mouthY: 0.46,
+      mouthZ: 0.40,
+    },
     sockets: {
       headPos: [0, 0.90, 0.0],
       headRadius: 0.40,
@@ -209,7 +231,7 @@ function buildCarp(faceId: FaceId, mats: ClayMaterialSet): BuiltMascot3D {
   };
 }
 
-function buildLotus(faceId: FaceId, mats: ClayMaterialSet): BuiltMascot3D {
+function buildLotus(mats: ClayMaterialSet): BuiltMascotBody3D {
   const g = new THREE.Group();
 
   // Jade calyx leaves cupping the flower base
@@ -262,20 +284,19 @@ function buildLotus(faceId: FaceId, mats: ClayMaterialSet): BuiltMascot3D {
     g.add(seed);
   }
 
-  addClayFace(g, faceId, mats, {
-    eyeY: 0.30,
-    eyeZ: 0.48,
-    eyeSpread: 0.16,
-    eyeR: 0.062,
-    cheekY: 0.20,
-    cheekSpread: 0.24,
-    mouthY: 0.16,
-    mouthZ: 0.50,
-  });
-
   enableShadows(g);
   return {
     group: g,
+    faceConfig: {
+      eyeY: 0.30,
+      eyeZ: 0.48,
+      eyeSpread: 0.16,
+      eyeR: 0.062,
+      cheekY: 0.20,
+      cheekSpread: 0.24,
+      mouthY: 0.16,
+      mouthZ: 0.50,
+    },
     sockets: {
       headPos: [0, 0.64, 0.10],
       headRadius: 0.42,
@@ -290,7 +311,7 @@ function buildLotus(faceId: FaceId, mats: ClayMaterialSet): BuiltMascot3D {
   };
 }
 
-function buildDragon(faceId: FaceId, mats: ClayMaterialSet): BuiltMascot3D {
+function buildDragon(mats: ClayMaterialSet): BuiltMascotBody3D {
   const g = new THREE.Group();
 
   // Plump coiled dragon torso
@@ -362,20 +383,19 @@ function buildDragon(faceId: FaceId, mats: ClayMaterialSet): BuiltMascot3D {
     g.add(ridge);
   }
 
-  addClayFace(g, faceId, mats, {
-    eyeY: 0.66,
-    eyeZ: 0.40,
-    eyeSpread: 0.18,
-    eyeR: 0.068,
-    cheekY: 0.52,
-    cheekSpread: 0.30,
-    mouthY: 0.42,
-    mouthZ: 0.52,
-  });
-
   enableShadows(g);
   return {
     group: g,
+    faceConfig: {
+      eyeY: 0.66,
+      eyeZ: 0.40,
+      eyeSpread: 0.18,
+      eyeR: 0.068,
+      cheekY: 0.52,
+      cheekSpread: 0.30,
+      mouthY: 0.42,
+      mouthZ: 0.52,
+    },
     sockets: {
       headPos: [0, 0.94, 0.04],
       headRadius: 0.41,
@@ -390,7 +410,7 @@ function buildDragon(faceId: FaceId, mats: ClayMaterialSet): BuiltMascot3D {
   };
 }
 
-function buildCat(faceId: FaceId, mats: ClayMaterialSet): BuiltMascot3D {
+function buildCat(mats: ClayMaterialSet): BuiltMascotBody3D {
   const g = new THREE.Group();
 
   // Chubby lucky-cat body
@@ -466,20 +486,19 @@ function buildCat(faceId: FaceId, mats: ClayMaterialSet): BuiltMascot3D {
   nose.position.set(0, 0.55, 0.43);
   g.add(nose);
 
-  addClayFace(g, faceId, mats, {
-    eyeY: 0.63,
-    eyeZ: 0.39,
-    eyeSpread: 0.18,
-    eyeR: 0.068,
-    cheekY: 0.51,
-    cheekSpread: 0.30,
-    mouthY: 0.45,
-    mouthZ: 0.42,
-  });
-
   enableShadows(g);
   return {
     group: g,
+    faceConfig: {
+      eyeY: 0.63,
+      eyeZ: 0.39,
+      eyeSpread: 0.18,
+      eyeR: 0.068,
+      cheekY: 0.51,
+      cheekSpread: 0.30,
+      mouthY: 0.45,
+      mouthZ: 0.42,
+    },
     sockets: {
       headPos: [0, 0.94, 0.02],
       headRadius: 0.44,
@@ -494,7 +513,7 @@ function buildCat(faceId: FaceId, mats: ClayMaterialSet): BuiltMascot3D {
   };
 }
 
-function buildDragonfly(faceId: FaceId, mats: ClayMaterialSet): BuiltMascot3D {
+function buildDragonfly(mats: ClayMaterialSet): BuiltMascotBody3D {
   const g = new THREE.Group();
 
   // Plump glossy-eyed head
@@ -538,20 +557,19 @@ function buildDragonfly(faceId: FaceId, mats: ClayMaterialSet): BuiltMascot3D {
     g.add(loWing);
   }
 
-  addClayFace(g, faceId, mats, {
-    eyeY: 0.66,
-    eyeZ: 0.34,
-    eyeSpread: 0.19,
-    eyeR: 0.082,
-    cheekY: 0.54,
-    cheekSpread: 0.26,
-    mouthY: 0.50,
-    mouthZ: 0.38,
-  });
-
   enableShadows(g);
   return {
     group: g,
+    faceConfig: {
+      eyeY: 0.66,
+      eyeZ: 0.34,
+      eyeSpread: 0.19,
+      eyeR: 0.082,
+      cheekY: 0.54,
+      cheekSpread: 0.26,
+      mouthY: 0.50,
+      mouthZ: 0.38,
+    },
     sockets: {
       headPos: [0, 0.92, 0.04],
       headRadius: 0.38,
@@ -566,7 +584,7 @@ function buildDragonfly(faceId: FaceId, mats: ClayMaterialSet): BuiltMascot3D {
   };
 }
 
-function buildRabbit(faceId: FaceId, mats: ClayMaterialSet): BuiltMascot3D {
+function buildRabbit(mats: ClayMaterialSet): BuiltMascotBody3D {
   const g = new THREE.Group();
 
   // Seated chubby moon rabbit body
@@ -623,20 +641,19 @@ function buildRabbit(faceId: FaceId, mats: ClayMaterialSet): BuiltMascot3D {
   nose.position.set(0, 0.52, 0.41);
   g.add(nose);
 
-  addClayFace(g, faceId, mats, {
-    eyeY: 0.59,
-    eyeZ: 0.37,
-    eyeSpread: 0.17,
-    eyeR: 0.066,
-    cheekY: 0.48,
-    cheekSpread: 0.28,
-    mouthY: 0.42,
-    mouthZ: 0.40,
-  });
-
   enableShadows(g);
   return {
     group: g,
+    faceConfig: {
+      eyeY: 0.59,
+      eyeZ: 0.37,
+      eyeSpread: 0.17,
+      eyeR: 0.066,
+      cheekY: 0.48,
+      cheekSpread: 0.28,
+      mouthY: 0.42,
+      mouthZ: 0.40,
+    },
     sockets: {
       headPos: [0, 0.90, 0.02],
       headRadius: 0.40,
@@ -651,7 +668,7 @@ function buildRabbit(faceId: FaceId, mats: ClayMaterialSet): BuiltMascot3D {
   };
 }
 
-function buildPhoenix(faceId: FaceId, mats: ClayMaterialSet): BuiltMascot3D {
+function buildPhoenix(mats: ClayMaterialSet): BuiltMascotBody3D {
   const g = new THREE.Group();
 
   // Regal sculpted bird chest & torso
@@ -713,20 +730,19 @@ function buildPhoenix(faceId: FaceId, mats: ClayMaterialSet): BuiltMascot3D {
     g.add(eyeSpot);
   }
 
-  addClayFace(g, faceId, mats, {
-    eyeY: 0.66,
-    eyeZ: 0.35,
-    eyeSpread: 0.16,
-    eyeR: 0.064,
-    cheekY: 0.56,
-    cheekSpread: 0.24,
-    mouthY: 0.46,
-    mouthZ: 0.37,
-  });
-
   enableShadows(g);
   return {
     group: g,
+    faceConfig: {
+      eyeY: 0.66,
+      eyeZ: 0.35,
+      eyeSpread: 0.16,
+      eyeR: 0.064,
+      cheekY: 0.56,
+      cheekSpread: 0.24,
+      mouthY: 0.46,
+      mouthZ: 0.37,
+    },
     sockets: {
       headPos: [0, 0.92, 0.04],
       headRadius: 0.36,
@@ -741,7 +757,7 @@ function buildPhoenix(faceId: FaceId, mats: ClayMaterialSet): BuiltMascot3D {
   };
 }
 
-function buildBuffalo(faceId: FaceId, mats: ClayMaterialSet): BuiltMascot3D {
+function buildBuffalo(mats: ClayMaterialSet): BuiltMascotBody3D {
   const g = new THREE.Group();
 
   // Stout adorable folk buffalo body
@@ -790,20 +806,19 @@ function buildBuffalo(faceId: FaceId, mats: ClayMaterialSet): BuiltMascot3D {
     g.add(ear);
   }
 
-  addClayFace(g, faceId, mats, {
-    eyeY: 0.62,
-    eyeZ: 0.41,
-    eyeSpread: 0.20,
-    eyeR: 0.068,
-    cheekY: 0.49,
-    cheekSpread: 0.32,
-    mouthY: 0.33,
-    mouthZ: 0.56,
-  });
-
   enableShadows(g);
   return {
     group: g,
+    faceConfig: {
+      eyeY: 0.62,
+      eyeZ: 0.41,
+      eyeSpread: 0.20,
+      eyeR: 0.068,
+      cheekY: 0.49,
+      cheekSpread: 0.32,
+      mouthY: 0.33,
+      mouthZ: 0.56,
+    },
     sockets: {
       headPos: [0, 0.90, 0.04],
       headRadius: 0.43,
@@ -818,7 +833,7 @@ function buildBuffalo(faceId: FaceId, mats: ClayMaterialSet): BuiltMascot3D {
   };
 }
 
-function buildTeu(faceId: FaceId, mats: ClayMaterialSet): BuiltMascot3D {
+function buildTeu(mats: ClayMaterialSet): BuiltMascotBody3D {
   const g = new THREE.Group();
 
   // Iconic jolly plump Vietnamese Chú Tễu folk jester torso
@@ -869,20 +884,19 @@ function buildTeu(faceId: FaceId, mats: ClayMaterialSet): BuiltMascot3D {
     g.add(tie);
   }
 
-  addClayFace(g, faceId, mats, {
-    eyeY: 0.64,
-    eyeZ: 0.39,
-    eyeSpread: 0.17,
-    eyeR: 0.066,
-    cheekY: 0.53,
-    cheekSpread: 0.28,
-    mouthY: 0.46,
-    mouthZ: 0.41,
-  });
-
   enableShadows(g);
   return {
     group: g,
+    faceConfig: {
+      eyeY: 0.64,
+      eyeZ: 0.39,
+      eyeSpread: 0.17,
+      eyeR: 0.066,
+      cheekY: 0.53,
+      cheekSpread: 0.28,
+      mouthY: 0.46,
+      mouthZ: 0.41,
+    },
     sockets: {
       headPos: [0, 0.96, 0.02],
       headRadius: 0.42,
@@ -897,7 +911,7 @@ function buildTeu(faceId: FaceId, mats: ClayMaterialSet): BuiltMascot3D {
   };
 }
 
-function buildMonkey(faceId: FaceId, mats: ClayMaterialSet): BuiltMascot3D {
+function buildMonkey(mats: ClayMaterialSet): BuiltMascotBody3D {
   const g = new THREE.Group();
 
   // Heroic folk Monkey King tunic torso
@@ -958,20 +972,19 @@ function buildMonkey(faceId: FaceId, mats: ClayMaterialSet): BuiltMascot3D {
     g.add(cap);
   }
 
-  addClayFace(g, faceId, mats, {
-    eyeY: 0.61,
-    eyeZ: 0.38,
-    eyeSpread: 0.15,
-    eyeR: 0.064,
-    cheekY: 0.50,
-    cheekSpread: 0.24,
-    mouthY: 0.44,
-    mouthZ: 0.39,
-  });
-
   enableShadows(g);
   return {
     group: g,
+    faceConfig: {
+      eyeY: 0.61,
+      eyeZ: 0.38,
+      eyeSpread: 0.15,
+      eyeR: 0.064,
+      cheekY: 0.50,
+      cheekSpread: 0.24,
+      mouthY: 0.44,
+      mouthZ: 0.39,
+    },
     sockets: {
       headPos: [0, 0.92, 0.02],
       headRadius: 0.39,
@@ -986,31 +999,43 @@ function buildMonkey(faceId: FaceId, mats: ClayMaterialSet): BuiltMascot3D {
   };
 }
 
+function buildMascotBody(baseId: FolkBaseId, mats: ClayMaterialSet): BuiltMascotBody3D {
+  switch (baseId) {
+    case 'carp':
+      return buildCarp(mats);
+    case 'lotus':
+      return buildLotus(mats);
+    case 'dragon':
+      return buildDragon(mats);
+    case 'cat':
+      return buildCat(mats);
+    case 'dragonfly':
+      return buildDragonfly(mats);
+    case 'rabbit':
+      return buildRabbit(mats);
+    case 'phoenix':
+      return buildPhoenix(mats);
+    case 'buffalo':
+      return buildBuffalo(mats);
+    case 'teu':
+      return buildTeu(mats);
+    case 'monkey':
+      return buildMonkey(mats);
+  }
+}
+
 export function buildMascot3D(
   baseId: FolkBaseId,
   faceId: FaceId,
   mats: ClayMaterialSet,
 ): BuiltMascot3D {
-  switch (baseId) {
-    case 'carp':
-      return buildCarp(faceId, mats);
-    case 'lotus':
-      return buildLotus(faceId, mats);
-    case 'dragon':
-      return buildDragon(faceId, mats);
-    case 'cat':
-      return buildCat(faceId, mats);
-    case 'dragonfly':
-      return buildDragonfly(faceId, mats);
-    case 'rabbit':
-      return buildRabbit(faceId, mats);
-    case 'phoenix':
-      return buildPhoenix(faceId, mats);
-    case 'buffalo':
-      return buildBuffalo(faceId, mats);
-    case 'teu':
-      return buildTeu(faceId, mats);
-    case 'monkey':
-      return buildMonkey(faceId, mats);
-  }
+  const built = buildMascotBody(baseId, mats);
+  const faceGroup = buildClayFace3D(faceId, mats, built.faceConfig);
+  built.group.add(faceGroup);
+  return {
+    group: built.group,
+    faceGroup,
+    sockets: built.sockets,
+    faceConfig: built.faceConfig,
+  };
 }

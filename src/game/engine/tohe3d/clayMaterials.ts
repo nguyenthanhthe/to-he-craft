@@ -23,6 +23,10 @@ export interface ClayMaterialSet {
   wood: THREE.MeshStandardMaterial;
   fur: THREE.MeshStandardMaterial;
   paper: THREE.MeshStandardMaterial;
+  grooveDark: THREE.MeshStandardMaterial;
+  grooveLip: THREE.MeshStandardMaterial;
+  whiteGlint: THREE.MeshBasicMaterial;
+  lanternSilk: THREE.MeshPhysicalMaterial;
   dispose: () => void;
 }
 
@@ -308,6 +312,79 @@ export function paintMarbledDoughCanvas(
   ctx.restore();
 }
 
+const ACCENT_LIFT_DARK = new THREE.Color('#FFF1D6');
+const ACCENT_LIFT_SEPARATION = new THREE.Color('#FFE4AE');
+const GROOVE_LIP_TINT = new THREE.Color('#FFF8EC');
+const _hslScratch = { h: 0, s: 0, l: 0 };
+
+const CLAY_GLAZE_OFFSETS: ReadonlyArray<
+  readonly [
+    'primary' | 'accent' | 'cream' | 'blush' | 'crimson' | 'jade' | 'navy' | 'charcoal' | 'lanternSilk',
+    number,
+  ]
+> = [
+  ['primary', 0],
+  ['accent', -0.02],
+  ['cream', 0.04],
+  ['blush', 0.08],
+  ['crimson', -0.03],
+  ['jade', 0.0],
+  ['navy', 0.06],
+  ['charcoal', 0.06],
+  ['lanternSilk', -0.03],
+];
+
+/**
+ * Mutate a persistent `ClayMaterialSet` in place when pigments, mix, or glaze change.
+ * Performs zero `THREE.Material` or `THREE.Color` allocations and avoids triggering
+ * WebGL shader recompilation (mutates uniform properties only).
+ */
+export function updateClayMaterials(
+  mats: ClayMaterialSet,
+  dna: Pick<FigurineDNA, 'p1' | 'p2' | 'mix'>,
+  glaze: boolean,
+  options?: { updatePigments?: boolean; updateGlaze?: boolean },
+): void {
+  const doPigments = options?.updatePigments ?? true;
+  const doGlaze = options?.updateGlaze ?? true;
+
+  if (doPigments) {
+    const blend = mixPigments(dna.p1, dna.p2, Math.max(0.65, dna.mix / 100));
+    const p2Meta = getPigmentMeta(dna.p2);
+
+    mats.primary.color.set(blend.hex);
+    mats.accent.color.set(dna.p1 !== dna.p2 ? blend.highlightHex : p2Meta.highlightHex);
+    if (mats.accent.color.getHSL(_hslScratch).l < 0.35) {
+      mats.accent.color.lerp(ACCENT_LIFT_DARK, 0.48);
+    }
+    if (
+      Math.abs(mats.primary.color.r - mats.accent.color.r) +
+        Math.abs(mats.primary.color.g - mats.accent.color.g) +
+        Math.abs(mats.primary.color.b - mats.accent.color.b) <
+      0.22
+    ) {
+      mats.accent.color.lerp(ACCENT_LIFT_SEPARATION, 0.55);
+    }
+
+    mats.grooveDark.color.copy(mats.primary.color).multiplyScalar(0.55);
+    mats.grooveLip.color.copy(mats.primary.color).lerp(GROOVE_LIP_TINT, 0.38);
+  }
+
+  if (doGlaze) {
+    const clayRough = glaze ? 0.24 : 0.48;
+    const clayClearcoat = glaze ? 0.72 : 0.16;
+    const clayClearRough = glaze ? 0.14 : 0.38;
+
+    for (let i = 0; i < CLAY_GLAZE_OFFSETS.length; i += 1) {
+      const [key, roughOffset] = CLAY_GLAZE_OFFSETS[i];
+      const mat = mats[key];
+      mat.roughness = Math.max(0.14, Math.min(0.85, clayRough + roughOffset));
+      mat.clearcoat = clayClearcoat;
+      mat.clearcoatRoughness = clayClearRough;
+    }
+  }
+}
+
 /**
  * Derive a lively, multi-tone hand-sculpted Tò He clay palette from `FigurineDNA`.
  * Never washes the whole figurine in flat monochrome: preserves contrasting accent fins,
@@ -315,21 +392,6 @@ export function paintMarbledDoughCanvas(
  */
 export function createClayMaterials(dna: FigurineDNA, glaze = false): ClayMaterialSet {
   const bump = getClayBumpTexture();
-  const blend = mixPigments(dna.p1, dna.p2, Math.max(0.65, dna.mix / 100));
-  const p2Meta = getPigmentMeta(dna.p2);
-
-  const primaryCol = new THREE.Color(blend.hex);
-  // Warm, readable accent color: blend highlight or second pigment lifted cleanly
-  const accentCol = new THREE.Color(
-    dna.p1 !== dna.p2 ? blend.highlightHex : p2Meta.highlightHex,
-  );
-  if (accentCol.getHSL({ h: 0, s: 0, l: 0 }).l < 0.35) {
-    accentCol.lerp(new THREE.Color('#FFF1D6'), 0.48);
-  }
-  // Ensure clear tonal separation between primary & accent
-  if (Math.abs(primaryCol.r - accentCol.r) + Math.abs(primaryCol.g - accentCol.g) + Math.abs(primaryCol.b - accentCol.b) < 0.22) {
-    accentCol.lerp(new THREE.Color('#FFE4AE'), 0.55);
-  }
 
   const clayRough = glaze ? 0.24 : 0.48;
   const clayClearcoat = glaze ? 0.72 : 0.16;
@@ -349,14 +411,18 @@ export function createClayMaterials(dna: FigurineDNA, glaze = false): ClayMateri
       bumpScale: 0.015,
     });
 
-  const primary = makeClay(primaryCol);
-  const accent = makeClay(accentCol, -0.02);
+  const primary = makeClay('#FFFFFF', 0);
+  const accent = makeClay('#FFFFFF', -0.02);
   const cream = makeClay('#FFF5E2', 0.04);
   const blush = makeClay('#F27885', 0.08);
   const crimson = makeClay('#D63228', -0.03);
   const jade = makeClay('#2D9A61', 0.0);
   const navy = makeClay('#243354', 0.06);
   const charcoal = makeClay('#2B2626', 0.06);
+
+  const lanternSilk = makeClay('#D63228', -0.03);
+  lanternSilk.emissive = new THREE.Color('#FF6A2A');
+  lanternSilk.emissiveIntensity = 0.52;
 
   const gold = new THREE.MeshStandardMaterial({
     color: '#F3B63A',
@@ -408,6 +474,22 @@ export function createClayMaterials(dna: FigurineDNA, glaze = false): ClayMateri
     side: THREE.DoubleSide,
   });
 
+  const grooveDark = new THREE.MeshStandardMaterial({
+    color: '#000000',
+    roughness: 0.72,
+    metalness: 0.0,
+  });
+
+  const grooveLip = new THREE.MeshStandardMaterial({
+    color: '#FFF8EC',
+    roughness: 0.36,
+    metalness: 0.0,
+  });
+
+  const whiteGlint = new THREE.MeshBasicMaterial({
+    color: '#FFFFFF',
+  });
+
   const all = [
     primary,
     accent,
@@ -424,9 +506,13 @@ export function createClayMaterials(dna: FigurineDNA, glaze = false): ClayMateri
     wood,
     fur,
     paper,
+    grooveDark,
+    grooveLip,
+    whiteGlint,
+    lanternSilk,
   ];
 
-  return {
+  const mats: ClayMaterialSet = {
     primary,
     accent,
     cream,
@@ -442,8 +528,15 @@ export function createClayMaterials(dna: FigurineDNA, glaze = false): ClayMateri
     wood,
     fur,
     paper,
+    grooveDark,
+    grooveLip,
+    whiteGlint,
+    lanternSilk,
     dispose: () => {
       for (const m of all) m.dispose();
     },
   };
+
+  updateClayMaterials(mats, dna, glaze);
+  return mats;
 }

@@ -132,6 +132,12 @@ export function buildBambooSkewerAndWhistle(mats: ClayMaterialSet): SkewerAssemb
   return { group, whistleGroup, waveRings };
 }
 
+export function getLanternLightLocalPosition(
+  sockets: MascotSockets,
+): readonly [number, number, number] {
+  return [sockets.lanternSideX, sockets.lanternStickY + 0.30, 0.14];
+}
+
 /**
  * Build one of the 6 physically integrated 3D cultural accessories positioned cleanly
  * onto the mascot's 3D sockets.
@@ -438,11 +444,7 @@ export function buildAccessory3D(
     lanternGroup.name = 'lantern-pendulum';
     lanternGroup.position.set(tipX, tipY - 0.28, 0.06);
 
-    const lanternMat = mats.crimson.clone();
-    lanternMat.emissive = new THREE.Color('#FF6A2A');
-    lanternMat.emissiveIntensity = 0.52;
-
-    const globe = new THREE.Mesh(new THREE.SphereGeometry(0.205, 22, 16), lanternMat);
+    const globe = new THREE.Mesh(new THREE.SphereGeometry(0.205, 22, 16), mats.lanternSilk);
     globe.scale.set(1.06, 0.90, 1.06);
     lanternGroup.add(globe);
 
@@ -472,11 +474,6 @@ export function buildAccessory3D(
     tassel.position.y = -0.34;
     lanternGroup.add(tassel);
 
-    // Warm golden festival PointLight radiating onto the clay figurine!
-    const lanternLight = new THREE.PointLight('#FFB04A', 1.8, 3.2, 1.8);
-    lanternLight.position.set(0, 0, 0.08);
-    lanternGroup.add(lanternLight);
-
     root.add(lanternGroup);
   }
 
@@ -500,16 +497,8 @@ export function buildCarvedGrooves3D(
   const [cx, cy, cz] = sockets.bodyCenter;
   const [rx, ry, rz] = sockets.bodyRadius;
 
-  const darkMat = new THREE.MeshStandardMaterial({
-    color: mats.primary.color.clone().multiplyScalar(0.55),
-    roughness: 0.72,
-    metalness: 0.0,
-  });
-  const lipMat = new THREE.MeshStandardMaterial({
-    color: mats.primary.color.clone().lerp(new THREE.Color('#FFF8EC'), 0.38),
-    roughness: 0.36,
-    metalness: 0.0,
-  });
+  const darkMat = mats.grooveDark;
+  const lipMat = mats.grooveLip;
 
   const projectToBody = (u: number, v: number): THREE.Vector3 => {
     // Map normalized [0..1] into [-0.72..0.72] across the front of the body ellipsoid

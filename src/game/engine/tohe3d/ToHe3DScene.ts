@@ -10,7 +10,12 @@
  *    physically attached 3D accessories + 3D carved comb grooves + interactive 360° turntable!
  */
 import * as THREE from 'three';
-import type { AccessoryId, FigurineDNA } from '@/atelier/engine/figurineDna';
+import {
+  createDefaultDna,
+  type AccessoryId,
+  type FigurineDNA,
+  type FolkBaseId,
+} from '@/atelier/engine/figurineDna';
 import { getPigmentMeta, mixPigments } from '@/atelier/engine/pigmentRecipes';
 import type { CraftPhase, FestivalTimeOfDay } from '@/game/engine/craftLoopEngine';
 import {
@@ -20,16 +25,18 @@ import {
   getWoodTableTexture,
   getWovenTrayTexture,
   paintMarbledDoughCanvas,
+  updateClayMaterials,
   type ClayMaterialSet,
 } from './clayMaterials';
 import {
   buildAccessory3D,
   buildBambooSkewerAndWhistle,
   buildCarvedGrooves3D,
+  getLanternLightLocalPosition,
   type MascotSockets,
   type SkewerAssembly,
 } from './accessories3d';
-import { buildMascot3D } from './mascots3d';
+import { buildClayFace3D, buildMascot3D, type FaceConfig } from './mascots3d';
 
 export interface DragPreview3D {
   accId: Exclude<AccessoryId, 'none'>;
@@ -79,6 +86,237 @@ function disposeObjectTree(root: THREE.Object3D): void {
   });
 }
 
+function disposeGeometriesOnly(root: THREE.Object3D): void {
+  root.traverse((obj) => {
+    const mesh = obj as THREE.Mesh;
+    if (mesh.geometry) mesh.geometry.dispose();
+  });
+}
+
+export interface FigurineSyncBuilders {
+  createClayMaterials: typeof createClayMaterials;
+  updateClayMaterials: typeof updateClayMaterials;
+  buildBambooSkewerAndWhistle: typeof buildBambooSkewerAndWhistle;
+  buildMascot3D: typeof buildMascot3D;
+  buildClayFace3D: typeof buildClayFace3D;
+  buildAccessory3D: typeof buildAccessory3D;
+  buildCarvedGrooves3D: typeof buildCarvedGrooves3D;
+}
+
+const DEFAULT_FIGURINE_SYNC_BUILDERS: FigurineSyncBuilders = {
+  createClayMaterials,
+  updateClayMaterials,
+  buildBambooSkewerAndWhistle,
+  buildMascot3D,
+  buildClayFace3D,
+  buildAccessory3D,
+  buildCarvedGrooves3D,
+};
+
+/**
+ * Incremental dirty-flag synchronizer for the 3D figurine pivot.
+ * Keeps one persistent `ClayMaterialSet`, one persistent bamboo skewer + whistle,
+ * and one persistent pooled `THREE.PointLight` for the festival lantern across all edits.
+ */
+export class FigurineSyncController {
+  readonly mats: ClayMaterialSet;
+  readonly skewer: SkewerAssembly;
+  readonly lanternLight: THREE.PointLight;
+
+  mascotBodyGroup: THREE.Group | null = null;
+  mascotFaceGroup: THREE.Group | null = null;
+  accessoryGroup: THREE.Group | null = null;
+  groovesGroup: THREE.Group | null = null;
+  activePreviewGroup: THREE.Group | null = null;
+
+  sockets: MascotSockets | null = null;
+  private faceConfig: FaceConfig | null = null;
+  private lastPigmentKey: string | null = null;
+  private lastGlazeKey: string | null = null;
+  private lastBaseKey: FolkBaseId | null = null;
+  private lastFaceKey: string | null = null;
+  private lastAccKey: AccessoryId | null = null;
+  private lastGroovesKey: string | null = null;
+  private activePreviewKey = '';
+
+  private readonly pivot: THREE.Group;
+  private readonly builders: FigurineSyncBuilders;
+
+  constructor(
+    pivot: THREE.Group,
+    builders: Partial<FigurineSyncBuilders> = {},
+  ) {
+    this.pivot = pivot;
+    this.builders = { ...DEFAULT_FIGURINE_SYNC_BUILDERS, ...builders };
+
+    this.mats = this.builders.createClayMaterials(createDefaultDna(), false);
+    this.skewer = this.builders.buildBambooSkewerAndWhistle(this.mats);
+    this.pivot.add(this.skewer.group);
+
+    // Pooled persistent lantern PointLight: always mounted with visible = true so
+    // Three.js never recompiles shaders when equipping or dragging the lantern.
+    this.lanternLight = new THREE.PointLight('#FFB04A', 0, 3.2, 1.8);
+    this.lanternLight.visible = true;
+    this.pivot.add(this.lanternLight);
+  }
+
+  private removeAndDisposeGeometries(group: THREE.Group | null): void {
+    if (!group) return;
+    this.pivot.remove(group);
+    disposeGeometriesOnly(group);
+  }
+
+  syncFigurineModel(dna: FigurineDNA, glaze: boolean): void {
+    const pigmentKey = `${dna.p1}|${dna.p2}|${Math.round(dna.mix / 5)}`;
+    const glazeKey = glaze ? '1' : '0';
+    const pigmentDirty = pigmentKey !== this.lastPigmentKey;
+    const glazeDirty = glazeKey !== this.lastGlazeKey;
+
+    if (pigmentDirty || glazeDirty) {
+      this.builders.updateClayMaterials(this.mats, dna, glaze, {
+        updatePigments: pigmentDirty,
+        updateGlaze: glazeDirty,
+      });
+      this.lastPigmentKey = pigmentKey;
+      this.lastGlazeKey = glazeKey;
+    }
+
+    const baseDirty = dna.baseId !== this.lastBaseKey;
+    if (baseDirty) {
+      this.removeAndDisposeGeometries(this.mascotBodyGroup);
+      this.removeAndDisposeGeometries(this.mascotFaceGroup);
+      this.mascotBodyGroup = null;
+      this.mascotFaceGroup = null;
+
+      const mascot = this.builders.buildMascot3D(dna.baseId, dna.faceId, this.mats);
+      this.sockets = mascot.sockets;
+      this.faceConfig = mascot.faceConfig;
+      this.mascotBodyGroup = mascot.group;
+      this.mascotFaceGroup = mascot.faceGroup;
+      this.pivot.add(mascot.group);
+      // Reparent faceGroup directly onto figurinePivot so face swaps never touch the body group
+      this.pivot.add(mascot.faceGroup);
+
+      this.lastBaseKey = dna.baseId;
+      this.lastFaceKey = dna.faceId;
+    } else if (dna.faceId !== this.lastFaceKey) {
+      this.removeAndDisposeGeometries(this.mascotFaceGroup);
+      this.mascotFaceGroup = null;
+
+      if (this.faceConfig) {
+        const faceGroup = this.builders.buildClayFace3D(dna.faceId, this.mats, this.faceConfig);
+        this.mascotFaceGroup = faceGroup;
+        this.pivot.add(faceGroup);
+      }
+      this.lastFaceKey = dna.faceId;
+    }
+
+    const accDirty = baseDirty || dna.accId !== this.lastAccKey;
+    if (accDirty) {
+      this.removeAndDisposeGeometries(this.accessoryGroup);
+      this.accessoryGroup = null;
+
+      if (this.sockets) {
+        const acc = this.builders.buildAccessory3D(dna.accId, this.sockets, this.mats);
+        if (acc) {
+          this.accessoryGroup = acc;
+          this.pivot.add(acc);
+        }
+        if (dna.accId === 'lantern') {
+          const [lx, ly, lz] = getLanternLightLocalPosition(this.sockets);
+          this.lanternLight.position.set(lx, ly, lz);
+          this.lanternLight.intensity = 1.8;
+        } else {
+          this.lanternLight.intensity = 0;
+        }
+      }
+      this.lastAccKey = dna.accId;
+    }
+
+    const groovesKey = dna.grooves.map((g) => g.join(',')).join(';');
+    const groovesDirty = baseDirty || groovesKey !== this.lastGroovesKey;
+    if (groovesDirty) {
+      this.removeAndDisposeGeometries(this.groovesGroup);
+      this.groovesGroup = null;
+
+      if (this.sockets) {
+        const carved = this.builders.buildCarvedGrooves3D(dna.grooves, this.sockets, this.mats);
+        this.groovesGroup = carved;
+        this.pivot.add(carved);
+      }
+      this.lastGroovesKey = groovesKey;
+    }
+  }
+
+  syncDragPreview(preview: DragPreview3D | null, baseId: FolkBaseId): void {
+    const key = preview ? `${preview.accId}|${baseId}` : '';
+    if (!preview || !this.sockets) {
+      if (this.activePreviewGroup) {
+        this.pivot.remove(this.activePreviewGroup);
+        disposeObjectTree(this.activePreviewGroup);
+        this.activePreviewGroup = null;
+        this.activePreviewKey = '';
+      }
+      return;
+    }
+
+    if (key !== this.activePreviewKey) {
+      if (this.activePreviewGroup) {
+        this.pivot.remove(this.activePreviewGroup);
+        disposeObjectTree(this.activePreviewGroup);
+        this.activePreviewGroup = null;
+      }
+      const grp = this.builders.buildAccessory3D(preview.accId, this.sockets, this.mats);
+      if (grp) {
+        grp.traverse((child) => {
+          const m = child as THREE.Mesh;
+          if (m.isMesh && m.material && !Array.isArray(m.material)) {
+            const clone = m.material.clone();
+            clone.transparent = true;
+            clone.opacity = 0.78;
+            m.material = clone;
+            m.castShadow = false;
+          }
+        });
+        this.activePreviewGroup = grp;
+        this.activePreviewKey = key;
+        this.pivot.add(grp);
+      }
+    }
+
+    if (this.activePreviewGroup) {
+      if (preview.snapped) {
+        this.activePreviewGroup.position.set(0, 0.04, 0);
+        this.activePreviewGroup.scale.setScalar(1.04);
+      } else {
+        // Float gently toward pointer in camera plane
+        const wx = (preview.nx - 0.5) * 3.0;
+        const wy = (0.5 - preview.ny) * 2.6;
+        this.activePreviewGroup.position.set(wx * 0.45, wy * 0.45, 0.42);
+        this.activePreviewGroup.scale.setScalar(0.92);
+      }
+    }
+  }
+
+  dispose(): void {
+    if (this.activePreviewGroup) {
+      this.pivot.remove(this.activePreviewGroup);
+      disposeObjectTree(this.activePreviewGroup);
+      this.activePreviewGroup = null;
+      this.activePreviewKey = '';
+    }
+    this.removeAndDisposeGeometries(this.mascotBodyGroup);
+    this.removeAndDisposeGeometries(this.mascotFaceGroup);
+    this.removeAndDisposeGeometries(this.accessoryGroup);
+    this.removeAndDisposeGeometries(this.groovesGroup);
+    this.mascotBodyGroup = null;
+    this.mascotFaceGroup = null;
+    this.accessoryGroup = null;
+    this.groovesGroup = null;
+    this.mats.dispose();
+  }
+}
+
 export class ToHe3DStudio {
   private renderer: THREE.WebGLRenderer;
   private scene: THREE.Scene;
@@ -103,12 +341,7 @@ export class ToHe3DStudio {
   private particleSeeds: Float32Array;
   private lanternPropsGroup: THREE.Group;
 
-  private activeClayMats: ClayMaterialSet | null = null;
-  private activeSkewer: SkewerAssembly | null = null;
-  private activeSockets: MascotSockets | null = null;
-  private activePreviewGroup: THREE.Group | null = null;
-  private activePreviewKey = '';
-  private lastModelKey = '';
+  private figurineSync: FigurineSyncController;
   private lastDoughPaintKey = '';
   private lastAtmo: FestivalTimeOfDay | null = null;
   private bgTextures: Partial<Record<FestivalTimeOfDay, THREE.CanvasTexture>> = {};
@@ -217,6 +450,9 @@ export class ToHe3DStudio {
     this.figurinePivot = new THREE.Group();
     this.figurinePivot.position.set(0, 0.34, 0.15);
     this.stageRoot.add(this.figurinePivot);
+
+    // Persistent clay materials, bamboo skewer + whistle, pooled lantern light & incremental sub-groups
+    this.figurineSync = new FigurineSyncController(this.figurinePivot);
 
     // Glowing 3D magnetic socket ring for drag-and-snap accessory fitting
     const ringMat = new THREE.MeshBasicMaterial({
@@ -567,90 +803,17 @@ export class ToHe3DStudio {
   }
 
   private syncFigurineModel(dna: FigurineDNA, glaze: boolean): void {
-    const groovesKey = dna.grooves.map((g) => g.join(',')).join(';');
-    const key = `${dna.baseId}|${dna.p1}|${dna.p2}|${Math.round(dna.mix / 5)}|${dna.faceId}|${dna.accId}|${glaze ? 1 : 0}|${groovesKey}`;
-    if (key === this.lastModelKey) return;
-    this.lastModelKey = key;
-
-    // Clear previous figurine meshes cleanly (keep socketRing)
-    const toRemove = this.figurinePivot.children.filter((c) => c !== this.socketRing && c !== this.activePreviewGroup);
-    for (const c of toRemove) {
-      this.figurinePivot.remove(c);
-      disposeObjectTree(c);
-    }
-    this.activeClayMats?.dispose();
-
-    const mats = createClayMaterials(dna, glaze);
-    this.activeClayMats = mats;
-
-    const skewer = buildBambooSkewerAndWhistle(mats);
-    this.activeSkewer = skewer;
-    this.figurinePivot.add(skewer.group);
-
-    const mascot = buildMascot3D(dna.baseId, dna.faceId, mats);
-    this.activeSockets = mascot.sockets;
-    this.figurinePivot.add(mascot.group);
-
-    const acc = buildAccessory3D(dna.accId, mascot.sockets, mats);
-    if (acc) this.figurinePivot.add(acc);
-
-    const carved = buildCarvedGrooves3D(dna.grooves, mascot.sockets, mats);
-    this.figurinePivot.add(carved);
+    this.figurineSync.syncFigurineModel(dna, glaze);
   }
 
-  private syncDragPreview(preview: DragPreview3D | null): void {
-    const key = preview ? `${preview.accId}|${this.lastModelKey}` : '';
-    if (!preview || !this.activeClayMats || !this.activeSockets) {
-      if (this.activePreviewGroup) {
-        this.figurinePivot.remove(this.activePreviewGroup);
-        disposeObjectTree(this.activePreviewGroup);
-        this.activePreviewGroup = null;
-        this.activePreviewKey = '';
-      }
-      return;
-    }
-
-    if (key !== this.activePreviewKey) {
-      if (this.activePreviewGroup) {
-        this.figurinePivot.remove(this.activePreviewGroup);
-        disposeObjectTree(this.activePreviewGroup);
-      }
-      const grp = buildAccessory3D(preview.accId, this.activeSockets, this.activeClayMats);
-      if (grp) {
-        grp.traverse((child) => {
-          const m = child as THREE.Mesh;
-          if (m.isMesh && m.material && !Array.isArray(m.material)) {
-            const clone = m.material.clone();
-            clone.transparent = true;
-            clone.opacity = 0.78;
-            m.material = clone;
-            m.castShadow = false;
-          }
-        });
-        this.activePreviewGroup = grp;
-        this.activePreviewKey = key;
-        this.figurinePivot.add(grp);
-      }
-    }
-
-    if (this.activePreviewGroup) {
-      if (preview.snapped) {
-        this.activePreviewGroup.position.set(0, 0.04, 0);
-        this.activePreviewGroup.scale.setScalar(1.04);
-      } else {
-        // Float gently toward pointer in camera plane
-        const wx = (preview.nx - 0.5) * 3.0;
-        const wy = (0.5 - preview.ny) * 2.6;
-        this.activePreviewGroup.position.set(wx * 0.45, wy * 0.45, 0.42);
-        this.activePreviewGroup.scale.setScalar(0.92);
-      }
-    }
+  private syncDragPreview(preview: DragPreview3D | null, baseId: FolkBaseId): void {
+    this.figurineSync.syncDragPreview(preview, baseId);
   }
 
   /** Project the active accessory's 3D socket into normalized [0..1] canvas coordinates for drag-drop snapping. */
   getAccessorySocketNormalized(accId: Exclude<AccessoryId, 'none'>): { nx: number; ny: number } {
-    if (!this.activeSockets) return { nx: 0.5, ny: 0.30 };
-    const s = this.activeSockets;
+    const s = this.figurineSync.sockets;
+    if (!s) return { nx: 0.5, ny: 0.30 };
     let worldPos: THREE.Vector3;
     if (accId === 'sensu') {
       worldPos = new THREE.Vector3(...s.fanPos);
@@ -762,7 +925,7 @@ export class ToHe3DStudio {
       this.doughGroup.visible = false;
       this.figurinePivot.visible = true;
       this.syncFigurineModel(state.dna, state.glaze);
-      this.syncDragPreview(state.dragPreviewAcc);
+      this.syncDragPreview(state.dragPreviewAcc, state.dna.baseId);
 
       // Smooth sculpt morph scale during Phase 2 before final step finishes
       const morphT = isMorphingSculpt
@@ -788,25 +951,25 @@ export class ToHe3DStudio {
       this.figurinePivot.rotation.z = Math.sin(timeSec * 1.3) * 0.024;
 
       // Whistle pulse & gentle lantern sway
-      if (this.activeSkewer) {
-        const wp = state.whistlePulse;
-        this.activeSkewer.whistleGroup.scale.setScalar(1 + wp * 0.22);
-        this.activeSkewer.waveRings.forEach((ring, idx) => {
-          const mat = ring.material as THREE.MeshBasicMaterial;
-          if (wp > 0.02) {
-            ring.scale.setScalar(1 + (1 - wp) * 2.4 + idx * 0.48);
-            mat.opacity = wp * (idx === 0 ? 0.85 : 0.65);
-          } else {
-            mat.opacity = 0;
-          }
-        });
-      }
+      const skewer = this.figurineSync.skewer;
+      const wp = state.whistlePulse;
+      skewer.whistleGroup.scale.setScalar(1 + wp * 0.22);
+      skewer.waveRings.forEach((ring, idx) => {
+        const mat = ring.material as THREE.MeshBasicMaterial;
+        if (wp > 0.02) {
+          ring.scale.setScalar(1 + (1 - wp) * 2.4 + idx * 0.48);
+          mat.opacity = wp * (idx === 0 ? 0.85 : 0.65);
+        } else {
+          mat.opacity = 0;
+        }
+      });
 
       // Glowing magnetic socket ring in Style phase
       const targetSockAcc = state.dragPreviewAcc?.accId ?? state.showSocketForAcc;
-      if (targetSockAcc && this.activeSockets) {
+      const activeSockets = this.figurineSync.sockets;
+      if (targetSockAcc && activeSockets) {
         this.socketRing.visible = true;
-        const s = this.activeSockets;
+        const s = activeSockets;
         if (targetSockAcc === 'sensu') {
           this.socketRing.position.set(...s.fanPos);
           this.socketRing.rotation.set(0, 0, 0);
@@ -833,7 +996,7 @@ export class ToHe3DStudio {
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
-    this.activeClayMats?.dispose();
+    this.figurineSync.dispose();
     for (const tex of Object.values(this.bgTextures)) tex?.dispose();
     this.doughTexture.dispose();
     this.doughMat.dispose();
