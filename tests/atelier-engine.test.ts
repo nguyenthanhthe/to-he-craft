@@ -55,6 +55,12 @@ import {
   detectWebGLQualityTier,
   resolveWebGLQualityProfile,
 } from '@/game/engine/tohe3d/webglQuality';
+import {
+  computeCombOrientationBasis,
+  computeTangentStrokeOffsets,
+  resolveBenchCursorClass,
+  shouldPerformSurfaceRaycast,
+} from '@/game/engine/tohe3d/surfaceCursorMath';
 
 import {
   FOLK_PIGMENTS,
@@ -1572,4 +1578,71 @@ test('test_3d_raycast_comb_indentation_rotated_and_thin_mesh_clamping', () => {
   const wingRes = buildCarvedGrooves3D([wingStroke], dragonfly.group);
   assert.ok(wingRes.totalHits > 0 && wingRes.carvedVertices > 0, 'dragonfly wing stroke must raycast & indent wing mesh');
   mats.dispose();
+});
+
+test('3D surface cursor: raycast gating, phase-aware cursors, tangent fallback strokes, and comb basis', () => {
+  assert.equal(shouldPerformSurfaceRaycast('dye', false, true, false), true);
+  assert.equal(shouldPerformSurfaceRaycast('sculpt', false, true, false), true);
+  assert.equal(shouldPerformSurfaceRaycast('style', true, true, false), true);
+  assert.equal(shouldPerformSurfaceRaycast('style', false, true, false), false);
+  assert.equal(shouldPerformSurfaceRaycast('serve', false, true, false), false);
+  assert.equal(shouldPerformSurfaceRaycast('serve', true, true, false), false);
+  assert.equal(shouldPerformSurfaceRaycast('dye', false, false, false), false);
+  assert.equal(shouldPerformSurfaceRaycast('style', true, true, true), false);
+
+  assert.equal(resolveBenchCursorClass(false, 'dye', false, true), 'pointer-events-none cursor-default');
+  assert.equal(resolveBenchCursorClass(true, 'serve', false, false), 'cursor-grab active:cursor-grabbing');
+  assert.equal(resolveBenchCursorClass(true, 'style', false, false), 'cursor-grab active:cursor-grabbing');
+  assert.equal(resolveBenchCursorClass(true, 'dye', false, false), 'cursor-crosshair');
+  assert.equal(resolveBenchCursorClass(true, 'dye', false, true), 'cursor-none');
+  assert.equal(resolveBenchCursorClass(true, 'sculpt', false, true), 'cursor-none');
+  assert.equal(resolveBenchCursorClass(true, 'style', true, false), 'cursor-crosshair');
+  assert.equal(resolveBenchCursorClass(true, 'style', true, true), 'cursor-none');
+
+  const horiz = computeTangentStrokeOffsets(100, 100, 180, 100, [-4, 0, 4]);
+  assert.equal(horiz.length, 3);
+  assert.ok(Math.abs(horiz[0].y1 - 96) < 1e-6 && Math.abs(horiz[2].y1 - 104) < 1e-6);
+  assert.ok(Math.abs(horiz[0].x1 - 100) < 1e-6 && Math.abs(horiz[2].x1 - 100) < 1e-6);
+
+  const vert = computeTangentStrokeOffsets(100, 100, 100, 180, [-4, 0, 4]);
+  assert.ok(Math.abs(vert[0].x1 - 104) < 1e-6 && Math.abs(vert[2].x1 - 96) < 1e-6);
+  assert.ok(Math.abs(vert[0].y1 - 100) < 1e-6 && Math.abs(vert[2].y1 - 100) < 1e-6);
+
+  const diag = computeTangentStrokeOffsets(100, 100, 160, 160, [-4, 0, 4]);
+  const diagSep = Math.hypot(diag[2].x1 - diag[0].x1, diag[2].y1 - diag[0].y1);
+  assert.ok(Math.abs(diagSep - 8) < 1e-6, `Expected 8px perpendicular separation, got ${diagSep}`);
+
+  const camRight = new THREE.Vector3(1, 0, 0);
+  const camUp = new THREE.Vector3(0, 1, 0);
+  const outX = new THREE.Vector3();
+  const outY = new THREE.Vector3();
+  const outZ = new THREE.Vector3();
+  const frontNormal = new THREE.Vector3(0, 0, 1);
+
+  for (const [dx, dy, label] of [
+    [1, 0, 'horizontal'],
+    [0, 1, 'vertical'],
+    [0.707, 0.707, 'diagonal'],
+  ] as const) {
+    computeCombOrientationBasis(frontNormal, dx, dy, camRight, camUp, outX, outY, outZ);
+    assert.ok(Math.abs(outX.length() - 1) < 1e-5, `${label}: X unit length`);
+    assert.ok(Math.abs(outY.length() - 1) < 1e-5, `${label}: Y unit length`);
+    assert.ok(Math.abs(outZ.length() - 1) < 1e-5, `${label}: Z unit length`);
+    assert.ok(Math.abs(outX.dot(outY)) < 1e-5, `${label}: X perpendicular to Y`);
+    assert.ok(Math.abs(outX.dot(outZ)) < 1e-5, `${label}: teeth spine X perpendicular to stroke Z`);
+    assert.ok(Math.abs(outY.dot(outZ)) < 1e-5, `${label}: Y perpendicular to Z`);
+    const cross = new THREE.Vector3().crossVectors(outX, outY);
+    assert.ok(cross.dot(outZ) > 0.999, `${label}: right-handed basis`);
+  }
+
+  computeCombOrientationBasis(frontNormal, 1, 0, camRight, camUp, outX, outY, outZ);
+  assert.ok(Math.abs(outX.y) > 0.999 && Math.abs(outX.x) < 1e-5);
+
+  computeCombOrientationBasis(frontNormal, 0, 1, camRight, camUp, outX, outY, outZ);
+  assert.ok(Math.abs(outX.x) > 0.999 && Math.abs(outX.y) < 1e-5);
+
+  const curvedNormal = new THREE.Vector3(0.6, 0.3, 0.74).normalize();
+  computeCombOrientationBasis(curvedNormal, 1, 0.5, camRight, camUp, outX, outY, outZ);
+  assert.ok(outY.distanceTo(curvedNormal) < 1e-5);
+  assert.ok(Math.abs(outX.dot(outZ)) < 1e-5);
 });
