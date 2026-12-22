@@ -5,7 +5,7 @@
  */
 import * as THREE from 'three';
 import type { FigurineDNA } from '@/atelier/engine/figurineDna';
-import { getPigmentMeta, mixPigments, type PigmentId } from '@/atelier/engine/pigmentRecipes';
+import { getPigmentMeta, mixPigments } from '@/atelier/engine/pigmentRecipes';
 import type { FestivalTimeOfDay } from '@/game/engine/craftLoopEngine';
 import type { StudioFinishId } from '@/studio/studioEconomy';
 import {
@@ -15,22 +15,14 @@ import {
   updateClayMaterialAtmosphere,
 } from './clayShader';
 
-export const CLAY_PART_CHANNELS = [
-  'primary',
-  'accent',
-  'cream',
-  'blush',
-  'crimson',
-  'jade',
-  'navy',
-  'charcoal',
-] as const;
-export type ClayPartChannel = (typeof CLAY_PART_CHANNELS)[number];
-export type ClayPartColors = Partial<Record<ClayPartChannel, PigmentId>>;
+import {
+  CLAY_PART_CHANNELS,
+  isClayPartChannel,
+  type ClayPartChannel,
+  type ClayPartColors,
+} from './clayTypes';
 
-export function isClayPartChannel(value: unknown): value is ClayPartChannel {
-  return typeof value === 'string' && (CLAY_PART_CHANNELS as readonly string[]).includes(value);
-}
+export { CLAY_PART_CHANNELS, isClayPartChannel, type ClayPartChannel, type ClayPartColors };
 
 export interface ClayMaterialSet {
   primary: THREE.ShaderMaterial;

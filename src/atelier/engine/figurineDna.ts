@@ -3,13 +3,13 @@
  * Strictly enum-only + quantized [0..255] bamboo-comb strokes + uint32 seed; <= 400 UTF-8 bytes.
  * Zero free-text fields so live `/stage` walls are inherently safe from auditorium vandalism.
  */
-import { z } from 'zod';
 import { PIGMENT_IDS, type PigmentId } from './pigmentRecipes';
 import {
+  isValidClaySculptOp,
   MAX_SCULPT_OPS,
   sanitizeClaySculptOps,
   type ClaySculptOp,
-} from '@/game/engine/tohe3d/clayBrushEngine';
+} from '@/game/engine/tohe3d/clayTypes';
 
 export { MAX_SCULPT_OPS, type ClaySculptOp };
 
@@ -92,72 +92,106 @@ export const MAX_DNA_V2_BYTES = 2048;
 export const MAX_GROOVES = 6;
 export const MAX_GROOVES_V2 = 24;
 
-const grooveCoordSchema = z.number().int().min(0).max(255);
-const grooveStroke4Schema = z.tuple([
-  grooveCoordSchema,
-  grooveCoordSchema,
-  grooveCoordSchema,
-  grooveCoordSchema,
-]);
-const grooveStroke6Schema = z.tuple([
-  grooveCoordSchema,
-  grooveCoordSchema,
-  grooveCoordSchema,
-  grooveCoordSchema,
-  grooveCoordSchema,
-  grooveCoordSchema,
-]);
-const grooveStrokeSchema = z.union([grooveStroke4Schema, grooveStroke6Schema]);
+const VALID_FOLK_BASE_SET = new Set<string>(FOLK_BASE_IDS);
+const VALID_PIGMENT_SET = new Set<string>(PIGMENT_IDS);
+const VALID_FACE_SET = new Set<string>(FACE_IDS);
+const VALID_ACC_SET = new Set<string>(ACCESSORY_IDS);
+const VALID_LANG_SET = new Set<string>(ATELIER_LANG_IDS);
+const VALID_TIER_SET = new Set<string>(POLITENESS_TIERS);
 
-const sculptOpSchema = z.tuple([
-  z.number().int().min(0).max(3),
-  z.number().int().min(0).max(255),
-  z.number().int().min(0).max(255),
-  z.number().int().min(0).max(255),
-  z.number().int().min(1).max(255),
-  z.number().int().min(1).max(255),
-  z.number().int().min(0).max(1),
+const DNA_V1_KEYS = new Set([
+  'v',
+  'baseId',
+  'p1',
+  'p2',
+  'mix',
+  'squash',
+  'faceId',
+  'accId',
+  'grooves',
+  'lang',
+  'tier',
+  'seed',
 ]);
 
-const FigurineDnaV1Schema = z
-  .object({
-    v: z.literal(1),
-    baseId: z.enum(FOLK_BASE_IDS),
-    p1: z.enum(PIGMENT_IDS),
-    p2: z.enum(PIGMENT_IDS),
-    mix: z.number().int().min(0).max(100),
-    squash: z.number().int().min(-30).max(30),
-    faceId: z.enum(FACE_IDS),
-    accId: z.enum(ACCESSORY_IDS),
-    grooves: z.array(grooveStrokeSchema).max(MAX_GROOVES),
-    lang: z.enum(ATELIER_LANG_IDS),
-    tier: z.enum(POLITENESS_TIERS),
-    seed: z.number().int().min(0).max(4294967295),
-  })
-  .strict();
+const DNA_V2_KEYS = new Set([...DNA_V1_KEYS, 'ops']);
 
-const FigurineDnaV2Schema = z
-  .object({
-    v: z.literal(2),
-    baseId: z.enum(FOLK_BASE_IDS),
-    p1: z.enum(PIGMENT_IDS),
-    p2: z.enum(PIGMENT_IDS),
-    mix: z.number().int().min(0).max(100),
-    squash: z.number().int().min(-30).max(30),
-    faceId: z.enum(FACE_IDS),
-    accId: z.enum(ACCESSORY_IDS),
-    grooves: z.array(grooveStrokeSchema).max(MAX_GROOVES_V2),
-    ops: z.array(sculptOpSchema).max(MAX_SCULPT_OPS).optional(),
-    lang: z.enum(ATELIER_LANG_IDS),
-    tier: z.enum(POLITENESS_TIERS),
-    seed: z.number().int().min(0).max(4294967295),
-  })
-  .strict();
+function isIntInRange(value: unknown, min: number, max: number): value is number {
+  return typeof value === 'number' && Number.isInteger(value) && value >= min && value <= max;
+}
 
-export const FigurineDnaSchema = z.discriminatedUnion('v', [
-  FigurineDnaV1Schema,
-  FigurineDnaV2Schema,
-]);
+function isStrictGrooveStroke(raw: unknown): raw is GrooveStroke {
+  if (!Array.isArray(raw) || (raw.length !== 4 && raw.length !== 6)) return false;
+  for (let i = 0; i < raw.length; i += 1) {
+    if (!isIntInRange(raw[i], 0, 255)) return false;
+  }
+  return true;
+}
+
+function parseStrictFigurineDnaCandidate(raw: unknown): FigurineDNA | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const obj = raw as Record<string, unknown>;
+  const version = obj.v;
+  if (version !== 1 && version !== 2) return null;
+
+  const allowedKeys = version === 2 ? DNA_V2_KEYS : DNA_V1_KEYS;
+  for (const key of Object.keys(obj)) {
+    if (!allowedKeys.has(key)) return null;
+  }
+
+  if (typeof obj.baseId !== 'string' || !VALID_FOLK_BASE_SET.has(obj.baseId)) return null;
+  if (typeof obj.p1 !== 'string' || !VALID_PIGMENT_SET.has(obj.p1)) return null;
+  if (typeof obj.p2 !== 'string' || !VALID_PIGMENT_SET.has(obj.p2)) return null;
+  if (!isIntInRange(obj.mix, 0, 100)) return null;
+  if (!isIntInRange(obj.squash, -30, 30)) return null;
+  if (typeof obj.faceId !== 'string' || !VALID_FACE_SET.has(obj.faceId)) return null;
+  if (typeof obj.accId !== 'string' || !VALID_ACC_SET.has(obj.accId)) return null;
+  if (typeof obj.lang !== 'string' || !VALID_LANG_SET.has(obj.lang)) return null;
+  if (typeof obj.tier !== 'string' || !VALID_TIER_SET.has(obj.tier)) return null;
+  if (!isIntInRange(obj.seed, 0, 4294967295)) return null;
+
+  const grooveCap = version === 2 ? MAX_GROOVES_V2 : MAX_GROOVES;
+  if (!Array.isArray(obj.grooves) || obj.grooves.length > grooveCap) return null;
+  const grooves: GrooveStroke[] = [];
+  for (const stroke of obj.grooves) {
+    if (!isStrictGrooveStroke(stroke)) return null;
+    grooves.push(
+      stroke.length === 6
+        ? [stroke[0], stroke[1], stroke[2], stroke[3], stroke[4], stroke[5]]
+        : [stroke[0], stroke[1], stroke[2], stroke[3]],
+    );
+  }
+
+  let ops: ClaySculptOp[] | undefined;
+  if (version === 2 && obj.ops !== undefined) {
+    if (!Array.isArray(obj.ops) || obj.ops.length > MAX_SCULPT_OPS) return null;
+    const validatedOps: ClaySculptOp[] = [];
+    for (const op of obj.ops) {
+      if (!isValidClaySculptOp(op)) return null;
+      validatedOps.push([op[0], op[1], op[2], op[3], op[4], op[5], op[6]]);
+    }
+    if (validatedOps.length > 0) ops = validatedOps;
+  }
+
+  const base: FigurineDNA = {
+    v: version,
+    baseId: obj.baseId as FolkBaseId,
+    p1: obj.p1 as PigmentId,
+    p2: obj.p2 as PigmentId,
+    mix: obj.mix,
+    squash: obj.squash,
+    faceId: obj.faceId as FaceId,
+    accId: obj.accId as AccessoryId,
+    grooves,
+    lang: obj.lang as AtelierLangId,
+    tier: obj.tier as PolitenessTier,
+    seed: obj.seed,
+  };
+  if (version === 2 && ops) {
+    base.ops = ops;
+  }
+  return base;
+}
 
 export function utf8ByteLength(text: string): number {
   return new TextEncoder().encode(text).length;
@@ -368,64 +402,19 @@ export function validateStrictDnaPayload(
     }
   }
 
-  const parsed = FigurineDnaSchema.safeParse(candidate);
-  if (!parsed.success) {
+  const dna = parseStrictFigurineDnaCandidate(candidate);
+  if (!dna) {
     return { ok: false, error: 'dna_schema_invalid' };
   }
 
-  const byteCap = parsed.data.v === 2 ? MAX_DNA_V2_BYTES : MAX_DNA_BYTES;
-  const json = JSON.stringify(parsed.data);
+  const byteCap = dna.v === 2 ? MAX_DNA_V2_BYTES : MAX_DNA_BYTES;
+  const json = JSON.stringify(dna);
   if (utf8ByteLength(json) > byteCap) {
     return { ok: false, error: 'dna_too_large' };
   }
   if (typeof raw === 'string' && utf8ByteLength(raw) > byteCap) {
     return { ok: false, error: 'dna_too_large' };
   }
-
-  const grooves = parsed.data.grooves.map(
-    (g): GrooveStroke =>
-      g.length === 6
-        ? [g[0], g[1], g[2], g[3], g[4], g[5]]
-        : [g[0], g[1], g[2], g[3]],
-  );
-
-  const dna: FigurineDNA =
-    parsed.data.v === 2
-      ? {
-          v: 2,
-          baseId: parsed.data.baseId,
-          p1: parsed.data.p1,
-          p2: parsed.data.p2,
-          mix: parsed.data.mix,
-          squash: parsed.data.squash,
-          faceId: parsed.data.faceId,
-          accId: parsed.data.accId,
-          grooves,
-          ...(parsed.data.ops && parsed.data.ops.length > 0
-            ? {
-                ops: parsed.data.ops.map(
-                  (op): ClaySculptOp => [op[0], op[1], op[2], op[3], op[4], op[5], op[6]],
-                ),
-              }
-            : {}),
-          lang: parsed.data.lang,
-          tier: parsed.data.tier,
-          seed: parsed.data.seed,
-        }
-      : {
-          v: 1,
-          baseId: parsed.data.baseId,
-          p1: parsed.data.p1,
-          p2: parsed.data.p2,
-          mix: parsed.data.mix,
-          squash: parsed.data.squash,
-          faceId: parsed.data.faceId,
-          accId: parsed.data.accId,
-          grooves,
-          lang: parsed.data.lang,
-          tier: parsed.data.tier,
-          seed: parsed.data.seed,
-        };
 
   return { ok: true, dna, json };
 }

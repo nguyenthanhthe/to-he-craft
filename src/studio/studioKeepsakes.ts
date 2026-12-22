@@ -8,15 +8,13 @@ import { PIGMENT_IDS, type PigmentId } from '@/atelier/engine/pigmentRecipes';
 import type { FestivalTimeOfDay } from '@/game/engine/craftLoopEngine';
 import {
   CLAY_PART_CHANNELS,
-  type ClayPartChannel,
-  type ClayPartColors,
-} from '@/game/engine/tohe3d/clayMaterials';
-import {
   isValidClaySculptOp,
   MAX_SCULPT_OPS,
   sanitizeClaySculptOps,
+  type ClayPartChannel,
+  type ClayPartColors,
   type ClaySculptOp,
-} from '@/game/engine/tohe3d/clayBrushEngine';
+} from '@/game/engine/tohe3d/clayTypes';
 import { STUDIO_FINISH_IDS, type StudioFinishId } from './studioEconomy';
 import {
   STUDIO_ACCESSORIES,
@@ -257,13 +255,6 @@ export function deleteStudioKeepsake(
 }
 
 function toBase64Url(input: string): string {
-  if (typeof Buffer !== 'undefined') {
-    return Buffer.from(input, 'utf8')
-      .toString('base64')
-      .replace(/\+/g, '-')
-      .replace(/\//g, '_')
-      .replace(/=+$/g, '');
-  }
   const bytes = new TextEncoder().encode(input);
   let binary = '';
   for (let i = 0; i < bytes.length; i += 1) {
@@ -276,9 +267,6 @@ function fromBase64Url(token: string): string | null {
   if (!/^[A-Za-z0-9_-]+$/.test(token)) return null;
   const padded = token.replace(/-/g, '+').replace(/_/g, '/') + '='.repeat((4 - (token.length % 4)) % 4);
   try {
-    if (typeof Buffer !== 'undefined') {
-      return Buffer.from(padded, 'base64').toString('utf8');
-    }
     const binary = atob(padded);
     const bytes = new Uint8Array(binary.length);
     for (let i = 0; i < binary.length; i += 1) {
