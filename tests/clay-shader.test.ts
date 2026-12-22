@@ -531,3 +531,35 @@ test('milestone 10: soulful layered addClayFace eyes, eyelids, brows & clayShade
     mats.dispose();
   }
 });
+
+test('milestone 11: all 10 Vietnamese folk figurines carry smooth clay-neck-fillet joints and signature anatomical sculpt details', () => {
+  const dna = createDefaultDna({ p1: 'gac', p2: 'hoe', mix: 40, seed: 2026 });
+  const mats = createClayMaterials(dna, false, 'morning');
+  const expectedDetails: Record<(typeof FOLK_BASE_IDS)[number], string[]> = {
+    carp: ['carp-gill', 'carp-forehead-pearl', 'carp-tail-band'],
+    lotus: ['clay-neck-fillet', 'lotus-stamen'],
+    dragon: ['clay-neck-fillet', 'dragon-nostril', 'dragon-mane'],
+    cat: ['clay-neck-fillet', 'cat-forehead-mark', 'cat-paw-pad'],
+    dragonfly: ['clay-neck-fillet', 'dragonfly-antenna', 'dragonfly-wing-rib'],
+    rabbit: ['clay-neck-fillet', 'rabbit-collar', 'rabbit-foot'],
+    phoenix: ['clay-neck-fillet', 'phoenix-ruffle', 'phoenix-wing-secondary'],
+    buffalo: ['clay-neck-fillet', 'buffalo-hoof', 'buffalo-nostril', 'buffalo-tail'],
+    teu: ['clay-neck-fillet', 'teu-collar', 'teu-foot'],
+    monkey: ['clay-neck-fillet', 'monkey-pauldron', 'monkey-tail', 'monkey-circlet-ribbon'],
+  };
+
+  try {
+    for (const baseId of FOLK_BASE_IDS) {
+      const built = buildMascot3D(baseId, 'smile', mats);
+      assertAllClayMeshesHaveValidThickness(built.group, `m11:${baseId}`);
+      for (const partName of expectedDetails[baseId]) {
+        assert.ok(
+          built.group.getObjectByName(partName),
+          `milestone 11 figurine ${baseId} missing signature sculpted detail '${partName}'`,
+        );
+      }
+    }
+  } finally {
+    mats.dispose();
+  }
+});
