@@ -29,14 +29,19 @@ import {
   resolveBenchCursorClass,
   shouldPerformSurfaceRaycast,
 } from '@/game/engine/tohe3d/surfaceCursorMath';
-import { serializePartColorsKey } from '@/game/engine/tohe3d/ToHe3DScene';
+import {
+  collectClayMaterialSet,
+  disposeObjectTree,
+  serializePartColorsKey,
+} from '@/game/engine/tohe3d/ToHe3DScene';
 import {
   initDoughThickness,
   updateDoughThickness,
 } from '@/game/engine/tohe3d/clayThickness';
 import { buildMascot3D } from '@/game/engine/tohe3d/mascots3d';
 import { buildWorldMascot3D } from '@/game/engine/tohe3d/worldMascots3d';
-import { WORLD_BASE_IDS } from '@/studio/worldCatalog';
+import { buildWorldAccessory3D } from '@/game/engine/tohe3d/worldAccessories3d';
+import { WORLD_ACCESSORY_IDS, WORLD_BASE_IDS } from '@/studio/worldCatalog';
 import { STUDIO_FINISHES, STUDIO_FINISH_IDS } from '@/studio/studioEconomy';
 import {
   buildAccessory3D,
@@ -636,5 +641,122 @@ test('milestone 12: celadon_porcelain and lacquer_vermilion finishes register in
   } finally {
     mats.dispose();
     doughMat.dispose();
+  }
+});
+
+test('milestone 13: all 20 headwear & festival accessories carry valid aThickness and signature cultural sculpt details', () => {
+  const dna = createDefaultDna({ p1: 'gac', p2: 'hoe', mix: 45, seed: 2026 });
+  const mats = createClayMaterials(dna, false, 'morning');
+  const host = buildMascot3D('carp', 'smile', mats);
+
+  const expectedCore: Record<Exclude<(typeof ACCESSORY_IDS)[number], 'none'>, string[]> = {
+    nonla: ['nonla-spoke', 'nonla-crown-ring'],
+    hanbok: ['hanbok-binyeo', 'hanbok-pearl-trim'],
+    beret: ['beret-badge', 'beret-welt'],
+    ushanka: ['ushanka-seam', 'ushanka-cord'],
+    sensu: ['sensu-rim', 'sensu-tassel'],
+    lantern: ['lantern-hook-ring', 'lantern-knot'],
+  };
+
+  const expectedWorld: Record<(typeof WORLD_ACCESSORY_IDS)[number], string[]> = {
+    khandong: ['khandong-crest-rim', 'khandong-pleat'],
+    quaithao: ['quaithao-ring', 'quaithao-bead'],
+    canhchuon: ['canhchuon-trim', 'canhchuon-pin'],
+    mulan: ['mulan-pom', 'mulan-brow'],
+    lotushalo: ['lotushalo-ray', 'lotushalo-pearl'],
+    gat: ['gat-top-rim', 'gat-tassel'],
+    kabuto: ['kabuto-mabizashi', 'kabuto-rivet'],
+    sombrero: ['sombrero-cord', 'sombrero-stitch'],
+    nemes: ['nemes-cobra-hood', 'nemes-tail'],
+    marigold: ['marigold-stamen', 'marigold-ribbon'],
+    kimco: ['kimco-plume'],
+    drum: ['drum-center', 'drum-cord'],
+    flute: ['flute-node', 'flute-embouchure'],
+    feathered: ['feathered-ray', 'feathered-gem'],
+  };
+
+  try {
+    for (const accId of ACCESSORY_IDS) {
+      if (accId === 'none') continue;
+      const acc = buildAccessory3D(accId, host.sockets, mats);
+      assert.ok(acc, `core accessory ${accId} should build`);
+      assertAllClayMeshesHaveValidThickness(acc, `m13-core:${accId}`);
+      for (const partName of expectedCore[accId]) {
+        assert.ok(
+          acc.getObjectByName(partName),
+          `milestone 13 core accessory ${accId} missing signature detail '${partName}'`,
+        );
+      }
+    }
+
+    for (const accId of WORLD_ACCESSORY_IDS) {
+      const acc = buildWorldAccessory3D(accId, host.sockets, mats);
+      assert.ok(acc, `world accessory ${accId} should build`);
+      assertAllClayMeshesHaveValidThickness(acc, `m13-world:${accId}`);
+      for (const partName of expectedWorld[accId]) {
+        assert.ok(
+          acc.getObjectByName(partName),
+          `milestone 13 world accessory ${accId} missing signature detail '${partName}'`,
+        );
+      }
+    }
+  } finally {
+    mats.dispose();
+  }
+});
+
+test('milestone 13: disposeObjectTree preserves shared ClayMaterialSet instances while disposing owned geometries and cloned materials', () => {
+  const dna = createDefaultDna({ p1: 'gac', p2: 'hoe', mix: 40, seed: 2026 });
+  const mats = createClayMaterials(dna, false, 'morning');
+  const sharedSet = collectClayMaterialSet(mats);
+
+  let sharedDisposed = 0;
+  let clonedDisposed = 0;
+  let geometriesDisposed = 0;
+
+  const origPrimaryDispose = mats.primary.dispose.bind(mats.primary);
+  mats.primary.dispose = () => {
+    sharedDisposed += 1;
+    origPrimaryDispose();
+  };
+  const origGoldDispose = mats.gold.dispose.bind(mats.gold);
+  mats.gold.dispose = () => {
+    sharedDisposed += 1;
+    origGoldDispose();
+  };
+
+  const clonedMat = mats.primary.clone();
+  const origClonedDispose = clonedMat.dispose.bind(clonedMat);
+  clonedMat.dispose = () => {
+    clonedDisposed += 1;
+    origClonedDispose();
+  };
+
+  const g1 = new THREE.SphereGeometry(0.2, 8, 6);
+  const g2 = new THREE.BoxGeometry(0.2, 0.2, 0.2);
+  const origG1Dispose = g1.dispose.bind(g1);
+  g1.dispose = () => {
+    geometriesDisposed += 1;
+    origG1Dispose();
+  };
+  const origG2Dispose = g2.dispose.bind(g2);
+  g2.dispose = () => {
+    geometriesDisposed += 1;
+    origG2Dispose();
+  };
+
+  const tree = new THREE.Group();
+  tree.add(new THREE.Mesh(g1, mats.primary));
+  tree.add(new THREE.Mesh(g2, [mats.gold, clonedMat]));
+
+  try {
+    disposeObjectTree(tree, sharedSet);
+    assert.equal(sharedDisposed, 0, 'shared ClayMaterialSet materials must NOT be disposed during rebuild');
+    assert.equal(clonedDisposed, 1, 'cloned/unshared materials must still be disposed');
+    assert.equal(geometriesDisposed, 2, 'owned geometries must still be disposed');
+  } finally {
+    mats.primary.dispose = origPrimaryDispose;
+    mats.gold.dispose = origGoldDispose;
+    mats.dispose();
   }
 });
