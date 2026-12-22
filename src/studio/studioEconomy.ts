@@ -17,7 +17,12 @@ export const STARTER_COINS = 120;
 export const KEEPSAKE_REWARD_COINS = 15;
 export const DAILY_MYSTERY_BONUS_COINS = 35;
 
-export const STUDIO_FINISH_IDS = ['lotus_glaze', 'festival_gold'] as const;
+export const STUDIO_FINISH_IDS = [
+  'lotus_glaze',
+  'festival_gold',
+  'celadon_porcelain',
+  'lacquer_vermilion',
+] as const;
 export type StudioFinishId = (typeof STUDIO_FINISH_IDS)[number];
 
 export interface StudioFinishMeta {
@@ -51,6 +56,26 @@ export const STUDIO_FINISHES: readonly StudioFinishMeta[] = [
     descVi: 'Kết hợp ánh sáng giờ vàng rực rỡ và lớp phủ bóng lễ hội truyền thống.',
     descEn: 'Combines warm golden-hour studio lighting with festive glossy clay sheen.',
     price: 60,
+  },
+  {
+    id: 'celadon_porcelain',
+    nameVi: 'Men Ngọc Lý–Trần',
+    nameEn: 'Celadon Jade Porcelain',
+    cultureVi: 'Gốm Men Ngọc · Việt Nam',
+    cultureEn: 'Lý–Trần Celadon · Vietnam',
+    descVi: 'Sắc men ngọc trong trẻo mô phỏng gốm Lý–Trần, tôn rõ từng đường nặn tinh xảo.',
+    descEn: 'Translucent jade-celadon porcelain coat inspired by Lý–Trần ceramics.',
+    price: 50,
+  },
+  {
+    id: 'lacquer_vermilion',
+    nameVi: 'Sơn Mài Son Thếp',
+    nameEn: 'Vermilion Lacquer Gloss',
+    cultureVi: 'Sơn Mài Hạ Thái · Việt Nam',
+    cultureEn: 'Hạ Thái Lacquer · Vietnam',
+    descVi: 'Độ bóng gương sâu thẳm ánh son vàng truyền thống, tạo chiều sâu trưng bày bảo tàng.',
+    descEn: 'Deep mirror-gloss vermilion lacquer sheen with warm gilded studio reflections.',
+    price: 75,
   },
 ] as const;
 

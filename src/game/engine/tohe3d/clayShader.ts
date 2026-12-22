@@ -53,6 +53,26 @@ export function getClayFinishProfile(
       finishSheen: 0.44,
     };
   }
+  if (activeFinish === 'celadon_porcelain') {
+    return {
+      roughness: 0.18,
+      clearcoat: 0.98,
+      clearcoatRoughness: 0.06,
+      glazeAmount: 1.0,
+      finishTint: '#D8F5E3',
+      finishSheen: 0.34,
+    };
+  }
+  if (activeFinish === 'lacquer_vermilion') {
+    return {
+      roughness: 0.14,
+      clearcoat: 1.0,
+      clearcoatRoughness: 0.04,
+      glazeAmount: 1.0,
+      finishTint: '#FFBA86',
+      finishSheen: 0.52,
+    };
+  }
   if (glaze) {
     return {
       roughness: 0.28,
