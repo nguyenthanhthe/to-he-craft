@@ -17,17 +17,18 @@ export interface TangentStrokeLine {
 /**
  * Determine whether `ToHe3DStudio` should perform a pointer raycast this frame.
  * Skips raycasting when pointer is not hovering, in `serve` mode, while orbiting,
- * or in `style` orbit mode (`!combActive`).
+ * or in `style` orbit mode (`!combActive && !paintActive`).
  */
 export function shouldPerformSurfaceRaycast(
   phase: CraftPhase,
   combActive: boolean,
   pointerOver: boolean,
   isOrbiting: boolean,
+  paintActive = false,
 ): boolean {
   if (!pointerOver || isOrbiting) return false;
   if (phase === 'serve') return false;
-  if (phase === 'style' && !combActive) return false;
+  if (phase === 'style' && !combActive && !paintActive) return false;
   return true;
 }
 
@@ -39,9 +40,10 @@ export function resolveBenchCursorClass(
   phase: CraftPhase,
   combActive: boolean,
   overClay3D: boolean,
+  paintActive = false,
 ): string {
   if (!interactive) return 'pointer-events-none cursor-default';
-  if (phase === 'serve' || (phase === 'style' && !combActive)) {
+  if (phase === 'serve' || (phase === 'style' && !combActive && !paintActive)) {
     return 'cursor-grab active:cursor-grabbing';
   }
   return overClay3D ? 'cursor-none' : 'cursor-crosshair';

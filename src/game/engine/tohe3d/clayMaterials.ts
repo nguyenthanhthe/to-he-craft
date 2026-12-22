@@ -15,9 +15,22 @@ import {
   updateClayMaterialAtmosphere,
 } from './clayShader';
 
-export const CLAY_PART_CHANNELS = ['primary', 'accent', 'crimson', 'jade'] as const;
+export const CLAY_PART_CHANNELS = [
+  'primary',
+  'accent',
+  'cream',
+  'blush',
+  'crimson',
+  'jade',
+  'navy',
+  'charcoal',
+] as const;
 export type ClayPartChannel = (typeof CLAY_PART_CHANNELS)[number];
 export type ClayPartColors = Partial<Record<ClayPartChannel, PigmentId>>;
+
+export function isClayPartChannel(value: unknown): value is ClayPartChannel {
+  return typeof value === 'string' && (CLAY_PART_CHANNELS as readonly string[]).includes(value);
+}
 
 export interface ClayMaterialSet {
   primary: THREE.ShaderMaterial;
@@ -498,7 +511,7 @@ export function syncDoughClayMaterial(
   mat.userData.activeFinish = activeFinish ?? null;
 }
 
-interface ResolvedClayPalette {
+export interface ResolvedClayPalette {
   p1Hex: string;
   colorB: THREE.Color;
   blendHex: string;
@@ -509,21 +522,37 @@ interface ResolvedClayPalette {
   primaryShadow: THREE.Color;
   primaryRim: THREE.Color;
   primaryMarble: number;
+  primaryColorA: THREE.Color;
+  primaryColorB: THREE.Color;
+  primaryBlendColor: THREE.Color;
   accentCol: THREE.Color;
   accentShadow: THREE.Color;
   accentRim: THREE.Color;
   accentMarble: number;
+  creamCol: THREE.Color;
+  creamShadow: THREE.Color;
+  creamRim: THREE.Color;
+  blushCol: THREE.Color;
+  blushShadow: THREE.Color;
+  blushRim: THREE.Color;
   crimsonCol: THREE.Color;
   crimsonShadow: THREE.Color;
   crimsonRim: THREE.Color;
   jadeCol: THREE.Color;
   jadeShadow: THREE.Color;
   jadeRim: THREE.Color;
+  navyCol: THREE.Color;
+  navyShadow: THREE.Color;
+  navyRim: THREE.Color;
+  charcoalCol: THREE.Color;
+  charcoalShadow: THREE.Color;
+  charcoalRim: THREE.Color;
 }
 
-function resolveClayPalette(
+export function resolveClayPalette(
   dna: FigurineDNA,
   partColors?: ClayPartColors,
+  solidPrimary = false,
 ): ResolvedClayPalette {
   const mixRatio = Math.max(0, Math.min(1, dna.mix / 100));
   const p1Meta = getPigmentMeta(dna.p1);
@@ -538,7 +567,14 @@ function resolveClayPalette(
   const primaryCol = new THREE.Color(primaryOverride ? primaryOverride.hex : blend.hex);
   const primaryShadow = new THREE.Color(primaryOverride ? primaryOverride.shadowHex : blend.shadowHex);
   const primaryRim = new THREE.Color(primaryOverride ? primaryOverride.highlightHex : blend.rimHex);
-  const primaryMarble = primaryOverride ? 0.14 : 1.0;
+  const primaryMarble = primaryOverride ? (solidPrimary ? 0.14 : 0.82) : 1.0;
+  const primaryColorA = new THREE.Color(primaryOverride ? primaryOverride.hex : p1Meta.hex);
+  const primaryColorB = primaryOverride
+    ? new THREE.Color(primaryOverride.hex).lerp(colorB, 0.45)
+    : colorB.clone();
+  const primaryBlendColor = primaryOverride
+    ? new THREE.Color(primaryOverride.hex).lerp(new THREE.Color(blend.hex), 0.25)
+    : new THREE.Color(blend.hex);
 
   const accentOverride = partColors?.accent ? getPigmentMeta(partColors.accent) : null;
   const accentCol = new THREE.Color(
@@ -565,6 +601,16 @@ function resolveClayPalette(
   const accentRim = new THREE.Color(accentOverride ? accentOverride.highlightHex : blend.rimHex);
   const accentMarble = accentOverride ? 0.10 : 0.34;
 
+  const creamOverride = partColors?.cream ? getPigmentMeta(partColors.cream) : null;
+  const creamCol = new THREE.Color(creamOverride ? creamOverride.hex : '#FFF5E2');
+  const creamShadow = new THREE.Color(creamOverride ? creamOverride.shadowHex : '#D8C5A2');
+  const creamRim = new THREE.Color(creamOverride ? creamOverride.highlightHex : '#FFFDF4');
+
+  const blushOverride = partColors?.blush ? getPigmentMeta(partColors.blush) : null;
+  const blushCol = new THREE.Color(blushOverride ? blushOverride.hex : '#F27885');
+  const blushShadow = new THREE.Color(blushOverride ? blushOverride.shadowHex : '#B84252');
+  const blushRim = new THREE.Color(blushOverride ? blushOverride.highlightHex : '#FFC2C9');
+
   const crimsonOverride = partColors?.crimson ? getPigmentMeta(partColors.crimson) : null;
   const crimsonCol = new THREE.Color(crimsonOverride ? crimsonOverride.hex : '#D63228');
   const crimsonShadow = new THREE.Color(crimsonOverride ? crimsonOverride.shadowHex : '#8A1510');
@@ -574,6 +620,16 @@ function resolveClayPalette(
   const jadeCol = new THREE.Color(jadeOverride ? jadeOverride.hex : '#2D9A61');
   const jadeShadow = new THREE.Color(jadeOverride ? jadeOverride.shadowHex : '#145C36');
   const jadeRim = new THREE.Color(jadeOverride ? jadeOverride.highlightHex : '#8EE8B8');
+
+  const navyOverride = partColors?.navy ? getPigmentMeta(partColors.navy) : null;
+  const navyCol = new THREE.Color(navyOverride ? navyOverride.hex : '#243354');
+  const navyShadow = new THREE.Color(navyOverride ? navyOverride.shadowHex : '#0F182D');
+  const navyRim = new THREE.Color(navyOverride ? navyOverride.highlightHex : '#6C84B8');
+
+  const charcoalOverride = partColors?.charcoal ? getPigmentMeta(partColors.charcoal) : null;
+  const charcoalCol = new THREE.Color(charcoalOverride ? charcoalOverride.hex : '#2B2626');
+  const charcoalShadow = new THREE.Color(charcoalOverride ? charcoalOverride.shadowHex : '#120F0F');
+  const charcoalRim = new THREE.Color(charcoalOverride ? charcoalOverride.highlightHex : '#6B6262');
 
   return {
     p1Hex: p1Meta.hex,
@@ -586,16 +642,31 @@ function resolveClayPalette(
     primaryShadow,
     primaryRim,
     primaryMarble,
+    primaryColorA,
+    primaryColorB,
+    primaryBlendColor,
     accentCol,
     accentShadow,
     accentRim,
     accentMarble,
+    creamCol,
+    creamShadow,
+    creamRim,
+    blushCol,
+    blushShadow,
+    blushRim,
     crimsonCol,
     crimsonShadow,
     crimsonRim,
     jadeCol,
     jadeShadow,
     jadeRim,
+    navyCol,
+    navyShadow,
+    navyRim,
+    charcoalCol,
+    charcoalShadow,
+    charcoalRim,
   };
 }
 
@@ -611,13 +682,20 @@ function updateClaySwatchUniforms(
   marbleStrength: number,
   activeFinish?: StudioFinishId | null,
   swirlAngle = 0,
+  colorAOverride?: THREE.ColorRepresentation,
+  colorBOverride?: THREE.ColorRepresentation,
+  blendColorOverride?: THREE.ColorRepresentation,
 ): void {
   const finish = getClayFinishProfile(glaze, activeFinish);
   const u = mat.uniforms;
   (u.uSwatchColor.value as THREE.Color).set(swatchColor);
-  (u.uColorA.value as THREE.Color).set(palette.p1Hex);
-  (u.uColorB.value as THREE.Color).copy(palette.colorB);
-  (u.uBlendColor.value as THREE.Color).set(palette.blendHex);
+  (u.uColorA.value as THREE.Color).set(colorAOverride ?? palette.p1Hex);
+  if (colorBOverride !== undefined) {
+    (u.uColorB.value as THREE.Color).set(colorBOverride);
+  } else {
+    (u.uColorB.value as THREE.Color).copy(palette.colorB);
+  }
+  (u.uBlendColor.value as THREE.Color).set(blendColorOverride ?? palette.blendHex);
   (u.uShadowColor.value as THREE.Color).set(shadowColor);
   (u.uRimColor.value as THREE.Color).set(rimColor);
   u.uMix.value = palette.mixRatio;
@@ -645,14 +723,16 @@ export function syncClayMaterials(
   partColors?: ClayPartColors,
   activeFinish?: StudioFinishId | null,
   swirlAngle = 0,
+  solidPrimary = false,
 ): void {
-  const pal = resolveClayPalette(dna, partColors);
+  const pal = resolveClayPalette(dna, partColors, solidPrimary);
   mats.primaryColor.copy(pal.primaryCol);
 
   updateClaySwatchUniforms(
     mats.primary, pal, dna.seed, glaze,
     pal.primaryCol, pal.primaryShadow, pal.primaryRim, 0, pal.primaryMarble,
     activeFinish, swirlAngle,
+    pal.primaryColorA, pal.primaryColorB, pal.primaryBlendColor,
   );
   updateClaySwatchUniforms(
     mats.accent, pal, dna.seed, glaze,
@@ -661,12 +741,12 @@ export function syncClayMaterials(
   );
   updateClaySwatchUniforms(
     mats.cream, pal, dna.seed, glaze,
-    '#FFF5E2', '#D8C5A2', '#FFFDF4', 0.04, 0.06,
+    pal.creamCol, pal.creamShadow, pal.creamRim, 0.04, 0.06,
     activeFinish, swirlAngle,
   );
   updateClaySwatchUniforms(
     mats.blush, pal, dna.seed, glaze,
-    '#F27885', '#B84252', '#FFC2C9', 0.08, 0.06,
+    pal.blushCol, pal.blushShadow, pal.blushRim, 0.08, 0.06,
     activeFinish, swirlAngle,
   );
   updateClaySwatchUniforms(
@@ -681,12 +761,12 @@ export function syncClayMaterials(
   );
   updateClaySwatchUniforms(
     mats.navy, pal, dna.seed, glaze,
-    '#243354', '#0F182D', '#6C84B8', 0.06, 0.05,
+    pal.navyCol, pal.navyShadow, pal.navyRim, 0.06, 0.05,
     activeFinish, swirlAngle,
   );
   updateClaySwatchUniforms(
     mats.charcoal, pal, dna.seed, glaze,
-    '#2B2626', '#120F0F', '#6B6262', 0.06, 0.04,
+    pal.charcoalCol, pal.charcoalShadow, pal.charcoalRim, 0.06, 0.04,
     activeFinish, swirlAngle,
   );
 }
@@ -704,23 +784,28 @@ export function createClayMaterials(
   partColors?: ClayPartColors,
   activeFinish?: StudioFinishId | null,
   swirlAngle = 0,
+  solidPrimary = false,
 ): ClayMaterialSet {
   const bump = getClayBumpTexture();
-  const pal = resolveClayPalette(dna, partColors);
+  const pal = resolveClayPalette(dna, partColors, solidPrimary);
   const finish = getClayFinishProfile(glaze, activeFinish);
 
   const makeClay = (
+    channel: ClayPartChannel,
     swatchColor: THREE.ColorRepresentation,
     roughOffset = 0,
     marbleStrength = 0.08,
     shadowOverride?: THREE.ColorRepresentation,
     rimOverride?: THREE.ColorRepresentation,
-  ) =>
-    createClayShaderMaterial({
+    colorAOverride?: THREE.ColorRepresentation,
+    colorBOverride?: THREE.ColorRepresentation,
+    blendColorOverride?: THREE.ColorRepresentation,
+  ) => {
+    const mat = createClayShaderMaterial({
       swatchColor,
-      colorA: pal.p1Hex,
-      colorB: pal.colorB,
-      blendColor: pal.blendHex,
+      colorA: colorAOverride ?? pal.p1Hex,
+      colorB: colorBOverride ?? pal.colorB,
+      blendColor: blendColorOverride ?? pal.blendHex,
       shadowColor: shadowOverride ?? pal.blendShadowHex,
       rimColor: rimOverride ?? pal.blendRimHex,
       mixRatio: pal.mixRatio,
@@ -732,15 +817,21 @@ export function createClayMaterials(
       timeOfDay,
       swirlAngle,
     });
+    mat.userData.clayChannel = channel;
+    return mat;
+  };
 
-  const primary = makeClay(pal.primaryCol, 0, pal.primaryMarble, pal.primaryShadow, pal.primaryRim);
-  const accent = makeClay(pal.accentCol, -0.02, pal.accentMarble, pal.accentShadow, pal.accentRim);
-  const cream = makeClay('#FFF5E2', 0.04, 0.06, '#D8C5A2', '#FFFDF4');
-  const blush = makeClay('#F27885', 0.08, 0.06, '#B84252', '#FFC2C9');
-  const crimson = makeClay(pal.crimsonCol, -0.03, 0.06, pal.crimsonShadow, pal.crimsonRim);
-  const jade = makeClay(pal.jadeCol, 0.0, 0.06, pal.jadeShadow, pal.jadeRim);
-  const navy = makeClay('#243354', 0.06, 0.05, '#0F182D', '#6C84B8');
-  const charcoal = makeClay('#2B2626', 0.06, 0.04, '#120F0F', '#6B6262');
+  const primary = makeClay(
+    'primary', pal.primaryCol, 0, pal.primaryMarble, pal.primaryShadow, pal.primaryRim,
+    pal.primaryColorA, pal.primaryColorB, pal.primaryBlendColor,
+  );
+  const accent = makeClay('accent', pal.accentCol, -0.02, pal.accentMarble, pal.accentShadow, pal.accentRim);
+  const cream = makeClay('cream', pal.creamCol, 0.04, 0.06, pal.creamShadow, pal.creamRim);
+  const blush = makeClay('blush', pal.blushCol, 0.08, 0.06, pal.blushShadow, pal.blushRim);
+  const crimson = makeClay('crimson', pal.crimsonCol, -0.03, 0.06, pal.crimsonShadow, pal.crimsonRim);
+  const jade = makeClay('jade', pal.jadeCol, 0.0, 0.06, pal.jadeShadow, pal.jadeRim);
+  const navy = makeClay('navy', pal.navyCol, 0.06, 0.05, pal.navyShadow, pal.navyRim);
+  const charcoal = makeClay('charcoal', pal.charcoalCol, 0.06, 0.04, pal.charcoalShadow, pal.charcoalRim);
 
   const clayMaterials: THREE.ShaderMaterial[] = [
     primary,
