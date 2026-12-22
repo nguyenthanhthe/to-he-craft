@@ -2,6 +2,24 @@
 
 All notable milestones and upgrades to **Tò He Studio** are documented in this file.
 
+## Milestone 8 — Direct 3D Clay Sculpting Brushes, Phase 2 Emergence & DNA v2 Persistence
+- Added pure 3D clay sculpting brush engine (`src/game/engine/tohe3d/clayBrushEngine.ts`) with four tactile tools (**Push**, **Inflate**, **Pinch**, **Smooth**), Gaussian falloff, optional bilateral X-symmetry, thin-mesh `halfThickness` clamping, and deterministic replay across fresh mesh builds.
+- Replaced uniform Phase 2 mascot scaling with progressive dyed-clay-blank-to-mascot emergence (`computePhase2SculptEmergence` + deformable `sculptBlankMesh` in `ToHe3DScene.ts`), revealing core body/head ahead of wings, ears, fins, and rigid sesame eyes.
+- Extended `FigurineDNA` (`src/atelier/engine/figurineDna.ts`) to a backward-compatible v1/v2 discriminated union (`MAX_DNA_V2_BYTES = 2048`, `MAX_GROOVES_V2 = 24`, optional quantized 7-integer `ops?: ClaySculptOp[]`) with strict Zod validation.
+- Persisted `sculptOps` through `StudioKeepsakeSnapshot`, compact `?keepsake=` share tokens, read-only 3D recipient viewer, and offscreen 3D postcard/snapshot exports (`studioKeepsakes.ts`, `postcardExporter.ts`).
+- Added 12-language sculpt brush controls and copy (`src/studio/sculptBrushCopy.ts`, `StudioWorkshop.tsx`, `GameBenchCanvas.tsx`) with bounded undo/reset and surface-aligned 3D reticle.
+- Added 7 new unit tests in `tests/studio-sculpt-brushes.test.ts` (89/89 tests passing).
+
+## Milestone 7 — Direct 3D Tap-to-Paint Across All 8 Clay Channels & Tactile Audio/Haptics
+- Added direct 3D raycast tap-to-paint across all 8 clay channels (`primary`, `accent`, `crimson`, `jade`, `cream`, `cobalt`, `plum`, `terracotta`) while preserving kneaded 3D marbling unless explicit solid primary override is selected.
+- Shipped continuous procedural Web Audio tactile friction synthesis (`clayFrictionSynth.ts`) and bounded mobile haptics (`haptics.ts`) synchronized to kneading, sculpting, and bamboo-comb carving.
+- Added zoom-compensated comb carving UV projection and 3D surface cursor reticle (`surfaceCursorMath.ts`).
+
+## Milestone 6 — 12 Playable Languages, Cultural Codex & 4 Challenge Trials
+- Expanded Studio localization to 12 complete languages (`vi`, `en`, `ja`, `ko`, `zh`, `fr`, `es`, `de`, `th`, `id`, `pt`, `ar`) with RTL metadata and 100% key parity.
+- Added the Cultural Heritage Codex (`culturalCodex.ts`), 10 curated botanical dye blends, 4 seasonal festival themes, and 4 Challenge Trial modes (`challengeModes.ts`).
+- Added deterministic `pstack`-style property/invariant sweeps (`tests/studio-invariants.test.ts`).
+
 ## Milestone 5 — 3D Keepsake Reopen, Safe Persistence & Shareable 3D Links
 - Added full 3D snapshot persistence (`StudioKeepsakeSnapshot`) alongside keepsake thumbnails so saved figurines reopen directly onto the live 3D bench (from both the Workshop shelf and Modes screen).
 - Added explicit `localStorage` error feedback (`quota` and `unavailable`) instead of silently falling back to memory.

@@ -1,0 +1,245 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import * as THREE from 'three';
+import {
+  CLAY_BRUSH_TOOLS,
+  MAX_SCULPT_OPS,
+  applyClayBrushToMeshes,
+  computeMeshHalfThicknessMap,
+  computePhase2SculptEmergence,
+  decodeClaySculptOp,
+  encodeClaySculptOp,
+  isValidClaySculptOp,
+  replayClaySculptOps,
+  sanitizeClaySculptOps,
+  type ClaySculptOp,
+} from '../src/game/engine/tohe3d/clayBrushEngine';
+import {
+  MAX_DNA_V2_BYTES,
+  createDefaultDna,
+  parseFigurineDna,
+  serializeFigurineDna,
+  validateStrictDnaPayload,
+} from '../src/atelier/engine/figurineDna';
+import {
+  decodeStudioSharePayload,
+  encodeStudioSharePayload,
+  sanitizeKeepsakeSnapshot,
+  type StudioKeepsakeSnapshot,
+} from '../src/studio/studioKeepsakes';
+import {
+  resolveBenchCursorClass,
+  shouldPerformSurfaceRaycast,
+} from '../src/game/engine/tohe3d/surfaceCursorMath';
+import { SCULPT_BRUSH_COPY } from '../src/studio/sculptBrushCopy';
+import { STUDIO_LANGS } from '../src/studio/copy';
+
+function makeTestMascotGroup(radius = 0.5): { group: THREE.Group; mesh: THREE.Mesh } {
+  const group = new THREE.Group();
+  const geo = new THREE.SphereGeometry(radius, 18, 14);
+  const mat = new THREE.MeshStandardMaterial();
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.userData.carveableClay = true;
+  group.add(mesh);
+  group.updateMatrixWorld(true);
+  return { group, mesh };
+}
+
+test('encodeClaySculptOp & decodeClaySculptOp round-trip and clamp ranges', () => {
+  for (const tool of CLAY_BRUSH_TOOLS) {
+    const encoded = encodeClaySculptOp({
+      tool,
+      x: 0.35,
+      y: -0.42,
+      z: 0.18,
+      radius: 0.3,
+      strength: 0.12,
+      symmetry: true,
+    });
+    assert.ok(isValidClaySculptOp(encoded), `encoded op for ${tool} should be valid`);
+    const decoded = decodeClaySculptOp(encoded);
+    assert.equal(decoded.tool, tool);
+    assert.ok(Math.abs(decoded.x - 0.35) < 0.02);
+    assert.ok(Math.abs(decoded.y - -0.42) < 0.02);
+    assert.ok(Math.abs(decoded.z - 0.18) < 0.02);
+    assert.ok(Math.abs(decoded.radius - 0.3) < 0.01);
+    assert.ok(Math.abs(decoded.strength - 0.12) < 0.01);
+    assert.equal(decoded.symmetry, true);
+  }
+
+  // Strict validation rejects malformed tuples
+  assert.equal(isValidClaySculptOp([99, 0, 0, 0, 200, 100, 0]), false);
+  assert.equal(isValidClaySculptOp([0, 0, 0, 0, 200, 100, 2]), false);
+  assert.equal(isValidClaySculptOp([0, 1.5, 0, 0, 200, 100, 0]), false);
+  assert.equal(isValidClaySculptOp([0, 0, 0]), false);
+  assert.equal(isValidClaySculptOp('bad'), false);
+});
+
+test('applyClayBrushToMeshes deforms vertices for push, inflate, pinch, smooth with X-symmetry and thin-mesh clamping', () => {
+  const tools = ['push', 'inflate', 'pinch', 'smooth'] as const;
+  for (const tool of tools) {
+    const { group, mesh } = makeTestMascotGroup(0.5);
+    const before = Float32Array.from(mesh.geometry.attributes.position.array as Float32Array);
+    const thickness = computeMeshHalfThicknessMap([mesh], group);
+    const op = encodeClaySculptOp({
+      tool,
+      x: 0.28,
+      y: 0.1,
+      z: 0.4,
+      radius: 0.35,
+      strength: 0.16,
+      symmetry: true,
+    });
+    const res = applyClayBrushToMeshes(group, op, thickness);
+    assert.ok(res.displacedVertices > 0, `${tool} should modify vertices`);
+    assert.equal(res.modifiedMeshes, 1, `${tool} should modify 1 mesh`);
+
+    const after = mesh.geometry.attributes.position.array as Float32Array;
+    let movedLeft = 0;
+    let movedRight = 0;
+    let maxDelta = 0;
+    for (let i = 0; i < after.length; i += 3) {
+      const d = Math.hypot(after[i] - before[i], after[i + 1] - before[i + 1], after[i + 2] - before[i + 2]);
+      if (d > 1e-4) {
+        if (before[i] > 0.05) movedRight += 1;
+        if (before[i] < -0.05) movedLeft += 1;
+      }
+      if (d > maxDelta) maxDelta = d;
+    }
+    assert.ok(movedRight > 0, `${tool} should deform positive-X side`);
+    assert.ok(movedLeft > 0, `${tool} with symmetry=true should mirror to negative-X side`);
+    const halfT = thickness.get(mesh) ?? 0.5;
+    assert.ok(maxDelta <= halfT * 0.48 + 0.01, `${tool} should respect thin-mesh halfThickness clamp`);
+    mesh.geometry.dispose();
+  }
+});
+
+test('replayClaySculptOps is deterministic across fresh mesh builds', () => {
+  const ops: ClaySculptOp[] = [
+    encodeClaySculptOp({ tool: 'inflate', x: 0.2, y: 0.15, z: 0.42, radius: 0.32, strength: 0.12, symmetry: true }),
+    encodeClaySculptOp({ tool: 'push', x: 0.0, y: -0.1, z: 0.48, radius: 0.26, strength: 0.1, symmetry: false }),
+    encodeClaySculptOp({ tool: 'smooth', x: 0.1, y: 0.05, z: 0.45, radius: 0.34, strength: 0.14, symmetry: true }),
+  ];
+
+  const a = makeTestMascotGroup(0.5);
+  const b = makeTestMascotGroup(0.5);
+  const r1 = replayClaySculptOps(a.group, ops);
+  const r2 = replayClaySculptOps(b.group, ops);
+  assert.equal(r1.appliedOps, ops.length);
+  assert.equal(r2.appliedOps, ops.length);
+
+  const a1 = a.mesh.geometry.attributes.position.array as Float32Array;
+  const a2 = b.mesh.geometry.attributes.position.array as Float32Array;
+  assert.equal(a1.length, a2.length);
+  for (let i = 0; i < a1.length; i += 1) {
+    assert.ok(Math.abs(a1[i] - a2[i]) < 1e-6, `vertex component ${i} should replay deterministically`);
+  }
+  a.mesh.geometry.dispose();
+  b.mesh.geometry.dispose();
+});
+
+test('computePhase2SculptEmergence dissolves clay blank as core and detail features emerge', () => {
+  const start = computePhase2SculptEmergence(0, 0);
+  const mid = computePhase2SculptEmergence(1, 0.5);
+  const done = computePhase2SculptEmergence(2, 0);
+
+  assert.equal(start.progress, 0);
+  assert.ok(start.blankOpacity > 0.85);
+  assert.ok(start.coreEmergence < 0.35);
+
+  assert.ok(mid.progress > 0.6 && mid.progress < 0.85);
+  assert.ok(mid.coreEmergence > mid.detailEmergence, 'core body should emerge ahead of fine details');
+  assert.ok(mid.blankOpacity < start.blankOpacity);
+
+  assert.equal(done.progress, 1);
+  assert.equal(done.blankOpacity, 0);
+  assert.equal(done.coreEmergence, 1);
+  assert.equal(done.detailEmergence, 1);
+  assert.equal(done.eyeScale, 1);
+  assert.equal(done.complete, true);
+});
+
+test('FigurineDNA v2 preserves v1 backward compatibility and strictly validates ops', () => {
+  // v1 payload remains valid and parses cleanly
+  const v1 = createDefaultDna({ baseId: 'dragon', p1: 'gac', p2: 'hoe', mix: 85 });
+  const v1Json = serializeFigurineDna(v1);
+  const parsedV1 = parseFigurineDna(v1Json);
+  assert.equal(parsedV1.v, 1);
+  assert.equal(parsedV1.baseId, 'dragon');
+
+  // v2 payload with sculpt ops round-trips within MAX_DNA_V2_BYTES
+  const ops: ClaySculptOp[] = [
+    encodeClaySculptOp({ tool: 'inflate', x: 0.15, y: 0.2, z: 0.35, radius: 0.28, strength: 0.1, symmetry: true }),
+    encodeClaySculptOp({ tool: 'pinch', x: -0.1, y: 0.05, z: 0.4, radius: 0.22, strength: 0.09, symmetry: false }),
+  ];
+  const v2 = { ...v1, v: 2 as const, ops };
+  const v2Json = serializeFigurineDna(v2);
+  assert.ok(v2Json.length <= MAX_DNA_V2_BYTES);
+  const parsedV2 = parseFigurineDna(v2Json);
+  assert.equal(parsedV2.v, 2);
+  assert.deepEqual(parsedV2.ops, ops);
+
+  // Strict validator accepts valid v2 and rejects tampered ops / unknown fields
+  const strictOk = validateStrictDnaPayload(v2);
+  assert.equal(strictOk.ok, true);
+
+  const strictBadOp = validateStrictDnaPayload({ ...v2, ops: [[9, 0, 0, 0, 200, 100, 0]] });
+  assert.equal(strictBadOp.ok, false);
+
+  const strictTooManyOps = validateStrictDnaPayload({
+    ...v2,
+    ops: Array.from({ length: MAX_SCULPT_OPS + 1 }, () => ops[0]),
+  });
+  assert.equal(strictTooManyOps.ok, false);
+
+  const strictUnknownKey = validateStrictDnaPayload({ ...v2, __proto_evil: true });
+  assert.equal(strictUnknownKey.ok, false);
+});
+
+test('Studio keepsake snapshot and share token round-trip sculptOps and reject invalid ops', () => {
+  const ops: ClaySculptOp[] = [
+    encodeClaySculptOp({ tool: 'push', x: 0.12, y: -0.18, z: 0.36, radius: 0.25, strength: 0.08, symmetry: true }),
+    encodeClaySculptOp({ tool: 'smooth', x: 0.0, y: 0.1, z: 0.42, radius: 0.3, strength: 0.12, symmetry: false }),
+  ];
+  const snapshot: StudioKeepsakeSnapshot = {
+    v: 1,
+    dna: { ...createDefaultDna({ baseId: 'carp', mix: 90 }), v: 2, ops },
+    studioBaseId: 'carp',
+    studioAccId: 'lantern',
+    partColors: { accent: 'gac' },
+    glaze: true,
+    light: 'lantern',
+    activeFinish: 'lotus_glaze',
+    sculptOps: ops,
+  };
+
+  const sanitized = sanitizeKeepsakeSnapshot(snapshot);
+  assert.ok(sanitized);
+  assert.deepEqual(sanitized.sculptOps, ops);
+
+  const token = encodeStudioSharePayload(snapshot);
+  const decoded = decodeStudioSharePayload(token);
+  assert.ok(decoded);
+  assert.deepEqual(decoded.sculptOps, ops);
+  assert.equal(decoded.dna.v, 2);
+  assert.deepEqual(decoded.dna.ops, ops);
+
+  // Tampered wire payload with invalid op tuple must be rejected
+  assert.equal(sanitizeClaySculptOps([[99, 0, 0, 0, 200, 100, 0]]).length, 0);
+});
+
+test('surfaceCursorMath and 12-language sculptBrushCopy support brushActive mode', () => {
+  assert.equal(shouldPerformSurfaceRaycast('style', false, true, false, false, true), true);
+  assert.equal(resolveBenchCursorClass(true, 'style', false, true, false, true), 'cursor-none');
+  assert.equal(resolveBenchCursorClass(true, 'style', false, false, false, true), 'cursor-crosshair');
+
+  for (const lang of STUDIO_LANGS) {
+    const copy = SCULPT_BRUSH_COPY[lang];
+    assert.ok(copy, `missing sculpt brush copy for ${lang}`);
+    assert.ok(copy.toggleOn.length > 0);
+    for (const tool of CLAY_BRUSH_TOOLS) {
+      assert.ok(copy.tools[tool].length > 0);
+    }
+    assert.ok(copy.hint(4, MAX_SCULPT_OPS).includes('4'));
+  }
+});

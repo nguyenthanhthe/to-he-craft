@@ -18,6 +18,7 @@ const testEntries = [
   resolve(root, 'tests', 'studio-codex.test.ts'),
   resolve(root, 'tests', 'studio-invariants.test.ts'),
   resolve(root, 'tests', 'studio-challenges.test.ts'),
+  resolve(root, 'tests', 'studio-sculpt-brushes.test.ts'),
 ];
 
 async function walkFiles(dir) {
@@ -108,6 +109,7 @@ try {
       join(workDir, 'tests', 'studio-codex.test.js'),
       join(workDir, 'tests', 'studio-invariants.test.js'),
       join(workDir, 'tests', 'studio-challenges.test.js'),
+      join(workDir, 'tests', 'studio-sculpt-brushes.test.js'),
     ];
     const result = spawnSync(process.execPath, ['--test', ...compiledTests], {
       cwd: root,

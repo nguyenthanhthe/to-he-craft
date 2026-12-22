@@ -28,6 +28,7 @@ npm run build     # TypeScript check + static Next.js export (`out/`) + secret s
   - `craftSession`: countdown never goes negative; WebGL `context-lost` pauses the Challenge timer cleanly.
 - **`tests/studio-entry.test.ts`**: 100% translation key parity across all 12 playable languages (`vi`, `en`, `ja`, `ko`, `zh`, `fr`, `es`, `de`, `th`, `id`, `pt`, `ar`) + RTL metadata.
 - **`tests/studio-codex.test.ts`**: Cultural Heritage Codex chapters, 10 curated botanical dye recipes, 4 seasonal festival themes, and storage fallback invariants.
+- **`tests/studio-sculpt-brushes.test.ts`**: 3D clay sculpting brush quantization/deformation (`push`, `inflate`, `pinch`, `smooth`, X-symmetry, thin-mesh clamping), deterministic replay, Phase 2 progressive clay-to-mascot emergence, DNA v2 strict validation, keepsake/share round-trip, and 12-language brush copy.
 - **`tests/atelier-engine.test.ts`**: Core 3D clay & heritage guards (including zero-legacy-name guard).
 
 ## 3. Live WebGL Smoke Check (When Visual / 3D / Layout Changes Land)
@@ -39,13 +40,13 @@ npm run dev
 # Verify desktop (1280x800) & mobile (390x844) in headless Chromium:
 # - Zero console errors or uncaught page errors
 # - Three.js WebGL canvas renders active 3D clay figurine with soft shadows
-# - Interactive controls (Codex, Shop, Language Switcher, Keepsake save/reopen) respond cleanly
+# - Interactive controls (Codex, Shop, Language Switcher, Keepsake save/reopen, Sculpt Brushes) respond cleanly
 ```
 
-## 4. Evidence-Gated Reporting
+## 4. Evidence-Gated Reporting & Cloudflare Pages Deployment
 
 Each landed milestone records:
 1. Exact `main` commit SHA
-2. Local `npm test`, `npm run lint`, and `npm run build` pass counts
+2. Local `npm test` (89/89), `npx tsc --noEmit`, `npm run lint`, and `npm run build` pass counts
 3. GitHub Actions CI (`test-and-build`) `success` status
-4. Any browser-only or visual caveats that require local owner verification (never auto-deployed to production)
+4. Verified Cloudflare Pages deployment of static `out/` to `tohe-ulis` (`https://tohe-ulis.pages.dev`) with deployment ID and live HTTP/status check
