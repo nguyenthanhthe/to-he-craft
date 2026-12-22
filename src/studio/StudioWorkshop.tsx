@@ -22,6 +22,16 @@ import {
   type ClayPartChannel,
   type ClayPartColors,
 } from '@/game/engine/tohe3d/clayMaterials';
+import {
+  BRUSH_MAX_RADIUS,
+  BRUSH_MAX_STRENGTH,
+  BRUSH_MIN_RADIUS,
+  BRUSH_MIN_STRENGTH,
+  CLAY_BRUSH_TOOLS,
+  MAX_SCULPT_OPS,
+  type ClayBrushTool,
+  type ClaySculptOp,
+} from '@/game/engine/tohe3d/clayBrushEngine';
 import { CLAY_FACES, CULTURAL_ACCESSORIES, FOLK_BASES } from '@/atelier/data/atelierCatalog';
 import { createDefaultDna, MAX_GROOVES, type FigurineDNA, type PolitenessTier } from '@/atelier/engine/figurineDna';
 import { FOLK_PIGMENTS, type PigmentId } from '@/atelier/engine/pigmentRecipes';
@@ -42,6 +52,7 @@ import {
   updateTactileDrag,
 } from '@/game/audio/soundEngine';
 import { STUDIO_COPY, type StudioLang } from './copy';
+import { getSculptBrushCopy } from './sculptBrushCopy';
 import {
   getCodexUi,
   getStudioFestivalMeta,
@@ -145,6 +156,7 @@ export default function StudioWorkshop({
   onRemixSnapshot,
 }: Props) {
   const copy = STUDIO_COPY[lang];
+  const brushCopy = getSculptBrushCopy(lang);
   const codexUi = getCodexUi(lang);
   const challengeUi = getChallengeModeUi(lang);
   const [economy, setEconomy] = useState<StudioEconomyState>(() => loadStudioEconomy());
@@ -175,6 +187,14 @@ export default function StudioWorkshop({
   const [metrics, setMetrics] = useState(createInitialKneadMetrics);
   const [sculpt, setSculpt] = useState(() => createSculptChallenge(session.dna.baseId));
   const [carving, setCarving] = useState(false);
+  const [brushMode, setBrushMode] = useState(false);
+  const [brushTool, setBrushTool] = useState<ClayBrushTool>('push');
+  const [brushRadius, setBrushRadius] = useState(0.28);
+  const [brushStrength, setBrushStrength] = useState(0.08);
+  const [brushSymmetry, setBrushSymmetry] = useState(true);
+  const [sculptHistory, setSculptHistory] = useState<ClaySculptOp[][]>(() =>
+    initialSnapshot?.sculptOps?.length ? [initialSnapshot.sculptOps.slice(0, MAX_SCULPT_OPS)] : [],
+  );
   const [paintMode, setPaintMode] = useState(false);
   const [activePaintPigment, setActivePaintPigment] = useState<PigmentId>('gac');
   const [solidPrimary, setSolidPrimary] = useState(false);
@@ -299,6 +319,8 @@ export default function StudioWorkshop({
     setMetrics(createInitialKneadMetrics());
     setSculpt(createSculptChallenge(nextOrderSpec.targetBase));
     setCarving(false);
+    setBrushMode(false);
+    setSculptHistory([]);
     setPaintMode(false);
     setSolidPrimary(false);
     setGlaze(false);
@@ -357,6 +379,7 @@ export default function StudioWorkshop({
 
   function handleEquipBase(nextBase: StudioBaseId) {
     setStudioBaseId(nextBase);
+    setSculptHistory([]);
     if (isWorldBaseId(nextBase)) {
       const meta = getStudioFigurineMeta(nextBase);
       edit({ p1: meta.defaultP1, p2: meta.defaultP2, mix: 100, grooves: [] });
@@ -587,17 +610,35 @@ export default function StudioWorkshop({
   const activeAccId: StudioAccessoryId = free ? studioAccId : dna.accId;
   const activeBaseMeta = getStudioFigurineMeta(activeBaseId);
   const activeAccMeta = getStudioAccessoryMeta(activeAccId);
+  const sculptOps: ClaySculptOp[] = sculptHistory.flat().slice(-MAX_SCULPT_OPS);
+
+  function handleAddSculptOps(strokeOps: ClaySculptOp[]) {
+    if (strokeOps.length === 0) return;
+    setSculptHistory((prev) => {
+      const next = [...prev, strokeOps];
+      let total = next.reduce((acc, batch) => acc + batch.length, 0);
+      while (total > MAX_SCULPT_OPS && next.length > 1) {
+        const removed = next.shift();
+        total -= removed ? removed.length : 0;
+      }
+      if (total > MAX_SCULPT_OPS && next.length === 1) {
+        next[0] = next[0].slice(-MAX_SCULPT_OPS);
+      }
+      return next;
+    });
+  }
 
   function buildCurrentSnapshot(): StudioKeepsakeSnapshot {
     return {
       v: 1,
-      dna: { ...dna, lang },
+      dna: sculptOps.length > 0 ? { ...dna, v: 2, ops: sculptOps, lang } : { ...dna, lang },
       studioBaseId: activeBaseId,
       studioAccId: activeAccId,
       partColors: { ...partColors },
       glaze,
       light,
       activeFinish,
+      ...(sculptOps.length > 0 ? { sculptOps } : {}),
     };
   }
 
@@ -643,6 +684,8 @@ export default function StudioWorkshop({
     setLight(snap.light);
     setActiveFinish(snap.activeFinish);
     setCarving(false);
+    setBrushMode(false);
+    setSculptHistory(snap.sculptOps?.length ? [snap.sculptOps.slice(0, MAX_SCULPT_OPS)] : []);
     setPaintMode(false);
     setSolidPrimary(false);
     playGameSfx('sfx-clay-pop');
@@ -716,6 +759,7 @@ export default function StudioWorkshop({
               glaze={glaze}
               activeFinish={activeFinish}
               combActive={false}
+              sculptOps={sculptOps}
               sculptChallenge={null}
               onSculptStroke={() => {}}
               onKneadMetrics={() => {}}
@@ -853,7 +897,14 @@ export default function StudioWorkshop({
             activeFinish={activeFinish}
             swirlAngle={free && phase === 'style' ? swirlAngle : undefined}
             combActive={phase === 'style' && carving}
-            paintActive={phase === 'style' && paintMode && !carving}
+            brushActive={free && phase === 'style' && brushMode && !carving && !paintMode}
+            brushTool={brushTool}
+            brushRadius={brushRadius}
+            brushStrength={brushStrength}
+            brushSymmetry={brushSymmetry}
+            sculptOps={sculptOps}
+            onAddSculptOps={handleAddSculptOps}
+            paintActive={phase === 'style' && paintMode && !carving && !brushMode}
             paintSwatchHex={FOLK_PIGMENTS.find((p) => p.id === activePaintPigment)?.hex}
             solidPrimary={solidPrimary}
             onPickClayChannel={(channel) => {
@@ -1123,13 +1174,32 @@ export default function StudioWorkshop({
                   onChange={(e) => edit({ squash: e.target.valueAsNumber })} />
               </label>
               <div className="stitch-row">
+                {free && (
+                  <button
+                    type="button"
+                    aria-pressed={brushMode}
+                    onClick={() => {
+                      const nextBrush = !brushMode;
+                      setBrushMode(nextBrush);
+                      if (nextBrush) {
+                        setCarving(false);
+                        setPaintMode(false);
+                      }
+                    }}
+                  >
+                    {brushMode ? brushCopy.toggleOff : brushCopy.toggleOn}
+                  </button>
+                )}
                 <button
                   type="button"
                   aria-pressed={paintMode}
                   onClick={() => {
                     const nextPaint = !paintMode;
                     setPaintMode(nextPaint);
-                    if (nextPaint) setCarving(false);
+                    if (nextPaint) {
+                      setCarving(false);
+                      setBrushMode(false);
+                    }
                   }}
                 >
                   {paintMode ? copy.rotate : copy.paint}
@@ -1140,7 +1210,10 @@ export default function StudioWorkshop({
                   onClick={() => {
                     const nextCarving = !carving;
                     setCarving(nextCarving);
-                    if (nextCarving) setPaintMode(false);
+                    if (nextCarving) {
+                      setPaintMode(false);
+                      setBrushMode(false);
+                    }
                   }}
                 >
                   {carving ? copy.rotate : copy.carve}
@@ -1157,12 +1230,81 @@ export default function StudioWorkshop({
                   {copy.glaze}
                 </button>
               </div>
+              {free && brushMode && (
+                <div className="stitch-part-palette" aria-label={brushCopy.panelTitle}>
+                  <div className="stitch-part-palette-head">
+                    <span>{brushCopy.panelTitle}</span>
+                    <button
+                      type="button"
+                      className="stitch-link-btn"
+                      aria-pressed={brushSymmetry}
+                      onClick={() => setBrushSymmetry((v) => !v)}
+                    >
+                      {brushSymmetry ? brushCopy.symmetryOn : brushCopy.symmetryOff}
+                    </button>
+                  </div>
+                  <div className="stitch-part-tabs" role="group" aria-label={brushCopy.panelTitle}>
+                    {CLAY_BRUSH_TOOLS.map((tool) => (
+                      <button
+                        key={tool}
+                        type="button"
+                        aria-pressed={brushTool === tool}
+                        onClick={() => setBrushTool(tool)}
+                      >
+                        {brushCopy.tools[tool]}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="stitch-row">
+                    <label>
+                      {brushCopy.sizeLabel} ({Math.round(brushRadius * 100)}%)
+                      <input
+                        type="range"
+                        min={BRUSH_MIN_RADIUS}
+                        max={BRUSH_MAX_RADIUS}
+                        step="0.02"
+                        value={brushRadius}
+                        onChange={(e) => setBrushRadius(e.target.valueAsNumber)}
+                      />
+                    </label>
+                    <label>
+                      {brushCopy.strengthLabel} ({Math.round((brushStrength / BRUSH_MAX_STRENGTH) * 100)}%)
+                      <input
+                        type="range"
+                        min={BRUSH_MIN_STRENGTH}
+                        max={BRUSH_MAX_STRENGTH}
+                        step="0.01"
+                        value={brushStrength}
+                        onChange={(e) => setBrushStrength(e.target.valueAsNumber)}
+                      />
+                    </label>
+                  </div>
+                  {sculptHistory.length > 0 && (
+                    <div className="stitch-row">
+                      <button
+                        type="button"
+                        onClick={() => setSculptHistory((prev) => prev.slice(0, -1))}
+                      >
+                        {brushCopy.undoStroke}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setSculptHistory([])}
+                      >
+                        {brushCopy.resetSculpt}
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
               <p>
                 {carving
                   ? copy.carveHint(dna.grooves.length, MAX_GROOVES)
-                  : paintMode
-                    ? copy.paintHint
-                    : copy.rotateHint}
+                  : free && brushMode
+                    ? brushCopy.hint(sculptOps.length, MAX_SCULPT_OPS)
+                    : paintMode
+                      ? copy.paintHint
+                      : copy.rotateHint}
               </p>
               {dna.grooves.length > 0 && (
                 <button type="button" onClick={() => setSession((s) => editCraftGrooves(s, { type: 'undo' }))}>
