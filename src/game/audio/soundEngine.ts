@@ -126,17 +126,20 @@ function getAudioContext(): AudioContext | null {
 function unlockContextSync(): AudioContext | null {
   const ctx = getAudioContext();
   if (!ctx) return null;
-  if (ctx.state === 'suspended') {
+  const state = ctx.state as string;
+  if (state === 'suspended' || state === 'interrupted') {
     void ctx.resume().catch(() => {});
   }
-  if (!contextPrimed) {
-    contextPrimed = true;
+  if (!contextPrimed || state !== 'running') {
     try {
       const silent = ctx.createBuffer(1, 1, 22050);
       const src = ctx.createBufferSource();
       src.buffer = silent;
       src.connect(ctx.destination);
       src.start(0);
+      if ((ctx.state as string) === 'running') {
+        contextPrimed = true;
+      }
     } catch {}
   }
   return ctx;
@@ -510,10 +513,73 @@ function duckBgmGain(): void {
   duckTimer = window.setTimeout(restoreBgmGain, 3200);
 }
 
+let gestureListenersBound = false;
+const UNLOCK_EVENTS = ['touchstart', 'touchend', 'pointerdown', 'click', 'keydown'] as const;
+
+function isContextResumable(ctx: AudioContext): boolean {
+  const state = ctx.state as string;
+  return state === 'suspended' || state === 'interrupted';
+}
+
+function unbindGestureUnlockListeners(): void {
+  if (!gestureListenersBound || typeof window === 'undefined') return;
+  gestureListenersBound = false;
+  if (typeof window.removeEventListener === 'function') {
+    for (const evt of UNLOCK_EVENTS) {
+      window.removeEventListener(evt, handleFirstUserGesture, true);
+    }
+  }
+}
+
+function handleFirstUserGesture(): void {
+  if (muted) {
+    unbindGestureUnlockListeners();
+    return;
+  }
+  unlockAndStartBgm();
+  if (audioCtx && (audioCtx.state as string) === 'running' && (!bgmWanted || bgmPlaying || bgmLoading)) {
+    unbindGestureUnlockListeners();
+  }
+}
+
+/**
+ * Bind capture-phase global gesture listeners so the very first tap, touch,
+ * click, or keypress anywhere in the app unlocks iOS Safari / Android Chrome
+ * Web Audio and starts BGM reliably. Listeners stay armed until AudioContext
+ * actually reaches `running`.
+ */
+export function ensureMobileAudioUnlock(): void {
+  if (typeof window === 'undefined' || gestureListenersBound) return;
+  if (typeof window.addEventListener !== 'function') return;
+  gestureListenersBound = true;
+  for (const evt of UNLOCK_EVENTS) {
+    window.addEventListener(evt, handleFirstUserGesture, { capture: true, passive: true });
+  }
+}
+
+function startHowlerBgmFallback(): void {
+  if (muted || !bgmWanted) return;
+  try {
+    if (!bgmHowlFallback) {
+      bgmHowlFallback = new Howl({
+        src: [BGM_URL],
+        loop: true,
+        volume: BGM_BASE_VOL,
+        html5: true,
+      });
+    }
+    if (!bgmHowlFallback.playing()) {
+      bgmHowlFallback.play();
+      bgmPlaying = true;
+    }
+  } catch {}
+}
+
 function startBgmBuffer(): void {
   const ctx = getAudioContext();
   if (!ctx || !bgmGain || !bgmBuffer || muted || !bgmWanted) return;
   if (bgmSource) return;
+  if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
   try {
     const src = ctx.createBufferSource();
     src.buffer = bgmBuffer;
@@ -531,6 +597,43 @@ function startBgmBuffer(): void {
   }
 }
 
+function pauseForBackground(): void {
+  stopTactileVoiceImmediate();
+  stopActiveVoice();
+  if (audioCtx && (audioCtx.state as string) === 'running') {
+    void audioCtx.suspend().catch(() => {});
+  }
+  if (bgmHowlFallback) {
+    try {
+      bgmHowlFallback.pause();
+    } catch {}
+  }
+}
+
+function resumeFromForeground(): void {
+  if (muted || !bgmWanted) return;
+  if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+  if (audioCtx && isContextResumable(audioCtx)) {
+    void audioCtx
+      .resume()
+      .then(() => {
+        if (!muted && bgmWanted && !bgmSource && bgmBuffer) {
+          startBgmBuffer();
+        }
+      })
+      .catch(() => {
+        // iOS Safari may require a fresh tap after returning from background
+        ensureMobileAudioUnlock();
+      });
+  } else if (bgmPlaying && !bgmSource && bgmBuffer) {
+    startBgmBuffer();
+  } else if (bgmPlaying && bgmHowlFallback && !bgmHowlFallback.playing()) {
+    try {
+      bgmHowlFallback.play();
+    } catch {}
+  }
+}
+
 export function hydrateGameAudioPrefs(): { muted: boolean; bgm: boolean } {
   if (typeof window === 'undefined') return { muted: false, bgm: true };
   if (!hydrated) {
@@ -545,27 +648,23 @@ export function hydrateGameAudioPrefs(): { muted: boolean; bgm: boolean } {
     }
     Howler.mute(muted);
 
-    document.addEventListener('visibilitychange', () => {
-      if (document.visibilityState === 'hidden') {
-        stopTactileVoiceImmediate();
-        stopActiveVoice();
-        if (audioCtx && audioCtx.state === 'running') {
-          void audioCtx.suspend().catch(() => {});
+    if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+      document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'hidden') {
+          pauseForBackground();
+        } else {
+          resumeFromForeground();
         }
-        if (bgmHowlFallback) {
-          try {
-            bgmHowlFallback.pause();
-          } catch {}
-        }
-      } else if (!muted && bgmWanted && bgmPlaying) {
-        if (audioCtx && audioCtx.state === 'suspended') {
-          void audioCtx.resume().catch(() => {});
-        }
-        if (!bgmSource && bgmBuffer) {
-          startBgmBuffer();
-        }
-      }
-    });
+      });
+    }
+    if (typeof window.addEventListener === 'function') {
+      window.addEventListener('pagehide', pauseForBackground);
+      window.addEventListener('pageshow', resumeFromForeground);
+      window.addEventListener('focus', resumeFromForeground);
+    }
+    if (!muted && bgmWanted) {
+      ensureMobileAudioUnlock();
+    }
   }
   return { muted, bgm: bgmWanted };
 }
@@ -589,38 +688,70 @@ export function unlockAndStartBgm(): void {
   if (muted || !bgmWanted) return;
 
   if (!ctx) {
-    // Fallback to Howler only on environments without Web Audio API
-    if (!bgmHowlFallback) {
-      bgmHowlFallback = new Howl({
-        src: [BGM_URL],
-        loop: true,
-        volume: BGM_BASE_VOL,
-        html5: true,
-      });
+    startHowlerBgmFallback();
+    return;
+  }
+
+  const startWhenRunning = () => {
+    if (muted || !bgmWanted) return;
+    if (bgmSource) return;
+    if (bgmBuffer) {
+      startBgmBuffer();
+      return;
     }
-    if (!bgmHowlFallback.playing()) {
-      bgmHowlFallback.play();
-      bgmPlaying = true;
+    if (bgmLoading) return;
+    bgmLoading = true;
+    void loadAudioBuffer(BGM_URL).then((buf) => {
+      bgmLoading = false;
+      if (buf) {
+        bgmBuffer = buf;
+        if (!muted && bgmWanted && (typeof document === 'undefined' || document.visibilityState !== 'hidden')) {
+          if (isContextResumable(ctx)) {
+            void ctx
+              .resume()
+              .then(() => startBgmBuffer())
+              .catch(() => ensureMobileAudioUnlock());
+          } else {
+            startBgmBuffer();
+          }
+        }
+      } else if (!muted && bgmWanted) {
+        startHowlerBgmFallback();
+      }
+    });
+  };
+
+  if (isContextResumable(ctx)) {
+    void ctx
+      .resume()
+      .then(() => {
+        if ((ctx.state as string) === 'running') {
+          contextPrimed = true;
+          startWhenRunning();
+        } else {
+          ensureMobileAudioUnlock();
+        }
+      })
+      .catch(() => {
+        ensureMobileAudioUnlock();
+      });
+    // Kick off BGM fetch/decode in parallel so it is ready immediately on resume
+    if (!bgmBuffer && !bgmLoading) {
+      bgmLoading = true;
+      void loadAudioBuffer(BGM_URL).then((buf) => {
+        bgmLoading = false;
+        if (buf) {
+          bgmBuffer = buf;
+          if ((ctx.state as string) === 'running' && !muted && bgmWanted) {
+            startBgmBuffer();
+          }
+        }
+      });
     }
     return;
   }
 
-  if (bgmSource) return;
-  if (bgmBuffer) {
-    startBgmBuffer();
-    return;
-  }
-  if (bgmLoading) return;
-  bgmLoading = true;
-  void loadAudioBuffer(BGM_URL).then((buf) => {
-    bgmLoading = false;
-    if (buf) {
-      bgmBuffer = buf;
-      if (!muted && bgmWanted && document.visibilityState !== 'hidden') {
-        startBgmBuffer();
-      }
-    }
-  });
+  startWhenRunning();
 }
 
 export function stopAllGameAudio(): void {
@@ -632,6 +763,25 @@ export function stopAllGameAudio(): void {
   stopActiveVoice();
   stopBgmNodes();
   bgmPlaying = false;
+}
+
+/** Reset module-level audio singletons (for isolated unit tests). */
+export function resetGameAudioForTest(): void {
+  stopAllGameAudio();
+  unbindGestureUnlockListeners();
+  audioCtx = null;
+  contextPrimed = false;
+  masterGain = null;
+  bgmGain = null;
+  voiceGain = null;
+  sfxGain = null;
+  bgmBuffer = null;
+  bgmLoading = false;
+  bgmHowlFallback = null;
+  pinkNoiseBufferCache = null;
+  hydrated = false;
+  muted = false;
+  bgmWanted = true;
 }
 
 /**

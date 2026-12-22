@@ -10,10 +10,15 @@ import {
   type HapticPatternName,
 } from '@/game/audio/haptics';
 import {
+  ensureMobileAudioUnlock,
+  getGameAudioState,
+  resetGameAudioForTest,
+  setGameBgmEnabled,
   setGameMuted,
   startTactileDrag,
   stopAllGameAudio,
   stopTactileDrag,
+  unlockAndStartBgm,
   updateTactileDrag,
 } from '@/game/audio/soundEngine';
 
@@ -405,6 +410,72 @@ test('tactile friction synth: start/update/stop lifecycle, idle decay, and mute/
     assert.equal(hiddenFilter.disconnected, true);
   } finally {
     stopAllGameAudio();
+    restoreDoc();
+    restoreWin();
+  }
+});
+
+test('mobile BGM unlock: resumes interrupted/suspended AudioContext on gesture and respects mute/BGM toggle', async () => {
+  const winListeners = new Map<string, Set<() => void>>();
+  let resumeCalls = 0;
+  const mockCtx = new MockAudioContext();
+  (mockCtx as unknown as { state: string }).state = 'interrupted';
+  const origResume = mockCtx.resume.bind(mockCtx);
+  mockCtx.resume = async () => {
+    resumeCalls += 1;
+    await origResume();
+  };
+
+  const storage = new Map<string, string>();
+  const mockDoc = {
+    visibilityState: 'visible' as DocumentVisibilityState,
+    addEventListener: () => {},
+    removeEventListener: () => {},
+  };
+  const mockWin = {
+    AudioContext: function MockCtor() {
+      return mockCtx;
+    },
+    localStorage: {
+      getItem: (k: string) => storage.get(k) ?? null,
+      setItem: (k: string, v: string) => storage.set(k, v),
+    },
+    addEventListener: (type: string, fn: () => void) => {
+      const set = winListeners.get(type) ?? new Set();
+      set.add(fn);
+      winListeners.set(type, set);
+    },
+    removeEventListener: (type: string, fn: () => void) => {
+      winListeners.get(type)?.delete(fn);
+    },
+    setTimeout,
+    clearTimeout,
+  };
+
+  const restoreWin = setGlobalProp('window', mockWin);
+  const restoreDoc = setGlobalProp('document', mockDoc);
+  try {
+    resetGameAudioForTest();
+    setGameMuted(false, true);
+    setGameBgmEnabled(true);
+    ensureMobileAudioUnlock();
+
+    assert.ok((winListeners.get('touchstart')?.size ?? 0) >= 1, 'touchstart capture listener should be armed');
+    assert.ok((winListeners.get('pointerdown')?.size ?? 0) >= 1, 'pointerdown capture listener should be armed');
+
+    // Simulate user tap unlocking iOS interrupted AudioContext
+    unlockAndStartBgm();
+    await sleep(10);
+    assert.equal(mockCtx.state, 'running', 'interrupted context should resume to running');
+    assert.ok(resumeCalls >= 1);
+
+    // Toggle BGM off/on cleanly updates state
+    setGameBgmEnabled(false);
+    assert.equal(getGameAudioState().bgm, false);
+    setGameBgmEnabled(true);
+    assert.equal(getGameAudioState().bgm, true);
+  } finally {
+    resetGameAudioForTest();
     restoreDoc();
     restoreWin();
   }

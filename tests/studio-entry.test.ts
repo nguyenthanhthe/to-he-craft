@@ -399,7 +399,8 @@ function allCopyStrings(copy: StudioCopy): string[] {
   return [
     copy.title, copy.studioBadge, copy.tagline, copy.languageLabel,
     copy.challenge, copy.challengeDesc, copy.free, copy.freeDesc,
-    copy.skipFilm, copy.loadingWorkshop, copy.backToModes, copy.timerLabel,
+    copy.skipFilm, copy.soundOn, copy.soundOff, copy.soundOnShort, copy.soundOffShort,
+    copy.loadingWorkshop, copy.backToModes, copy.timerLabel,
     copy.briefingTitle, copy.briefingInstructions(parts), copy.briefingDuration(60),
     copy.ready, copy.deliveredTitle, copy.expiredTitle, copy.stars(3),
     copy.perfectMatch, copy.partialMatch('Recipe', 'Blend'), copy.tryAgain,
@@ -508,4 +509,15 @@ test('stitch delivery: fixed-name derivatives are revalidated instead of immutab
   const stitch = headers.match(/^\/stitch\/\*\r?\n[ \t]+Cache-Control:([^\r\n]+)/m)?.[1];
   assert.ok(stitch?.includes('max-age=0') && stitch.includes('must-revalidate'));
   assert.ok(!stitch?.includes('immutable'));
+});
+
+test('studio motion & audio: CraftFilm uses AnimatePresence with hydration-safe reduced motion and unlocks BGM', () => {
+  const film = fs.readFileSync(path.join(repoRoot, 'src', 'studio', 'CraftFilm.tsx'), 'utf8');
+  assert.ok(film.includes('AnimatePresence'));
+  assert.ok(film.includes('useReducedMotion'));
+  assert.ok(film.includes('unlockAndStartBgm'));
+
+  const workshop = fs.readFileSync(path.join(repoRoot, 'src', 'studio', 'StudioWorkshop.tsx'), 'utf8');
+  assert.equal(workshop.includes('sounds={null}'), false, 'StudioWorkshop must wire real sound engine callbacks');
+  assert.ok(workshop.includes('StudioAudioToggle'));
 });
