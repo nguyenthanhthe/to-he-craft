@@ -77,8 +77,12 @@ test('clay shader: all 10 mascots and clay accessories carry valid aThickness at
         assert.ok(accClayCount >= 1, `accessory:${accId} should have at least 1 clay mesh`);
       }
 
-      const grooves = buildCarvedGrooves3D([[40, 60, 180, 160]], built.sockets, mats);
-      assert.ok(grooves.children.length > 0, `carved grooves should build for ${baseId}`);
+      const grooves = buildCarvedGrooves3D([[40, 60, 180, 160]], built.group);
+      assert.ok(
+        grooves.totalHits > 0 && grooves.carvedVertices > 0,
+        `carved grooves should indent ${baseId}`,
+      );
+      assertAllClayMeshesHaveValidThickness(built.group, `mascot-carved:${baseId}`);
     }
 
     const skewer = buildBambooSkewerAndWhistle(mats);

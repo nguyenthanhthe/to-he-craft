@@ -30,6 +30,8 @@ export type GameSfxId =
   | 'sfx-coin-chime'
   | 'sfx-fever-up';
 
+export type TactileSurfaceMode = 'knead' | 'sculpt' | 'carve';
+
 const BGM_URL = '/audio/sfx/bgm-folk-stall.mp3';
 const MUTE_KEY = 'tohe_v4_muted';
 const BGM_KEY = 'tohe_v4_bgm';
@@ -56,6 +58,29 @@ let bgmHowlFallback: Howl | null = null;
 let activeVoiceSource: AudioBufferSourceNode | null = null;
 let voiceSeq = 0;
 let duckTimer: number | null = null;
+
+interface TactileVoiceNodes {
+  mode: TactileSurfaceMode;
+  ctx: AudioContext;
+  noiseSource: AudioBufferSourceNode;
+  filter: BiquadFilterNode;
+  noiseGain: GainNode;
+  bodyOsc: OscillatorNode;
+  bodyGain: GainNode;
+  voiceGain: GainNode;
+  idleTimer: ReturnType<typeof setTimeout> | null;
+  stopTimer: ReturnType<typeof setTimeout> | null;
+  stopped: boolean;
+}
+
+const TACTILE_IDLE_DEBOUNCE_MS = 45;
+const TACTILE_IDLE_RAMP_SEC = 0.065;
+const TACTILE_STOP_RAMP_SEC = 0.045;
+const TACTILE_DISCONNECT_MS = 65;
+
+let pinkNoiseBufferCache: AudioBuffer | null = null;
+let activeTactileVoice: TactileVoiceNodes | null = null;
+const fadingTactileVoices = new Set<TactileVoiceNodes>();
 
 const bufferCache = new Map<string, AudioBuffer>();
 const inflightLoads = new Map<string, Promise<AudioBuffer | null>>();
@@ -171,6 +196,269 @@ function playHtmlVoiceFallback(url: string): void {
   }
 }
 
+function getPinkNoiseBuffer(ctx: AudioContext): AudioBuffer {
+  if (pinkNoiseBufferCache && pinkNoiseBufferCache.sampleRate === ctx.sampleRate) {
+    return pinkNoiseBufferCache;
+  }
+  const length = Math.max(1, Math.floor(ctx.sampleRate * 1.5));
+  const buffer = ctx.createBuffer(1, length, ctx.sampleRate);
+  const data = buffer.getChannelData(0);
+  // Warm pink-tinted noise (soft organic clay & wooden transient texture, never harsh static)
+  let last = 0;
+  for (let i = 0; i < length; i += 1) {
+    const white = Math.random() * 2 - 1;
+    last = (last + 0.08 * white) / 1.08;
+    data[i] = Math.max(-1, Math.min(1, last * 3.2));
+  }
+  pinkNoiseBufferCache = buffer;
+  return buffer;
+}
+
+function clamp01(value: number): number {
+  if (!Number.isFinite(value)) return 0;
+  return Math.max(0, Math.min(1, value));
+}
+
+function disconnectTactileVoice(voice: TactileVoiceNodes): void {
+  if (voice.idleTimer !== null) {
+    clearTimeout(voice.idleTimer);
+    voice.idleTimer = null;
+  }
+  if (voice.stopTimer !== null) {
+    clearTimeout(voice.stopTimer);
+    voice.stopTimer = null;
+  }
+  if (!voice.stopped) {
+    voice.stopped = true;
+    try {
+      voice.noiseSource.stop();
+    } catch {}
+    try {
+      voice.bodyOsc.stop();
+    } catch {}
+  }
+  try {
+    voice.noiseSource.disconnect();
+  } catch {}
+  try {
+    voice.filter.disconnect();
+  } catch {}
+  try {
+    voice.noiseGain.disconnect();
+  } catch {}
+  try {
+    voice.bodyOsc.disconnect();
+  } catch {}
+  try {
+    voice.bodyGain.disconnect();
+  } catch {}
+  try {
+    voice.voiceGain.disconnect();
+  } catch {}
+  fadingTactileVoices.delete(voice);
+}
+
+function stopTactileVoiceImmediate(): void {
+  if (activeTactileVoice) {
+    const voice = activeTactileVoice;
+    activeTactileVoice = null;
+    try {
+      const now = voice.ctx.currentTime;
+      voice.voiceGain.gain.cancelScheduledValues(now);
+      voice.voiceGain.gain.setValueAtTime(0.0001, now);
+    } catch {}
+    disconnectTactileVoice(voice);
+  }
+  for (const fading of [...fadingTactileVoices]) {
+    try {
+      const now = fading.ctx.currentTime;
+      fading.voiceGain.gain.cancelScheduledValues(now);
+      fading.voiceGain.gain.setValueAtTime(0.0001, now);
+    } catch {}
+    disconnectTactileVoice(fading);
+  }
+}
+
+function scheduleTactileIdleDecay(voice: TactileVoiceNodes): void {
+  if (voice.idleTimer !== null) {
+    clearTimeout(voice.idleTimer);
+    voice.idleTimer = null;
+  }
+  voice.idleTimer = setTimeout(() => {
+    voice.idleTimer = null;
+    if (activeTactileVoice !== voice || voice.stopped) return;
+    try {
+      const now = voice.ctx.currentTime;
+      voice.voiceGain.gain.cancelScheduledValues(now);
+      voice.voiceGain.gain.setValueAtTime(Math.max(0.0001, voice.voiceGain.gain.value), now);
+      voice.voiceGain.gain.linearRampToValueAtTime(0.0001, now + TACTILE_IDLE_RAMP_SEC);
+    } catch {}
+  }, TACTILE_IDLE_DEBOUNCE_MS);
+}
+
+function applyTactileParameters(
+  voice: TactileVoiceNodes,
+  speed01: number,
+  progress01: number,
+): void {
+  const s = clamp01(speed01);
+  const p = clamp01(progress01);
+  const now = voice.ctx.currentTime;
+  const tc = 0.025;
+
+  if (voice.mode === 'knead') {
+    const cutoff = 220 + s * 460 + p * 110;
+    const bodyHz = 115 + s * 95 + p * 45;
+    const nLevel = s > 0.001 ? 0.03 + s * 0.21 + p * 0.03 : 0.0001;
+    const bLevel = s > 0.001 ? 0.015 + s * 0.06 : 0.0001;
+    voice.filter.frequency.setTargetAtTime(cutoff, now, tc);
+    voice.filter.Q.setTargetAtTime(1.8 + p * 0.35, now, tc);
+    voice.noiseGain.gain.setTargetAtTime(nLevel, now, tc);
+    voice.bodyOsc.frequency.setTargetAtTime(bodyHz, now, tc);
+    voice.bodyGain.gain.setTargetAtTime(bLevel, now, tc);
+  } else if (voice.mode === 'sculpt') {
+    const cutoff = 300 + s * 540 + p * 180;
+    const bodyHz = 150 + s * 110 + p * 90;
+    const nLevel = s > 0.001 ? 0.025 + s * 0.175 : 0.0001;
+    const bLevel = s > 0.001 ? 0.012 + s * 0.053 + p * 0.015 : 0.0001;
+    voice.filter.frequency.setTargetAtTime(cutoff, now, tc);
+    voice.filter.Q.setTargetAtTime(2.4 + p * 0.5, now, tc);
+    voice.noiseGain.gain.setTargetAtTime(nLevel, now, tc);
+    voice.bodyOsc.frequency.setTargetAtTime(bodyHz, now, tc);
+    voice.bodyGain.gain.setTargetAtTime(bLevel, now, tc);
+  } else {
+    // 'carve': high-Q bamboo comb scrape + subtle wooden resonant layer
+    const cutoff = 1150 + s * 1350 + p * 200;
+    const woodHz = 420 + s * 320 + p * 80;
+    const nLevel = s > 0.001 ? 0.025 + s * 0.195 : 0.0001;
+    const bLevel = s > 0.001 ? 0.01 + s * 0.035 : 0.0001;
+    voice.filter.frequency.setTargetAtTime(cutoff, now, tc);
+    voice.filter.Q.setTargetAtTime(7.5 + s * 2.0, now, tc);
+    voice.noiseGain.gain.setTargetAtTime(nLevel, now, tc);
+    voice.bodyOsc.frequency.setTargetAtTime(woodHz, now, tc);
+    voice.bodyGain.gain.setTargetAtTime(bLevel, now, tc);
+  }
+
+  voice.voiceGain.gain.cancelScheduledValues(now);
+  voice.voiceGain.gain.setTargetAtTime(s > 0.001 ? 1.0 : 0.0001, now, 0.02);
+}
+
+/**
+ * Start a continuous velocity-modulated tactile friction voice routed through `sfxGain`.
+ */
+export function startTactileDrag(mode: TactileSurfaceMode): void {
+  if (typeof window === 'undefined') return;
+  hydrateGameAudioPrefs();
+  if (muted) return;
+  if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+
+  const ctx = unlockContextSync();
+  if (!ctx || !sfxGain) return;
+
+  if (activeTactileVoice) {
+    stopTactileVoiceImmediate();
+  }
+
+  try {
+    const now = ctx.currentTime;
+    const noiseSource = ctx.createBufferSource();
+    noiseSource.buffer = getPinkNoiseBuffer(ctx);
+    noiseSource.loop = true;
+
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.setValueAtTime(mode === 'carve' ? 1150 : mode === 'sculpt' ? 300 : 220, now);
+    filter.Q.setValueAtTime(mode === 'carve' ? 7.5 : mode === 'sculpt' ? 2.4 : 1.8, now);
+
+    const noiseGain = ctx.createGain();
+    noiseGain.gain.setValueAtTime(0.0001, now);
+
+    const bodyOsc = ctx.createOscillator();
+    bodyOsc.type = mode === 'carve' ? 'triangle' : 'sine';
+    bodyOsc.frequency.setValueAtTime(mode === 'carve' ? 420 : mode === 'sculpt' ? 150 : 115, now);
+
+    const bodyGain = ctx.createGain();
+    bodyGain.gain.setValueAtTime(0.0001, now);
+
+    const voiceGain = ctx.createGain();
+    voiceGain.gain.setValueAtTime(0.0001, now);
+
+    noiseSource.connect(filter);
+    filter.connect(noiseGain);
+    noiseGain.connect(voiceGain);
+
+    bodyOsc.connect(bodyGain);
+    bodyGain.connect(voiceGain);
+
+    voiceGain.connect(sfxGain);
+
+    noiseSource.start(now);
+    bodyOsc.start(now);
+
+    const voice: TactileVoiceNodes = {
+      mode,
+      ctx,
+      noiseSource,
+      filter,
+      noiseGain,
+      bodyOsc,
+      bodyGain,
+      voiceGain,
+      idleTimer: null,
+      stopTimer: null,
+      stopped: false,
+    };
+    activeTactileVoice = voice;
+    scheduleTactileIdleDecay(voice);
+  } catch {
+    activeTactileVoice = null;
+  }
+}
+
+/**
+ * Smoothly modulate the active tactile friction voice from normalized pointer speed and progress.
+ */
+export function updateTactileDrag(speed01: number, progress01 = 0): void {
+  if (muted || !activeTactileVoice || activeTactileVoice.stopped) return;
+  try {
+    applyTactileParameters(activeTactileVoice, speed01, progress01);
+    scheduleTactileIdleDecay(activeTactileVoice);
+  } catch {}
+}
+
+/**
+ * Smoothly fade out, stop, and disconnect the active continuous tactile voice within 100ms.
+ */
+export function stopTactileDrag(): void {
+  const voice = activeTactileVoice;
+  if (!voice) return;
+  activeTactileVoice = null;
+
+  if (voice.idleTimer !== null) {
+    clearTimeout(voice.idleTimer);
+    voice.idleTimer = null;
+  }
+
+  fadingTactileVoices.add(voice);
+  try {
+    const now = voice.ctx.currentTime;
+    voice.voiceGain.gain.cancelScheduledValues(now);
+    voice.voiceGain.gain.setValueAtTime(Math.max(0.0001, voice.voiceGain.gain.value), now);
+    voice.voiceGain.gain.linearRampToValueAtTime(0.0001, now + TACTILE_STOP_RAMP_SEC);
+    const stopAt = now + TACTILE_STOP_RAMP_SEC + 0.01;
+    voice.noiseSource.stop(stopAt);
+    voice.bodyOsc.stop(stopAt);
+    voice.stopped = true;
+  } catch {
+    disconnectTactileVoice(voice);
+    return;
+  }
+
+  voice.stopTimer = setTimeout(() => {
+    disconnectTactileVoice(voice);
+  }, TACTILE_DISCONNECT_MS);
+}
+
 function stopActiveVoice(): void {
   voiceSeq += 1;
   if (activeVoiceSource) {
@@ -259,6 +547,7 @@ export function hydrateGameAudioPrefs(): { muted: boolean; bgm: boolean } {
 
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState === 'hidden') {
+        stopTactileVoiceImmediate();
         stopActiveVoice();
         if (audioCtx && audioCtx.state === 'running') {
           void audioCtx.suspend().catch(() => {});
@@ -339,6 +628,7 @@ export function stopAllGameAudio(): void {
     window.clearTimeout(duckTimer);
     duckTimer = null;
   }
+  stopTactileVoiceImmediate();
   stopActiveVoice();
   stopBgmNodes();
   bgmPlaying = false;
@@ -362,6 +652,7 @@ export function setGameMuted(nextMuted: boolean, persist = true): void {
     masterGain.gain.setValueAtTime(muted ? 0 : 1, now);
   }
   if (muted) {
+    stopTactileVoiceImmediate();
     stopActiveVoice();
     stopBgmNodes();
     bgmPlaying = false;
