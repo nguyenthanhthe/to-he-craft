@@ -62,7 +62,7 @@ function sampleSnapshot(): StudioKeepsakeSnapshot {
     }),
     studioBaseId: 'maneki',
     studioAccId: 'kabuto',
-    partColors: { primary: 'gac', accent: 'hoe' },
+    partColors: { primary: 'gac', accent: 'hoe', cream: 'rice', blush: 'gac', navy: 'cham', charcoal: 'nhonoi' },
     glaze: true,
     light: 'lantern',
     activeFinish: 'festival_gold',

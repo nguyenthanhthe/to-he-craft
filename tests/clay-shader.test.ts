@@ -9,9 +9,11 @@ import {
 } from '@/atelier/engine/figurineDna';
 import { mixPigments } from '@/atelier/engine/pigmentRecipes';
 import {
+  CLAY_PART_CHANNELS,
   createClayMaterials,
   createDoughClayMaterial,
   getContactShadowTexture,
+  isClayPartChannel,
   syncClayMaterials,
   syncDoughClayMaterial,
 } from '@/game/engine/tohe3d/clayMaterials';
@@ -22,7 +24,12 @@ import {
   saveStudioKeepsake,
 } from '@/studio/studioKeepsakes';
 import { getClayFinishProfile, isClayShaderMaterial } from '@/game/engine/tohe3d/clayShader';
-import { projectCanvasToCanonicalUv } from '@/game/engine/tohe3d/surfaceCursorMath';
+import {
+  projectCanvasToCanonicalUv,
+  resolveBenchCursorClass,
+  shouldPerformSurfaceRaycast,
+} from '@/game/engine/tohe3d/surfaceCursorMath';
+import { serializePartColorsKey } from '@/game/engine/tohe3d/ToHe3DScene';
 import {
   initDoughThickness,
   updateDoughThickness,
@@ -407,4 +414,73 @@ test('comb carving UV projection: compensates for camera zoom and clamps cleanly
   const clampedHigh = projectCanvasToCanonicalUv(5000, 5000, width, height, 0.5);
   assert.deepEqual(clampedLow, { u: 0, v: 0 });
   assert.deepEqual(clampedHigh, { u: 1, v: 1 });
+});
+
+test('direct 3D part painting: all 8 clay channels carry userData.clayChannel, support overrides, and preserve marbling unless solidPrimary is set', () => {
+  assert.equal(CLAY_PART_CHANNELS.length, 8);
+  assert.equal(isClayPartChannel('cream'), true);
+  assert.equal(isClayPartChannel('blush'), true);
+  assert.equal(isClayPartChannel('navy'), true);
+  assert.equal(isClayPartChannel('charcoal'), true);
+  assert.equal(isClayPartChannel('gold'), false);
+
+  const dna = createDefaultDna({ p1: 'gac', p2: 'hoe', mix: 45, seed: 2027 });
+  const allEight = {
+    primary: 'cham',
+    accent: 'hoe',
+    cream: 'nhonoi',
+    blush: 'gac',
+    crimson: 'hoe',
+    jade: 'cham',
+    navy: 'gac',
+    charcoal: 'rice',
+  } as const;
+
+  const mats = createClayMaterials(dna, false, 'morning', allEight, null, 0, false);
+  try {
+    // All 8 clay materials are tagged with their exact clayChannel; non-clay materials are untagged
+    for (const ch of CLAY_PART_CHANNELS) {
+      assert.equal(mats[ch].userData.clayChannel, ch);
+    }
+    assert.equal(mats.gold.userData.clayChannel, undefined);
+    assert.equal(mats.eye.userData.clayChannel, undefined);
+    assert.equal(mats.bamboo.userData.clayChannel, undefined);
+
+    // Primary override preserves kneaded 3D marbling by default (uMarbleStrength >= 0.7)
+    assert.ok(
+      (mats.primary.uniforms.uMarbleStrength.value as number) >= 0.7,
+      `expected marbled primary paint (>= 0.7), got ${mats.primary.uniforms.uMarbleStrength.value}`,
+    );
+
+    // Secondary channels reflect their overridden pigment swatch colors
+    const creamColor = mats.cream.uniforms.uSwatchColor.value as THREE.Color;
+    assert.ok(creamColor.r < 0.3 && creamColor.g < 0.3, 'nhonoi charcoal cream override should be dark');
+    const charcoalColor = mats.charcoal.uniforms.uSwatchColor.value as THREE.Color;
+    assert.ok(charcoalColor.r > 0.7 && charcoalColor.g > 0.7, 'rice charcoal override should be bright cream');
+
+    // Enabling solidPrimary flattens primary marbling in-place without rebuilding ShaderMaterials
+    const primaryRef = mats.primary;
+    syncClayMaterials(mats, dna, false, allEight, null, 0, true);
+    assert.equal(mats.primary, primaryRef);
+    assert.ok(
+      (mats.primary.uniforms.uMarbleStrength.value as number) < 0.25,
+      `expected solidPrimary to flatten marbling (< 0.25), got ${mats.primary.uniforms.uMarbleStrength.value}`,
+    );
+
+    // serializePartColorsKey captures all 8 channels and solidPrimary flag deterministically
+    const marbledKey = serializePartColorsKey(allEight, false);
+    const solidKey = serializePartColorsKey(allEight, true);
+    assert.notEqual(marbledKey, solidKey);
+    assert.equal(marbledKey, 'cham,hoe,nhonoi,gac,hoe,cham,gac,rice|0');
+    assert.equal(solidKey, 'cham,hoe,nhonoi,gac,hoe,cham,gac,rice|1');
+
+    // Paint mode enables surface raycasting and crosshair/none cursor in Style phase
+    assert.equal(shouldPerformSurfaceRaycast('style', false, true, false, false), false);
+    assert.equal(shouldPerformSurfaceRaycast('style', false, true, false, true), true);
+    assert.equal(shouldPerformSurfaceRaycast('style', false, true, true, true), false);
+    assert.equal(resolveBenchCursorClass(true, 'style', false, false, true), 'cursor-crosshair');
+    assert.equal(resolveBenchCursorClass(true, 'style', false, true, true), 'cursor-none');
+  } finally {
+    mats.dispose();
+  }
 });
