@@ -1,0 +1,369 @@
+/**
+ * 10 Expanded Vietnamese & Multicultural 3D Clay Headwear & Festival Accessories.
+ *
+ * Includes traditional Vietnamese headwear (Khăn Đóng, Nón Quai Thao, Mũ Cánh Chuồn,
+ * Mũ Lân, Hào Quang Sen) and world cultural headwear (Gat, Kabuto, Sombrero, Nemes,
+ * Marigold Garland Crown), all with baked clay thickness for subsurface scattering.
+ */
+import * as THREE from 'three';
+import type { WorldAccessoryId } from '@/studio/worldCatalog';
+import type { ClayMaterialSet } from './clayMaterials';
+import { attachClayThickness, ensureClayThicknessOnGroup } from './clayThickness';
+import type { MascotSockets } from './accessories3d';
+
+function enableShadows(obj: THREE.Object3D): void {
+  ensureClayThicknessOnGroup(obj);
+  obj.traverse((child) => {
+    if ((child as THREE.Mesh).isMesh) {
+      child.castShadow = true;
+      child.receiveShadow = true;
+    }
+  });
+}
+
+export function buildWorldAccessory3D(
+  accId: WorldAccessoryId,
+  sockets: MascotSockets,
+  mats: ClayMaterialSet,
+): THREE.Group | null {
+  const root = new THREE.Group();
+  root.name = `accessory-${accId}`;
+  const [hx, hy, hz] = sockets.headPos;
+  const hr = sockets.headRadius;
+
+  if (accId === 'khandong') {
+    // Authentic Vietnamese folded pleated royal turban ("Khăn Đóng")
+    const turban = new THREE.Group();
+    turban.position.set(hx, hy - hr * 0.04, hz - hr * 0.02);
+    turban.rotation.x = sockets.headTiltX * 0.6;
+
+    const r = hr * 0.94;
+    for (let i = 0; i < 3; i += 1) {
+      const band = new THREE.Mesh(
+        new THREE.TorusGeometry(r * (0.98 - i * 0.04), hr * 0.14, 12, 32),
+        i === 1 ? mats.accent : mats.crimson,
+      );
+      band.rotation.x = Math.PI * 0.5;
+      band.position.y = i * hr * 0.16;
+      attachClayThickness(band, 'medium');
+      turban.add(band);
+    }
+    const crownCap = new THREE.Mesh(new THREE.CylinderGeometry(r * 0.86, r * 0.90, hr * 0.34, 24), mats.crimson);
+    crownCap.position.y = hr * 0.16;
+    attachClayThickness(crownCap, 'thick');
+    turban.add(crownCap);
+
+    // Golden front medallion ("chữ Thọ")
+    const crest = new THREE.Mesh(new THREE.CylinderGeometry(hr * 0.22, hr * 0.22, 0.045, 20), mats.gold);
+    crest.rotation.x = Math.PI * 0.5;
+    crest.position.set(0, hr * 0.20, r * 0.96);
+    turban.add(crest);
+
+    root.add(turban);
+  } else if (accId === 'quaithao') {
+    // Traditional Northern Vietnamese Quan Họ flat drum hat ("Nón Quai Thao")
+    const hat = new THREE.Group();
+    hat.position.set(hx, hy - hr * 0.06, hz - hr * 0.06);
+    hat.rotation.x = sockets.headTiltX * 1.1;
+
+    const brimR = hr * 1.72;
+    const crown = new THREE.Mesh(new THREE.CylinderGeometry(brimR, brimR, hr * 0.24, 36), mats.straw);
+    crown.position.y = hr * 0.14;
+    hat.add(crown);
+
+    const rim = new THREE.Mesh(new THREE.TorusGeometry(brimR, 0.032, 10, 36), mats.bamboo);
+    rim.rotation.x = Math.PI * 0.5;
+    rim.position.y = hr * 0.04;
+    hat.add(rim);
+
+    // Crimson silk tassel cords ("quai thao") draping outside both cheeks
+    for (const side of [-1, 1]) {
+      const cordCurve = new THREE.CatmullRomCurve3([
+        new THREE.Vector3(side * hr * 1.10, 0.0, 0.02),
+        new THREE.Vector3(side * hr * 1.24, -hr * 0.45, hr * 0.14),
+        new THREE.Vector3(side * hr * 1.12, -hr * 0.92, hr * 0.22),
+      ]);
+      const cord = new THREE.Mesh(new THREE.TubeGeometry(cordCurve, 14, 0.024, 8, false), mats.crimson);
+      attachClayThickness(cord, 'thin');
+      hat.add(cord);
+
+      const tassel = new THREE.Mesh(new THREE.ConeGeometry(0.068, 0.20, 12), mats.crimson);
+      tassel.position.set(side * hr * 1.12, -hr * 1.02, hr * 0.22);
+      attachClayThickness(tassel, 'thin');
+      hat.add(tassel);
+    }
+
+    root.add(hat);
+  } else if (accId === 'canhchuon') {
+    // Vietnamese scholar / mandarin winged cap ("Mũ Cánh Chuồn")
+    const cap = new THREE.Group();
+    cap.position.set(hx, hy - hr * 0.05, hz - hr * 0.02);
+    cap.rotation.x = sockets.headTiltX * 0.65;
+
+    const dome = new THREE.Mesh(new THREE.CylinderGeometry(hr * 0.72, hr * 0.88, hr * 0.58, 24), mats.charcoal);
+    dome.position.y = hr * 0.28;
+    attachClayThickness(dome, 'thick');
+    cap.add(dome);
+
+    const ridge = new THREE.Mesh(new THREE.SphereGeometry(hr * 0.70, 22, 16), mats.charcoal);
+    ridge.scale.set(1, 0.45, 1);
+    ridge.position.y = hr * 0.56;
+    attachClayThickness(ridge, 'medium');
+    cap.add(ridge);
+
+    const emblem = new THREE.Mesh(new THREE.OctahedronGeometry(hr * 0.16, 0), mats.gold);
+    emblem.scale.set(1, 1.1, 0.4);
+    emblem.position.set(0, hr * 0.30, hr * 0.84);
+    cap.add(emblem);
+
+    // Twin symmetrical horizontal dragonfly wings
+    for (const side of [-1, 1]) {
+      const wing = new THREE.Mesh(new THREE.SphereGeometry(hr * 0.55, 22, 16), mats.charcoal);
+      wing.scale.set(1.55, 0.34, 0.16);
+      wing.position.set(side * hr * 1.38, hr * 0.28, -hr * 0.12);
+      attachClayThickness(wing, 'thin');
+      cap.add(wing);
+
+      const wingRim = new THREE.Mesh(new THREE.TorusGeometry(hr * 0.24, 0.015, 8, 20), mats.gold);
+      wingRim.scale.set(2.2, 0.52, 0.5);
+      wingRim.position.set(side * hr * 1.38, hr * 0.28, -hr * 0.04);
+      cap.add(wingRim);
+    }
+
+    root.add(cap);
+  } else if (accId === 'mulan') {
+    // Vietnamese Mid-Autumn Lion Dance hood ("Mũ Đầu Lân")
+    const hood = new THREE.Group();
+    hood.position.set(hx, hy - hr * 0.08, hz - hr * 0.02);
+    hood.rotation.x = sockets.headTiltX * 0.6;
+
+    const dome = new THREE.Mesh(
+      new THREE.SphereGeometry(hr * 1.10, 28, 20, 0, Math.PI * 2, 0, Math.PI * 0.62),
+      mats.crimson,
+    );
+    dome.scale.set(1.06, 0.90, 1.02);
+    attachClayThickness(dome, 'thick');
+    hood.add(dome);
+
+    const furTrim = new THREE.Mesh(new THREE.TorusGeometry(hr * 1.02, hr * 0.14, 12, 30), mats.fur);
+    furTrim.rotation.x = Math.PI * 0.5;
+    furTrim.position.y = hr * 0.08;
+    hood.add(furTrim);
+
+    const horn = new THREE.Mesh(new THREE.ConeGeometry(hr * 0.16, hr * 0.52, 16), mats.gold);
+    horn.position.set(0, hr * 0.92, hr * 0.24);
+    horn.rotation.x = 0.28;
+    hood.add(horn);
+
+    for (const side of [-1, 1]) {
+      const ear = new THREE.Mesh(new THREE.SphereGeometry(hr * 0.22, 16, 14), mats.crimson);
+      ear.position.set(side * hr * 0.88, hr * 0.66, hr * 0.06);
+      attachClayThickness(ear, 'thin');
+      hood.add(ear);
+
+      const pom = new THREE.Mesh(new THREE.SphereGeometry(hr * 0.12, 12, 10), mats.gold);
+      pom.position.set(side * hr * 0.88, hr * 0.66, hr * 0.22);
+      hood.add(pom);
+    }
+
+    root.add(hood);
+  } else if (accId === 'lotushalo') {
+    // Radiant Vietnamese Lotus Aura Halo ("Hào Quang Sen") framing behind the head
+    const halo = new THREE.Group();
+    halo.position.set(hx, hy - hr * 0.14, hz - hr * 0.62);
+
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(hr * 1.38, 0.036, 12, 36), mats.gold);
+    halo.add(ring);
+
+    for (let i = 0; i < 7; i += 1) {
+      const ang = -Math.PI * 0.68 + (i / 6) * Math.PI * 1.36;
+      const petal = new THREE.Mesh(new THREE.SphereGeometry(hr * 0.26, 20, 16), i % 2 === 0 ? mats.crimson : mats.blush);
+      petal.scale.set(0.62, 1.38, 0.28);
+      petal.position.set(Math.sin(ang) * hr * 1.48, Math.cos(ang) * hr * 1.48, 0);
+      petal.rotation.z = -ang;
+      attachClayThickness(petal, 'thin');
+      halo.add(petal);
+    }
+
+    root.add(halo);
+  } else if (accId === 'gat') {
+    // Korean Joseon wide-brimmed cylindrical scholar hat ("Mũ Gat")
+    const gat = new THREE.Group();
+    gat.position.set(hx, hy - hr * 0.04, hz - hr * 0.03);
+    gat.rotation.x = sockets.headTiltX * 0.85;
+
+    const brim = new THREE.Mesh(new THREE.CylinderGeometry(hr * 1.65, hr * 1.70, 0.035, 36), mats.charcoal);
+    brim.position.y = hr * 0.06;
+    attachClayThickness(brim, 'thin');
+    gat.add(brim);
+
+    const crown = new THREE.Mesh(new THREE.CylinderGeometry(hr * 0.64, hr * 0.72, hr * 0.92, 24), mats.charcoal);
+    crown.position.y = hr * 0.50;
+    attachClayThickness(crown, 'medium');
+    gat.add(crown);
+
+    const band = new THREE.Mesh(new THREE.TorusGeometry(hr * 0.72, 0.022, 10, 28), mats.gold);
+    band.rotation.x = Math.PI * 0.5;
+    band.position.y = hr * 0.12;
+    gat.add(band);
+
+    // Amber bead chin strap (gaskkeun)
+    for (const side of [-1, 1]) {
+      for (let b = 0; b < 4; b += 1) {
+        const bead = new THREE.Mesh(new THREE.SphereGeometry(0.032, 10, 10), mats.gold);
+        bead.position.set(side * (hr * 0.76 - b * hr * 0.14), -b * hr * 0.16, hr * 0.22 + b * hr * 0.06);
+        gat.add(bead);
+      }
+    }
+
+    root.add(gat);
+  } else if (accId === 'kabuto') {
+    // Japanese Samurai Kabuto helmet with sweeping golden crescent kuwagata
+    const kabuto = new THREE.Group();
+    kabuto.position.set(hx, hy - hr * 0.08, hz - hr * 0.02);
+    kabuto.rotation.x = sockets.headTiltX * 0.6;
+
+    const bowl = new THREE.Mesh(
+      new THREE.SphereGeometry(hr * 1.06, 28, 20, 0, Math.PI * 2, 0, Math.PI * 0.60),
+      mats.navy,
+    );
+    bowl.scale.set(1.04, 0.88, 1.04);
+    attachClayThickness(bowl, 'thick');
+    kabuto.add(bowl);
+
+    // Layered flared neck guard (shikoro) wrapping back & sides
+    const shikoro = new THREE.Mesh(
+      new THREE.CylinderGeometry(hr * 1.04, hr * 1.32, hr * 0.36, 24, 1, true, Math.PI * 0.35, Math.PI * 1.30),
+      mats.navy,
+    );
+    shikoro.position.y = -hr * 0.08;
+    attachClayThickness(shikoro, 'thin');
+    kabuto.add(shikoro);
+
+    // Golden crescent horns (kuwagata)
+    for (const side of [-1, 1]) {
+      const crestCurve = new THREE.CatmullRomCurve3([
+        new THREE.Vector3(0, hr * 0.42, hr * 0.94),
+        new THREE.Vector3(side * hr * 0.56, hr * 0.76, hr * 0.86),
+        new THREE.Vector3(side * hr * 0.86, hr * 1.34, hr * 0.64),
+      ]);
+      const crest = new THREE.Mesh(new THREE.TubeGeometry(crestCurve, 14, 0.036, 8, false), mats.gold);
+      kabuto.add(crest);
+    }
+
+    const sunDisc = new THREE.Mesh(new THREE.CylinderGeometry(hr * 0.16, hr * 0.16, 0.04, 18), mats.crimson);
+    sunDisc.rotation.x = Math.PI * 0.5;
+    sunDisc.position.set(0, hr * 0.44, hr * 0.98);
+    attachClayThickness(sunDisc, 'thin');
+    kabuto.add(sunDisc);
+
+    root.add(kabuto);
+  } else if (accId === 'sombrero') {
+    // Mexican Fiesta Sombrero with high crown, upturned wide brim & golden pom-poms
+    const hat = new THREE.Group();
+    hat.position.set(hx, hy - hr * 0.06, hz - hr * 0.04);
+    hat.rotation.x = sockets.headTiltX * 0.9;
+
+    const brimR = hr * 1.78;
+    const brimProfile = [
+      new THREE.Vector2(hr * 0.68, 0.0),
+      new THREE.Vector2(brimR * 0.76, -hr * 0.04),
+      new THREE.Vector2(brimR, hr * 0.16),
+      new THREE.Vector2(brimR * 0.96, hr * 0.22),
+      new THREE.Vector2(hr * 0.66, hr * 0.06),
+    ];
+    const brim = new THREE.Mesh(new THREE.LatheGeometry(brimProfile, 36), mats.straw);
+    hat.add(brim);
+
+    const crown = new THREE.Mesh(new THREE.CylinderGeometry(hr * 0.46, hr * 0.76, hr * 0.96, 24), mats.straw);
+    crown.position.y = hr * 0.48;
+    hat.add(crown);
+
+    const band = new THREE.Mesh(new THREE.TorusGeometry(hr * 0.74, 0.045, 10, 28), mats.crimson);
+    band.rotation.x = Math.PI * 0.5;
+    band.position.y = hr * 0.12;
+    attachClayThickness(band, 'thin');
+    hat.add(band);
+
+    for (let i = 0; i < 12; i += 1) {
+      const a = (i / 12) * Math.PI * 2;
+      const pom = new THREE.Mesh(new THREE.SphereGeometry(0.042, 10, 10), i % 2 === 0 ? mats.gold : mats.crimson);
+      pom.position.set(Math.cos(a) * brimR * 0.96, hr * 0.10, Math.sin(a) * brimR * 0.96);
+      attachClayThickness(pom, 'thin');
+      hat.add(pom);
+    }
+
+    root.add(hat);
+  } else if (accId === 'nemes') {
+    // Egyptian Pharaoh Nemes striped royal headcloth with uraeus crest
+    const nemes = new THREE.Group();
+    nemes.position.set(hx, hy - hr * 0.10, hz - hr * 0.02);
+    nemes.rotation.x = sockets.headTiltX * 0.55;
+
+    const dome = new THREE.Mesh(
+      new THREE.SphereGeometry(hr * 1.06, 26, 18, 0, Math.PI * 2, 0, Math.PI * 0.58),
+      mats.navy,
+    );
+    dome.scale.set(1.06, 0.84, 1.02);
+    attachClayThickness(dome, 'thick');
+    nemes.add(dome);
+
+    const browBand = new THREE.Mesh(new THREE.TorusGeometry(hr * 1.02, 0.045, 10, 30), mats.gold);
+    browBand.rotation.x = Math.PI * 0.5;
+    browBand.position.y = hr * 0.12;
+    nemes.add(browBand);
+
+    // Flaring side lappets with alternating navy & gold bands
+    for (const side of [-1, 1]) {
+      const lappet = new THREE.Mesh(new THREE.CapsuleGeometry(hr * 0.22, hr * 0.72, 10, 16), mats.navy);
+      lappet.scale.set(0.68, 1, 0.95);
+      lappet.position.set(side * hr * 1.08, -hr * 0.24, hr * 0.04);
+      lappet.rotation.z = side * 0.18;
+      attachClayThickness(lappet, 'medium');
+      nemes.add(lappet);
+
+      for (const gy of [-0.04, -0.26, -0.48]) {
+        const stripe = new THREE.Mesh(new THREE.BoxGeometry(hr * 0.30, 0.04, hr * 0.42), mats.gold);
+        stripe.position.set(side * hr * 1.08, hr * gy, hr * 0.04);
+        nemes.add(stripe);
+      }
+    }
+
+    const uraeus = new THREE.Mesh(new THREE.SphereGeometry(hr * 0.15, 14, 12), mats.gold);
+    uraeus.scale.set(0.75, 1.35, 0.65);
+    uraeus.position.set(0, hr * 0.34, hr * 0.98);
+    nemes.add(uraeus);
+
+    root.add(nemes);
+  } else if (accId === 'marigold') {
+    // Festive Indian Marigold floral garland crown ("Vòng Hoa Cúc Vạn Thọ")
+    const garland = new THREE.Group();
+    garland.position.set(hx, hy - hr * 0.04, hz);
+    garland.rotation.x = sockets.headTiltX * 0.7;
+
+    const ringR = hr * 0.94;
+    for (let i = 0; i < 10; i += 1) {
+      const a = (i / 10) * Math.PI * 2;
+      const bloom = new THREE.Mesh(
+        new THREE.SphereGeometry(hr * 0.20, 16, 14),
+        i % 2 === 0 ? mats.accent : mats.crimson,
+      );
+      bloom.scale.set(1.0, 0.85, 1.0);
+      bloom.position.set(Math.cos(a) * ringR, hr * 0.10, Math.sin(a) * ringR);
+      attachClayThickness(bloom, 'thin');
+      garland.add(bloom);
+
+      const leaf = new THREE.Mesh(new THREE.SphereGeometry(hr * 0.13, 12, 10), mats.jade);
+      leaf.scale.set(1.3, 0.45, 0.7);
+      leaf.position.set(Math.cos(a + 0.3) * (ringR * 1.06), hr * 0.02, Math.sin(a + 0.3) * (ringR * 1.06));
+      leaf.rotation.y = -(a + 0.3);
+      attachClayThickness(leaf, 'thin');
+      garland.add(leaf);
+    }
+
+    root.add(garland);
+  }
+
+  enableShadows(root);
+  return root;
+}

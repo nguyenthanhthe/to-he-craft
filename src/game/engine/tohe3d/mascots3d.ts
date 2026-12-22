@@ -23,7 +23,7 @@ export interface BuiltMascot3D {
   rigidEyes: RigidEyeNode[];
 }
 
-interface FaceConfig {
+export interface FaceConfig {
   eyeY: number;
   eyeZ: number;
   eyeSpread: number;
@@ -34,7 +34,7 @@ interface FaceConfig {
   mouthZ?: number;
 }
 
-function addClayFace(parent: THREE.Group, faceId: FaceId, mats: ClayMaterialSet, cfg: FaceConfig): RigidEyeNode[] {
+export function addClayFace(parent: THREE.Group, faceId: FaceId, mats: ClayMaterialSet, cfg: FaceConfig): RigidEyeNode[] {
   const { eyeY, eyeZ, eyeSpread, eyeR, cheekY, cheekSpread, mouthY } = cfg;
   const mouthZ = cfg.mouthZ ?? eyeZ + 0.01;
   const faceGroup = new THREE.Group();
@@ -115,7 +115,7 @@ function addClayFace(parent: THREE.Group, faceId: FaceId, mats: ClayMaterialSet,
   return rigidEyes;
 }
 
-function enableShadows(group: THREE.Group): void {
+export function enableShadows(group: THREE.Group): void {
   ensureClayThicknessOnGroup(group);
   group.traverse((child) => {
     if ((child as THREE.Mesh).isMesh) {
