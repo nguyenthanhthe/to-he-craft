@@ -54,7 +54,12 @@ import {
   type StudioBaseId,
 } from '@/studio/worldCatalog';
 import type { StudioFinishId } from '@/studio/studioEconomy';
-import { applyPlasticDoughStamp, DEFAULT_STAMP_RADIUS } from './doughPlasticity';
+import {
+  applyPlasticDoughStamp,
+  DEFAULT_STAMP_RADIUS,
+  DOUGH_ELASTIC_EPSILON,
+  shouldRebuildDoughGeometry,
+} from './doughPlasticity';
 import {
   clampStudioDpr,
   detectWebGLQualityTier,
@@ -205,6 +210,8 @@ export class ToHe3DStudio {
   private doughBasePos: Float32Array;
   private doughPlasticPos: Float32Array;
   private doughBaseThickness: Float32Array;
+  private doughPlasticDirty = false;
+  private doughWasElasticActive = false;
   private raycaster = new THREE.Raycaster();
   private rayNdc = new THREE.Vector2();
   private doughPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
@@ -1178,23 +1185,34 @@ export class ToHe3DStudio {
       return false;
     }
 
-    return applyPlasticDoughStamp(
+    const stamped = applyPlasticDoughStamp(
       this.doughBasePos,
       this.doughPlasticPos,
       this.rayHitLocal,
       strength,
       radius,
     );
+    if (stamped) {
+      this.doughPlasticDirty = true;
+    }
+    return stamped;
   }
 
   /** Restore the 3D rice-dough mesh and Phase 2 clay blank to their smooth initial shapes. */
   resetDoughShape(): void {
     if (this.disposed) return;
     this.doughPlasticPos.set(this.doughBasePos);
+    this.doughPlasticDirty = false;
+    this.doughWasElasticActive = false;
     const posAttr = this.doughMesh.geometry.attributes.position as THREE.BufferAttribute;
     (posAttr.array as Float32Array).set(this.doughBasePos);
     posAttr.needsUpdate = true;
     this.doughMesh.geometry.computeVertexNormals();
+    const thickAttr = this.doughMesh.geometry.attributes.aThickness as THREE.BufferAttribute | undefined;
+    if (thickAttr) {
+      (thickAttr.array as Float32Array).set(this.doughBaseThickness);
+      thickAttr.needsUpdate = true;
+    }
 
     const blankAttr = this.sculptBlankMesh.geometry.attributes.position as THREE.BufferAttribute;
     (blankAttr.array as Float32Array).set(this.sculptBlankBasePos);
@@ -1361,53 +1379,56 @@ export class ToHe3DStudio {
       // Update dynamic 3D domain-warped marbling shader uniforms on the 3D rice dough
       syncDoughClayMaterial(this.doughMat, state.dna, state.swirlAngle, state.glaze, state.activeFinish);
 
-      // Layer subtle elastic rebound, breathing, and dynamic thickness on top of persistent plastic dough shape
-      const posAttr = this.doughMesh.geometry.attributes.position as THREE.BufferAttribute;
+      // Animate subtle breathing via transform scale (zero CPU/GPU buffer upload when idle)
       const breathe = 1 + Math.sin(timeSec * 2.4) * 0.012;
       const doughRot = state.swirlAngle * 0.35;
       this.doughMesh.rotation.y = doughRot;
-      const cosR = Math.cos(doughRot);
-      const sinR = Math.sin(doughRot);
-      const rawDentX = state.dentX * 0.85;
-      const rawDentZ = state.dentY * 0.85;
-      const localDentX = rawDentX * cosR - rawDentZ * sinR;
-      const localDentZ = rawDentX * sinR + rawDentZ * cosR;
+      this.doughMesh.scale.set(breathe, breathe, breathe);
+
       const elasticStrength = state.dentStrength;
+      if (shouldRebuildDoughGeometry(this.doughPlasticDirty, elasticStrength, this.doughWasElasticActive)) {
+        const posAttr = this.doughMesh.geometry.attributes.position as THREE.BufferAttribute;
+        const cosR = Math.cos(doughRot);
+        const sinR = Math.sin(doughRot);
+        const rawDentX = state.dentX * 0.85;
+        const rawDentZ = state.dentY * 0.85;
+        const localDentX = rawDentX * cosR - rawDentZ * sinR;
+        const localDentZ = rawDentX * sinR + rawDentZ * cosR;
+        const hasElastic = elasticStrength > DOUGH_ELASTIC_EPSILON;
 
-      for (let i = 0; i < posAttr.count; i += 1) {
-        const idx = i * 3;
-        const by = this.doughBasePos[idx + 1];
-        const px = this.doughPlasticPos[idx];
-        const py = this.doughPlasticPos[idx + 1];
-        const pz = this.doughPlasticPos[idx + 2];
+        for (let i = 0; i < posAttr.count; i += 1) {
+          const idx = i * 3;
+          const by = this.doughBasePos[idx + 1];
+          const px = this.doughPlasticPos[idx];
+          const py = this.doughPlasticPos[idx + 1];
+          const pz = this.doughPlasticPos[idx + 2];
 
-        if (by <= 0) {
-          posAttr.setXYZ(i, px, py, pz);
-          continue;
-        }
+          if (by <= 0 || !hasElastic) {
+            posAttr.setXYZ(i, px, py, pz);
+            continue;
+          }
 
-        let yOff = 0;
-        let radialScale = breathe;
-        if (elasticStrength > 0.004) {
           const dist = Math.hypot(px - localDentX, pz - localDentZ);
           const dent = elasticStrength * Math.exp(-dist * dist * 3.8);
           const bulge = elasticStrength * 0.2 * Math.exp(-Math.pow(dist - 0.62, 2) * 3.2);
-          yOff = -dent * 0.085 + bulge * 0.045;
-          radialScale += bulge * 0.045;
+          const yOff = -dent * 0.085 + bulge * 0.045;
+          const radialScale = 1 + bulge * 0.045;
+          const safeY = Math.max(0.02, py + yOff);
+          posAttr.setXYZ(i, px * radialScale, safeY, pz * radialScale);
         }
-        const safeY = Math.max(0.02, py * breathe + yOff);
-        posAttr.setXYZ(i, px * radialScale, safeY, pz * radialScale);
+        posAttr.needsUpdate = true;
+        this.doughMesh.geometry.computeVertexNormals();
+        updateDoughThickness(
+          this.doughMesh.geometry,
+          this.doughBasePos,
+          this.doughBaseThickness,
+          state.dentX,
+          state.dentY,
+          state.dentStrength,
+        );
+        this.doughPlasticDirty = false;
+        this.doughWasElasticActive = hasElastic;
       }
-      posAttr.needsUpdate = true;
-      this.doughMesh.geometry.computeVertexNormals();
-      updateDoughThickness(
-        this.doughMesh.geometry,
-        this.doughBasePos,
-        this.doughBaseThickness,
-        state.dentX,
-        state.dentY,
-        state.dentStrength,
-      );
 
       // Animate Phase 1 whistle soundwave rings
       this.doughWhistleRings.forEach((ring, idx) => {
