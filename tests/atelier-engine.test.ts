@@ -2632,3 +2632,60 @@ test('root layout stays store-free and each real entry point mounts StoreHydrato
     );
   }
 });
+
+test('public/_headers defines valid single-line HSTS and CSP security headers under /*', () => {
+  const headersRaw = fs.readFileSync(path.join(process.cwd(), 'public', '_headers'), 'utf8');
+  const globalBlockMatch = headersRaw.match(/^\/\*\r?\n((?:[ \t]+[^\r\n]+\r?\n?)+)/m);
+  assert.ok(globalBlockMatch, 'public/_headers must contain a /* rule block');
+
+  const globalLines = globalBlockMatch[1]
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean);
+
+  const headerMap = new Map<string, string>();
+  for (const line of globalLines) {
+    const colonIdx = line.indexOf(':');
+    assert.ok(colonIdx > 0, `Each header under /* must be a single Name: Value line, got: ${line}`);
+    headerMap.set(line.slice(0, colonIdx).trim(), line.slice(colonIdx + 1).trim());
+  }
+
+  const hsts = headerMap.get('Strict-Transport-Security');
+  assert.ok(hsts, '/* rule must include Strict-Transport-Security');
+  assert.match(hsts, /max-age=31536000/);
+  assert.match(hsts, /includeSubDomains/);
+  assert.doesNotMatch(hsts, /preload/i, 'HSTS must omit preload until all subdomains are verified');
+
+  const csp = headerMap.get('Content-Security-Policy');
+  assert.ok(csp, '/* rule must include Content-Security-Policy');
+
+  const directives = new Map<string, string[]>();
+  for (const part of csp.split(';').map((s) => s.trim()).filter(Boolean)) {
+    const [name, ...values] = part.split(/\s+/);
+    directives.set(name, values);
+  }
+
+  assert.deepEqual(directives.get('default-src'), ["'self'"]);
+  assert.deepEqual(directives.get('object-src'), ["'none'"]);
+  assert.deepEqual(directives.get('base-uri'), ["'self'"]);
+  assert.deepEqual(directives.get('frame-ancestors'), ["'none'"]);
+  assert.deepEqual(directives.get('form-action'), ["'self'"]);
+  assert.deepEqual(directives.get('font-src'), ["'self'"]);
+  assert.deepEqual(directives.get('style-src'), ["'self'", "'unsafe-inline'"]);
+  assert.deepEqual(directives.get('img-src'), ["'self'", 'data:', 'blob:']);
+  assert.deepEqual(directives.get('media-src'), ["'self'", 'data:', 'blob:']);
+  assert.deepEqual(directives.get('worker-src'), ["'self'", 'blob:']);
+  assert.deepEqual(directives.get('script-src'), [
+    "'self'",
+    "'unsafe-inline'",
+    "'wasm-unsafe-eval'",
+    'https://cdn.jsdelivr.net',
+  ]);
+  assert.deepEqual(directives.get('connect-src'), [
+    "'self'",
+    'https://cdn.jsdelivr.net',
+    'https://storage.googleapis.com',
+    'https://generativelanguage.googleapis.com',
+    'https://api.openai.com',
+  ]);
+});
