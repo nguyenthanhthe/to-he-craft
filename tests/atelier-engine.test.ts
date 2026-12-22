@@ -114,6 +114,12 @@ import {
 } from '@/atelier/engine/clayPhysics';
 import { getSpeechLocale, inferSpeechLang } from '@/lib/speech';
 import {
+  CJK_FONT_STYLESHEETS,
+  ensureScriptFontsLoaded,
+  getCanvasFontStack,
+  getCjkStylesheetUrl,
+} from '@/lib/scriptFonts';
+import {
   GUEST_ORDERS,
   evaluateOrderHandover,
 } from '@/atelier/data/guestOrders';
@@ -2630,5 +2636,227 @@ test('root layout stays store-free and each real entry point mounts StoreHydrato
       false,
       `src/app/${route}/layout.tsx must not add a second StoreHydrator mount`,
     );
+  }
+});
+
+test('scriptFonts resolves Canvas font stacks for all 7 GameLangId values and respects SSR safety', async () => {
+  // SSR / Node environment: document and window are undefined.
+  assert.equal(typeof document, 'undefined');
+  assert.equal(typeof window, 'undefined');
+
+  // ensureScriptFontsLoaded must resolve cleanly without throwing in SSR.
+  for (const lang of GAME_LANG_ORDER) {
+    await ensureScriptFontsLoaded(lang, 50);
+  }
+
+  // Verify Canvas font stack resolution across all 7 languages and 3 roles.
+  for (const lang of ['en', 'fr', 'vi'] as const) {
+    assert.equal(getCjkStylesheetUrl(lang), null);
+    assert.equal(getCanvasFontStack(lang, 'sans'), '"Plus Jakarta Sans", system-ui, sans-serif');
+    assert.equal(getCanvasFontStack(lang, 'display'), '"Fraunces", Georgia, serif');
+    assert.equal(getCanvasFontStack(lang, 'mono'), '"JetBrains Mono", ui-monospace, monospace');
+  }
+
+  // Russian chains Cyrillic Manrope / Lora while JetBrains Mono covers Cyrillic natively.
+  assert.equal(getCjkStylesheetUrl('ru'), null);
+  assert.equal(
+    getCanvasFontStack('ru', 'sans'),
+    '"Plus Jakarta Sans", "Manrope", system-ui, sans-serif',
+  );
+  assert.equal(
+    getCanvasFontStack('ru', 'display'),
+    '"Fraunces", "Lora", Georgia, serif',
+  );
+  assert.equal(getCanvasFontStack('ru', 'mono'), '"JetBrains Mono", ui-monospace, monospace');
+
+  // CJK languages chain their exact Noto Sans / Noto Serif family names.
+  assert.match(CJK_FONT_STYLESHEETS.kr, /Noto\+Sans\+KR:wght@500;600;700.*Noto\+Serif\+KR:wght@500;600;700/);
+  assert.match(CJK_FONT_STYLESHEETS.jp, /Noto\+Sans\+JP:wght@500;600;700.*Noto\+Serif\+JP:wght@500;600;700/);
+  assert.match(CJK_FONT_STYLESHEETS.cn, /Noto\+Sans\+SC:wght@500;600;700.*Noto\+Serif\+SC:wght@500;600;700/);
+
+  assert.equal(getCjkStylesheetUrl('kr'), CJK_FONT_STYLESHEETS.kr);
+  assert.equal(getCjkStylesheetUrl('jp'), CJK_FONT_STYLESHEETS.jp);
+  assert.equal(getCjkStylesheetUrl('cn'), CJK_FONT_STYLESHEETS.cn);
+
+  assert.equal(
+    getCanvasFontStack('kr', 'sans'),
+    '"Plus Jakarta Sans", "Noto Sans KR", system-ui, sans-serif',
+  );
+  assert.equal(
+    getCanvasFontStack('kr', 'display'),
+    '"Fraunces", "Noto Serif KR", "Noto Sans KR", Georgia, serif',
+  );
+  assert.equal(
+    getCanvasFontStack('kr', 'mono'),
+    '"JetBrains Mono", "Noto Sans KR", ui-monospace, monospace',
+  );
+
+  assert.equal(
+    getCanvasFontStack('jp', 'sans'),
+    '"Plus Jakarta Sans", "Noto Sans JP", system-ui, sans-serif',
+  );
+  assert.equal(
+    getCanvasFontStack('jp', 'display'),
+    '"Fraunces", "Noto Serif JP", "Noto Sans JP", Georgia, serif',
+  );
+  assert.equal(
+    getCanvasFontStack('jp', 'mono'),
+    '"JetBrains Mono", "Noto Sans JP", ui-monospace, monospace',
+  );
+
+  assert.equal(
+    getCanvasFontStack('cn', 'sans'),
+    '"Plus Jakarta Sans", "Noto Sans SC", system-ui, sans-serif',
+  );
+  assert.equal(
+    getCanvasFontStack('cn', 'display'),
+    '"Fraunces", "Noto Serif SC", "Noto Sans SC", Georgia, serif',
+  );
+  assert.equal(
+    getCanvasFontStack('cn', 'mono'),
+    '"JetBrains Mono", "Noto Sans SC", ui-monospace, monospace',
+  );
+});
+
+test('scriptFonts injects CJK stylesheets idempotently, resolves CSS vars, and caps hung loads', async () => {
+  type MockLink = {
+    rel: string;
+    href: string;
+    attrs: Record<string, string>;
+    listeners: Record<string, Array<() => void>>;
+    setAttribute: (k: string, v: string) => void;
+    addEventListener: (ev: string, fn: () => void) => void;
+    emit: (ev: 'load' | 'error') => void;
+  };
+
+  const links: MockLink[] = [];
+  const loadCalls: Array<{ font: string; text?: string }> = [];
+  let hangFontLoad = false;
+
+  const mockDocument = {
+    documentElement: {},
+    head: {
+      querySelector(selector: string) {
+        const match = /link\[data-tohe-font-lang="([^"]+)"\]/.exec(selector);
+        if (!match) return null;
+        return links.find((l) => l.attrs['data-tohe-font-lang'] === match[1]) ?? null;
+      },
+      appendChild(node: MockLink) {
+        links.push(node);
+        // Simulate immediate stylesheet load unless testing timeout cap.
+        if (!hangFontLoad) {
+          queueMicrotask(() => node.emit('load'));
+        }
+        return node;
+      },
+    },
+    createElement(tag: string) {
+      assert.equal(tag, 'link');
+      const node: MockLink = {
+        rel: '',
+        href: '',
+        attrs: {},
+        listeners: {},
+        setAttribute(k: string, v: string) {
+          node.attrs[k] = v;
+        },
+        addEventListener(ev: string, fn: () => void) {
+          node.listeners[ev] = node.listeners[ev] ?? [];
+          node.listeners[ev].push(fn);
+        },
+        emit(ev: 'load' | 'error') {
+          for (const fn of node.listeners[ev] ?? []) fn();
+        },
+      };
+      return node;
+    },
+    fonts: {
+      ready: Promise.resolve(),
+      load(font: string, text?: string) {
+        loadCalls.push({ font, text });
+        if (hangFontLoad) {
+          return new Promise(() => {});
+        }
+        return Promise.resolve([]);
+      },
+    },
+  };
+
+  const cssVars: Record<string, string> = {
+    '--font-sans': '"__Plus_Jakarta_Sans_abc"',
+    '--font-display': '"__Fraunces_abc"',
+    '--font-mono': '"__JetBrains_Mono_abc"',
+    '--font-cyrillic-sans': '"__Manrope_abc"',
+    '--font-cyrillic-display': '"__Lora_abc"',
+  };
+
+  const mockWindow = {
+    getComputedStyle() {
+      return {
+        getPropertyValue(name: string) {
+          return cssVars[name] ?? '';
+        },
+      };
+    },
+  };
+
+  const g = globalThis as Record<string, unknown>;
+  const prevDoc = g.document;
+  const prevWin = g.window;
+  g.document = mockDocument;
+  g.window = mockWindow;
+
+  try {
+    // Browser computed CSS variables are resolved into Canvas font stacks.
+    assert.equal(
+      getCanvasFontStack('ru', 'sans'),
+      '"__Plus_Jakarta_Sans_abc", "__Manrope_abc", system-ui, sans-serif',
+    );
+    assert.equal(
+      getCanvasFontStack('ru', 'display'),
+      '"__Fraunces_abc", "__Lora_abc", Georgia, serif',
+    );
+    assert.equal(
+      getCanvasFontStack('jp', 'display'),
+      '"__Fraunces_abc", "Noto Serif JP", "Noto Sans JP", Georgia, serif',
+    );
+
+    // Non-CJK languages never inject CJK <link> stylesheets.
+    for (const lang of ['en', 'fr', 'vi', 'ru'] as const) {
+      await ensureScriptFontsLoaded(lang, 200);
+    }
+    assert.equal(links.length, 0);
+    assert.ok(
+      loadCalls.some((c) => c.font.includes('__Manrope_abc') && c.text === 'Привет'),
+      'Russian must request Cyrillic Manrope glyphs via document.fonts.load',
+    );
+
+    // Calling ensureScriptFontsLoaded twice for 'kr' injects only one <link>.
+    await ensureScriptFontsLoaded('kr', 200);
+    await ensureScriptFontsLoaded('kr', 200);
+    assert.equal(links.length, 1);
+    assert.equal(links[0].rel, 'stylesheet');
+    assert.equal(links[0].href, CJK_FONT_STYLESHEETS.kr);
+    assert.equal(links[0].attrs['data-tohe-font-lang'], 'kr');
+
+    // Switching to 'jp' injects a second distinct <link> without duplicating 'kr'.
+    await ensureScriptFontsLoaded('jp', 200);
+    assert.equal(links.length, 2);
+    assert.equal(links[1].attrs['data-tohe-font-lang'], 'jp');
+    assert.equal(links[1].href, CJK_FONT_STYLESHEETS.jp);
+
+    // Blocked / offline network for 'cn' must settle cleanly within the timeout cap.
+    hangFontLoad = true;
+    const startMs = Date.now();
+    await ensureScriptFontsLoaded('cn', 35);
+    const elapsedMs = Date.now() - startMs;
+    assert.equal(links.length, 3);
+    assert.equal(links[2].attrs['data-tohe-font-lang'], 'cn');
+    assert.ok(elapsedMs < 500, `Expected bounded timeout, took ${elapsedMs}ms`);
+  } finally {
+    if (prevDoc === undefined) delete g.document;
+    else g.document = prevDoc;
+    if (prevWin === undefined) delete g.window;
+    else g.window = prevWin;
   }
 });

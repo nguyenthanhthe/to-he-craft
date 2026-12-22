@@ -30,6 +30,7 @@ import { mixPigments } from '@/atelier/engine/pigmentRecipes';
 import type { PostcardPayload } from '@/atelier/engine/postcardExporter';
 import { PostcardModal } from '@/atelier/components/PostcardModal';
 import { buildStudyPinUrl, normalizeWallCode } from '@/lib/routes';
+import { ensureScriptFontsLoaded } from '@/lib/scriptFonts';
 import { LandingScreen } from './LandingScreen';
 import { GameStallScreen, type PlayMode } from './GameStallScreen';
 import { PhotoBoothModal } from './PhotoBoothModal';
@@ -171,6 +172,7 @@ export function ToHeGameRoot() {
       }
     };
     apply();
+    void ensureScriptFontsLoaded(lang, 1200);
     const rafId = window.requestAnimationFrame(apply);
     const observer = new MutationObserver(apply);
     observer.observe(document.head, { childList: true, subtree: true, characterData: true });

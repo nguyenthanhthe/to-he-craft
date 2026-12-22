@@ -5,12 +5,15 @@
 @theme inline {
   --color-background: var(--bg-canvas);
   --color-foreground: var(--text-primary);
-  --font-sans: var(--font-sans);
-  --font-serif: var(--font-display);
-  --font-mono: var(--font-mono);
+  --font-sans: var(--ui-font-sans);
+  --font-serif: var(--ui-font-serif);
+  --font-mono: var(--ui-font-mono);
 }
 
 :root {
+  --ui-font-sans: var(--font-sans), ui-sans-serif, system-ui, sans-serif;
+  --ui-font-serif: var(--font-display), Georgia, serif;
+  --ui-font-mono: var(--font-mono), ui-monospace, monospace;
   --bg-canvas: #F7F5EE;
   --bg-surface: #FFFFFF;
   --bg-elevated: #EFECE3;
@@ -46,6 +49,30 @@ html {
   background-color: #F7F5EE;
 }
 
+html[lang="ru"] {
+  --ui-font-sans: var(--font-sans), var(--font-cyrillic-sans), ui-sans-serif, system-ui, sans-serif;
+  --ui-font-serif: var(--font-display), var(--font-cyrillic-display), Georgia, serif;
+  --ui-font-mono: var(--font-mono), ui-monospace, monospace;
+}
+
+html[lang="ko"] {
+  --ui-font-sans: var(--font-sans), "Noto Sans KR", ui-sans-serif, system-ui, sans-serif;
+  --ui-font-serif: var(--font-display), "Noto Serif KR", "Noto Sans KR", Georgia, serif;
+  --ui-font-mono: var(--font-mono), "Noto Sans KR", ui-monospace, monospace;
+}
+
+html[lang="ja"] {
+  --ui-font-sans: var(--font-sans), "Noto Sans JP", ui-sans-serif, system-ui, sans-serif;
+  --ui-font-serif: var(--font-display), "Noto Serif JP", "Noto Sans JP", Georgia, serif;
+  --ui-font-mono: var(--font-mono), "Noto Sans JP", ui-monospace, monospace;
+}
+
+html[lang="zh-CN"] {
+  --ui-font-sans: var(--font-sans), "Noto Sans SC", ui-sans-serif, system-ui, sans-serif;
+  --ui-font-serif: var(--font-display), "Noto Serif SC", "Noto Sans SC", Georgia, serif;
+  --ui-font-mono: var(--font-mono), "Noto Sans SC", ui-monospace, monospace;
+}
+
 html,
 body {
   min-height: 100%;
@@ -56,7 +83,7 @@ body {
   background-color: var(--bg-canvas);
   color: var(--text-primary);
   line-height: 1.5;
-  font-family: var(--font-sans), ui-sans-serif, system-ui, sans-serif;
+  font-family: var(--ui-font-sans);
 }
 
 h1,

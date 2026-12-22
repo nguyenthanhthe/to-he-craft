@@ -1,5 +1,11 @@
 import type { Metadata, Viewport } from "next";
-import { Fraunces, JetBrains_Mono, Plus_Jakarta_Sans } from "next/font/google";
+import {
+  Fraunces,
+  JetBrains_Mono,
+  Lora,
+  Manrope,
+  Plus_Jakarta_Sans,
+} from "next/font/google";
 import "./globals.css";
 import { SITE_CONFIG } from "@/lib/siteConfig";
 
@@ -17,8 +23,22 @@ const fraunces = Fraunces({
 
 const jetbrainsMono = JetBrains_Mono({
   variable: "--font-mono",
-  subsets: ["latin", "vietnamese"],
+  subsets: ["latin", "vietnamese", "cyrillic"],
   weight: ["400", "500", "600", "700"],
+});
+
+const manropeCyrillic = Manrope({
+  variable: "--font-cyrillic-sans",
+  subsets: ["cyrillic"],
+  weight: ["400", "500", "600", "700", "800"],
+  preload: false,
+});
+
+const loraCyrillic = Lora({
+  variable: "--font-cyrillic-display",
+  subsets: ["cyrillic"],
+  weight: ["600", "700"],
+  preload: false,
 });
 
 export const viewport: Viewport = {
@@ -52,7 +72,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
     <html
       lang="vi"
-      className={`${jakarta.variable} ${fraunces.variable} ${jetbrainsMono.variable} h-full antialiased`}
+      className={`${jakarta.variable} ${fraunces.variable} ${jetbrainsMono.variable} ${manropeCyrillic.variable} ${loraCyrillic.variable} h-full antialiased`}
     >
       <body className="min-h-full flex flex-col">{children}</body>
     </html>
