@@ -50,6 +50,7 @@ import {
   type StudioAccessoryId,
   type StudioBaseId,
 } from '@/studio/worldCatalog';
+import type { StudioFinishId } from '@/studio/studioEconomy';
 import { applyPlasticDoughStamp, DEFAULT_STAMP_RADIUS } from './doughPlasticity';
 import {
   clampStudioDpr,
@@ -135,6 +136,8 @@ export interface Scene3DState {
   studioBaseId?: StudioBaseId;
   /** Optional expanded Studio accessory/headwear override (16 cultural styles) */
   studioAccId?: StudioAccessoryId;
+  /** Optional unlockable Studio Finish (`lotus_glaze`, `festival_gold`) wired into clayShader.ts */
+  activeFinish?: StudioFinishId | null;
 }
 
 function disposeObjectTree(root: THREE.Object3D): void {
@@ -779,14 +782,18 @@ export class ToHe3DStudio {
     partColors?: ClayPartColors,
     studioBaseId?: StudioBaseId,
     studioAccId?: StudioAccessoryId,
+    activeFinish?: StudioFinishId | null,
+    swirlAngle = 0,
   ): void {
     const effectiveBaseId: StudioBaseId = studioBaseId ?? dna.baseId;
     const effectiveAccId: StudioAccessoryId = studioAccId ?? dna.accId;
     const groovesKey = dna.grooves.map((g) => g.join(',')).join(';');
     const squashKey = dna.grooves.length > 0 ? dna.squash : 0;
     const partKey = serializePartColorsKey(partColors);
+    const finishKey = activeFinish ?? '';
+    const swirlKey = Math.round(swirlAngle * 100);
 
-    const materialKey = `${dna.p1}|${dna.p2}|${dna.mix}|${dna.seed}|${glaze ? 1 : 0}|${partKey}`;
+    const materialKey = `${dna.p1}|${dna.p2}|${dna.mix}|${dna.seed}|${glaze ? 1 : 0}|${finishKey}|${swirlKey}|${partKey}`;
     const geometryKey = `${effectiveBaseId}|${dna.faceId}|${squashKey}|${groovesKey}`;
     const accessoryKey = `${effectiveAccId}`;
     const fullKey = `${geometryKey}|${accessoryKey}|${materialKey}`;
@@ -799,13 +806,20 @@ export class ToHe3DStudio {
     const needsMaterial = needsInit || materialKey !== this.lastMaterialKey;
 
     if (needsInit) {
-      const mats = createClayMaterials(dna, glaze, this.lastAtmo ?? 'morning', partColors);
+      const mats = createClayMaterials(
+        dna,
+        glaze,
+        this.lastAtmo ?? 'morning',
+        partColors,
+        activeFinish,
+        swirlAngle,
+      );
       this.activeClayMats = mats;
       const skewer = buildBambooSkewerAndWhistle(mats);
       this.activeSkewer = skewer;
       this.rigidPropsGroup.add(skewer.group);
     } else if (needsMaterial && this.activeClayMats) {
-      syncClayMaterials(this.activeClayMats, dna, glaze, partColors);
+      syncClayMaterials(this.activeClayMats, dna, glaze, partColors, activeFinish, swirlAngle);
       if (this.lastAtmo) {
         this.activeClayMats.applyAtmosphere(this.lastAtmo);
       }
@@ -1142,7 +1156,7 @@ export class ToHe3DStudio {
       this.figurineContactShadow.visible = false;
 
       // Update dynamic 3D domain-warped marbling shader uniforms on the 3D rice dough
-      syncDoughClayMaterial(this.doughMat, state.dna, state.swirlAngle, state.glaze);
+      syncDoughClayMaterial(this.doughMat, state.dna, state.swirlAngle, state.glaze, state.activeFinish);
 
       // Layer subtle elastic rebound, breathing, and dynamic thickness on top of persistent plastic dough shape
       const posAttr = this.doughMesh.geometry.attributes.position as THREE.BufferAttribute;
@@ -1213,6 +1227,8 @@ export class ToHe3DStudio {
         state.partColors,
         state.studioBaseId,
         state.studioAccId,
+        state.activeFinish,
+        state.swirlAngle,
       );
 
       // Smooth sculpt morph scale during Phase 2 before final step finishes
@@ -1255,10 +1271,12 @@ export class ToHe3DStudio {
       (this.figurineContactShadow.material as THREE.MeshBasicMaterial).opacity =
         Math.max(0.24, 0.72 * shadowScale);
 
-      const idleSway = Math.sin(timeSec * 1.9) * 0.055;
+      // Hold figurine steady while the bamboo comb is active so carved grooves align exactly with the pointer
+      const carvingSteady = state.phase === 'style' && state.combActive;
+      const idleSway = carvingSteady ? 0 : Math.sin(timeSec * 1.9) * 0.055;
       this.figurinePivot.rotation.y = state.yaw + idleSway;
       this.figurinePivot.rotation.x = state.pitch;
-      this.figurinePivot.rotation.z = Math.sin(timeSec * 1.3) * 0.024;
+      this.figurinePivot.rotation.z = carvingSteady ? 0 : Math.sin(timeSec * 1.3) * 0.024;
 
       // Whistle pulse & gentle lantern sway
       if (this.activeSkewer) {
