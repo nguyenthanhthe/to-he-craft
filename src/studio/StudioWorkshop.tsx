@@ -175,6 +175,9 @@ export default function StudioWorkshop({
   const [metrics, setMetrics] = useState(createInitialKneadMetrics);
   const [sculpt, setSculpt] = useState(() => createSculptChallenge(session.dna.baseId));
   const [carving, setCarving] = useState(false);
+  const [paintMode, setPaintMode] = useState(false);
+  const [activePaintPigment, setActivePaintPigment] = useState<PigmentId>('gac');
+  const [solidPrimary, setSolidPrimary] = useState(false);
   const [glaze, setGlaze] = useState(() => initialSnapshot?.glaze ?? false);
   const [swirlAngle, setSwirlAngle] = useState(0);
   const [light, setLight] = useState<FestivalTimeOfDay>(() =>
@@ -296,6 +299,8 @@ export default function StudioWorkshop({
     setMetrics(createInitialKneadMetrics());
     setSculpt(createSculptChallenge(nextOrderSpec.targetBase));
     setCarving(false);
+    setPaintMode(false);
+    setSolidPrimary(false);
     setGlaze(false);
     setPartColors({});
     setStudioBaseId('carp');
@@ -638,6 +643,8 @@ export default function StudioWorkshop({
     setLight(snap.light);
     setActiveFinish(snap.activeFinish);
     setCarving(false);
+    setPaintMode(false);
+    setSolidPrimary(false);
     playGameSfx('sfx-clay-pop');
     showNotice(copy.keepsakeReopenedToast);
   }
@@ -846,6 +853,14 @@ export default function StudioWorkshop({
             activeFinish={activeFinish}
             swirlAngle={free && phase === 'style' ? swirlAngle : undefined}
             combActive={phase === 'style' && carving}
+            paintActive={phase === 'style' && paintMode && !carving}
+            paintSwatchHex={FOLK_PIGMENTS.find((p) => p.id === activePaintPigment)?.hex}
+            solidPrimary={solidPrimary}
+            onPickClayChannel={(channel) => {
+              setActivePartChannel(channel);
+              setPartColors((prev) => ({ ...prev, [channel]: activePaintPigment }));
+              playGameSfx('sfx-clay-pop');
+            }}
             sculptChallenge={free ? null : sculpt}
             onSculptStroke={stroke}
             onKneadMetrics={setMetrics}
@@ -1044,11 +1059,24 @@ export default function StudioWorkshop({
               <div className="stitch-part-palette">
                 <div className="stitch-part-palette-head">
                   <span>{copy.paintPartsTitle}</span>
+                  {Boolean(partColors.primary) && (
+                    <button
+                      type="button"
+                      className="stitch-link-btn"
+                      aria-pressed={solidPrimary}
+                      onClick={() => setSolidPrimary((v) => !v)}
+                    >
+                      {solidPrimary ? copy.paintSolid : copy.paintMarbled}
+                    </button>
+                  )}
                   {hasPartOverrides && (
                     <button
                       type="button"
                       className="stitch-link-btn"
-                      onClick={() => setPartColors({})}
+                      onClick={() => {
+                        setPartColors({});
+                        setSolidPrimary(false);
+                      }}
                     >
                       {copy.paintReset}
                     </button>
@@ -1068,7 +1096,9 @@ export default function StudioWorkshop({
                 </div>
                 <div className="stitch-swatches">
                   {FOLK_PIGMENTS.map((p) => {
-                    const active = partColors[activePartChannel] === p.id;
+                    const active = paintMode
+                      ? activePaintPigment === p.id
+                      : partColors[activePartChannel] === p.id;
                     return (
                       <button
                         key={p.id}
@@ -1079,6 +1109,7 @@ export default function StudioWorkshop({
                         aria-pressed={active}
                         title={lang === 'vi' ? p.shortVi : p.shortEn}
                         onClick={() => {
+                          setActivePaintPigment(p.id);
                           setPartColors((prev) => ({ ...prev, [activePartChannel]: p.id }));
                           playGameSfx('sfx-clay-pop');
                         }}
@@ -1092,7 +1123,26 @@ export default function StudioWorkshop({
                   onChange={(e) => edit({ squash: e.target.valueAsNumber })} />
               </label>
               <div className="stitch-row">
-                <button type="button" aria-pressed={carving} onClick={() => setCarving(!carving)}>
+                <button
+                  type="button"
+                  aria-pressed={paintMode}
+                  onClick={() => {
+                    const nextPaint = !paintMode;
+                    setPaintMode(nextPaint);
+                    if (nextPaint) setCarving(false);
+                  }}
+                >
+                  {paintMode ? copy.rotate : copy.paint}
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={carving}
+                  onClick={() => {
+                    const nextCarving = !carving;
+                    setCarving(nextCarving);
+                    if (nextCarving) setPaintMode(false);
+                  }}
+                >
                   {carving ? copy.rotate : copy.carve}
                 </button>
                 <button
@@ -1107,7 +1157,13 @@ export default function StudioWorkshop({
                   {copy.glaze}
                 </button>
               </div>
-              <p>{carving ? copy.carveHint(dna.grooves.length, MAX_GROOVES) : copy.rotateHint}</p>
+              <p>
+                {carving
+                  ? copy.carveHint(dna.grooves.length, MAX_GROOVES)
+                  : paintMode
+                    ? copy.paintHint
+                    : copy.rotateHint}
+              </p>
               {dna.grooves.length > 0 && (
                 <button type="button" onClick={() => setSession((s) => editCraftGrooves(s, { type: 'undo' }))}>
                   {copy.undoCarve}
