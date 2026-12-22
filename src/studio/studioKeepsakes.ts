@@ -1,8 +1,8 @@
-import type { FolkBaseId } from '@/atelier/engine/figurineDna';
+import type { StudioBaseId } from './worldCatalog';
 
 export interface StudioKeepsake {
   id: string;
-  baseId: FolkBaseId;
+  baseId: StudioBaseId;
   createdAt: number;
   dataUrl: string;
 }

@@ -388,6 +388,17 @@
   font-size: .85rem;
 }
 
+.stitch-heritage-note {
+  margin: 0;
+  padding: .45rem .65rem;
+  border-radius: .6rem;
+  background: #f8ecd2;
+  border-left: 3px solid var(--red);
+  color: #5b3820;
+  font-size: .8rem;
+  line-height: 1.4;
+}
+
 .stitch-part-palette {
   display: grid;
   gap: .45rem;

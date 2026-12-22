@@ -37,6 +37,16 @@ import {
   saveStudioKeepsake,
   type StudioKeepsake,
 } from './studioKeepsakes';
+import {
+  getStudioAccessoryMeta,
+  getStudioFigurineMeta,
+  isWorldAccessoryId,
+  isWorldBaseId,
+  STUDIO_ACCESSORIES,
+  STUDIO_FIGURINES,
+  type StudioAccessoryId,
+  type StudioBaseId,
+} from './worldCatalog';
 
 const STUDIO_SOUNDS = {
   playGameSfx,
@@ -76,6 +86,8 @@ export default function StudioWorkshop({ mode, onBack, lang, onLangChange }: Pro
   const [light, setLight] = useState<FestivalTimeOfDay>(order.timeOfDay);
   const [partColors, setPartColors] = useState<ClayPartColors>({});
   const [activePartChannel, setActivePartChannel] = useState<ClayPartChannel>('primary');
+  const [studioBaseId, setStudioBaseId] = useState<StudioBaseId>(() => session.dna.baseId);
+  const [studioAccId, setStudioAccId] = useState<StudioAccessoryId>(() => session.dna.accId);
   const [keepsakes, setKeepsakes] = useState<StudioKeepsake[]>(() => loadStudioKeepsakes());
   const [keepsakeFlash, setKeepsakeFlash] = useState(false);
   const [mobileToolsOpen, setMobileToolsOpen] = useState(true);
@@ -111,13 +123,13 @@ export default function StudioWorkshop({ mode, onBack, lang, onLangChange }: Pro
     return () => window.clearInterval(timer);
   }, [clockRunning]);
 
-  const nameOfBase = (id: FigurineDNA['baseId']) => {
-    const meta = FOLK_BASES.find((b) => b.id === id);
-    return (lang === 'vi' ? meta?.nameVi : meta?.nameEn) ?? id;
+  const nameOfBase = (id: StudioBaseId) => {
+    const meta = getStudioFigurineMeta(id);
+    return lang === 'vi' ? meta.nameVi : meta.nameEn;
   };
-  const nameOfAccessory = (id: FigurineDNA['accId']) => {
-    const meta = CULTURAL_ACCESSORIES.find((a) => a.id === id);
-    return (lang === 'vi' ? meta?.nameVi : meta?.nameEn) ?? id;
+  const nameOfAccessory = (id: StudioAccessoryId) => {
+    const meta = getStudioAccessoryMeta(id);
+    return lang === 'vi' ? meta.nameVi : meta.nameEn;
   };
   const recipe = [
     nameOfBase(target.baseId),
@@ -212,6 +224,8 @@ export default function StudioWorkshop({ mode, onBack, lang, onLangChange }: Pro
                 setCarving(false);
                 setGlaze(false);
                 setPartColors({});
+                setStudioBaseId('carp');
+                setStudioAccId('none');
                 setLight(order.timeOfDay);
                 setResetTick((n) => n + 1);
               }
@@ -226,13 +240,17 @@ export default function StudioWorkshop({ mode, onBack, lang, onLangChange }: Pro
   const remaining = countdownMs(session);
   const free = session.mode === 'free';
   const hasPartOverrides = Object.keys(partColors).length > 0;
+  const activeBaseId: StudioBaseId = free ? studioBaseId : dna.baseId;
+  const activeAccId: StudioAccessoryId = free ? studioAccId : dna.accId;
+  const activeBaseMeta = getStudioFigurineMeta(activeBaseId);
+  const activeAccMeta = getStudioAccessoryMeta(activeAccId);
 
   function handleSaveKeepsake() {
     const dataUrl = snapshotFnRef.current?.();
     if (!dataUrl) return;
     const item: StudioKeepsake = {
       id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-      baseId: dna.baseId,
+      baseId: activeBaseId,
       createdAt: Date.now(),
       dataUrl,
     };
@@ -287,6 +305,8 @@ export default function StudioWorkshop({ mode, onBack, lang, onLangChange }: Pro
             dyeReady
             dna={dna}
             partColors={partColors}
+            studioBaseId={activeBaseId}
+            studioAccId={activeAccId}
             lang={lang}
             timeOfDay={light}
             glaze={glaze}
@@ -349,17 +369,31 @@ export default function StudioWorkshop({ mode, onBack, lang, onLangChange }: Pro
             <>
               <div className="stitch-row">
                 <label>{copy.shapeLabel}
-                  <select value={dna.baseId} onChange={(e) => {
-                    const baseId = e.target.value as FigurineDNA['baseId'];
-                    edit({ baseId, grooves: [] });
-                    if (!free) {
-                      setSculpt(createSculptChallenge(baseId));
-                      setPhase('sculpt');
+                  <select value={activeBaseId} onChange={(e) => {
+                    const nextBase = e.target.value as StudioBaseId;
+                    setStudioBaseId(nextBase);
+                    if (isWorldBaseId(nextBase)) {
+                      const meta = getStudioFigurineMeta(nextBase);
+                      edit({ p1: meta.defaultP1, p2: meta.defaultP2, mix: 100, grooves: [] });
+                    } else {
+                      edit({ baseId: nextBase, grooves: [] });
+                      if (!free) {
+                        setSculpt(createSculptChallenge(nextBase));
+                        setPhase('sculpt');
+                      }
                     }
                   }}>
-                    {FOLK_BASES.map((b) => (
-                      <option key={b.id} value={b.id}>{lang === 'vi' ? b.nameVi : b.nameEn}</option>
-                    ))}
+                    {free
+                      ? STUDIO_FIGURINES.map((b) => (
+                          <option key={b.id} value={b.id}>
+                            {lang === 'vi'
+                              ? `${b.nameVi} (${b.countryVi})`
+                              : `${b.nameEn} (${b.countryEn})`}
+                          </option>
+                        ))
+                      : FOLK_BASES.map((b) => (
+                          <option key={b.id} value={b.id}>{lang === 'vi' ? b.nameVi : b.nameEn}</option>
+                        ))}
                   </select>
                 </label>
                 <label>{copy.faceLabel}
@@ -370,6 +404,12 @@ export default function StudioWorkshop({ mode, onBack, lang, onLangChange }: Pro
                   </select>
                 </label>
               </div>
+              <p className="stitch-heritage-note">
+                <strong>
+                  {lang === 'vi' ? activeBaseMeta.countryVi : activeBaseMeta.countryEn}:
+                </strong>{' '}
+                {lang === 'vi' ? activeBaseMeta.meaningVi : activeBaseMeta.meaningEn}
+              </p>
             </>
           )}
           {phase === 'sculpt' && (
@@ -384,10 +424,26 @@ export default function StudioWorkshop({ mode, onBack, lang, onLangChange }: Pro
             <>
               <div className="stitch-row">
                 <label>{copy.accessoryLabel}
-                  <select value={dna.accId} onChange={(e) => edit({ accId: e.target.value as FigurineDNA['accId'] })}>
-                    {CULTURAL_ACCESSORIES.map((a) => (
-                      <option key={a.id} value={a.id}>{lang === 'vi' ? a.nameVi : a.nameEn}</option>
-                    ))}
+                  <select value={activeAccId} onChange={(e) => {
+                    const nextAcc = e.target.value as StudioAccessoryId;
+                    setStudioAccId(nextAcc);
+                    if (!isWorldAccessoryId(nextAcc)) {
+                      edit({ accId: nextAcc });
+                    }
+                  }}>
+                    {free
+                      ? STUDIO_ACCESSORIES.map((a) => (
+                          <option key={a.id} value={a.id}>
+                            {a.id === 'none'
+                              ? lang === 'vi' ? a.nameVi : a.nameEn
+                              : lang === 'vi'
+                                ? `${a.nameVi} · ${a.cultureVi}`
+                                : `${a.nameEn} · ${a.cultureEn}`}
+                          </option>
+                        ))
+                      : CULTURAL_ACCESSORIES.map((a) => (
+                          <option key={a.id} value={a.id}>{lang === 'vi' ? a.nameVi : a.nameEn}</option>
+                        ))}
                   </select>
                 </label>
                 <label>{copy.lightLabel}
@@ -398,6 +454,15 @@ export default function StudioWorkshop({ mode, onBack, lang, onLangChange }: Pro
                   </select>
                 </label>
               </div>
+              {activeAccId !== 'none' && (
+                <p className="stitch-heritage-note">
+                  <strong>
+                    {lang === 'vi' ? activeAccMeta.nameVi : activeAccMeta.nameEn} (
+                    {lang === 'vi' ? activeAccMeta.cultureVi : activeAccMeta.cultureEn}):
+                  </strong>{' '}
+                  {lang === 'vi' ? activeAccMeta.heritageVi : activeAccMeta.heritageEn}
+                </p>
+              )}
               <div className="stitch-part-palette">
                 <div className="stitch-part-palette-head">
                   <span>{copy.paintPartsTitle}</span>

@@ -10,7 +10,10 @@ import { tmpdir } from 'node:os';
 import ts from 'typescript';
 
 const root = process.cwd();
-const testEntry = resolve(root, 'tests', 'atelier-engine.test.ts');
+const testEntries = [
+  resolve(root, 'tests', 'atelier-engine.test.ts'),
+  resolve(root, 'tests', 'studio-world.test.ts'),
+];
 
 async function walkFiles(dir) {
   const entries = await readdir(dir, { withFileTypes: true });
@@ -55,7 +58,7 @@ async function rewritePathAliases(outRoot) {
 const workDir = await mkdtemp(join(tmpdir(), 'tohe-atelier-tests-'));
 
 try {
-  const rootFiles = [testEntry];
+  const rootFiles = testEntries;
 
   const options = {
     target: ts.ScriptTarget.ES2022,
@@ -92,8 +95,11 @@ try {
     process.exitCode = 1;
   } else {
     await rewritePathAliases(workDir);
-    const compiledTest = join(workDir, 'tests', 'atelier-engine.test.js');
-    const result = spawnSync(process.execPath, ['--test', compiledTest], {
+    const compiledTests = [
+      join(workDir, 'tests', 'atelier-engine.test.js'),
+      join(workDir, 'tests', 'studio-world.test.js'),
+    ];
+    const result = spawnSync(process.execPath, ['--test', ...compiledTests], {
       cwd: root,
       stdio: 'inherit',
       env: {
