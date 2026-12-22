@@ -5,7 +5,14 @@ import path from 'node:path';
 import test from 'node:test';
 import sharp from 'sharp';
 import { resolveStudioEntry } from '@/studio/entry';
-import { STUDIO_COPY, STUDIO_LANGS, type StudioCopy } from '@/studio/copy';
+import {
+  getStudioLangDir,
+  isStudioLang,
+  STUDIO_COPY,
+  STUDIO_LANG_META,
+  STUDIO_LANGS,
+  type StudioCopy,
+} from '@/studio/copy';
 import {
   createBenchRendererSession,
   usesIllustratedBench,
@@ -424,14 +431,22 @@ function allCopyStrings(copy: StudioCopy): string[] {
   ];
 }
 
-test('studio copy: VI and EN share every key and carry no legacy links', () => {
+test('studio copy: all 12 playable languages share every key, RTL metadata, and carry no legacy links', () => {
   const viKeys = leafKeys(STUDIO_COPY.vi).sort();
-  const enKeys = leafKeys(STUDIO_COPY.en).sort();
-  assert.deepEqual(viKeys, enKeys);
-  assert.deepEqual(STUDIO_LANGS, ['vi', 'en']);
+  assert.deepEqual(STUDIO_LANGS, ['vi', 'en', 'ja', 'ko', 'zh', 'fr', 'es', 'de', 'th', 'id', 'pt', 'ar']);
+  assert.equal(Object.keys(STUDIO_LANG_META).length, 12);
+  assert.equal(isStudioLang('ja'), true);
+  assert.equal(isStudioLang('ar'), true);
+  assert.equal(isStudioLang('xx'), false);
+  assert.equal(getStudioLangDir('ar'), 'rtl');
+  for (const lang of STUDIO_LANGS) {
+    assert.deepEqual(leafKeys(STUDIO_COPY[lang]).sort(), viKeys, `${lang} copy keys must match vi`);
+    assert.equal(getStudioLangDir(lang), lang === 'ar' ? 'rtl' : 'ltr');
+    assert.equal(STUDIO_COPY[lang].title, 'Tò He');
+  }
   assert.notEqual(STUDIO_COPY.vi.skipFilm, STUDIO_COPY.en.skipFilm);
-  assert.equal(STUDIO_COPY.vi.title, 'Tò He');
-  assert.equal(STUDIO_COPY.en.title, 'Tò He');
+  assert.notEqual(STUDIO_COPY.ja.skipFilm, STUDIO_COPY.en.skipFilm);
+  assert.notEqual(STUDIO_COPY.ar.skipFilm, STUDIO_COPY.en.skipFilm);
   assert.equal(STUDIO_COPY.vi.studioBadge, 'Studio');
   assert.equal(STUDIO_COPY.en.studioBadge, 'Studio');
 

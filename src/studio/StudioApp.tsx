@@ -6,7 +6,7 @@ import { ArrowRight, Hand, RotateCcw, Timer } from 'lucide-react';
 import type { CraftSession } from '@/game/engine/craftSession';
 import { ensureMobileAudioUnlock, hydrateGameAudioPrefs, unlockAndStartBgm } from '@/game/audio/soundEngine';
 import { CraftFilm } from './CraftFilm';
-import { STUDIO_COPY, type StudioLang } from './copy';
+import { getStudioLangDir, isStudioLang, STUDIO_COPY, type StudioLang } from './copy';
 import { StudioAudioToggle } from './StudioAudioToggle';
 import { StudioLangToggle } from './StudioLangToggle';
 import {
@@ -18,6 +18,8 @@ import {
   type StudioKeepsakeSnapshot,
 } from './studioKeepsakes';
 import { getStudioFigurineMeta } from './worldCatalog';
+
+const STUDIO_LANG_STORAGE_KEY = 'tohe_studio_lang_v1';
 
 const StudioLanguageContext = createContext<StudioLang>('vi');
 
@@ -48,10 +50,19 @@ function clearShareParamFromUrl() {
 }
 
 export function StudioApp() {
-  const [lang, setLang] = useState<StudioLang>('vi');
+  const [lang, setLangState] = useState<StudioLang>('vi');
   const [scene, setScene] = useState<Scene>('film');
   const [activeSnapshot, setActiveSnapshot] = useState<StudioKeepsakeSnapshot | null>(null);
   const [savedKeepsakes, setSavedKeepsakes] = useState<StudioKeepsake[]>([]);
+
+  const setLang = useCallback((next: StudioLang) => {
+    setLangState(next);
+    try {
+      window.localStorage.setItem(STUDIO_LANG_STORAGE_KEY, next);
+    } catch {
+      // Ignore storage errors in private browsing modes.
+    }
+  }, []);
 
   const finish = useCallback(() => {
     clearShareParamFromUrl();
@@ -61,7 +72,9 @@ export function StudioApp() {
   }, []);
 
   useEffect(() => {
+    const dir = getStudioLangDir(lang);
     document.documentElement.lang = lang;
+    document.documentElement.dir = dir;
   }, [lang]);
 
   useEffect(() => {
@@ -70,6 +83,19 @@ export function StudioApp() {
     let cancelled = false;
     queueMicrotask(() => {
       if (cancelled) return;
+      try {
+        const stored = window.localStorage.getItem(STUDIO_LANG_STORAGE_KEY);
+        if (stored && isStudioLang(stored)) {
+          setLangState(stored);
+        } else if (typeof navigator !== 'undefined' && navigator.language) {
+          const baseCode = navigator.language.toLowerCase().split('-')[0] ?? '';
+          if (isStudioLang(baseCode)) {
+            setLangState(baseCode);
+          }
+        }
+      } catch {
+        // Ignore storage read errors.
+      }
       const shared = readStudioShareFromLocation(window.location.search, window.location.hash);
       if (shared) {
         setActiveSnapshot(shared);
@@ -108,7 +134,7 @@ export function StudioApp() {
   }
 
   return (
-    <main className="stitch-studio" lang={lang}>
+    <main className="stitch-studio" lang={lang} dir={getStudioLangDir(lang)}>
       {scene === 'modes' ? (
         <section className="stitch-modes" aria-labelledby="craft-title">
           <div className="stitch-modes-top">

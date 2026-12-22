@@ -199,30 +199,38 @@
 
 .stitch-lang {
   display: inline-flex;
-  gap: .2rem;
-  padding: .2rem;
+  align-items: center;
+  gap: .3rem;
+  min-height: 38px;
+  padding: .2rem .65rem .2rem .55rem;
   border-radius: 999px;
   background: #f1dfba;
   border: 1px solid #cbac76;
+  color: var(--ink);
 }
 
-.stitch-studio .stitch-lang button {
-  min-height: 34px;
-  min-width: 40px;
-  padding: .2rem .6rem;
+.stitch-lang-icon {
+  flex-shrink: 0;
+  color: var(--red);
+}
+
+.stitch-studio .stitch-lang select {
+  min-height: 32px;
   border: none;
-  border-radius: 999px;
   background: transparent;
   color: var(--ink);
+  font-family: inherit;
   font-weight: 800;
-  font-size: .75rem;
-  letter-spacing: .04em;
+  font-size: .78rem;
+  letter-spacing: .02em;
+  cursor: pointer;
+  padding-right: .2rem;
 }
 
-.stitch-studio .stitch-lang button[aria-pressed="true"] {
-  background: var(--red);
-  color: var(--cream);
-  box-shadow: 0 2px #6d2110;
+.stitch-studio .stitch-lang select:focus-visible {
+  outline: 2px solid var(--red);
+  outline-offset: 2px;
+  border-radius: 6px;
 }
 
 .stitch-studio .stitch-audio-toggle {

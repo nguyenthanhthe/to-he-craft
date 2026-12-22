@@ -1,6 +1,13 @@
 'use client';
 
-import { STUDIO_LANGS, STUDIO_COPY, type StudioLang } from './copy';
+import { Globe } from 'lucide-react';
+import {
+  STUDIO_COPY,
+  STUDIO_LANG_META,
+  STUDIO_LANGS,
+  isStudioLang,
+  type StudioLang,
+} from './copy';
 
 export function StudioLangToggle({
   lang,
@@ -11,17 +18,24 @@ export function StudioLangToggle({
 }) {
   const copy = STUDIO_COPY[lang];
   return (
-    <div className="stitch-lang" role="group" aria-label={copy.languageLabel}>
-      {STUDIO_LANGS.map((code) => (
-        <button
-          key={code}
-          type="button"
-          aria-pressed={lang === code}
-          onClick={() => onChange(code)}
-        >
-          {code.toUpperCase()}
-        </button>
-      ))}
-    </div>
+    <label className="stitch-lang" aria-label={copy.languageLabel}>
+      <Globe size={15} aria-hidden="true" className="stitch-lang-icon" />
+      <select
+        aria-label={copy.languageLabel}
+        value={lang}
+        onChange={(event) => {
+          const next = event.target.value;
+          if (isStudioLang(next)) {
+            onChange(next);
+          }
+        }}
+      >
+        {STUDIO_LANGS.map((code) => (
+          <option key={code} value={code}>
+            {code.toUpperCase()} · {STUDIO_LANG_META[code].nativeLabel}
+          </option>
+        ))}
+      </select>
+    </label>
   );
 }
