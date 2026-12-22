@@ -128,6 +128,10 @@ export interface StudioCopy {
   webglLostTitle: string;
   webglLostBody: string;
   webglRetry: string;
+  paint: string;
+  paintHint: string;
+  paintMarbled: string;
+  paintSolid: string;
   paintPartsTitle: string;
   paintPartChannels: Record<ClayPartChannel, string>;
   paintReset: string;
@@ -267,12 +271,20 @@ export const STUDIO_COPY: Record<StudioLang, StudioCopy> = {
     webglLostBody:
       'Xưởng 3D tạm dừng khi trình duyệt thu hồi ngữ cảnh WebGL. Đồng hồ đã dừng; xưởng sẽ tự tiếp tục khi khôi phục hoặc bạn có thể thử lại ngay.',
     webglRetry: 'Thử lại 3D',
+    paint: 'Tô 3D',
+    paintHint: 'Chạm trực tiếp lên từng phần đất 3D để tô màu · Kéo để xoay.',
+    paintMarbled: 'Giữ vân bột',
+    paintSolid: 'Phủ đặc',
     paintPartsTitle: 'Tô từng phần đất nặn',
     paintPartChannels: {
       primary: 'Thân chính',
       accent: 'Chi tiết',
+      cream: 'Bột kem',
+      blush: 'Má hồng',
       crimson: 'Sắc đỏ',
       jade: 'Sắc ngọc',
+      navy: 'Chàm lam',
+      charcoal: 'Than mực',
     },
     paintReset: 'Mặc định',
     saveKeepsake: 'Lưu kỷ niệm 3D',
@@ -409,12 +421,20 @@ export const STUDIO_COPY: Record<StudioLang, StudioCopy> = {
     webglLostBody:
       'The 3D workshop paused while the browser reclaimed its WebGL context. The clock is paused; it resumes automatically when restored, or retry now.',
     webglRetry: 'Retry 3D',
+    paint: 'Paint 3D',
+    paintHint: 'Tap any 3D clay part to paint it · Drag to rotate.',
+    paintMarbled: 'Marbled',
+    paintSolid: 'Solid coat',
     paintPartsTitle: 'Paint dough parts',
     paintPartChannels: {
       primary: 'Main body',
       accent: 'Trim',
+      cream: 'Cream',
+      blush: 'Blush',
       crimson: 'Crimson',
       jade: 'Jade',
+      navy: 'Indigo',
+      charcoal: 'Charcoal',
     },
     paintReset: 'Reset',
     saveKeepsake: 'Save 3D keepsake',
