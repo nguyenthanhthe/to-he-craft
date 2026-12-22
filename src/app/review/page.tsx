@@ -21,7 +21,7 @@ import {
   type FacultyTrackId,
 } from '@/data/ulisMultilangData';
 import { ToHeSealStamp } from '@/components/ToHeArtifact';
-import { Badge, Button, Field, Input } from '@/components/ui';
+import { Badge, Button, Field, HeaderActions, HeaderBar, Input } from '@/components/ui';
 import { cn } from '@/lib/utils';
 
 type ReviewStatus = 'approved' | 'needs_edit';
@@ -537,7 +537,7 @@ export default function ReviewPage() {
     <div className="min-h-screen bg-[#F7F5EE] px-4 py-5 text-[#0F172A] sm:px-6 sm:py-8">
       <div className="mx-auto max-w-5xl space-y-5">
         <header className="bento-card p-5">
-          <div className="flex flex-wrap items-start justify-between gap-3">
+          <HeaderBar align="start" className="gap-y-3">
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-2">
                 <span className="inline-flex items-center gap-1.5 rounded-lg border border-[#BFDBFE] bg-[#EFF6FF] px-2.5 py-1 font-mono text-[11px] font-bold uppercase tracking-wider text-[#1D4ED8]">
@@ -578,7 +578,7 @@ export default function ReviewPage() {
                 <strong className="text-[#92400E]">Góp ý chỉnh sửa</strong> lưu trực tiếp lên Cloudflare D1.
               </p>
             </div>
-            <div className="flex shrink-0 flex-wrap gap-2">
+            <HeaderActions className="sm:shrink-0">
               <Button
                 variant="outline"
                 className="min-h-10 px-3 py-2 text-xs"
@@ -599,8 +599,8 @@ export default function ReviewPage() {
               >
                 Tiệm Tò He
               </Link>
-            </div>
-          </div>
+            </HeaderActions>
+          </HeaderBar>
         </header>
 
         {/* Mentor Bar */}

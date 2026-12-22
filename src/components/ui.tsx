@@ -5,6 +5,7 @@ import { createContext, useContext, useEffect, useId, useRef } from 'react';
 import type {
   AriaAttributes,
   ButtonHTMLAttributes,
+  HTMLAttributes,
   InputHTMLAttributes,
   ReactNode,
   SelectHTMLAttributes,
@@ -105,6 +106,48 @@ export function Card({
 }
 
 export const GlassCard = Card;
+
+/* ------------------------- Responsive Headers ------------------------- */
+
+export function HeaderBar({
+  align = 'center',
+  className,
+  children,
+  ...props
+}: HTMLAttributes<HTMLDivElement> & { align?: 'center' | 'start' }) {
+  return (
+    <div
+      className={cn(
+        'flex min-w-0 flex-wrap justify-between gap-2',
+        align === 'start' ? 'items-start' : 'items-center',
+        className,
+      )}
+      {...props}
+    >
+      {children}
+    </div>
+  );
+}
+
+export function HeaderActions({
+  as = 'div',
+  className,
+  children,
+  ...props
+}: HTMLAttributes<HTMLElement> & { as?: 'div' | 'nav' }) {
+  const Component = as;
+  return (
+    <Component
+      className={cn(
+        'flex min-w-0 max-w-full flex-wrap items-center gap-2',
+        className,
+      )}
+      {...props}
+    >
+      {children}
+    </Component>
+  );
+}
 
 /* ------------------------------ Progress ------------------------------ */
 

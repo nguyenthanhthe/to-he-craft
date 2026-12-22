@@ -11,6 +11,7 @@ import { BattleScreen } from '@/components/battle/BattleScreen';
 import { ResultScreen } from '@/components/result/ResultScreen';
 import { MultiplayerRoomModal } from '@/components/report/MultiplayerRoomModal';
 import { SoundControl } from '@/components/SoundControl';
+import { HeaderActions, HeaderBar } from '@/components/ui';
 import { SITE_CONFIG } from '@/lib/siteConfig';
 import { ROUTES } from '@/lib/routes';
 import { playButtonPress } from '@/lib/audioFeedback';
@@ -111,9 +112,9 @@ export function GameShell({
     <div className="min-h-[100dvh] overflow-x-clip bg-[#F7F5EE] pb-[max(1rem,env(safe-area-inset-bottom))] text-[#0F172A]">
       <StoreHydrator />
       <header className="sticky top-0 z-30 border-b border-[#E2DFD5] bg-white/95 backdrop-blur-sm">
-        <div
+        <HeaderBar
           className={cn(
-            'mx-auto flex w-full items-center justify-between gap-2 px-4 py-2 sm:px-6',
+            'mx-auto w-full px-3 py-1.5 sm:flex-nowrap sm:px-6 sm:py-2',
             resolvedContainerClass,
           )}
         >
@@ -124,7 +125,7 @@ export function GameShell({
               className="inline-flex min-h-10 cursor-pointer touch-manipulation items-center gap-2 rounded-lg px-1 text-left transition-opacity duration-150 hover:opacity-80 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1D4ED8]"
             >
               <ToHeStickIcon size={26} className="shrink-0" />
-              <span className="whitespace-nowrap font-serif text-xl font-bold tracking-tight text-[#0F172A] sm:text-2xl">
+              <span className="font-serif text-xl font-bold tracking-tight text-[#0F172A] sm:whitespace-nowrap sm:text-2xl">
                 {SITE_CONFIG.name}
               </span>
             </button>
@@ -134,7 +135,11 @@ export function GameShell({
             </span>
           </div>
 
-          <nav aria-label="Điều hướng chính" className="flex shrink-0 items-center gap-1.5">
+          <HeaderActions
+            as="nav"
+            aria-label="Điều hướng chính"
+            className="sm:shrink-0 sm:flex-nowrap"
+          >
             {shouldShowBack ? (
               <button
                 type="button"
@@ -179,9 +184,9 @@ export function GameShell({
               )}
             </button>
 
-            <SoundControl />
-          </nav>
-        </div>
+            <SoundControl compactOnMobile />
+          </HeaderActions>
+        </HeaderBar>
       </header>
 
       <main>

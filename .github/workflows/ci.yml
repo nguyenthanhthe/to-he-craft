@@ -45,3 +45,11 @@ jobs:
       # and `scripts/harden-out.mjs` obfuscates chunks and fails on leaked secrets in out/.
       - name: Production build and bundle secret scan
         run: npm run build
+
+      - name: Install Playwright Chromium for reflow check
+        run: |
+          python3 -m pip install --quiet playwright
+          python3 -m playwright install --with-deps chromium
+
+      - name: WCAG 1.4.10 Reflow check (320x256)
+        run: npm run check:reflow
