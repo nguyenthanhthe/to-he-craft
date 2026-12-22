@@ -11,6 +11,7 @@
 import * as THREE from 'three';
 import type { AccessoryId, GrooveStroke } from '@/atelier/engine/figurineDna';
 import type { ClayMaterialSet } from './clayMaterials';
+import { attachClayThickness, ensureClayThicknessOnGroup } from './clayThickness';
 
 export interface MascotSockets {
   /** Top-center of the mascot's skull where headwear rests snugly. */
@@ -36,7 +37,82 @@ export interface SkewerAssembly {
   waveRings: THREE.Mesh[];
 }
 
+export type Scale3D = readonly [number, number, number];
+
+export interface ClayScaleParams {
+  squash: number;
+  bounce?: number;
+  morphSX?: number;
+  morphSY?: number;
+}
+
+/**
+ * Compute the non-uniform `(sx, sy, sz)` scale applied exclusively to the deformable
+ * `clayBodyGroup` from Plumpness (`dna.squash`), elastic bounce, and Phase 2 sculpt morphing.
+ */
+export function computeClayBodyScale(params: ClayScaleParams): [number, number, number] {
+  const squashFactor = 1 + (params.squash / 100) * 0.36;
+  const bounce = params.bounce ?? 0;
+  const bounceX = 1 + bounce * 0.14;
+  const bounceY = 1 - bounce * 0.10;
+  const morphSX = params.morphSX ?? 1;
+  const morphSY = params.morphSY ?? 1;
+  const sx = squashFactor * bounceX * morphSX;
+  const sy = (1 / Math.sqrt(squashFactor)) * bounceY * morphSY;
+  return [sx, sy, sx];
+}
+
+/**
+ * Map an unscaled clay-surface anchor coordinate into `rigidPropsGroup` space under `clayScale`.
+ */
+export function computeScaledAnchorPosition(
+  anchor: readonly [number, number, number],
+  clayScale: Scale3D,
+): [number, number, number] {
+  return [anchor[0] * clayScale[0], anchor[1] * clayScale[1], anchor[2] * clayScale[2]];
+}
+
+/**
+ * Compute the translation offset to apply to a rigid accessory root group so clay-anchored
+ * props (headwear and `sensu`) track the scaled clay surface while `lantern` stays fixed on
+ * the unscaled bamboo skewer at `(0, clampY, 0)`.
+ */
+export function computeScaledAccessoryOffset(
+  accId: AccessoryId,
+  sockets: MascotSockets,
+  clayScale: Scale3D,
+): [number, number, number] {
+  if (accId === 'none' || accId === 'lantern') {
+    return [0, 0, 0];
+  }
+  const anchor = accId === 'sensu' ? sockets.fanPos : sockets.headPos;
+  return [
+    anchor[0] * (clayScale[0] - 1),
+    anchor[1] * (clayScale[1] - 1),
+    anchor[2] * (clayScale[2] - 1),
+  ];
+}
+
+/**
+ * Compute the 3D position of the magnetic socket halo ring in `rigidPropsGroup` space.
+ */
+export function computeScaledSocketRingPosition(
+  accId: Exclude<AccessoryId, 'none'>,
+  sockets: MascotSockets,
+  clayScale: Scale3D,
+): [number, number, number] {
+  if (accId === 'sensu') {
+    return computeScaledAnchorPosition(sockets.fanPos, clayScale);
+  }
+  if (accId === 'lantern') {
+    return [sockets.lanternSideX, sockets.lanternStickY + 0.34, 0.08];
+  }
+  const [hx, hy, hz] = computeScaledAnchorPosition(sockets.headPos, clayScale);
+  return [hx, hy + 0.04, hz];
+}
+
 function enableShadows(obj: THREE.Object3D, cast = true, receive = true): void {
+  ensureClayThicknessOnGroup(obj);
   obj.traverse((child) => {
     if ((child as THREE.Mesh).isMesh) {
       child.castShadow = cast;
@@ -86,12 +162,14 @@ export function buildBambooSkewerAndWhistle(mats: ClayMaterialSet): SkewerAssemb
   const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.145, 20, 16), mats.crimson);
   bulb.scale.set(1.15, 0.92, 0.98);
   bulb.position.set(0.05, 0, 0.06);
+  attachClayThickness(bulb, 'medium');
   whistleGroup.add(bulb);
 
   // Tapered mouthpiece barrel angling slightly outward
   const mouth = new THREE.Mesh(new THREE.CylinderGeometry(0.052, 0.072, 0.22, 14), mats.crimson);
   mouth.rotation.z = -Math.PI * 0.36;
   mouth.position.set(0.18, 0.045, 0.06);
+  attachClayThickness(mouth, 'thin');
   whistleGroup.add(mouth);
 
   // Dark sound slit hole on top of whistle
@@ -439,11 +517,12 @@ export function buildAccessory3D(
     lanternGroup.position.set(tipX, tipY - 0.28, 0.06);
 
     const lanternMat = mats.crimson.clone();
-    lanternMat.emissive = new THREE.Color('#FF6A2A');
-    lanternMat.emissiveIntensity = 0.52;
+    (lanternMat.uniforms.uEmissive.value as THREE.Color).set('#FF6A2A');
+    lanternMat.uniforms.uEmissiveIntensity.value = 0.52;
 
     const globe = new THREE.Mesh(new THREE.SphereGeometry(0.205, 22, 16), lanternMat);
     globe.scale.set(1.06, 0.90, 1.06);
+    attachClayThickness(globe, 'thin');
     lanternGroup.add(globe);
 
     // Subtle golden meridian ribs around the silk lantern
@@ -501,12 +580,12 @@ export function buildCarvedGrooves3D(
   const [rx, ry, rz] = sockets.bodyRadius;
 
   const darkMat = new THREE.MeshStandardMaterial({
-    color: mats.primary.color.clone().multiplyScalar(0.55),
+    color: mats.primaryColor.clone().multiplyScalar(0.55),
     roughness: 0.72,
     metalness: 0.0,
   });
   const lipMat = new THREE.MeshStandardMaterial({
-    color: mats.primary.color.clone().lerp(new THREE.Color('#FFF8EC'), 0.38),
+    color: mats.primaryColor.clone().lerp(new THREE.Color('#FFF8EC'), 0.38),
     roughness: 0.36,
     metalness: 0.0,
   });

@@ -6,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import './craft-session.test';
 import './studio-entry.test';
+import './clay-shader.test';
 
 import {
   FESTIVAL_ORDERS,
@@ -62,7 +63,17 @@ import {
 } from '@/atelier/engine/folkAudio';
 import { wrapTextByWidth } from '@/atelier/engine/postcardExporter';
 import {
+  computeClayBodyScale,
+  computeScaledAccessoryOffset,
+  computeScaledAnchorPosition,
+  computeScaledSocketRingPosition,
+  type MascotSockets,
+} from '@/game/engine/tohe3d/accessories3d';
+import { createClayMaterials } from '@/game/engine/tohe3d/clayMaterials';
+import { buildMascot3D } from '@/game/engine/tohe3d/mascots3d';
+import {
   ACCESSORY_IDS,
+  FACE_IDS,
   FOLK_BASE_IDS,
   MAX_DNA_BYTES,
   createDefaultDna,
@@ -1033,3 +1044,137 @@ test('stage sprite preload evicts failed images and retries with a fresh image',
   }
 });
 
+test('tohe3d clay scaling decouples rigid props and sesame eyes across squash and morph', () => {
+  const approx = (actual: number, expected: number, label: string, eps = 1e-6) => {
+    assert.ok(
+      Math.abs(actual - expected) <= eps,
+      `${label}: expected ${expected}, got ${actual}`,
+    );
+  };
+
+  // 1. Clay body scale math across Plumpness range (-25, 0, +25) + Phase 2 morphing
+  const scaleTall = computeClayBodyScale({ squash: -25 });
+  const scaleNeutral = computeClayBodyScale({ squash: 0 });
+  const scalePlump = computeClayBodyScale({ squash: 25 });
+
+  approx(scaleTall[0], 0.91, 'squash -25 sx');
+  approx(scaleTall[1], 1 / Math.sqrt(0.91), 'squash -25 sy');
+  approx(scaleTall[2], 0.91, 'squash -25 sz');
+
+  assert.deepEqual(scaleNeutral, [1, 1, 1]);
+
+  approx(scalePlump[0], 1.09, 'squash +25 sx');
+  approx(scalePlump[1], 1 / Math.sqrt(1.09), 'squash +25 sy');
+  approx(scalePlump[2], 1.09, 'squash +25 sz');
+
+  const scaleMorph = computeClayBodyScale({
+    squash: 25,
+    bounce: 0.5,
+    morphSX: 1.18,
+    morphSY: 0.66,
+  });
+  approx(scaleMorph[0], 1.09 * 1.07 * 1.18, 'morph sx');
+  approx(scaleMorph[1], (1 / Math.sqrt(1.09)) * 0.95 * 0.66, 'morph sy');
+  approx(scaleMorph[2], scaleMorph[0], 'morph sz');
+
+  // 2. Accessory offset & socket ring math for headwear, sensu, and skewer-clamped lantern
+  const sockets: MascotSockets = {
+    headPos: [0, 0.92, 0.04],
+    headRadius: 0.4,
+    headTiltX: -0.15,
+    fanPos: [0.56, 0.24, 0.06],
+    fanRot: [0.06, -0.14, -0.36],
+    lanternStickY: -0.96,
+    lanternSideX: 0.78,
+    bodyCenter: [0, 0.06, 0],
+    bodyRadius: [0.47, 0.44, 0.41],
+  };
+
+  for (const [label, clayScale] of [
+    ['squash -25', scaleTall],
+    ['squash 0', scaleNeutral],
+    ['squash +25', scalePlump],
+    ['phase2 morph', scaleMorph],
+  ] as const) {
+    const [sx, sy, sz] = clayScale;
+
+    // Headwear tracks scaled headPos
+    for (const hatId of ['nonla', 'hanbok', 'beret', 'ushanka'] as const) {
+      const off = computeScaledAccessoryOffset(hatId, sockets, clayScale);
+      approx(off[0], sockets.headPos[0] * (sx - 1), `${label} ${hatId} ox`);
+      approx(off[1], sockets.headPos[1] * (sy - 1), `${label} ${hatId} oy`);
+      approx(off[2], sockets.headPos[2] * (sz - 1), `${label} ${hatId} oz`);
+
+      const ring = computeScaledSocketRingPosition(hatId, sockets, clayScale);
+      approx(ring[0], sockets.headPos[0] * sx, `${label} ${hatId} ring x`);
+      approx(ring[1], sockets.headPos[1] * sy + 0.04, `${label} ${hatId} ring y`);
+      approx(ring[2], sockets.headPos[2] * sz, `${label} ${hatId} ring z`);
+    }
+
+    // Sensu fan tracks scaled fanPos
+    const fanOff = computeScaledAccessoryOffset('sensu', sockets, clayScale);
+    approx(fanOff[0], sockets.fanPos[0] * (sx - 1), `${label} sensu ox`);
+    approx(fanOff[1], sockets.fanPos[1] * (sy - 1), `${label} sensu oy`);
+    approx(fanOff[2], sockets.fanPos[2] * (sz - 1), `${label} sensu oz`);
+
+    const fanRing = computeScaledSocketRingPosition('sensu', sockets, clayScale);
+    approx(fanRing[0], sockets.fanPos[0] * sx, `${label} sensu ring x`);
+    approx(fanRing[1], sockets.fanPos[1] * sy, `${label} sensu ring y`);
+    approx(fanRing[2], sockets.fanPos[2] * sz, `${label} sensu ring z`);
+
+    // Lantern stays clamped to the unscaled bamboo skewer at (0, clampY, 0)
+    assert.deepEqual(
+      computeScaledAccessoryOffset('lantern', sockets, clayScale),
+      [0, 0, 0],
+      `${label} lantern offset must stay zero`,
+    );
+    assert.deepEqual(
+      computeScaledSocketRingPosition('lantern', sockets, clayScale),
+      [sockets.lanternSideX, sockets.lanternStickY + 0.34, 0.08],
+      `${label} lantern socket ring must stay unscaled on skewer`,
+    );
+    assert.deepEqual(computeScaledAccessoryOffset('none', sockets, clayScale), [0, 0, 0]);
+  }
+
+  // 3. Rigid sesame eyes separated from clay body across all 10 mascots and 4 faces
+  const mockMats = createClayMaterials(createDefaultDna());
+
+  try {
+    for (const baseId of FOLK_BASE_IDS) {
+      for (const faceId of FACE_IDS) {
+        const built = buildMascot3D(baseId, faceId, mockMats);
+        const expectedEyeCount = faceId === 'wink' ? 1 : 2;
+        assert.equal(
+          built.rigidEyes.length,
+          expectedEyeCount,
+          `${baseId}/${faceId} should expose ${expectedEyeCount} rigid sesame eye node(s)`,
+        );
+        for (const eyeNode of built.rigidEyes) {
+          assert.equal(eyeNode.group.parent, null, `${baseId}/${faceId} eye must be detached from clay group`);
+          assert.deepEqual(
+            [eyeNode.group.scale.x, eyeNode.group.scale.y, eyeNode.group.scale.z],
+            [1, 1, 1],
+            `${baseId}/${faceId} eye group must keep unit scale`,
+          );
+          assert.equal(eyeNode.group.children.length, 2, `${baseId}/${faceId} eye group has bead + catchlight`);
+          approx(eyeNode.group.position.x, eyeNode.anchor[0], `${baseId}/${faceId} initial eye x`);
+          approx(eyeNode.group.position.y, eyeNode.anchor[1], `${baseId}/${faceId} initial eye y`);
+          approx(eyeNode.group.position.z, eyeNode.anchor[2], `${baseId}/${faceId} initial eye z`);
+
+          // Eye anchor tracks non-uniform clay scaling (squash +25 and Phase 2 morph)
+          const plumpEye = computeScaledAnchorPosition(eyeNode.anchor, scalePlump);
+          approx(plumpEye[0], eyeNode.anchor[0] * scalePlump[0], `${baseId}/${faceId} plump eye x`);
+          approx(plumpEye[1], eyeNode.anchor[1] * scalePlump[1], `${baseId}/${faceId} plump eye y`);
+          approx(plumpEye[2], eyeNode.anchor[2] * scalePlump[2], `${baseId}/${faceId} plump eye z`);
+
+          const morphEye = computeScaledAnchorPosition(eyeNode.anchor, scaleMorph);
+          approx(morphEye[0], eyeNode.anchor[0] * scaleMorph[0], `${baseId}/${faceId} morph eye x`);
+          approx(morphEye[1], eyeNode.anchor[1] * scaleMorph[1], `${baseId}/${faceId} morph eye y`);
+          approx(morphEye[2], eyeNode.anchor[2] * scaleMorph[2], `${baseId}/${faceId} morph eye z`);
+        }
+      }
+    }
+  } finally {
+    mockMats.dispose();
+  }
+});

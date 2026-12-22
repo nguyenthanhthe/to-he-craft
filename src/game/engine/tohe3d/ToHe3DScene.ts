@@ -10,26 +10,34 @@
  *    physically attached 3D accessories + 3D carved comb grooves + interactive 360° turntable!
  */
 import * as THREE from 'three';
-import type { AccessoryId, FigurineDNA } from '@/atelier/engine/figurineDna';
-import { getPigmentMeta, mixPigments } from '@/atelier/engine/pigmentRecipes';
+import { createDefaultDna, type AccessoryId, type FigurineDNA } from '@/atelier/engine/figurineDna';
 import type { CraftPhase, FestivalTimeOfDay } from '@/game/engine/craftLoopEngine';
 import {
   createClayMaterials,
+  createDoughClayMaterial,
   getBambooTexture,
   getClayBumpTexture,
+  getStudioEnvironmentTexture,
   getWoodTableTexture,
   getWovenTrayTexture,
-  paintMarbledDoughCanvas,
+  syncDoughClayMaterial,
   type ClayMaterialSet,
 } from './clayMaterials';
+import { isClayShaderMaterial, updateClayMaterialAtmosphere } from './clayShader';
+import { initDoughThickness, updateDoughThickness } from './clayThickness';
 import {
   buildAccessory3D,
   buildBambooSkewerAndWhistle,
   buildCarvedGrooves3D,
+  computeClayBodyScale,
+  computeScaledAccessoryOffset,
+  computeScaledAnchorPosition,
+  computeScaledSocketRingPosition,
   type MascotSockets,
+  type Scale3D,
   type SkewerAssembly,
 } from './accessories3d';
-import { buildMascot3D } from './mascots3d';
+import { buildMascot3D, type RigidEyeNode } from './mascots3d';
 
 export interface DragPreview3D {
   accId: Exclude<AccessoryId, 'none'>;
@@ -92,11 +100,12 @@ export class ToHe3DStudio {
   private doughGroup: THREE.Group;
   private doughMesh: THREE.Mesh;
   private doughBasePos: Float32Array;
-  private doughCanvas: HTMLCanvasElement;
-  private doughTexture: THREE.CanvasTexture;
-  private doughMat: THREE.MeshPhysicalMaterial;
+  private doughBaseThickness: Float32Array;
+  private doughMat: THREE.ShaderMaterial;
   private doughWhistleRings: THREE.Mesh[];
   private figurinePivot: THREE.Group;
+  private clayBodyGroup: THREE.Group;
+  private rigidPropsGroup: THREE.Group;
   private socketRing: THREE.Mesh;
   private particlePoints: THREE.Points;
   private particlePositions: Float32Array;
@@ -106,10 +115,12 @@ export class ToHe3DStudio {
   private activeClayMats: ClayMaterialSet | null = null;
   private activeSkewer: SkewerAssembly | null = null;
   private activeSockets: MascotSockets | null = null;
+  private activeAccessoryGroup: THREE.Group | null = null;
+  private activeAccessoryId: AccessoryId = 'none';
+  private activeRigidEyes: RigidEyeNode[] = [];
   private activePreviewGroup: THREE.Group | null = null;
   private activePreviewKey = '';
   private lastModelKey = '';
-  private lastDoughPaintKey = '';
   private lastAtmo: FestivalTimeOfDay | null = null;
   private bgTextures: Partial<Record<FestivalTimeOfDay, THREE.CanvasTexture>> = {};
   private disposed = false;
@@ -171,26 +182,8 @@ export class ToHe3DStudio {
     this.stageRoot = new THREE.Group();
     this.scene.add(this.stageRoot);
 
-    // Phase 1 deformable 3D marbled rice dough + 3D comb + 3D red whistle
-    this.doughCanvas = document.createElement('canvas');
-    this.doughCanvas.width = 256;
-    this.doughCanvas.height = 256;
-    paintMarbledDoughCanvas(this.doughCanvas, '#FFF5E2', '#FFF5E2', '#FAF2E1', 0, 0);
-    this.doughTexture = new THREE.CanvasTexture(this.doughCanvas);
-    this.doughTexture.colorSpace = THREE.SRGBColorSpace;
-
-    this.doughMat = new THREE.MeshPhysicalMaterial({
-      map: this.doughTexture,
-      roughness: 0.48,
-      metalness: 0.0,
-      clearcoat: 0.16,
-      clearcoatRoughness: 0.42,
-      sheen: 0.4,
-      sheenRoughness: 0.62,
-      sheenColor: new THREE.Color('#FFF7E8'),
-      bumpMap: getClayBumpTexture(),
-      bumpScale: 0.018,
-    });
+    // Phase 1 deformable 3D marbled rice dough using the dedicated custom clay shader
+    this.doughMat = createDoughClayMaterial(createDefaultDna(), 'morning', false);
 
     const doughGeo = new THREE.SphereGeometry(0.95, 36, 26);
     const posAttr = doughGeo.attributes.position as THREE.BufferAttribute;
@@ -204,6 +197,7 @@ export class ToHe3DStudio {
     }
     doughGeo.computeVertexNormals();
     this.doughBasePos = new Float32Array(posAttr.array);
+    this.doughBaseThickness = initDoughThickness(doughGeo);
     this.doughMesh = new THREE.Mesh(doughGeo, this.doughMat);
     this.doughMesh.castShadow = true;
     this.doughMesh.receiveShadow = true;
@@ -213,10 +207,19 @@ export class ToHe3DStudio {
     this.doughWhistleRings = whistleRings;
     this.stageRoot.add(this.doughGroup);
 
-    // Phase 3/4 Figurine turntable pivot
+    // Phase 3/4 Figurine turntable pivot (unit scale for rotation & vertical bounce)
     this.figurinePivot = new THREE.Group();
     this.figurinePivot.position.set(0, 0.34, 0.15);
     this.stageRoot.add(this.figurinePivot);
+
+    // Persistent child groups decoupling deformable clay scaling from rigid props & sesame eyes
+    this.clayBodyGroup = new THREE.Group();
+    this.clayBodyGroup.name = 'clay-body-group';
+    this.figurinePivot.add(this.clayBodyGroup);
+
+    this.rigidPropsGroup = new THREE.Group();
+    this.rigidPropsGroup.name = 'rigid-props-group';
+    this.figurinePivot.add(this.rigidPropsGroup);
 
     // Glowing 3D magnetic socket ring for drag-and-snap accessory fitting
     const ringMat = new THREE.MeshBasicMaterial({
@@ -227,7 +230,7 @@ export class ToHe3DStudio {
     });
     this.socketRing = new THREE.Mesh(new THREE.RingGeometry(0.32, 0.42, 32), ringMat);
     this.socketRing.visible = false;
-    this.figurinePivot.add(this.socketRing);
+    this.rigidPropsGroup.add(this.socketRing);
 
     // Floating sunlit dust motes / golden petals / lantern fireflies
     const count = 28;
@@ -519,6 +522,9 @@ export class ToHe3DStudio {
     this.lastAtmo = timeOfDay;
     const pMat = this.particlePoints.material as THREE.PointsMaterial;
     this.scene.background = this.getBackdropTexture(timeOfDay);
+    this.scene.environment = getStudioEnvironmentTexture(timeOfDay);
+    this.activeClayMats?.applyAtmosphere(timeOfDay);
+    updateClayMaterialAtmosphere(this.doughMat, timeOfDay);
 
     if (timeOfDay === 'morning') {
       this.hemiLight.color.set('#FFF9EE');
@@ -568,41 +574,59 @@ export class ToHe3DStudio {
 
   private syncFigurineModel(dna: FigurineDNA, glaze: boolean): void {
     const groovesKey = dna.grooves.map((g) => g.join(',')).join(';');
-    const key = `${dna.baseId}|${dna.p1}|${dna.p2}|${Math.round(dna.mix / 5)}|${dna.faceId}|${dna.accId}|${glaze ? 1 : 0}|${groovesKey}`;
+    const key = `${dna.baseId}|${dna.p1}|${dna.p2}|${dna.mix}|${dna.seed}|${dna.faceId}|${dna.accId}|${glaze ? 1 : 0}|${groovesKey}`;
     if (key === this.lastModelKey) return;
     this.lastModelKey = key;
 
-    // Clear previous figurine meshes cleanly (keep socketRing)
-    const toRemove = this.figurinePivot.children.filter((c) => c !== this.socketRing && c !== this.activePreviewGroup);
-    for (const c of toRemove) {
-      this.figurinePivot.remove(c);
+    // Clear previous clay body meshes cleanly
+    for (const c of [...this.clayBodyGroup.children]) {
+      this.clayBodyGroup.remove(c);
+      disposeObjectTree(c);
+    }
+
+    // Clear previous rigid prop meshes cleanly (keep socketRing & activePreviewGroup)
+    const rigidToRemove = this.rigidPropsGroup.children.filter(
+      (c) => c !== this.socketRing && c !== this.activePreviewGroup,
+    );
+    for (const c of rigidToRemove) {
+      this.rigidPropsGroup.remove(c);
       disposeObjectTree(c);
     }
     this.activeClayMats?.dispose();
+    this.activeAccessoryGroup = null;
+    this.activeAccessoryId = dna.accId;
+    this.activeRigidEyes = [];
 
-    const mats = createClayMaterials(dna, glaze);
+    const mats = createClayMaterials(dna, glaze, this.lastAtmo ?? 'morning');
     this.activeClayMats = mats;
 
     const skewer = buildBambooSkewerAndWhistle(mats);
     this.activeSkewer = skewer;
-    this.figurinePivot.add(skewer.group);
+    this.rigidPropsGroup.add(skewer.group);
 
     const mascot = buildMascot3D(dna.baseId, dna.faceId, mats);
     this.activeSockets = mascot.sockets;
-    this.figurinePivot.add(mascot.group);
+    this.clayBodyGroup.add(mascot.group);
+    this.activeRigidEyes = mascot.rigidEyes;
+    for (const eyeNode of mascot.rigidEyes) {
+      this.rigidPropsGroup.add(eyeNode.group);
+    }
 
     const acc = buildAccessory3D(dna.accId, mascot.sockets, mats);
-    if (acc) this.figurinePivot.add(acc);
+    if (acc) {
+      this.activeAccessoryGroup = acc;
+      this.rigidPropsGroup.add(acc);
+    }
 
     const carved = buildCarvedGrooves3D(dna.grooves, mascot.sockets, mats);
-    this.figurinePivot.add(carved);
+    this.clayBodyGroup.add(carved);
   }
 
-  private syncDragPreview(preview: DragPreview3D | null): void {
+  private syncDragPreview(preview: DragPreview3D | null, clayScale: Scale3D): void {
     const key = preview ? `${preview.accId}|${this.lastModelKey}` : '';
     if (!preview || !this.activeClayMats || !this.activeSockets) {
       if (this.activePreviewGroup) {
-        this.figurinePivot.remove(this.activePreviewGroup);
+        this.rigidPropsGroup.remove(this.activePreviewGroup);
         disposeObjectTree(this.activePreviewGroup);
         this.activePreviewGroup = null;
         this.activePreviewKey = '';
@@ -612,7 +636,7 @@ export class ToHe3DStudio {
 
     if (key !== this.activePreviewKey) {
       if (this.activePreviewGroup) {
-        this.figurinePivot.remove(this.activePreviewGroup);
+        this.rigidPropsGroup.remove(this.activePreviewGroup);
         disposeObjectTree(this.activePreviewGroup);
       }
       const grp = buildAccessory3D(preview.accId, this.activeSockets, this.activeClayMats);
@@ -623,19 +647,23 @@ export class ToHe3DStudio {
             const clone = m.material.clone();
             clone.transparent = true;
             clone.opacity = 0.78;
+            if (isClayShaderMaterial(clone) && clone.uniforms?.uOpacity) {
+              clone.uniforms.uOpacity.value = 0.78;
+            }
             m.material = clone;
             m.castShadow = false;
           }
         });
         this.activePreviewGroup = grp;
         this.activePreviewKey = key;
-        this.figurinePivot.add(grp);
+        this.rigidPropsGroup.add(grp);
       }
     }
 
     if (this.activePreviewGroup) {
       if (preview.snapped) {
-        this.activePreviewGroup.position.set(0, 0.04, 0);
+        const [ox, oy, oz] = computeScaledAccessoryOffset(preview.accId, this.activeSockets, clayScale);
+        this.activePreviewGroup.position.set(ox, oy + 0.04, oz);
         this.activePreviewGroup.scale.setScalar(1.04);
       } else {
         // Float gently toward pointer in camera plane
@@ -652,15 +680,19 @@ export class ToHe3DStudio {
     if (!this.activeSockets) return { nx: 0.5, ny: 0.30 };
     const s = this.activeSockets;
     let worldPos: THREE.Vector3;
+    let spaceMatrix: THREE.Matrix4;
+    this.figurinePivot.updateMatrixWorld(true);
     if (accId === 'sensu') {
       worldPos = new THREE.Vector3(...s.fanPos);
+      spaceMatrix = this.clayBodyGroup.matrixWorld;
     } else if (accId === 'lantern') {
       worldPos = new THREE.Vector3(s.lanternSideX, s.lanternStickY + 0.34, 0.08);
+      spaceMatrix = this.rigidPropsGroup.matrixWorld;
     } else {
       worldPos = new THREE.Vector3(...s.headPos);
+      spaceMatrix = this.clayBodyGroup.matrixWorld;
     }
-    this.figurinePivot.updateMatrixWorld(true);
-    worldPos.applyMatrix4(this.figurinePivot.matrixWorld);
+    worldPos.applyMatrix4(spaceMatrix);
     worldPos.project(this.camera);
     return {
       nx: (worldPos.x + 1) * 0.5,
@@ -670,9 +702,10 @@ export class ToHe3DStudio {
 
   /** Project whistle position to normalized [0..1] canvas coords for hit-testing whistle clicks. */
   getWhistleNormalized(phase: CraftPhase): { nx: number; ny: number } {
+    this.figurinePivot.updateMatrixWorld(true);
     const wp = phase === 'dye'
       ? new THREE.Vector3(1.12, -1.50, 0.89)
-      : new THREE.Vector3(0.08, -1.32, 0.08).applyMatrix4(this.figurinePivot.matrixWorld);
+      : new THREE.Vector3(0.08, -1.32, 0.08).applyMatrix4(this.rigidPropsGroup.matrixWorld);
     wp.project(this.camera);
     return { nx: (wp.x + 1) * 0.5, ny: (1 - wp.y) * 0.5 };
   }
@@ -719,18 +752,10 @@ export class ToHe3DStudio {
       this.doughGroup.visible = true;
       this.figurinePivot.visible = false;
 
-      // Update dynamic swirling marbled texture on the 3D rice dough
-      const p1Hex = getPigmentMeta(state.dna.p1).hex;
-      const p2Hex = getPigmentMeta(state.dna.p2).hex;
-      const blendHex = mixPigments(state.dna.p1, state.dna.p2, 1).hex;
-      const paintKey = `${p1Hex}|${p2Hex}|${Math.round(state.dna.mix / 2)}|${Math.round(state.swirlAngle * 10)}`;
-      if (paintKey !== this.lastDoughPaintKey) {
-        this.lastDoughPaintKey = paintKey;
-        paintMarbledDoughCanvas(this.doughCanvas, p1Hex, p2Hex, blendHex, state.dna.mix, state.swirlAngle);
-        this.doughTexture.needsUpdate = true;
-      }
+      // Update dynamic 3D domain-warped marbling shader uniforms on the 3D rice dough
+      syncDoughClayMaterial(this.doughMat, state.dna, state.swirlAngle, state.glaze);
 
-      // Organic soft-body vertex deformation under kneading fingertip!
+      // Organic soft-body vertex deformation & dynamic thickness update under kneading fingertip!
       const posAttr = this.doughMesh.geometry.attributes.position as THREE.BufferAttribute;
       const breathe = 1 + Math.sin(timeSec * 2.4) * 0.018;
       for (let i = 0; i < posAttr.count; i += 1) {
@@ -745,6 +770,14 @@ export class ToHe3DStudio {
       }
       posAttr.needsUpdate = true;
       this.doughMesh.geometry.computeVertexNormals();
+      updateDoughThickness(
+        this.doughMesh.geometry,
+        this.doughBasePos,
+        this.doughBaseThickness,
+        state.dentX,
+        state.dentY,
+        state.dentStrength,
+      );
       this.doughMesh.rotation.y = state.swirlAngle * 0.35;
 
       // Animate Phase 1 whistle soundwave rings
@@ -762,23 +795,37 @@ export class ToHe3DStudio {
       this.doughGroup.visible = false;
       this.figurinePivot.visible = true;
       this.syncFigurineModel(state.dna, state.glaze);
-      this.syncDragPreview(state.dragPreviewAcc);
 
       // Smooth sculpt morph scale during Phase 2 before final step finishes
       const morphT = isMorphingSculpt
         ? Math.min(1, (state.sculptStep + state.sculptStrokeProgress * 0.85) / 2)
         : 1;
-      const squashFactor = 1 + (state.dna.squash / 100) * 0.36;
-      const bounceX = 1 + state.bounce * 0.14;
-      const bounceY = 1 - state.bounce * 0.10;
       const morphSX = isMorphingSculpt ? 1.18 - morphT * 0.18 : 1;
       const morphSY = isMorphingSculpt ? 0.66 + morphT * 0.34 : 1;
+      const clayScale = computeClayBodyScale({
+        squash: state.dna.squash,
+        bounce: state.bounce,
+        morphSX,
+        morphSY,
+      });
 
-      this.figurinePivot.scale.set(
-        squashFactor * bounceX * morphSX,
-        (1 / Math.sqrt(squashFactor)) * bounceY * morphSY,
-        squashFactor * bounceX * morphSX,
-      );
+      this.clayBodyGroup.scale.set(clayScale[0], clayScale[1], clayScale[2]);
+      this.syncDragPreview(state.dragPreviewAcc, clayScale);
+
+      // Keep rigid accessories and sesame eyes at unit scale while tracking the scaled clay surface
+      if (this.activeAccessoryGroup && this.activeSockets) {
+        const [ox, oy, oz] = computeScaledAccessoryOffset(
+          this.activeAccessoryId,
+          this.activeSockets,
+          clayScale,
+        );
+        this.activeAccessoryGroup.position.set(ox, oy, oz);
+      }
+      for (const eyeNode of this.activeRigidEyes) {
+        const [ex, ey, ez] = computeScaledAnchorPosition(eyeNode.anchor, clayScale);
+        eyeNode.group.position.set(ex, ey, ez);
+      }
+
       this.figurinePivot.position.y =
         0.34 + Math.abs(Math.sin(state.bounce * Math.PI)) * 0.20 + state.flickOffset * 2.2;
 
@@ -806,15 +853,15 @@ export class ToHe3DStudio {
       const targetSockAcc = state.dragPreviewAcc?.accId ?? state.showSocketForAcc;
       if (targetSockAcc && this.activeSockets) {
         this.socketRing.visible = true;
-        const s = this.activeSockets;
-        if (targetSockAcc === 'sensu') {
-          this.socketRing.position.set(...s.fanPos);
-          this.socketRing.rotation.set(0, 0, 0);
-        } else if (targetSockAcc === 'lantern') {
-          this.socketRing.position.set(s.lanternSideX, s.lanternStickY + 0.34, 0.08);
+        const [rx, ry, rz] = computeScaledSocketRingPosition(
+          targetSockAcc,
+          this.activeSockets,
+          clayScale,
+        );
+        this.socketRing.position.set(rx, ry, rz);
+        if (targetSockAcc === 'sensu' || targetSockAcc === 'lantern') {
           this.socketRing.rotation.set(0, 0, 0);
         } else {
-          this.socketRing.position.set(s.headPos[0], s.headPos[1] + 0.04, s.headPos[2]);
           this.socketRing.rotation.set(Math.PI * 0.45, 0, 0);
         }
         const pulse = 1 + Math.sin(timeSec * 5.2) * 0.12;
@@ -835,7 +882,6 @@ export class ToHe3DStudio {
     this.disposed = true;
     this.activeClayMats?.dispose();
     for (const tex of Object.values(this.bgTextures)) tex?.dispose();
-    this.doughTexture.dispose();
     this.doughMat.dispose();
     disposeObjectTree(this.scene);
     this.renderer.dispose();
