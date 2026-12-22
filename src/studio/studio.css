@@ -464,14 +464,43 @@
 
 .stitch-keepsake-panel {
   display: grid;
-  gap: .6rem;
+  gap: .55rem;
 }
 
-.stitch-keepsake-btn {
+.stitch-keepsake-btn,
+.stitch-studio .stitch-keepsake-share-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: .45rem;
+  gap: .4rem;
+}
+
+.stitch-studio .stitch-keepsake-share-btn {
+  min-height: 44px;
+  padding: .55rem .8rem;
+  border-radius: .75rem;
+  border: 1px solid #c9a774;
+  background: #fff9ec;
+  color: var(--ink);
+  font-weight: 700;
+  font-size: .85rem;
+}
+
+.stitch-keepsake-notice {
+  margin: 0;
+  padding: .45rem .65rem;
+  border-radius: .6rem;
+  background: #eaf5e6;
+  border: 1px solid #8ab683;
+  color: #214d1c;
+  font-size: .8rem;
+  font-weight: 600;
+}
+
+.stitch-keepsake-notice.is-error {
+  background: #fdeae4;
+  border-color: #d67a63;
+  color: #842310;
 }
 
 .stitch-keepsakes {
@@ -500,11 +529,52 @@
   background: #f4e4c4;
 }
 
+.stitch-studio .stitch-keepsake-open {
+  display: block;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  padding: 0;
+  border: none;
+  border-radius: 0;
+  background: transparent;
+}
+
 .stitch-keepsake-card img {
   width: 100%;
   height: 100%;
   object-fit: cover;
   display: block;
+}
+
+.stitch-keepsake-reopen-badge {
+  position: absolute;
+  left: 3px;
+  bottom: 3px;
+  width: 20px;
+  height: 20px;
+  display: grid;
+  place-items: center;
+  border-radius: 999px;
+  background: rgba(66, 36, 21, 0.72);
+  color: #fff8e8;
+  pointer-events: none;
+}
+
+.stitch-studio .stitch-keepsake-share-mini {
+  position: absolute;
+  right: 3px;
+  bottom: 3px;
+  width: 22px;
+  height: 22px;
+  min-height: 22px;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  border-radius: 999px;
+  border: none;
+  background: rgba(154, 46, 20, 0.86);
+  color: #fff8e8;
 }
 
 .stitch-studio .stitch-keepsake-del {
@@ -521,6 +591,55 @@
   border: none;
   background: rgba(66, 36, 21, 0.78);
   color: #fff8e8;
+}
+
+.stitch-modes-keepsakes {
+  display: grid;
+  gap: .55rem;
+  margin-top: .85rem;
+  text-align: left;
+}
+
+.stitch-modes-keepsake-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: .5rem;
+}
+
+.stitch-studio .stitch-modes-keepsake-chip {
+  display: grid;
+  grid-template-columns: 40px 1fr auto;
+  align-items: center;
+  gap: .55rem;
+  padding: .4rem .65rem .4rem .4rem;
+  min-height: 48px;
+  border-radius: .75rem;
+  border: 1px solid #d5b481;
+  background: #fff9ec;
+  color: var(--ink);
+  font-size: .84rem;
+  font-weight: 700;
+  text-align: left;
+}
+
+.stitch-modes-keepsake-chip img {
+  width: 40px;
+  height: 40px;
+  border-radius: .5rem;
+  object-fit: cover;
+  display: block;
+}
+
+.stitch-viewer-card {
+  display: grid;
+  gap: .75rem;
+  align-content: start;
+}
+
+.stitch-viewer-card h2 {
+  margin: 0;
+  font-size: 1.35rem;
+  color: var(--ink);
 }
 
 .stitch-econ-hud {

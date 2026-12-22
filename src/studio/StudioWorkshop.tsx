@@ -8,6 +8,8 @@ import {
   ChevronUp,
   Coins,
   Flame,
+  RotateCcw,
+  Share2,
   ShoppingBag,
   Sparkles,
   Trash2,
@@ -59,10 +61,14 @@ import {
   type StudioFinishId,
 } from './studioEconomy';
 import {
+  buildStudioShareUrl,
   deleteStudioKeepsake,
   loadStudioKeepsakes,
-  saveStudioKeepsake,
+  saveStudioKeepsakeWithStatus,
+  snapshotFromKeepsake,
+  type KeepsakeStorageError,
   type StudioKeepsake,
+  type StudioKeepsakeSnapshot,
 } from './studioKeepsakes';
 import {
   getStudioAccessoryMeta,
@@ -88,6 +94,9 @@ type Props = {
   onBack: () => void;
   lang: StudioLang;
   onLangChange: (lang: StudioLang) => void;
+  initialSnapshot?: StudioKeepsakeSnapshot | null;
+  readOnlyViewer?: boolean;
+  onRemixSnapshot?: (snapshot: StudioKeepsakeSnapshot) => void;
 };
 
 function getOrderAtCursor(cursor: number): FestivalOrderSpec {
@@ -98,7 +107,15 @@ function createOrderSession(orderSpec: FestivalOrderSpec): CraftSession {
   return createChallengeSession(orderSpec, createDefaultDna({ p1: 'rice', p2: 'rice' }));
 }
 
-export default function StudioWorkshop({ mode, onBack, lang, onLangChange }: Props) {
+export default function StudioWorkshop({
+  mode,
+  onBack,
+  lang,
+  onLangChange,
+  initialSnapshot = null,
+  readOnlyViewer = false,
+  onRemixSnapshot,
+}: Props) {
   const copy = STUDIO_COPY[lang];
   const [economy, setEconomy] = useState<StudioEconomyState>(() => loadStudioEconomy());
   const [isDailyMystery, setIsDailyMystery] = useState(false);
@@ -108,37 +125,74 @@ export default function StudioWorkshop({ mode, onBack, lang, onLangChange }: Pro
   const [lastReward, setLastReward] = useState<OrderRewardBreakdown | null>(null);
   const [shopOpen, setShopOpen] = useState(false);
   const [shopTab, setShopTab] = useState<ShopItemKind>('base');
-  const [activeFinish, setActiveFinish] = useState<StudioFinishId | null>(null);
-  const [session, setSession] = useState<CraftSession>(() =>
-    mode === 'orders'
-      ? createOrderSession(getOrderAtCursor(loadStudioEconomy().orderCursor))
-      : createFreeSession(createDefaultDna({ mix: 100 })),
+  const [activeFinish, setActiveFinish] = useState<StudioFinishId | null>(
+    () => initialSnapshot?.activeFinish ?? null,
   );
-  const [phase, setPhase] = useState<CraftPhase>(mode === 'orders' ? 'dye' : 'style');
+  const [session, setSession] = useState<CraftSession>(() => {
+    if (initialSnapshot) {
+      return createFreeSession(initialSnapshot.dna);
+    }
+    return mode === 'orders'
+      ? createOrderSession(getOrderAtCursor(loadStudioEconomy().orderCursor))
+      : createFreeSession(createDefaultDna({ mix: 100 }));
+  });
+  const [phase, setPhase] = useState<CraftPhase>(
+    initialSnapshot || mode === 'free' ? 'style' : 'dye',
+  );
   const [metrics, setMetrics] = useState(createInitialKneadMetrics);
   const [sculpt, setSculpt] = useState(() => createSculptChallenge(session.dna.baseId));
   const [carving, setCarving] = useState(false);
-  const [glaze, setGlaze] = useState(false);
+  const [glaze, setGlaze] = useState(() => initialSnapshot?.glaze ?? false);
   const [light, setLight] = useState<FestivalTimeOfDay>(() =>
-    mode === 'orders' ? getOrderAtCursor(loadStudioEconomy().orderCursor).timeOfDay : 'morning',
+    initialSnapshot
+      ? initialSnapshot.light
+      : mode === 'orders'
+        ? getOrderAtCursor(loadStudioEconomy().orderCursor).timeOfDay
+        : 'morning',
   );
-  const [partColors, setPartColors] = useState<ClayPartColors>({});
+  const [partColors, setPartColors] = useState<ClayPartColors>(
+    () => initialSnapshot?.partColors ?? {},
+  );
   const [activePartChannel, setActivePartChannel] = useState<ClayPartChannel>('primary');
-  const [studioBaseId, setStudioBaseId] = useState<StudioBaseId>(() => session.dna.baseId);
-  const [studioAccId, setStudioAccId] = useState<StudioAccessoryId>(() => session.dna.accId);
+  const [studioBaseId, setStudioBaseId] = useState<StudioBaseId>(
+    () => initialSnapshot?.studioBaseId ?? session.dna.baseId,
+  );
+  const [studioAccId, setStudioAccId] = useState<StudioAccessoryId>(
+    () => initialSnapshot?.studioAccId ?? session.dna.accId,
+  );
   const [keepsakes, setKeepsakes] = useState<StudioKeepsake[]>(() => loadStudioKeepsakes());
   const [keepsakeFlash, setKeepsakeFlash] = useState(false);
+  const [keepsakeNotice, setKeepsakeNotice] = useState<string | null>(null);
+  const [keepsakeStorageError, setKeepsakeStorageError] = useState<KeepsakeStorageError | null>(null);
   const [mobileToolsOpen, setMobileToolsOpen] = useState(true);
   const [resetTick, setResetTick] = useState(0);
   const [retryGreeting, setRetryGreeting] = useState(false);
   const [rendererState, setRendererState] = useState<BenchRendererState>('initializing');
   const [rendererRetryTick, setRendererRetryTick] = useState(0);
   const snapshotFnRef = useRef<(() => string | null) | null>(null);
+  const noticeTimerRef = useRef<number | null>(null);
   const running = session.mode === 'orders' && session.status === 'running';
   const rendererReady = rendererState === 'active';
   const rendererFailed = rendererState === 'unavailable' || rendererState === 'context-lost';
   const clockRunning = running && rendererReady;
   const { dna } = session;
+
+  const showNotice = useCallback((message: string, durationMs = 2600) => {
+    setKeepsakeNotice(message);
+    if (noticeTimerRef.current !== null) {
+      window.clearTimeout(noticeTimerRef.current);
+    }
+    noticeTimerRef.current = window.setTimeout(() => {
+      setKeepsakeNotice(null);
+      noticeTimerRef.current = null;
+    }, durationMs);
+  }, []);
+
+  useEffect(() => () => {
+    if (noticeTimerRef.current !== null) {
+      window.clearTimeout(noticeTimerRef.current);
+    }
+  }, []);
 
   const persistEconomy = useCallback((next: StudioEconomyState) => {
     setEconomy(saveStudioEconomy(next));
@@ -447,6 +501,19 @@ export default function StudioWorkshop({ mode, onBack, lang, onLangChange }: Pro
   const activeBaseMeta = getStudioFigurineMeta(activeBaseId);
   const activeAccMeta = getStudioAccessoryMeta(activeAccId);
 
+  function buildCurrentSnapshot(): StudioKeepsakeSnapshot {
+    return {
+      v: 1,
+      dna: { ...dna, lang },
+      studioBaseId: activeBaseId,
+      studioAccId: activeAccId,
+      partColors: { ...partColors },
+      glaze,
+      light,
+      activeFinish,
+    };
+  }
+
   function handleSaveKeepsake() {
     const dataUrl = snapshotFnRef.current?.();
     if (!dataUrl) return;
@@ -455,13 +522,170 @@ export default function StudioWorkshop({ mode, onBack, lang, onLangChange }: Pro
       baseId: activeBaseId,
       createdAt: Date.now(),
       dataUrl,
+      snapshot: buildCurrentSnapshot(),
     };
-    setKeepsakes(saveStudioKeepsake(item));
+    const result = saveStudioKeepsakeWithStatus(item);
+    setKeepsakes(result.keepsakes);
+    if (!result.persisted) {
+      const err = result.storageError ?? 'unavailable';
+      setKeepsakeStorageError(err);
+      showNotice(
+        err === 'quota'
+          ? copy.keepsakeStorageQuotaError
+          : copy.keepsakeStorageUnavailableError,
+        4000,
+      );
+      return;
+    }
+    setKeepsakeStorageError(null);
     const reward = recordKeepsakeReward(economy);
     persistEconomy(reward.state);
     setKeepsakeFlash(true);
     playGameSfx('sfx-coin-chime');
     window.setTimeout(() => setKeepsakeFlash(false), 1800);
+  }
+
+  function handleReopenKeepsake(item: StudioKeepsake) {
+    const snap = snapshotFromKeepsake(item);
+    setSession(createFreeSession(snap.dna));
+    setPhase('style');
+    setStudioBaseId(snap.studioBaseId);
+    setStudioAccId(snap.studioAccId);
+    setPartColors(snap.partColors);
+    setGlaze(snap.glaze);
+    setLight(snap.light);
+    setActiveFinish(snap.activeFinish);
+    setCarving(false);
+    playGameSfx('sfx-clay-pop');
+    showNotice(copy.keepsakeReopenedToast);
+  }
+
+  async function handleShareSnapshot(snapshot: StudioKeepsakeSnapshot) {
+    try {
+      const url = buildStudioShareUrl(snapshot, window.location.href);
+      if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+        await navigator.clipboard.writeText(url);
+      } else {
+        const input = document.createElement('textarea');
+        input.value = url;
+        input.setAttribute('readonly', '');
+        input.style.position = 'fixed';
+        input.style.opacity = '0';
+        document.body.appendChild(input);
+        input.select();
+        document.execCommand('copy');
+        document.body.removeChild(input);
+      }
+      playGameSfx('sfx-coin-chime');
+      showNotice(copy.shareLinkCopied);
+    } catch {
+      showNotice(copy.shareLinkFailed, 3200);
+    }
+  }
+
+  if (readOnlyViewer) {
+    return (
+      <section className="stitch-bench stitch-viewer">
+        <header>
+          {back}
+          <h1>{copy.sharedViewerTitle}</h1>
+          <div className="stitch-head-right">
+            <StudioAudioToggle lang={lang} />
+            <StudioLangToggle lang={lang} onChange={onLangChange} />
+          </div>
+        </header>
+        {rendererFailed && (
+          <div
+            className="stitch-renderer-state"
+            role={rendererState === 'unavailable' ? 'alert' : 'status'}
+            data-renderer-state={rendererState}
+          >
+            <strong>
+              {rendererState === 'unavailable' ? copy.webglUnavailableTitle : copy.webglLostTitle}
+            </strong>
+            <p>
+              {rendererState === 'unavailable' ? copy.webglUnavailableBody : copy.webglLostBody}
+            </p>
+            <button type="button" onClick={() => setRendererRetryTick((n) => n + 1)}>
+              {copy.webglRetry}
+            </button>
+          </div>
+        )}
+        <div className="stitch-workspace">
+          <div className="stitch-tray">
+            <GameBenchCanvas
+              sounds={STUDIO_SOUNDS}
+              normalizedFolds
+              phase="style"
+              dyeReady
+              dna={dna}
+              partColors={partColors}
+              studioBaseId={activeBaseId}
+              studioAccId={activeAccId}
+              lang={lang}
+              timeOfDay={light}
+              glaze={glaze}
+              combActive={false}
+              sculptChallenge={null}
+              onSculptStroke={() => {}}
+              onKneadMetrics={() => {}}
+              celebrationTick={0}
+              resetSimTick={0}
+              onMixChange={() => {}}
+              onAddGroove={() => {}}
+              onRegisterSnapshot={handleRegisterSnapshot}
+              require3D
+              rendererRetryTick={rendererRetryTick}
+              onRendererStateChange={handleRendererState}
+            />
+          </div>
+          <div className="stitch-tools stitch-viewer-card">
+            <span className="stitch-order-pill">{copy.sharedViewerBadge}</span>
+            <h2>{nameOfBase(activeBaseId)}</h2>
+            <p className="stitch-heritage-note">
+              <strong>
+                {lang === 'vi' ? activeBaseMeta.countryVi : activeBaseMeta.countryEn}:
+              </strong>{' '}
+              {lang === 'vi' ? activeBaseMeta.meaningVi : activeBaseMeta.meaningEn}
+            </p>
+            {activeAccId !== 'none' && (
+              <p className="stitch-heritage-note">
+                <strong>
+                  {lang === 'vi' ? activeAccMeta.nameVi : activeAccMeta.nameEn} (
+                  {lang === 'vi' ? activeAccMeta.cultureVi : activeAccMeta.cultureEn}):
+                </strong>{' '}
+                {lang === 'vi' ? activeAccMeta.heritageVi : activeAccMeta.heritageEn}
+              </p>
+            )}
+            <p>{copy.sharedViewerHint}</p>
+            <label>{copy.lightLabel}
+              <select value={light} onChange={(e) => setLight(e.target.value as FestivalTimeOfDay)}>
+                <option value="morning">{copy.lights.morning}</option>
+                <option value="golden">{copy.lights.golden}</option>
+                <option value="lantern">{copy.lights.lantern}</option>
+              </select>
+            </label>
+            <button
+              type="button"
+              className="stitch-action"
+              onClick={() => {
+                unlockAndStartBgm();
+                if (onRemixSnapshot) {
+                  onRemixSnapshot(buildCurrentSnapshot());
+                } else {
+                  onBack();
+                }
+              }}
+            >
+              {copy.remixInStudio}
+            </button>
+            <button type="button" onClick={onBack}>
+              {copy.craftYourOwn}
+            </button>
+          </div>
+        </div>
+      </section>
+    );
   }
 
   return (
@@ -733,35 +957,71 @@ export default function StudioWorkshop({ mode, onBack, lang, onLangChange }: Pro
                   {copy.undoCarve}
                 </button>
               )}
-              {free && (
-                <div className="stitch-keepsake-panel">
+              <div className="stitch-keepsake-panel">
+                <div className="stitch-row">
                   <button type="button" className="stitch-action stitch-keepsake-btn" onClick={handleSaveKeepsake}>
                     <Camera size={16} aria-hidden="true" />
                     <span>{keepsakeFlash ? copy.keepsakeRewardToast(KEEPSAKE_REWARD_COINS) : copy.saveKeepsake}</span>
                   </button>
-                  {keepsakes.length > 0 && (
-                    <div className="stitch-keepsakes">
-                      <span className="stitch-keepsakes-label">{copy.keepsakesTitle} ({keepsakes.length})</span>
-                      <div className="stitch-keepsake-grid">
-                        {keepsakes.map((item) => (
-                          <div key={item.id} className="stitch-keepsake-card">
+                  <button
+                    type="button"
+                    className="stitch-keepsake-share-btn"
+                    onClick={() => void handleShareSnapshot(buildCurrentSnapshot())}
+                  >
+                    <Share2 size={15} aria-hidden="true" />
+                    <span>{copy.shareKeepsake}</span>
+                  </button>
+                </div>
+                {keepsakeNotice && (
+                  <p
+                    className={`stitch-keepsake-notice${keepsakeStorageError ? ' is-error' : ''}`}
+                    role={keepsakeStorageError ? 'alert' : 'status'}
+                  >
+                    {keepsakeNotice}
+                  </p>
+                )}
+                {free && keepsakes.length > 0 && (
+                  <div className="stitch-keepsakes">
+                    <span className="stitch-keepsakes-label">{copy.keepsakesTitle} ({keepsakes.length})</span>
+                    <div className="stitch-keepsake-grid">
+                      {keepsakes.map((item) => (
+                        <div key={item.id} className="stitch-keepsake-card">
+                          <button
+                            type="button"
+                            className="stitch-keepsake-open"
+                            aria-label={`${copy.reopenKeepsake}: ${nameOfBase(item.baseId)}`}
+                            title={copy.reopenKeepsake}
+                            onClick={() => handleReopenKeepsake(item)}
+                          >
                             {/* eslint-disable-next-line @next/next/no-img-element */}
                             <img src={item.dataUrl} alt={nameOfBase(item.baseId)} />
-                            <button
-                              type="button"
-                              className="stitch-keepsake-del"
-                              aria-label={`${copy.deleteKeepsake}: ${nameOfBase(item.baseId)}`}
-                              onClick={() => setKeepsakes(deleteStudioKeepsake(item.id))}
-                            >
-                              <Trash2 size={12} aria-hidden="true" />
-                            </button>
-                          </div>
-                        ))}
-                      </div>
+                            <span className="stitch-keepsake-reopen-badge" aria-hidden="true">
+                              <RotateCcw size={11} />
+                            </span>
+                          </button>
+                          <button
+                            type="button"
+                            className="stitch-keepsake-share-mini"
+                            aria-label={`${copy.shareKeepsake}: ${nameOfBase(item.baseId)}`}
+                            title={copy.shareKeepsake}
+                            onClick={() => void handleShareSnapshot(snapshotFromKeepsake(item))}
+                          >
+                            <Share2 size={11} aria-hidden="true" />
+                          </button>
+                          <button
+                            type="button"
+                            className="stitch-keepsake-del"
+                            aria-label={`${copy.deleteKeepsake}: ${nameOfBase(item.baseId)}`}
+                            onClick={() => setKeepsakes(deleteStudioKeepsake(item.id))}
+                          >
+                            <Trash2 size={12} aria-hidden="true" />
+                          </button>
+                        </div>
+                      ))}
                     </div>
-                  )}
-                </div>
-              )}
+                  </div>
+                )}
+              </div>
               {!free && (
                 <button type="button" className="stitch-action" onClick={() => setPhase('serve')}>
                   {copy.handOver}
