@@ -46,6 +46,12 @@ import {
   type AnchoredAccessoryId,
 } from '@/game/engine/accessoryAnchors';
 import { foldGain, mapVideoLandmarkToViewfinder } from '@/game/engine/foldMath';
+import {
+  computeCombToothSegments,
+  computeReticleGeometry,
+  createEmptySurfacePick,
+  resolveBenchCursorClass,
+} from '@/game/engine/tohe3d/surfaceReticle';
 import { scoreSpokenMatch } from '@/game/audio/voiceCoach';
 import { getCulturalBridge } from '@/game/data/culturalBridges';
 import { getUiStrings, UI_STRINGS } from '@/game/data/uiStrings';
@@ -2631,4 +2637,151 @@ test('root layout stays store-free and each real entry point mounts StoreHydrato
       `src/app/${route}/layout.tsx must not add a second StoreHydrator mount`,
     );
   }
+});
+
+test('surface reticle geometry scales with depth, foreshortens at grazing angles, and hides on miss or serve', () => {
+  const miss = createEmptySurfacePick();
+  assert.equal(computeReticleGeometry(miss, 400, 400, 'style', true), null);
+
+  const centerHit = {
+    hit: true,
+    nx: 0.5,
+    ny: 0.5,
+    depthScale: 1.2,
+    normalAngle: 0,
+    foreshorten: 1.0,
+  };
+  assert.equal(computeReticleGeometry(centerHit, 400, 400, 'serve', false), null);
+
+  const centerGeom = computeReticleGeometry(centerHit, 400, 400, 'style', true);
+  assert.ok(centerGeom);
+  assert.equal(centerGeom.cx, 200);
+  assert.equal(centerGeom.cy, 200);
+  assert.equal(centerGeom.showCombTicks, true);
+  assert.ok(Math.abs(centerGeom.majorRadius - centerGeom.minorRadius) < 1e-6);
+  assert.ok(Math.abs(centerGeom.rotation - Math.PI * 0.5) < 1e-6);
+
+  // Near silhouette: foreshorten drops to 0.25 -> minorRadius narrows proportionally
+  const edgeGeom = computeReticleGeometry(
+    { ...centerHit, foreshorten: 0.25, normalAngle: -Math.PI * 0.5 },
+    400,
+    400,
+    'style',
+    true,
+  );
+  assert.ok(edgeGeom);
+  assert.ok(Math.abs(edgeGeom.majorRadius - centerGeom.majorRadius) < 1e-6);
+  assert.ok(Math.abs(edgeGeom.minorRadius - centerGeom.majorRadius * 0.25) < 1e-6);
+  assert.ok(Math.abs(edgeGeom.rotation - 0) < 1e-6);
+
+  // Farther depth shrinks both axes proportionally
+  const farGeom = computeReticleGeometry(
+    { ...centerHit, depthScale: 0.75 },
+    400,
+    400,
+    'dye',
+    false,
+  );
+  const nearGeom = computeReticleGeometry(
+    { ...centerHit, depthScale: 1.35 },
+    400,
+    400,
+    'dye',
+    false,
+  );
+  assert.ok(farGeom && nearGeom);
+  assert.equal(farGeom.showCombTicks, false);
+  assert.ok(nearGeom.majorRadius > farGeom.majorRadius);
+});
+
+test('comb tooth preview segments stay parallel and perpendicular across horizontal, vertical, and diagonal drags', () => {
+  const spacing = 5;
+  const cases: Array<[number, number, number, number]> = [
+    [10, 20, 110, 20], // horizontal
+    [50, 10, 50, 110], // vertical
+    [20, 20, 90, 90], // 45 deg diagonal
+    [100, 40, 30, 110], // 135 deg diagonal
+  ];
+
+  for (const [sx, sy, ex, ey] of cases) {
+    const [left, mid, right] = computeCombToothSegments(sx, sy, ex, ey, spacing);
+    assert.equal(mid.x1, sx);
+    assert.equal(mid.y1, sy);
+    assert.equal(mid.x2, ex);
+    assert.equal(mid.y2, ey);
+
+    const dragDx = ex - sx;
+    const dragDy = ey - sy;
+    const offDx = right.x1 - mid.x1;
+    const offDy = right.y1 - mid.y1;
+
+    // Perpendicular: dot(drag, offset) === 0
+    assert.ok(Math.abs(dragDx * offDx + dragDy * offDy) < 1e-6);
+    // Exact tooth spacing
+    assert.ok(Math.abs(Math.hypot(offDx, offDy) - spacing) < 1e-6);
+    // Symmetric opposite tooth
+    assert.ok(Math.abs((left.x1 - mid.x1) + offDx) < 1e-6);
+    assert.ok(Math.abs((left.y1 - mid.y1) + offDy) < 1e-6);
+    // Parallel segment direction
+    assert.ok(Math.abs((right.x2 - right.x1) - dragDx) < 1e-6);
+    assert.ok(Math.abs((right.y2 - right.y1) - dragDy) < 1e-6);
+  }
+
+  // Zero-length drag falls back cleanly without NaN
+  const [a, b, c] = computeCombToothSegments(40, 40, 40, 40, 4);
+  for (const seg of [a, b, c]) {
+    assert.ok(Number.isFinite(seg.x1) && Number.isFinite(seg.y1));
+    assert.ok(Number.isFinite(seg.x2) && Number.isFinite(seg.y2));
+  }
+});
+
+test('bench canvas cursor switches cleanly across dye, sculpt, style (comb vs orbit), serve, and disabled states', () => {
+  assert.equal(
+    resolveBenchCursorClass({ interactive: false, phase: 'style', combActive: true, dyeReady: true }),
+    'pointer-events-none cursor-default',
+  );
+  assert.equal(
+    resolveBenchCursorClass({ interactive: true, phase: 'dye', combActive: false, dyeReady: false }),
+    'cursor-default',
+  );
+  assert.equal(
+    resolveBenchCursorClass({ interactive: true, phase: 'dye', combActive: false, dyeReady: true }),
+    'cursor-pointer active:cursor-grabbing',
+  );
+  assert.equal(
+    resolveBenchCursorClass({ interactive: true, phase: 'sculpt', combActive: false, dyeReady: true }),
+    'cursor-crosshair',
+  );
+  assert.equal(
+    resolveBenchCursorClass({ interactive: true, phase: 'style', combActive: true, dyeReady: true }),
+    'cursor-crosshair',
+  );
+  assert.equal(
+    resolveBenchCursorClass({ interactive: true, phase: 'style', combActive: false, dyeReady: true }),
+    'cursor-grab active:cursor-grabbing',
+  );
+  assert.equal(
+    resolveBenchCursorClass({ interactive: true, phase: 'serve', combActive: false, dyeReady: true }),
+    'cursor-grab active:cursor-grabbing',
+  );
+});
+
+test('ToHe3DScene exposes reused-raycaster pickClaySurface and keeps static bamboo comb on workbench tray', () => {
+  const rootDir = process.cwd();
+  const sceneSrc = fs.readFileSync(
+    path.join(rootDir, 'src', 'game', 'engine', 'tohe3d', 'ToHe3DScene.ts'),
+    'utf8',
+  );
+  assert.ok(sceneSrc.includes('private readonly raycaster = new THREE.Raycaster()'));
+  assert.ok(sceneSrc.includes('pickClaySurface(nx: number, ny: number, phase: CraftPhase)'));
+
+  const envStart = sceneSrc.indexOf('private buildWorkbenchEnvironment()');
+  const doughStart = sceneSrc.indexOf('private buildDoughBenchGroup(');
+  const backdropStart = sceneSrc.indexOf('private getBackdropTexture(');
+  assert.ok(envStart !== -1 && doughStart !== -1 && backdropStart !== -1);
+
+  const envBody = sceneSrc.slice(envStart, doughStart);
+  const doughBody = sceneSrc.slice(doughStart, backdropStart);
+  assert.ok(envBody.includes('env.add(comb)'), 'static 3D bamboo comb must live inside buildWorkbenchEnvironment');
+  assert.equal(doughBody.includes('group.add(comb)'), false, 'comb must not be hidden inside doughGroup');
 });

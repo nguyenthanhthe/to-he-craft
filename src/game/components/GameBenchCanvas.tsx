@@ -55,6 +55,13 @@ import {
 } from '@/game/engine/accessoryAnchors';
 import { ToHe3DStudio, type DragPreview3D } from '@/game/engine/tohe3d/ToHe3DScene';
 import {
+  computeCombToothSegments,
+  createEmptySurfacePick,
+  drawSurfaceReticle,
+  resolveBenchCursorClass,
+  type ClaySurfacePick,
+} from '@/game/engine/tohe3d/surfaceReticle';
+import {
   createBenchRendererSession,
   usesIllustratedBench,
   type BenchRendererState,
@@ -245,6 +252,24 @@ export function GameBenchCanvas({
     isOrbiting: false,
   });
 
+  const hoverRef = useRef<{
+    inside: boolean;
+    nx: number;
+    ny: number;
+    lastPickedNx: number;
+    lastPickedNy: number;
+    lastPickedPhase: CraftPhase | null;
+    pick: ClaySurfacePick;
+  }>({
+    inside: false,
+    nx: 0,
+    ny: 0,
+    lastPickedNx: Number.NaN,
+    lastPickedNy: Number.NaN,
+    lastPickedPhase: null,
+    pick: createEmptySurfacePick(),
+  });
+
   const [mixTracker, setMixTracker] = useState<{ tick: number; pct: number }>({
     tick: resetSimTick,
     pct: dna.mix,
@@ -287,6 +312,9 @@ export function GameBenchCanvas({
           ptrRef.current.isKneading = false;
           sculptDragRef.current = { active: false, samples: [], progress: 0, pointer: null };
           dragPreviewRef.current = null;
+          hoverRef.current.inside = false;
+          hoverRef.current.pick.hit = false;
+          hoverRef.current.lastPickedPhase = null;
           if (require3D) stopLoopRef.current?.();
         }
       },
@@ -332,6 +360,10 @@ export function GameBenchCanvas({
     phaseRef.current = phase;
     launchRef.current = { offset: 0, vel: 0 };
     sculptDragRef.current = { active: false, samples: [], progress: 0, pointer: null };
+    hoverRef.current.lastPickedPhase = null;
+    if (phase === 'serve') {
+      hoverRef.current.pick.hit = false;
+    }
     if (phase === 'style') {
       // Gently reset view toward front 3/4 showcase when entering Style
       viewRef.current.yawVel = 0;
@@ -643,15 +675,57 @@ export function GameBenchCanvas({
 
       // Live 3-tooth bamboo comb preview stroke in Style + Comb tab
       const p = ptrRef.current;
+      const hover = hoverRef.current;
+
+      // Query 3D clay surface at most once per frame when pointer coordinates or phase changed
+      const canPickSurface =
+        Boolean(studioRef.current) &&
+        rendererStateRef.current === 'active' &&
+        curPhase !== 'serve' &&
+        !p.isOrbiting &&
+        hover.inside;
+
+      if (!canPickSurface) {
+        hover.pick.hit = false;
+        hover.lastPickedPhase = null;
+      } else if (
+        hover.nx !== hover.lastPickedNx ||
+        hover.ny !== hover.lastPickedNy ||
+        curPhase !== hover.lastPickedPhase
+      ) {
+        const picked = studioRef.current!.pickClaySurface(hover.nx, hover.ny, curPhase);
+        hover.pick.hit = picked.hit;
+        hover.pick.nx = picked.nx;
+        hover.pick.ny = picked.ny;
+        hover.pick.depthScale = picked.depthScale;
+        hover.pick.normalAngle = picked.normalAngle;
+        hover.pick.foreshorten = picked.foreshorten;
+        hover.lastPickedNx = hover.nx;
+        hover.lastPickedNy = hover.ny;
+        hover.lastPickedPhase = curPhase;
+      }
+
+      if (hover.pick.hit) {
+        drawSurfaceReticle(ctx, hover.pick, width, height, curPhase, combRef.current, timeSec);
+      }
+
       if (curPhase === 'style' && combRef.current && p.isCarving) {
         ctx.save();
         ctx.strokeStyle = 'rgba(28, 20, 13, 0.55)';
         ctx.lineCap = 'round';
         ctx.lineWidth = 2.4;
-        for (const offset of [-4, 0, 4]) {
+        const toothSpacing = hover.pick.hit ? 4 * hover.pick.depthScale : 4;
+        const segments = computeCombToothSegments(
+          p.carveStartX,
+          p.carveStartY,
+          p.carveCurX,
+          p.carveCurY,
+          toothSpacing,
+        );
+        for (const seg of segments) {
           ctx.beginPath();
-          ctx.moveTo(p.carveStartX, p.carveStartY + offset);
-          ctx.lineTo(p.carveCurX, p.carveCurY + offset);
+          ctx.moveTo(seg.x1, seg.y1);
+          ctx.lineTo(seg.x2, seg.y2);
           ctx.stroke();
         }
         ctx.restore();
@@ -788,8 +862,20 @@ export function GameBenchCanvas({
   const handlePointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
     if (require3DRef.current && rendererStateRef.current !== 'active') return;
     const p = ptrRef.current;
-    if (!p.active || p.id !== e.pointerId) return;
     const { x, y, w, h } = toLocal(e);
+
+    // Track hover coordinates for 3D clay surface reticle (skip idle touch hover)
+    if (e.pointerType !== 'touch' || (p.active && p.id === e.pointerId)) {
+      const hover = hoverRef.current;
+      hover.inside = true;
+      hover.nx = x / Math.max(1, w);
+      hover.ny = y / Math.max(1, h);
+      if (!p.active) {
+        wakeRef.current?.();
+      }
+    }
+
+    if (!p.active || p.id !== e.pointerId) return;
     const curPhase = phaseRef.current;
     const dx = x - p.lastX;
     const dy = y - p.lastY;
@@ -883,6 +969,11 @@ export function GameBenchCanvas({
 
   const handlePointerUp = (e: React.PointerEvent<HTMLCanvasElement>) => {
     const p = ptrRef.current;
+    if (e.pointerType === 'touch') {
+      hoverRef.current.inside = false;
+      hoverRef.current.pick.hit = false;
+      hoverRef.current.lastPickedPhase = null;
+    }
     if (!p.active || p.id !== e.pointerId) return;
     p.active = false;
     p.isOrbiting = false;
@@ -950,10 +1041,24 @@ export function GameBenchCanvas({
     }
   };
 
+  /** Clear hover reticle when pointer leaves the workbench canvas. */
+  const handlePointerLeave = () => {
+    hoverRef.current.inside = false;
+    hoverRef.current.pick.hit = false;
+    hoverRef.current.lastPickedPhase = null;
+    wakeRef.current?.();
+  };
+
   /** Dedicated cancel path: never commits grooves, sculpt strokes or flicks. */
   const handlePointerCancel = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    hoverRef.current.inside = false;
+    hoverRef.current.pick.hit = false;
+    hoverRef.current.lastPickedPhase = null;
     const p = ptrRef.current;
-    if (p.id !== e.pointerId) return;
+    if (p.id !== e.pointerId) {
+      wakeRef.current?.();
+      return;
+    }
     p.active = false;
     p.isCarving = false;
     p.isOrbiting = false;
@@ -1017,6 +1122,7 @@ export function GameBenchCanvas({
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
+        onPointerLeave={handlePointerLeave}
         onPointerCancel={handlePointerCancel}
         onLostPointerCapture={(e) => {
           if (ptrRef.current.active && ptrRef.current.id === e.pointerId) handlePointerCancel(e);
@@ -1024,7 +1130,7 @@ export function GameBenchCanvas({
         data-testid="bench-canvas"
         className={cn(
           'clay-canvas-surface relative z-10 block h-full w-full touch-none',
-          interactive ? 'cursor-grab active:cursor-grabbing' : 'pointer-events-none cursor-default',
+          resolveBenchCursorClass({ interactive, phase, combActive, dyeReady }),
         )}
       />
 

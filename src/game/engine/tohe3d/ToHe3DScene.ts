@@ -30,6 +30,9 @@ import {
   type SkewerAssembly,
 } from './accessories3d';
 import { buildMascot3D } from './mascots3d';
+import { createEmptySurfacePick, type ClaySurfacePick } from './surfaceReticle';
+
+export type { ClaySurfacePick } from './surfaceReticle';
 
 export interface DragPreview3D {
   accId: Exclude<AccessoryId, 'none'>;
@@ -113,6 +116,17 @@ export class ToHe3DStudio {
   private lastAtmo: FestivalTimeOfDay | null = null;
   private bgTextures: Partial<Record<FestivalTimeOfDay, THREE.CanvasTexture>> = {};
   private disposed = false;
+
+  // Reusable scratch objects for zero-allocation clay surface picking
+  private readonly raycaster = new THREE.Raycaster();
+  private readonly pickNdc = new THREE.Vector2();
+  private readonly pickNormalMatrix = new THREE.Matrix3();
+  private readonly pickWorldNormal = new THREE.Vector3();
+  private readonly pickViewDir = new THREE.Vector3();
+  private readonly pickProjHit = new THREE.Vector3();
+  private readonly pickProjTip = new THREE.Vector3();
+  private readonly pickHits: THREE.Intersection[] = [];
+  private readonly pickResult: ClaySurfacePick = createEmptySurfacePick();
 
   constructor(canvas: HTMLCanvasElement) {
     this.renderer = new THREE.WebGLRenderer({
@@ -318,6 +332,27 @@ export class ToHe3DStudio {
       env.add(dye);
     }
 
+    // Real 3D wooden bamboo comb resting cleanly at back-right on the tray across all craft phases
+    const comb = new THREE.Group();
+    comb.position.set(0.96, 0.16, -0.53);
+    comb.rotation.set(Math.PI * 0.48, 0.18, -0.58);
+    const spine = new THREE.Mesh(new THREE.CapsuleGeometry(0.08, 0.92, 8, 12), bambooMat);
+    spine.rotation.z = Math.PI * 0.5;
+    spine.position.y = 0.16;
+    comb.add(spine);
+    for (let i = -5; i <= 5; i += 1) {
+      const tooth = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.022, 0.34, 8), bambooMat);
+      tooth.position.set(i * 0.082, -0.02, 0);
+      comb.add(tooth);
+    }
+    comb.traverse((c) => {
+      if ((c as THREE.Mesh).isMesh) {
+        c.castShadow = true;
+        c.receiveShadow = true;
+      }
+    });
+    env.add(comb);
+
     return env;
   }
 
@@ -378,27 +413,6 @@ export class ToHe3DStudio {
       bumpMap: getClayBumpTexture(),
       bumpScale: 0.012,
     });
-
-    // Real 3D wooden bamboo comb resting cleanly at back-right on the tray
-    const comb = new THREE.Group();
-    comb.position.set(0.96, -0.24, -0.58);
-    comb.rotation.set(Math.PI * 0.48, 0.18, -0.58);
-    const spine = new THREE.Mesh(new THREE.CapsuleGeometry(0.08, 0.92, 8, 12), bambooMat);
-    spine.rotation.z = Math.PI * 0.5;
-    spine.position.y = 0.16;
-    comb.add(spine);
-    for (let i = -5; i <= 5; i += 1) {
-      const tooth = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.022, 0.34, 8), bambooMat);
-      tooth.position.set(i * 0.082, -0.02, 0);
-      comb.add(tooth);
-    }
-    comb.traverse((c) => {
-      if ((c as THREE.Mesh).isMesh) {
-        c.castShadow = true;
-        c.receiveShadow = true;
-      }
-    });
-    group.add(comb);
 
     // Real 3D bamboo skewer + crimson clay "tò te" whistle resting at lower-right on the tray
     const restStick = new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.052, 1.55, 14), bambooMat);
@@ -675,6 +689,92 @@ export class ToHe3DStudio {
       : new THREE.Vector3(0.08, -1.32, 0.08).applyMatrix4(this.figurinePivot.matrixWorld);
     wp.project(this.camera);
     return { nx: (wp.x + 1) * 0.5, ny: (1 - wp.y) * 0.5 };
+  }
+
+  private isNonClayOverlayObject(obj: THREE.Object3D): boolean {
+    let cur: THREE.Object3D | null = obj;
+    while (cur) {
+      if (cur === this.socketRing || (this.activePreviewGroup && cur === this.activePreviewGroup)) {
+        return true;
+      }
+      cur = cur.parent;
+    }
+    return false;
+  }
+
+  /**
+   * Read-only raycast against the active 3D clay mesh (`doughMesh` in `dye`,
+   * `figurinePivot` in `sculpt`/`style`) returning depth scale, screen-space normal
+   * azimuth angle, and foreshortening ratio with zero per-call heap allocations.
+   */
+  pickClaySurface(nx: number, ny: number, phase: CraftPhase): Readonly<ClaySurfacePick> {
+    this.pickResult.hit = false;
+    if (this.disposed || phase === 'serve') return this.pickResult;
+
+    const isDoughPhase = phase === 'dye';
+    if (isDoughPhase) {
+      if (!this.doughGroup.visible || !this.doughMesh.visible) return this.pickResult;
+      this.doughGroup.updateMatrixWorld(true);
+    } else {
+      if (!this.figurinePivot.visible) return this.pickResult;
+      this.figurinePivot.updateMatrixWorld(true);
+    }
+
+    this.camera.updateMatrixWorld();
+    this.pickNdc.set(nx * 2 - 1, 1 - ny * 2);
+    this.raycaster.setFromCamera(this.pickNdc, this.camera);
+
+    this.pickHits.length = 0;
+    this.raycaster.intersectObject(
+      isDoughPhase ? this.doughMesh : this.figurinePivot,
+      !isDoughPhase,
+      this.pickHits,
+    );
+
+    let hit: THREE.Intersection | null = null;
+    for (let i = 0; i < this.pickHits.length; i += 1) {
+      const candidate = this.pickHits[i];
+      if (!candidate.face) continue;
+      if (!isDoughPhase && this.isNonClayOverlayObject(candidate.object)) continue;
+      hit = candidate;
+      break;
+    }
+    if (!hit || !hit.face) return this.pickResult;
+
+    this.pickNormalMatrix.getNormalMatrix(hit.object.matrixWorld);
+    this.pickWorldNormal
+      .copy(hit.face.normal)
+      .applyMatrix3(this.pickNormalMatrix)
+      .normalize();
+
+    this.pickViewDir.subVectors(this.camera.position, hit.point).normalize();
+    let dot = this.pickWorldNormal.dot(this.pickViewDir);
+    if (dot < 0) {
+      this.pickWorldNormal.negate();
+      dot = -dot;
+    }
+
+    const foreshorten = Math.max(0.08, Math.min(1, dot));
+    const refDist = isDoughPhase ? 5.6 : 5.75;
+    const depthScale = Math.max(0.55, Math.min(1.65, refDist / Math.max(0.5, hit.distance)));
+
+    this.pickProjHit.copy(hit.point).project(this.camera);
+    this.pickProjTip
+      .copy(hit.point)
+      .addScaledVector(this.pickWorldNormal, 0.15)
+      .project(this.camera);
+
+    const screenDx = (this.pickProjTip.x - this.pickProjHit.x) * this.camera.aspect;
+    const screenDy = -(this.pickProjTip.y - this.pickProjHit.y);
+    const normalAngle = Math.atan2(screenDy, screenDx);
+
+    this.pickResult.hit = true;
+    this.pickResult.nx = (this.pickProjHit.x + 1) * 0.5;
+    this.pickResult.ny = (1 - this.pickProjHit.y) * 0.5;
+    this.pickResult.depthScale = depthScale;
+    this.pickResult.normalAngle = normalAngle;
+    this.pickResult.foreshorten = foreshorten;
+    return this.pickResult;
   }
 
   resize(widthCss: number, heightCss: number, dpr: number): void {
