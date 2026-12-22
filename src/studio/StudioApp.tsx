@@ -2,12 +2,19 @@
 
 import { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import dynamic from 'next/dynamic';
-import { ArrowRight, Hand, RotateCcw, Timer } from 'lucide-react';
+import { ArrowRight, BookOpen, Hand, RotateCcw, Timer } from 'lucide-react';
 import type { CraftSession } from '@/game/engine/craftSession';
 import { ensureMobileAudioUnlock, hydrateGameAudioPrefs, unlockAndStartBgm } from '@/game/audio/soundEngine';
 import { CraftFilm } from './CraftFilm';
 import { getStudioLangDir, isStudioLang, STUDIO_COPY, type StudioLang } from './copy';
+import {
+  getCodexUi,
+  loadStudioFestival,
+  saveStudioFestival,
+  type StudioFestivalId,
+} from './culturalCodex';
 import { StudioAudioToggle } from './StudioAudioToggle';
+import { StudioCodexModal } from './StudioCodexModal';
 import { StudioLangToggle } from './StudioLangToggle';
 import {
   loadStudioKeepsakes,
@@ -51,6 +58,8 @@ function clearShareParamFromUrl() {
 
 export function StudioApp() {
   const [lang, setLangState] = useState<StudioLang>('vi');
+  const [festival, setFestivalState] = useState<StudioFestivalId>('default');
+  const [codexOpen, setCodexOpen] = useState(false);
   const [scene, setScene] = useState<Scene>('film');
   const [activeSnapshot, setActiveSnapshot] = useState<StudioKeepsakeSnapshot | null>(null);
   const [savedKeepsakes, setSavedKeepsakes] = useState<StudioKeepsake[]>([]);
@@ -62,6 +71,11 @@ export function StudioApp() {
     } catch {
       // Ignore storage errors in private browsing modes.
     }
+  }, []);
+
+  const setFestival = useCallback((next: StudioFestivalId) => {
+    setFestivalState(next);
+    saveStudioFestival(next);
   }, []);
 
   const finish = useCallback(() => {
@@ -96,6 +110,7 @@ export function StudioApp() {
       } catch {
         // Ignore storage read errors.
       }
+      setFestivalState(loadStudioFestival());
       const shared = readStudioShareFromLocation(window.location.search, window.location.hash);
       if (shared) {
         setActiveSnapshot(shared);
@@ -128,18 +143,27 @@ export function StudioApp() {
   }, []);
 
   const copy = STUDIO_COPY[lang];
+  const codexUi = getCodexUi(lang);
 
   if (scene === 'film') {
     return <CraftFilm onFinish={finish} skipLabel={copy.skipFilm} />;
   }
 
   return (
-    <main className="stitch-studio" lang={lang} dir={getStudioLangDir(lang)}>
+    <main className="stitch-studio" lang={lang} dir={getStudioLangDir(lang)} data-festival={festival}>
       {scene === 'modes' ? (
         <section className="stitch-modes" aria-labelledby="craft-title">
           <div className="stitch-modes-top">
             <StudioLangToggle lang={lang} onChange={setLang} />
             <StudioAudioToggle lang={lang} />
+            <button
+              type="button"
+              className="stitch-shop-trigger"
+              onClick={() => setCodexOpen(true)}
+            >
+              <BookOpen size={15} aria-hidden="true" />
+              <span>{codexUi.buttonLabel}</span>
+            </button>
           </div>
           <p className="stitch-eyebrow">{copy.studioBadge}</p>
           <h1 id="craft-title">{copy.title}</h1>
@@ -185,6 +209,13 @@ export function StudioApp() {
               </div>
             </div>
           )}
+          <StudioCodexModal
+            open={codexOpen}
+            lang={lang}
+            activeFestival={festival}
+            onSelectFestival={setFestival}
+            onClose={() => setCodexOpen(false)}
+          />
         </section>
       ) : (
         <StudioLanguageContext.Provider value={lang}>
@@ -194,6 +225,8 @@ export function StudioApp() {
             onBack={finish}
             lang={lang}
             onLangChange={setLang}
+            festival={festival}
+            onFestivalChange={setFestival}
             initialSnapshot={activeSnapshot}
             readOnlyViewer={scene === 'viewer'}
             onRemixSnapshot={remixSharedSnapshot}

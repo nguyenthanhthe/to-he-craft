@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ArrowLeft,
+  BookOpen,
   Camera,
   ChevronDown,
   ChevronUp,
@@ -23,7 +24,7 @@ import {
 } from '@/game/engine/tohe3d/clayMaterials';
 import { CLAY_FACES, CULTURAL_ACCESSORIES, FOLK_BASES } from '@/atelier/data/atelierCatalog';
 import { createDefaultDna, MAX_GROOVES, type FigurineDNA, type PolitenessTier } from '@/atelier/engine/figurineDna';
-import { FOLK_PIGMENTS } from '@/atelier/engine/pigmentRecipes';
+import { FOLK_PIGMENTS, type PigmentId } from '@/atelier/engine/pigmentRecipes';
 import {
   createInitialKneadMetrics, createSculptChallenge, evaluateKneadQuality, FESTIVAL_ORDERS,
   KNEAD_READY_THRESHOLD, recordSculptStroke, SCULPT_TAP_ASSIST_ACCURACY,
@@ -41,7 +42,13 @@ import {
   updateTactileDrag,
 } from '@/game/audio/soundEngine';
 import { STUDIO_COPY, type StudioLang } from './copy';
+import {
+  getCodexUi,
+  getStudioFestivalMeta,
+  type StudioFestivalId,
+} from './culturalCodex';
 import { StudioAudioToggle } from './StudioAudioToggle';
+import { StudioCodexModal } from './StudioCodexModal';
 import { StudioLangToggle } from './StudioLangToggle';
 import { StudioShopModal } from './StudioShopModal';
 import {
@@ -94,6 +101,8 @@ type Props = {
   onBack: () => void;
   lang: StudioLang;
   onLangChange: (lang: StudioLang) => void;
+  festival?: StudioFestivalId;
+  onFestivalChange?: (id: StudioFestivalId) => void;
   initialSnapshot?: StudioKeepsakeSnapshot | null;
   readOnlyViewer?: boolean;
   onRemixSnapshot?: (snapshot: StudioKeepsakeSnapshot) => void;
@@ -112,11 +121,14 @@ export default function StudioWorkshop({
   onBack,
   lang,
   onLangChange,
+  festival = 'default',
+  onFestivalChange,
   initialSnapshot = null,
   readOnlyViewer = false,
   onRemixSnapshot,
 }: Props) {
   const copy = STUDIO_COPY[lang];
+  const codexUi = getCodexUi(lang);
   const [economy, setEconomy] = useState<StudioEconomyState>(() => loadStudioEconomy());
   const [isDailyMystery, setIsDailyMystery] = useState(false);
   const [activeOrder, setActiveOrder] = useState<FestivalOrderSpec>(() =>
@@ -124,6 +136,7 @@ export default function StudioWorkshop({
   );
   const [lastReward, setLastReward] = useState<OrderRewardBreakdown | null>(null);
   const [shopOpen, setShopOpen] = useState(false);
+  const [codexOpen, setCodexOpen] = useState(false);
   const [shopTab, setShopTab] = useState<ShopItemKind>('base');
   const [activeFinish, setActiveFinish] = useState<StudioFinishId | null>(
     () => initialSnapshot?.activeFinish ?? null,
@@ -688,6 +701,19 @@ export default function StudioWorkshop({
     );
   }
 
+  function handleSelectFestival(nextId: StudioFestivalId) {
+    onFestivalChange?.(nextId);
+    const meta = getStudioFestivalMeta(nextId);
+    setLight(meta.recommendedLight);
+    showNotice(codexUi.festivalAppliedToast(lang === 'vi' ? meta.nameVi : meta.nameEn));
+  }
+
+  function handleApplyDyeRecipe(p1: PigmentId, p2: PigmentId, blendName: string) {
+    edit({ p1, p2, mix: 100 });
+    setCodexOpen(false);
+    showNotice(codexUi.blendAppliedToast(blendName));
+  }
+
   return (
     <section className="stitch-bench">
       <header>
@@ -695,6 +721,14 @@ export default function StudioWorkshop({
         <h1>{free ? copy.freeBenchTitle : copy.challengeBenchTitle}</h1>
         <div className="stitch-head-right">
           {economyHud}
+          <button
+            type="button"
+            className="stitch-shop-trigger"
+            onClick={() => setCodexOpen(true)}
+          >
+            <BookOpen size={15} aria-hidden="true" />
+            <span>{codexUi.buttonLabel}</span>
+          </button>
           <StudioAudioToggle lang={lang} />
           <StudioLangToggle lang={lang} onChange={onLangChange} />
           {remaining !== null && (
@@ -1042,6 +1076,14 @@ export default function StudioWorkshop({
         </fieldset>
       </div>
       {shopModal}
+      <StudioCodexModal
+        open={codexOpen}
+        lang={lang}
+        activeFestival={festival}
+        onSelectFestival={handleSelectFestival}
+        onApplyDyeRecipe={free ? handleApplyDyeRecipe : undefined}
+        onClose={() => setCodexOpen(false)}
+      />
     </section>
   );
 }
