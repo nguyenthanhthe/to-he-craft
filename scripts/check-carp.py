@@ -115,7 +115,16 @@ def run(browser, width, height, lang):
     assert ('hội làng' if lang == 'vi' else 'village fair') in page.inner_text('blockquote')
     action.click()
     page.get_by_text('Đã lưu trên máy' if lang == 'vi' else 'Saved on this device').click()
-    page.click('.stitch-modes-keepsake-chip')
+    if width >= 960:
+        page.click('.fair-invitation')
+        page.click('[data-prop=shelf]')
+        page.wait_for_selector('.booth-preview figcaption')
+        assert page.locator('.booth-works button[aria-pressed=true]').count() == 1
+        page.screenshot(path=shots / 'gallery.jpg')
+        page.click('.craft-booth dialog footer button')
+        page.wait_for_selector('main[data-trip]', state='detached')
+    else:
+        page.click('.stitch-modes-keepsake-chip')
     page.wait_for_selector('[data-scene="free"] canvas')
     shot('reopened')
     assert not page.locator('[role=timer]').count()

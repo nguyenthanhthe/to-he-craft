@@ -18,19 +18,28 @@ def check(browser, w, h):
     page.goto('https://demo.invalid/', wait_until='domcontentloaded')
     page.wait_for_selector('.stitch-frame[data-shot="1"] img')
     assert not page.locator('canvas').count()
+    # Sample in the page so screenshot encoding cannot hide a short dissolve.
+    page.evaluate('''() => {
+        window.blends = new Set();
+        function sample() {
+          const frames = document.querySelectorAll('.stitch-frame:not(.stitch-frame-staged)');
+          if (!frames.length) return;
+          if (frames.length === 2 && +getComputedStyle(frames[0]).opacity === 1) {
+            const alpha = +getComputedStyle(frames[1]).opacity;
+            if (alpha > .1 && alpha < .95) blends.add(+frames[1].dataset.shot);
+          }
+          requestAnimationFrame(sample);
+        }
+        sample();
+    }''')
     # No interaction needed from navigation to the menu.
     for i in range(1, 9):
         frame = page.locator(f'.stitch-frame:not(.stitch-frame-staged)[data-shot="{i}"]')
         frame.wait_for(state="attached", timeout=5500)
-        if i > 1:
-            page.wait_for_function(
-                'el=>{const alpha=Number(getComputedStyle(el).opacity);return alpha>.1 && alpha<.95}',
-                arg=frame.element_handle(), timeout=1500)
-            assert page.locator('.stitch-frame:not(.stitch-frame-staged)').count() == 2
-            assert 0 < frame.evaluate('el=>Number(getComputedStyle(el).opacity)') < 1
-        page.wait_for_timeout(1750 if i == 8 else 790)
+        page.wait_for_timeout(1750 if i == 8 else 560)
         assert frame.locator('img').evaluate('el=>el.complete && el.naturalWidth > 0')
         page.screenshot(path=shots / f'stitch-{w}-{i}.jpg', quality=90)
+    assert page.evaluate('[...blends]') == list(range(2, 9))
     page.wait_for_selector('.river-gift .carp-print')
     page.wait_for_timeout(1600)
     page.screenshot(path=shots / f'stitch-{w}-river.jpg', quality=90)

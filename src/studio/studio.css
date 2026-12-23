@@ -45,7 +45,11 @@
 .stitch-frame { overflow: hidden; background-size: cover; background-position: center; }
 .stitch-frame::before {
   content: ''; position: absolute; inset: -6%;
-  background: inherit; filter: blur(19px) brightness(.68) saturate(.85);
+  background: inherit; filter: blur(12px) brightness(.68) saturate(.85);
+}
+/* A full-bleed painting already covers every pixel on widescreen. */
+@media (min-aspect-ratio: 16/9) {
+  .stitch-frame::before { display: none; }
 }
 .film-painting {
   position: absolute;

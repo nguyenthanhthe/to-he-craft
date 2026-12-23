@@ -31,9 +31,12 @@ const glints: Record<number, [number, number][]> = {
 function LightTrail({ points }: { points: [number, number][] }) {
   return points.map((_, i) => (
     <motion.span key={i} className="film-spark"
+      style={{ left: points[0][0] + '%', top: points[0][1] + '%' }}
       initial={{ opacity: 0 }}
       animate={{
-        left: points.map(([x]) => x + '%'), top: points.map(([, y]) => y + '%'),
+        // Translate relative to the 3.8%-wide spark, keeping each frame off the layout path.
+        x: points.map(([x]) => (x - points[0][0]) * 100 / 3.8 + '%'),
+        y: points.map(([, y]) => (y - points[0][1]) * 100 / 3.8 * 768 / 1376 + '%'),
         opacity: [0, .96, .8, 0], scale: [0, 1.25, .85, .2].map(s => s / (1 + i)),
       }}
       transition={{ duration: 1.1, delay: .26 + i * .085, ease: 'easeInOut' }}

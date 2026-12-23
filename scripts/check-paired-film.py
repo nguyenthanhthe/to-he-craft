@@ -232,7 +232,7 @@ async def booth(page,press,shot):
         await press('.stitch-back')
         await page.wait_for_selector('main[data-trip]',state='detached')
         await page.wait_for_selector('.booth-counter canvas')
-    await press('.craft-booth footer button:last-child')
+    await press('.craft-booth > footer button:last-child')
     await page.wait_for_selector('[data-scene=free] .stitch-tray canvas')
     assert not await page.locator('[role=timer]').count()
     await press('.stitch-back')
