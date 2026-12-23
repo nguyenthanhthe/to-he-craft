@@ -95,6 +95,7 @@ export function CraftFilm({
   const hydrated = useSyncExternalStore(noopSubscribe, getClientHydrated, getServerHydrated);
   const reduced = hydrated && Boolean(reducedMotionPref);
   const [active, setActive] = useState(-1);
+  const [settled, setSettled] = useState(0);
   const staged = useRef<HTMLImageElement>(null);
   const finishedRef = useRef(false);
 
@@ -160,7 +161,8 @@ export function CraftFilm({
   const currentIndex = Math.max(0, active);
   const line = story[Math.floor(currentIndex / 2)][lang === 'vi' ? 0 : 1];
   const nextIndex = active + 1;
-  const firstLayer = reduced ? currentIndex : Math.max(0, currentIndex - 1);
+  // Release the outgoing texture and its blurred backdrop after the cut.
+  const firstLayer = reduced ? currentIndex : Math.max(settled, currentIndex - 1);
   const nextShot = CRAFT_FILM_SHOTS[nextIndex];
 
   return (
@@ -182,6 +184,7 @@ export function CraftFilm({
               style={{ zIndex: index, backgroundImage: 'url(' + src(index) + ')' }}
               initial={{ opacity: active <= 0 || reduced ? 1 : 0 }}
               animate={{ opacity: 1 }}
+              onAnimationComplete={() => setSettled(prev => Math.max(prev, index))}
               transition={{ duration: reduced ? 0 : DISSOLVE, ease: 'easeInOut' }}
             >
               <motion.span className="film-painting"
@@ -243,7 +246,7 @@ export function CraftFilm({
 
       <div className="film-vignette" aria-hidden="true" />
       {!reduced && <div className="film-grains" aria-hidden="true">
-        {Array.from({length: 16}, (_, i) => <i key={i} style={{
+        {Array.from({length: 9}, (_, i) => <i key={i} style={{
           left: (i * 37 % 100) + '%', top: (i * 17 % 95) + '%',
           animationDuration: 3 + i % 5 + 's', animationDelay: -i*.73 + 's',
         }} />)}

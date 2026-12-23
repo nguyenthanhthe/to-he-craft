@@ -44,8 +44,8 @@
 .stitch-frame-staged { visibility: hidden; }
 .stitch-frame { overflow: hidden; background-size: cover; background-position: center; }
 .stitch-frame::before {
-  content: ''; position: absolute; inset: -6%;
-  background: inherit; filter: blur(12px) brightness(.68) saturate(.85);
+  content: ''; position: absolute; inset: 25%; transform: scale(2.24);
+  background: inherit; filter: blur(6px) brightness(.68) saturate(.85);
 }
 /* A full-bleed painting already covers every pixel on widescreen. */
 @media (min-aspect-ratio: 16/9) {
@@ -78,7 +78,6 @@
   translate: -50% -50%;
   border-radius: 50%;
   background: radial-gradient(circle, #fff 3%, #fff6ae 10%, #ffbb41a8 28%, transparent 70%);
-  mix-blend-mode: screen;
 }
 .film-spark::after {
   content: "";
@@ -1882,7 +1881,7 @@
     linear-gradient(transparent 56%, #250d04b8);
 }
 .dawn-shafts {
-  position: absolute; inset: 0; mix-blend-mode: screen;
+  position: absolute; inset: 0;
   background: repeating-conic-gradient(from 95deg at 19% 32%, transparent 0deg, #ffe09c40 7deg, transparent 10deg 22deg);
   mask-image: radial-gradient(ellipse at 19% 32%,#000,transparent 56%);
   animation: dawn-light 2.6s ease-out both;
