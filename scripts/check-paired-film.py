@@ -164,7 +164,12 @@ async def guided_carp(page, press, shot):
     await press('.carp-demo .stitch-action')
     await page.wait_for_selector('[data-step="4"]')
     await page.wait_for_function('b=>qa.notes>=b[0]+10 && qa.trails>b[1]',arg=before)
+    await page.wait_for_timeout(840)
     await shot('carp-awake')
+    await page.wait_for_timeout(850)
+    before=await page.evaluate('[qa.notes,qa.trails]')
+    await press('.carp-demo .replay-awakening')
+    await page.wait_for_function('b=>qa.notes>=b[0]+10 && qa.trails>b[1]',arg=before)
     await session.detach()
 
 

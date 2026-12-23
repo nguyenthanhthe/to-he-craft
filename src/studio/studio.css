@@ -1862,3 +1862,10 @@
 .carp-demo .carp-undo { justify-self: start; text-decoration: underline; text-underline-offset: .24em; color: #743416; }
 .carp-demo [data-missed=true] { padding-inline-start: .7rem; border-inline-start: .24rem solid #b13c1e; }
 .carp-demo .carp-colors i { box-shadow: inset .25rem .25rem .5rem #fff5, inset -.24rem -.25rem .4rem #32140555,0 3px 4px #43160633; }
+
+.replay-awakening {
+  position: absolute; z-index: 20; bottom: .65rem; inset-inline-start: .65rem;
+  display: flex; align-items: center; gap: .4rem; padding: .55rem .84rem;
+  font-size: .8rem; font-weight: bold; color: #fff2c1; border: 1px solid #ffd87b;
+  background: linear-gradient(#25685a,#0f433e); border-radius: 2rem; box-shadow: 0 3px #0d302a;
+}

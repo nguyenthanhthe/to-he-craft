@@ -242,6 +242,12 @@ test('glaze light: only a fresh glaze animates and the trail is bounded', () => 
   assert.equal(light.points.visible, true);
   light.update(true, true, 3.5, 1);
   assert.equal(light.points.visible, false);
+  light.replay();
+  light.update(true, true, 3.6, 1);
+  assert.equal(light.points.visible, true);
+  light.replay();
+  light.update(true, false, 3.7, 1);
+  assert.equal(light.points.visible, false);
   light.update(false, false, 4, 1);
   light.update(true, false, 5, 1);
   assert.equal(light.points.visible, false, 'reduced motion');

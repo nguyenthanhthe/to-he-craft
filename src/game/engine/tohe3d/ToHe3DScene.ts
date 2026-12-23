@@ -1440,14 +1440,19 @@ export class ToHe3DStudio {
     return op;
   }
 
+  replayAwakening() {
+    this.glazeLight.replay();
+  }
+
   render(state: Scene3DState, timeSec: number): void {
     if (this.disposed) return;
     this.applyAtmosphere(state.timeOfDay);
 
     const progress = this.glazeLight.update(state.glaze, state.phase === 'style' && !state.reducedMotion,
       timeSec, this.renderer.getPixelRatio());
-    const awakened = awakeningPose(state.studioBaseId ?? state.dna.baseId,
-      state.pointerDown || state.combActive || state.brushActive || state.paintActive ? 0 : progress);
+    const gesture = state.pointerDown || state.combActive || state.brushActive || state.paintActive ? 0 : progress;
+    const awakened = awakeningPose(state.studioBaseId ?? state.dna.baseId, gesture);
+    const arc = Math.sin(gesture * Math.PI) ** 2;
     const isDoughView = state.phase === 'dye';
     const isMorphingSculpt = state.phase === 'sculpt' && state.sculptStep < 2;
 
@@ -1459,7 +1464,9 @@ export class ToHe3DStudio {
     const easing = state.reducedMotion ? 1 : 0.14;
     this.camera.position.y += (targetCamY - this.camera.position.y) * easing;
     this.camera.position.z += (targetCamZ - this.camera.position.z) * easing;
-    this.camera.lookAt(0, targetLookY, 0);
+    // A short arc around the skewer. Never write a cinematic pose into player yaw.
+    this.camera.position.x = arc * .72 * Math.sin(gesture * Math.PI * 2);
+    this.camera.lookAt(0, targetLookY + .09 * arc, 0);
 
     // Subtle warm breathing on the pooled lantern PointLight at night
     if (this.pooledLanternLight && this.lanternPropsGroup.visible) {

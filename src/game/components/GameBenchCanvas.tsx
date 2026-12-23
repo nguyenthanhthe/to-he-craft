@@ -1560,6 +1560,17 @@ export function GameBenchCanvas({
         )}
       />
 
+      {is3DActive && glaze && phase === 'style' && !stepRotation && !brushActive && !paintActive && !combActive && (
+        <button type="button" className="replay-awakening" onClick={() => {
+          studioRef.current?.replayAwakening();
+          sounds?.playGameSfx('sfx-glaze', .5, 300, studioBaseId ?? dna.baseId);
+          wakeRef.current?.();
+        }}>
+          <Sparkles size={16} aria-hidden="true" />
+          {lang === 'vi' ? 'Thức tỉnh lại' : 'Awaken again'}
+        </button>
+      )}
+
       {/* Interactive 360° Spin pill in Style & Serve phases */}
       {is3DActive && (phase === 'style' || phase === 'serve') && (
         <button
