@@ -1818,3 +1818,30 @@
   .fair-invitation:hover .paper-tail { animation-duration: .42s; }
 }
 @keyframes swim-print { from { transform: rotate(-4deg); } to { transform: rotate(5deg); } }
+
+/* Woven bamboo backing, lacquer rails and paper labels. */
+.craft-booth {
+  border-radius: 1rem;
+  background: repeating-linear-gradient(93deg,#40120120 0 2px,transparent 2px 9px),
+    linear-gradient(110deg,#773a1e,#3a170e 50%,#6b3218);
+  box-shadow: inset 0 0 0 2px #c58b4c,inset 0 0 0 6px #42190d,0 20px 36px #31110088;
+}
+.craft-booth h1 { letter-spacing: .025em; text-shadow: 0 3px #2c0e04; }
+.craft-booth h1::before, .craft-booth h1::after {
+  content: ""; display: inline-block; vertical-align: middle; margin: 0 .55em;
+  width: .34em; height: .34em; transform: rotate(45deg); background: #ffca60;
+  outline: 1px solid #f0ac53; outline-offset: 3px;
+}
+.booth-counter {
+  --rows: 2;
+  border-radius: .5rem;
+  background:
+    linear-gradient(#36150999,#8e3f0d16 25%,#ffc56633 56%,#54230d88 95%) 0 0/100% calc(100% / var(--rows)),
+    repeating-linear-gradient(45deg,#67320b16 0 2px,transparent 2px 7px),
+    repeating-linear-gradient(-45deg,#fff4c22b 0 2px,transparent 2px 7px), #d79a55;
+  box-shadow: inset 0 0 1.5rem #36120399;
+}
+.booth-counter button span { border-radius: .46rem; box-shadow: 0 3px #401500, inset 0 0 0 2px #4b200c; }
+.booth-counter button:is(:hover,:focus-visible) { background: radial-gradient(ellipse,#ffec993d,transparent 70%); }
+.craft-booth footer button:last-child { color: #42220d; background: linear-gradient(#ffeda8,#efac4d); }
+@media (max-width: 640px) { .booth-counter { --rows: 3; } }

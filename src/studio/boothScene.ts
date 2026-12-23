@@ -69,7 +69,7 @@ export function createCounter(canvas: HTMLCanvasElement) {
   part(radio,paper,0,-.08,.255,1.33,.74,.07);
   for(let i=0;i<7;i++)part(radio,ink,-.54+i*.098,-.085,.3,.047,.5,.035);
   part(radio,ink,.351,.099,.3,.46,.155,.033);
-  const led=part(radio,gold,.35,.099,.33,.31,.048,.033);
+  const led=part(radio,0xffac38,.35,.099,.33,.31,.048,.033);
   for(const x of [.23,.47])part(radio,red,x,-.213,.336,.095,.095,.066,ball);
   part(radio,ink,-.29,.539,0,.027,.56,.03).rotation.z=.68;
   const globe=prop('globe');
@@ -83,17 +83,52 @@ export function createCounter(canvas: HTMLCanvasElement) {
   const shelf=prop('shelf');
   part(shelf,wood,0,-.45,0,1.55,.175,.46);
   part(shelf,gold,0,-.44,.235,1.48,.04,.021);
-  [red,teal,0xf47920].forEach((c,i)=>{
-    const x=(i-1)*.486, y=i===1?.26:.12;
-    part(shelf,paper,x,-.125,0,.032,.62,.032);
-    part(shelf,c,x,y,0,.198,.231,.175,ball);
-    for(const s of [-1,1]){
-      part(shelf,c,x+s*.12,y+.19,0,.073,.11,.066,ball);
-      part(shelf,ink,x+s*.07,y+.05,.161,.026,.034,.018,ball);
-    }
-    part(shelf,gold,x,y-.052,.166,.055,.043,.032,ball);
-  });
+  // Three different pieces on bamboo skewers, with the same carp as the invitation.
+  for (const x of [-.54, 0, .54]) {
+    part(shelf,paper,x,-.12,0,.035,.6,.035);
+    part(shelf,gold,x,-.35,0,.08,.035,.08,ball);
+  }
+  for (let i=-2;i<=2;i++) {
+    part(shelf,i%2 ? 0xf48483 : 0xffc6a1,-.54+i*.085,.15,0,.083,.22,.1,ball).rotation.z=-i*.53;
+  }
+  part(shelf,jade,-.54,-.015,0,.24,.055,.14,ball);
+  part(shelf,red,0,.27,0,.245,.265,.22,ball);
+  const hat = new T.ConeGeometry(.31,.2,24);
+  part(shelf,paper,0,.59,0,1,1,1,hat);
+  part(shelf,gold,0,.49,0,.315,.025,.315,ball);
+  for (const side of [-1,1]) {
+    part(shelf,ink,side*.1,.33,.196,.035,.043,.035,ball);
+    part(shelf,0xff9b22,side*.21,.18,.07,.084,.13,.069,ball).rotation.z=-side*.62;
+    part(shelf,teal,.54+.11*side,.33,0,.071,.164,.071,ball).rotation.z=-side*.26;
+    part(shelf,ink,.54+.07*side,.145,.16,.024,.031,.022,ball);
+  }
+  part(shelf,gold,0,.23,.222,.067,.041,.029,ball);
+  part(shelf,teal,.54,.12,0,.197,.204,.17,ball);
+  part(shelf,paper,.54,.068,.16,.063,.045,.021,ball);
 
+  // Split bamboo binding, a pair of modelling tools and brass fittings.
+  const rim = new T.TorusGeometry(.86,.028,6,48);
+  for (const y of [-.16,-.1]) {
+    part(tray,paper,0,y,0,1,.8,1,rim).rotation.x=Math.PI/2;
+  }
+  for (const x of [-.12,.12]) {
+    part(tray,paper,x,-.045,.63,1.18,.045,.044).rotation.z=x*.75;
+    part(tray,wood,x+.43,-.045+.32*x,.63,.27,.07,.07).rotation.z=x*.75;
+  }
+  for (const x of [-.62,.62]) {
+    for (const y of [-.33,.32]) part(chest,paper,x,y,.46,.037,.037,.025,ball);
+  }
+  for (const z of [-.48,-.16,.16,.48]) part(orders,gold,-.53,.12,z,.21,.22,.046);
+  // Each row is a continuous wooden ledge behind the interactive objects.
+  const rails = Array.from({length:3}, () => {
+    const rail = new T.Group();
+    scene.add(rail);
+    part(rail,wood,0,0,0,1,1,1);
+    part(rail,gold,0,.32,.5,1,.08,.02);
+    part(rail,ink,0,-.42,.5,1,.12,.02);
+    return rail;
+  });
+  const homes = new Map<string,number>();
   const controls = canvas.parentElement!.querySelectorAll<HTMLButtonElement>('[data-prop]');
   let active: string | null = null;
   let frame=0;
@@ -109,15 +144,24 @@ export function createCounter(canvas: HTMLCanvasElement) {
     renderer.setSize(w,h,false);
     Object.assign(camera,{left:0,right:w,top:h,bottom:0});
     camera.updateProjectionMatrix();
+    const rows = new Set<number>();
     controls.forEach(button=>{
       const id=button.dataset.prop!;
       const g=groups.get(id)!;
       const rect=button.getBoundingClientRect();
       const scale=Math.min(rect.width*.47,(rect.height-32)*.59);
       g.position.set(rect.x-bounds.x+rect.width/2,h-(rect.y-bounds.y)-(rect.height-30)*.52,0);
+      rows.add(rect.bottom-bounds.y);
+      homes.set(id,g.position.y);
       g.scale.setScalar(scale);
       g.rotation.x=['orders', 'book'].includes(id) ? .95 : id === 'tray' ? .68 : .2;
       g.rotation.y=id==='orders'?-.29:.14;
+    });
+    const bottoms = [...rows];
+    rails.forEach((rail,i) => {
+      rail.visible = i < bottoms.length;
+      rail.scale.set(w, Math.max(10,h/bottoms.length*.095), 10);
+      rail.position.set(w/2,h-bottoms[i]+12,-w);
     });
     draw();
   }
@@ -130,7 +174,9 @@ export function createCounter(canvas: HTMLCanvasElement) {
       const target=(id==='orders'?-.29:.14)+(active === id ? .34 : 0);
       const delta=target-g.rotation.y;
       g.rotation.y+=delta*.21;
-      if(Math.abs(delta)>.005)pending=true;
+      const dy = homes.get(id)! + (active === id ? g.scale.x*.1 : 0) - g.position.y;
+      g.position.y += dy*.21;
+      if(Math.abs(delta)>.005 || Math.abs(dy)>.1)pending=true;
     });
     draw();
     frame=pending?requestAnimationFrame(animate):0;
