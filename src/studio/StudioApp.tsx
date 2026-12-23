@@ -6,6 +6,7 @@ import { ArrowRight, BookOpen, Film, Hand, RotateCcw, Timer } from 'lucide-react
 import type { CraftSession } from '@/game/engine/craftSession';
 import { ensureMobileAudioUnlock, hydrateGameAudioPrefs, playGameSfx, unlockAndStartBgm } from '@/game/audio/soundEngine';
 import { moveBetweenScenes, type Destination, type Travel } from './boothTravel';
+import { CarpPrint } from './CarpPrint';
 import { CraftFilm } from './CraftFilm';
 import { getStudioLangDir, isStudioLang, STUDIO_COPY, type StudioLang } from './copy';
 import {
@@ -245,6 +246,10 @@ export function StudioApp() {
       )}
       {scene === 'modes' ? booth ? null : (
         <section className="stitch-modes" aria-labelledby="craft-title">
+          <button className="fair-invitation" onClick={() => { setBooth(true); window.scrollTo(0, 0); }}>
+            <CarpPrint />
+            <span>{lang === 'vi' ? 'Ghé gánh tò he' : 'Explore the tò he stall'} <ArrowRight size={17}/></span>
+          </button>
           <div className="village-sign">
             <p className="stitch-eyebrow">{lang === 'vi' ? 'Nghề nặn bột dân gian' : lang === 'en' ? 'Tò He Craft · Folk Art' : copy.studioBadge}</p>
             <h1 id="craft-title">{copy.title}</h1>

@@ -195,7 +195,7 @@ async def booth(page,press,shot):
       }
       requestAnimationFrame(track);
     }''')
-    await press('.visit-booth')
+    await press('.visit-booth:visible, .fair-invitation:visible')
     await page.wait_for_selector('.booth-counter canvas')
     await page.wait_for_timeout(700)
     await shot('booth')

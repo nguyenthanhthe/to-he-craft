@@ -1793,3 +1793,28 @@
   from { opacity: 0; transform: scaleX(.1); }
   to { opacity: 1; transform: scaleX(1); }
 }
+
+/* The painted sky above the rack is the second entrance to the live stall. */
+.fair-invitation { display: none; }
+.carp-print { width: 100%; overflow: visible; filter: drop-shadow(0 5px 3px #49220d44); }
+@media (min-width: 960px) and (min-aspect-ratio: 4/3) and (min-height: 590px) {
+  .fair-invitation {
+    display: grid; justify-items: center; position: absolute; top: 34%; left: 29%;
+    translate: -50% -50%; width: min(30vw, 47vh, 29rem); color: #fff0bc;
+    background: none; border: none; padding: 0;
+  }
+  .fair-invitation span {
+    display: flex; align-items: center; gap: .5rem; margin-top: -2%; position: relative;
+    border: 2px solid #ffd078; background: #80351b; padding: .4rem 1rem;
+    box-shadow: 0 3px #49200f; font: bold clamp(.9rem,1.2vw,1.3rem) var(--font-display),serif;
+    border-radius: 1.5rem;
+  }
+  .fair-invitation:hover span { background: #a52e17; }
+  .stitch-modes .visit-booth { display: none; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .paper-fish { transform-origin: 175px 175px; animation: swim-print 4.2s ease-in-out infinite alternate; }
+  .paper-tail { transform-origin: 110px 130px; animation: swim-print 1.6s ease-in-out infinite alternate-reverse; }
+  .fair-invitation:hover .paper-tail { animation-duration: .42s; }
+}
+@keyframes swim-print { from { transform: rotate(-4deg); } to { transform: rotate(5deg); } }
