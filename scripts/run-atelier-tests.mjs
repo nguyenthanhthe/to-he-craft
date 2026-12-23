@@ -23,6 +23,7 @@ const testEntries = [
   resolve(root, 'tests', 'carp-gift.test.ts'),
   resolve(root, 'tests', 'intro-3d.test.ts'),
   resolve(root, 'tests', 'transparency-feedback.test.ts'),
+  resolve(root, 'tests', 'sound-and-i18n.test.ts'),
 ];
 
 async function walkFiles(dir) {

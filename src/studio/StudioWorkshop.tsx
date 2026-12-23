@@ -1,6 +1,7 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import confetti from 'canvas-confetti';
 import {
   ArrowLeft,
   BookOpen,
@@ -39,7 +40,6 @@ import {
   type ClayBrushTool,
   type ClaySculptOp,
 } from '@/game/engine/tohe3d/clayBrushEngine';
-import { CLAY_FACES, CULTURAL_ACCESSORIES, FOLK_BASES } from '@/atelier/data/atelierCatalog';
 import { createDefaultDna, MAX_GROOVES, type FigurineDNA, type PolitenessTier } from '@/atelier/engine/figurineDna';
 import { FOLK_PIGMENTS, type PigmentId } from '@/atelier/engine/pigmentRecipes';
 import {
@@ -53,15 +53,15 @@ import {
 } from '@/game/engine/craftSession';
 import {
   playGameSfx,
-  getGameAudioState,
   playNativeVoice,
-  subscribeGameAudio,
   startTactileDrag,
   stopTactileDrag,
   unlockAndStartBgm,
   updateTactileDrag,
 } from '@/game/audio/soundEngine';
 import { STUDIO_COPY, type StudioLang } from './copy';
+import { getStudioUi } from './studioI18n';
+import { StudioWardrobe } from './StudioWardrobe';
 import { getSculptBrushCopy } from './sculptBrushCopy';
 import {
   getCodexUi,
@@ -86,7 +86,6 @@ import {
   getDailyMysteryOrderIndex,
   getTodayIsoDate,
   isDailyMysteryAvailable,
-  isItemUnlocked,
   KEEPSAKE_REWARD_COINS,
   loadStudioEconomy,
   purchaseShopItem,
@@ -113,8 +112,6 @@ import {
   getStudioFigurineMeta,
   isWorldAccessoryId,
   isWorldBaseId,
-  STUDIO_ACCESSORIES,
-  STUDIO_FIGURINES,
   type StudioAccessoryId,
   type StudioBaseId,
 } from './worldCatalog';
@@ -169,10 +166,17 @@ export default function StudioWorkshop({
   onRemixSnapshot,
 }: Props) {
   const copy = STUDIO_COPY[lang];
-  const muted = useSyncExternalStore(subscribeGameAudio, () => getGameAudioState().muted, () => false);
+  const ui = getStudioUi(lang).workshop;
   const brushCopy = getSculptBrushCopy(lang);
   const codexUi = getCodexUi(lang);
   const challengeUi = getChallengeModeUi(lang);
+  const rewardedKeepsakesRef = useRef<Set<string>>(new Set());
+  const flashTimerRef = useRef<number | null>(null);
+  const whistleTimerRef = useRef<number | null>(null);
+  useEffect(() => () => {
+    if (flashTimerRef.current !== null) window.clearTimeout(flashTimerRef.current);
+    if (whistleTimerRef.current !== null) window.clearTimeout(whistleTimerRef.current);
+  }, []);
   const [economy, setEconomy] = useState<StudioEconomyState>(() => loadStudioEconomy());
   const [challengeMode, setChallengeMode] = useState<ChallengeModeId>('classic');
   const [isDailyMystery, setIsDailyMystery] = useState(false);
@@ -294,12 +298,29 @@ export default function StudioWorkshop({
     setSession((s) => applyCraftRendererState(s, next, nowMs));
   }, [setSession]);
 
+  const orderStatus = session.mode === 'orders' ? session.status : null;
+  useEffect(() => {
+    if (mode !== 'orders' || !orderStatus) return;
+    queueMicrotask(() => {
+      const modalOpen = shopOpen || codexOpen;
+      if (modalOpen && orderStatus === 'running') {
+        setSession((s) => advanceCraftSession(s, { type: 'pause', nowMs: performance.now() }));
+      } else if (!modalOpen && orderStatus === 'paused' && rendererReady && !document.hidden && document.hasFocus()) {
+        setSession((s) => advanceCraftSession(s, { type: 'resume', nowMs: performance.now() }));
+      }
+      if (orderStatus === 'expired' || orderStatus === 'delivered') {
+        if (codexOpen) setCodexOpen(false);
+        if (shopOpen) setShopOpen(false);
+      }
+    });
+  }, [codexOpen, mode, orderStatus, rendererReady, shopOpen]);
+
   useEffect(() => {
     if (mode !== 'orders') return;
     const onVisibility = () => {
       const nowMs = performance.now();
       const type = document.hidden || !document.hasFocus() ? 'pause' : 'resume';
-      if (type === 'resume' && !rendererReady) return;
+      if (type === 'resume' && (!rendererReady || shopOpen || codexOpen)) return;
       setSession((s) => advanceCraftSession(s, { type, nowMs }));
     };
     document.addEventListener('visibilitychange', onVisibility);
@@ -310,7 +331,7 @@ export default function StudioWorkshop({
       window.removeEventListener('blur', onVisibility);
       window.removeEventListener('focus', onVisibility);
     };
-  }, [mode, rendererReady]);
+  }, [codexOpen, mode, rendererReady, shopOpen]);
 
   useEffect(() => {
     if (!clockRunning) return;
@@ -372,16 +393,24 @@ export default function StudioWorkshop({
     setPaintMode(false);
     setSolidPrimary(false);
     setGlaze(false);
+    setActiveFinish(null);
+    setSwirlAngle(0);
     setPartColors({});
     setStudioBaseId('carp');
     setStudioAccId('none');
     setLight(nextOrderSpec.timeOfDay);
+    setRendererState('initializing');
     setResetTick((n) => n + 1);
     setRetryGreeting(false);
   }
 
   function deliver(pickedTier: PolitenessTier, nowMs: number) {
-    const nextSession = advanceCraftSession(session, {
+    // Prevent paused-session delivery deadlock if window focus glitched during play.
+    const activeSession =
+      session.mode === 'orders' && session.status === 'paused' && !shopOpen && !codexOpen
+        ? advanceCraftSession(session, { type: 'resume', nowMs })
+        : session;
+    const nextSession = advanceCraftSession(activeSession, {
       type: 'deliver',
       nowMs,
       delivery: {
@@ -390,7 +419,7 @@ export default function StudioWorkshop({
         currentCoins: economy.coins,
         currentStreak: economy.streak,
         completedOrderCount: economy.completedOrders,
-        kneadQuality: evaluateKneadQuality(metrics, session.dna.mix).quality,
+        kneadQuality: evaluateKneadQuality(metrics, activeSession.dna.mix).quality,
         sculptQuality: sculpt.quality,
       },
     });
@@ -421,6 +450,13 @@ export default function StudioWorkshop({
       setLastReward(outcome.reward);
       setLastModeBonus(modeBonus);
       playGameSfx('sfx-coin-chime');
+      if (whistleTimerRef.current !== null) window.clearTimeout(whistleTimerRef.current);
+      whistleTimerRef.current = window.setTimeout(() => playGameSfx('sfx-whistle-tote', 0.34, 400), 420);
+      try {
+        if (!window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+          void confetti({ particleCount: 48, spread: 64, origin: { y: 0.72 } });
+        }
+      } catch {}
     }
     setRetryGreeting(pickedTier !== activeOrder.targetTier);
   }
@@ -510,16 +546,19 @@ export default function StudioWorkshop({
       activeTab={shopTab}
       onTabChange={setShopTab}
       economy={economy}
+      ordersMode={session.mode === 'orders'}
       equippedBaseId={session.mode === 'free' ? studioBaseId : dna.baseId}
       equippedAccId={session.mode === 'free' ? studioAccId : dna.accId}
       equippedFinishId={activeFinish}
       onUnlock={handleUnlockShopItem}
       onEquipBase={(id) => {
         if (session.mode === 'free') handleEquipBase(id);
+        else showNotice(ui.ordersOnlyNotice);
         setShopOpen(false);
       }}
       onEquipAccessory={(id) => {
         if (session.mode === 'free') handleEquipAccessory(id);
+        else showNotice(ui.ordersOnlyNotice);
         setShopOpen(false);
       }}
       onEquipFinish={(id) => {
@@ -566,7 +605,7 @@ export default function StudioWorkshop({
     const stripDurationPrefix = (tagline: string) =>
       tagline.replace(/^\d+\s*(?:s|giây)\s*·\s*/i, '');
     const stripDurationSuffix = (name: string) =>
-      name.replace(/\s*·\s*\d+\s*(?:s|giây|d)$/i, '');
+      name.replace(/\s*·\s*\d+\s*(?:s|giây|d|秒|초)$/i, '');
 
     return (
       <section className="stitch-ticket" aria-label={copy.briefingTitle}>
@@ -582,13 +621,16 @@ export default function StudioWorkshop({
         </div>
         {status === 'briefing' ? (
           <div className="stitch-ticket-body">
-            <div className="stitch-ticket-header">
+              <div className="stitch-ticket-header">
               <span className="stitch-order-pill">
                 {isDailyMystery
                   ? copy.dailyMysteryBadge
                   : copy.orderNumber((activeOrder.index % FESTIVAL_ORDERS.length) + 1, FESTIVAL_ORDERS.length)}
               </span>
               <h1>{copy.briefingTitle}</h1>
+              <p className="stitch-role-cue" role="note">
+                {session.order.targetTier === 'respectful' ? ui.elderBriefing : ui.peerBriefing}
+              </p>
             </div>
 
             <OrderTargetPreview
@@ -712,6 +754,7 @@ export default function StudioWorkshop({
               onClick={() => {
                 unlockAndStartBgm();
                 if (status === 'expired') {
+                  setRendererState('initializing');
                   setSession((s) => advanceCraftSession(s, { type: 'retry' }));
                   setPhase(retryCraftPhase);
                   setRetryGreeting(false);
@@ -775,13 +818,18 @@ export default function StudioWorkshop({
 
   function handleSaveKeepsake() {
     const dataUrl = snapshotFnRef.current?.();
-    if (!dataUrl) return;
+    if (!dataUrl) {
+      showNotice(ui.saveKeepsakeError, 3200);
+      return;
+    }
+    const snap = buildCurrentSnapshot();
+    const dedupKey = `${snap.studioBaseId}|${snap.studioAccId}|${snap.dna.p1}|${snap.dna.p2}|${snap.dna.mix}|${snap.dna.faceId}|${snap.activeFinish ?? ''}`;
     const item: StudioKeepsake = {
       id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
       baseId: activeBaseId,
       createdAt: Date.now(),
       dataUrl,
-      snapshot: buildCurrentSnapshot(),
+      snapshot: snap,
     };
     const result = saveStudioKeepsakeWithStatus(item);
     setKeepsakes(result.keepsakes);
@@ -797,11 +845,19 @@ export default function StudioWorkshop({
       return;
     }
     setKeepsakeStorageError(null);
-    const reward = recordKeepsakeReward(economy);
-    persistEconomy(reward.state);
-    setKeepsakeFlash(true);
-    playGameSfx('sfx-coin-chime');
-    window.setTimeout(() => setKeepsakeFlash(false), 1800);
+    if (!rewardedKeepsakesRef.current.has(dedupKey)) {
+      rewardedKeepsakesRef.current.add(dedupKey);
+      const reward = recordKeepsakeReward(economy);
+      persistEconomy(reward.state);
+      showNotice(ui.saveKeepsakeCoinOnce, 2200);
+      setKeepsakeFlash(true);
+      playGameSfx('sfx-coin-chime');
+      if (flashTimerRef.current !== null) window.clearTimeout(flashTimerRef.current);
+      flashTimerRef.current = window.setTimeout(() => setKeepsakeFlash(false), 1800);
+    } else {
+      showNotice(ui.saveKeepsakeDuplicate, 2200);
+      playGameSfx('sfx-bamboo-tap', 0.3);
+    }
   }
 
   function handleReopenKeepsake(item: StudioKeepsake) {
@@ -929,13 +985,18 @@ export default function StudioWorkshop({
               </p>
             )}
             <p>{copy.sharedViewerHint}</p>
-            <label>{copy.lightLabel}
-              <select value={light} onChange={(e) => setLight(e.target.value as FestivalTimeOfDay)}>
-                <option value="morning">{copy.lights.morning}</option>
-                <option value="golden">{copy.lights.golden}</option>
-                <option value="lantern">{copy.lights.lantern}</option>
-              </select>
-            </label>
+            <div className="wardrobe-light-pills" role="group" aria-label={copy.lightLabel}>
+              {(['morning', 'golden', 'lantern'] as const).map((preset) => (
+                <button
+                  key={preset}
+                  type="button"
+                  aria-pressed={light === preset}
+                  onClick={() => setLight(preset)}
+                >
+                  {copy.lights[preset]}
+                </button>
+              ))}
+            </div>
             <button
               type="button"
               className="stitch-action"
@@ -967,6 +1028,12 @@ export default function StudioWorkshop({
   }
 
   function handleApplyDyeRecipe(p1: PigmentId, p2: PigmentId, blendName: string) {
+    setPartColors((prev) => {
+      const next = { ...prev };
+      delete next.primary;
+      return next;
+    });
+    setSolidPrimary(false);
     edit({ p1, p2, mix: 100 });
     setCodexOpen(false);
     showNotice(codexUi.blendAppliedToast(blendName));
@@ -1093,33 +1160,48 @@ export default function StudioWorkshop({
           className={`stitch-tools${mobileToolsOpen ? '' : ' is-collapsed-mobile'}`}
           disabled={!rendererReady}
         >
+          <StudioWardrobe
+            lang={lang}
+            free={free}
+            economy={economy}
+            activeBaseId={activeBaseId}
+            activeFaceId={dna.faceId}
+            activeAccId={activeAccId}
+            activeP1={dna.p1}
+            activeP2={dna.p2}
+            activeLight={light}
+            activeFinish={activeFinish}
+            onSelectBase={(nextBase) => handleEquipBase(nextBase)}
+            onSelectFace={(faceId) => edit({ faceId })}
+            onSelectPigment={(slot, pigment) => {
+              const mix = free ? dna.mix : 0;
+              edit(slot === 'p1' ? { p1: pigment, mix } : { p2: pigment, mix });
+              if (!free) {
+                setMetrics(createInitialKneadMetrics());
+                setResetTick((n) => n + 1);
+              }
+            }}
+            onSelectAccessory={(nextAcc) => handleEquipAccessory(nextAcc)}
+            onSelectLight={(nextLight) => setLight(nextLight)}
+            onSelectFinish={(finId) => {
+              if (finId === null) {
+                setActiveFinish(null);
+                setGlaze(false);
+              } else {
+                handleEquipFinish(finId);
+              }
+            }}
+            onRequestUnlock={(kind) => openShopToTab(kind)}
+          />
+
           {(free || phase === 'dye') && (
             <>
               {!free && <p>{copy.pickPigments(KNEAD_READY_THRESHOLD)}</p>}
-              <div className="stitch-row">
-                {(['p1', 'p2'] as const).map((key, i) => (
-                  <label key={key}>{copy.pigmentLabel(i + 1)}
-                    <select value={dna[key]} onChange={(e) => {
-                      const pigment = e.target.value as FigurineDNA['p1'];
-                      const mix = free ? dna.mix : 0;
-                      edit(key === 'p1' ? { p1: pigment, mix } : { p2: pigment, mix });
-                      if (!free) {
-                        setMetrics(createInitialKneadMetrics());
-                        setResetTick((n) => n + 1);
-                      }
-                    }}>
-                      {FOLK_PIGMENTS.map((p) => (
-                        <option key={p.id} value={p.id}>{lang === 'vi' ? p.shortVi : p.shortEn}</option>
-                      ))}
-                    </select>
-                  </label>
-                ))}
-              </div>
               {free && (
                 <>
                   <div className="stitch-row">
                     <label>
-                      {lang === 'vi' ? `Vân bột màu (${dna.mix}%)` : `Clay Marbling (${dna.mix}%)`}
+                      {`${ui.marblingLabel} (${dna.mix}%)`}
                       <input
                         type="range"
                         min="0"
@@ -1129,7 +1211,7 @@ export default function StudioWorkshop({
                       />
                     </label>
                     <label>
-                      {lang === 'vi' ? `Xoáy vân (${Math.round((swirlAngle / (Math.PI * 2)) * 360)}°)` : `Swirl Twist (${Math.round((swirlAngle / (Math.PI * 2)) * 360)}°)`}
+                      {`${ui.swirlLabel} (${Math.round((swirlAngle / (Math.PI * 2)) * 360)}°)`}
                       <input
                         type="range"
                         min="0"
@@ -1144,13 +1226,12 @@ export default function StudioWorkshop({
                     <button
                       type="button"
                       aria-pressed={phase === 'dye'}
-                      onClick={() => setPhase(phase === 'dye' ? 'style' : 'dye')}
+                      onClick={() => {
+                        if (phase !== 'dye' && dna.mix >= 95) edit({ mix: 35 });
+                        setPhase(phase === 'dye' ? 'style' : 'dye');
+                      }}
                     >
-                      {phase === 'dye'
-                        ? copy.shapeDough
-                        : lang === 'vi'
-                          ? 'Nhào bột trực tiếp'
-                          : 'Knead Clay Dough'}
+                      {phase === 'dye' ? copy.shapeDough : ui.kneadAction}
                     </button>
                   </div>
                 </>
@@ -1162,61 +1243,46 @@ export default function StudioWorkshop({
               onClick={() => setPhase('sculpt')}>{copy.shapeDough}</button>
           )}
           {(phase === 'sculpt' || phase === 'style') && (
-            <>
-              <div className="stitch-row">
-                <label>{copy.shapeLabel}
-                  <select value={activeBaseId} onChange={(e) => {
-                    const nextBase = e.target.value as StudioBaseId;
-                    if (free && !isItemUnlocked(economy, 'base', nextBase)) {
-                      openShopToTab('base');
-                      return;
-                    }
-                    handleEquipBase(nextBase);
-                  }}>
-                    {free
-                      ? STUDIO_FIGURINES.map((b) => {
-                          const unlocked = isItemUnlocked(economy, 'base', b.id);
-                          const label = lang === 'vi'
-                            ? `${b.nameVi} (${b.countryVi})`
-                            : `${b.nameEn} (${b.countryEn})`;
-                          return (
-                            <option key={b.id} value={b.id}>
-                              {unlocked ? label : `${label} · ${copy.lockedSuffix(b.price)}`}
-                            </option>
-                          );
-                        })
-                      : FOLK_BASES.map((b) => (
-                          <option key={b.id} value={b.id}>{lang === 'vi' ? b.nameVi : b.nameEn}</option>
-                        ))}
-                  </select>
-                </label>
-                <label>{copy.faceLabel}
-                  <select value={dna.faceId} onChange={(e) => edit({ faceId: e.target.value as FigurineDNA['faceId'] })}>
-                    {CLAY_FACES.map((f) => (
-                      <option key={f.id} value={f.id}>{lang === 'vi' ? f.nameVi : f.nameEn}</option>
-                    ))}
-                  </select>
-                </label>
-              </div>
-              <p className="stitch-heritage-note">
-                <strong>
-                  {lang === 'vi' ? activeBaseMeta.countryVi : activeBaseMeta.countryEn}:
-                </strong>{' '}
-                {lang === 'vi' ? activeBaseMeta.meaningVi : activeBaseMeta.meaningEn}
-                {!isWorldBaseId(activeBaseId) && (
-                  <button
-                    type="button"
-                    className="stitch-pronounce"
-                    disabled={muted}
-                    aria-label={`${lang === 'vi' ? 'Nghe tên tiếng Việt' : 'Hear in Vietnamese'}: ${activeBaseMeta.nameVi}`}
-                    onClick={() => playNativeVoice('vi', `base_${activeBaseId}`, activeBaseMeta.nameVi)}
-                  >
-                    <Volume2 size={15} aria-hidden="true" />
-                    <span lang="vi">{activeBaseMeta.nameVi}</span>
-                  </button>
-                )}
-              </p>
-            </>
+            <p className="stitch-heritage-note">
+              <strong>
+                {lang === 'vi' ? activeBaseMeta.countryVi : activeBaseMeta.countryEn}:
+              </strong>{' '}
+              {lang === 'vi' ? activeBaseMeta.meaningVi : activeBaseMeta.meaningEn}
+              <button
+                type="button"
+                className="stitch-pronounce"
+                aria-label={`${ui.hearName}: ${nameOfBase(activeBaseId)}`}
+                onClick={() =>
+                  playNativeVoice(
+                    lang,
+                    isWorldBaseId(activeBaseId) ? '' : `base_${activeBaseId}`,
+                    nameOfBase(activeBaseId),
+                    { forceUnmute: true },
+                  )
+                }
+              >
+                <Volume2 size={15} aria-hidden="true" />
+                <span>{nameOfBase(activeBaseId)}</span>
+              </button>
+              {lang !== 'vi' && (
+                <button
+                  type="button"
+                  className="stitch-pronounce stitch-pronounce-vi"
+                  aria-label={`${ui.hearInVi}: ${activeBaseMeta.nameVi}`}
+                  onClick={() =>
+                    playNativeVoice(
+                      'vi',
+                      isWorldBaseId(activeBaseId) ? '' : `base_${activeBaseId}`,
+                      activeBaseMeta.nameVi,
+                      { forceUnmute: true },
+                    )
+                  }
+                >
+                  <Volume2 size={14} aria-hidden="true" />
+                  <span lang="vi">{ui.hearInVi}</span>
+                </button>
+              )}
+            </p>
           )}
           {phase === 'sculpt' && (
             <>
@@ -1228,43 +1294,6 @@ export default function StudioWorkshop({
           )}
           {phase === 'style' && (
             <>
-              <div className="stitch-row">
-                <label>{copy.accessoryLabel}
-                  <select value={activeAccId} onChange={(e) => {
-                    const nextAcc = e.target.value as StudioAccessoryId;
-                    if (free && !isItemUnlocked(economy, 'accessory', nextAcc)) {
-                      openShopToTab('accessory');
-                      return;
-                    }
-                    handleEquipAccessory(nextAcc);
-                  }}>
-                    {free
-                      ? STUDIO_ACCESSORIES.map((a) => {
-                          const unlocked = isItemUnlocked(economy, 'accessory', a.id);
-                          const label = a.id === 'none'
-                            ? lang === 'vi' ? a.nameVi : a.nameEn
-                            : lang === 'vi'
-                              ? `${a.nameVi} · ${a.cultureVi}`
-                              : `${a.nameEn} · ${a.cultureEn}`;
-                          return (
-                            <option key={a.id} value={a.id}>
-                              {unlocked ? label : `${label} · ${copy.lockedSuffix(a.price)}`}
-                            </option>
-                          );
-                        })
-                      : CULTURAL_ACCESSORIES.map((a) => (
-                          <option key={a.id} value={a.id}>{lang === 'vi' ? a.nameVi : a.nameEn}</option>
-                        ))}
-                  </select>
-                </label>
-                <label>{copy.lightLabel}
-                  <select value={light} onChange={(e) => setLight(e.target.value as FestivalTimeOfDay)}>
-                    <option value="morning">{copy.lights.morning}</option>
-                    <option value="golden">{copy.lights.golden}</option>
-                    <option value="lantern">{copy.lights.lantern}</option>
-                  </select>
-                </label>
-              </div>
               {activeAccId !== 'none' && (
                 <p className="stitch-heritage-note">
                   <strong>
@@ -1328,7 +1357,9 @@ export default function StudioWorkshop({
                         title={lang === 'vi' ? p.shortVi : p.shortEn}
                         onClick={() => {
                           setActivePaintPigment(p.id);
-                          setPartColors((prev) => ({ ...prev, [activePartChannel]: p.id }));
+                          if (!paintMode) {
+                            setPartColors((prev) => ({ ...prev, [activePartChannel]: p.id }));
+                          }
                           playGameSfx('sfx-clay-pop');
                         }}
                       />
@@ -1542,7 +1573,11 @@ export default function StudioWorkshop({
           )}
           {phase === 'serve' && (
             <>
-              <p role="status">{retryGreeting ? copy.greetingRetry : copy.greetingPrompt}</p>
+              <p role="status">
+                {retryGreeting
+                  ? activeOrder.targetTier === 'respectful' ? ui.elderRetryHint : ui.peerRetryHint
+                  : activeOrder.targetTier === 'respectful' ? ui.elderServePrompt : ui.peerServePrompt}
+              </p>
               {copy.greetingCards.map((card) => (
                 <button type="button" key={card.tier} onClick={() => deliver(card.tier, performance.now())}>
                   {card.label}

@@ -2,13 +2,13 @@
 
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import dynamic from 'next/dynamic';
-import { ArrowRight, BookOpen, Film, Hand, Presentation, RotateCcw, ShieldCheck, Timer } from 'lucide-react';
+import { BookOpen, Presentation, Settings2, ShieldCheck } from 'lucide-react';
 import type { CraftSession } from '@/game/engine/craftSession';
 import { ensureMobileAudioUnlock, hydrateGameAudioPrefs, playGameSfx, unlockAndStartBgm } from '@/game/audio/soundEngine';
 import { moveBetweenScenes, type Destination, type Travel } from './boothTravel';
-import { CarpModel, FairEntry, type FairMode } from './FairEntry';
+import { FairEntry, type FairMode } from './FairEntry';
 import { CraftFilm } from './CraftFilm';
-import { getStudioLangDir, isStudioLang, STUDIO_COPY, type StudioLang } from './copy';
+import { getStudioLangDir, STUDIO_COPY, type StudioLang } from './copy';
 import {
   getCodexUi,
   loadStudioFestival,
@@ -16,8 +16,17 @@ import {
   type StudioFestivalId,
 } from './culturalCodex';
 import { StudioAudioToggle } from './StudioAudioToggle';
+import { StudioBootLoader } from './StudioBootLoader';
 import { StudioCodexModal } from './StudioCodexModal';
+import { StudioErrorBoundary } from './StudioErrorBoundary';
+import { getStudioUi, isVisibleStudioLang, resolveUiLang } from './studioI18n';
 import { StudioLangToggle } from './StudioLangToggle';
+import { isOnboarded, setOnboarded, StudioOnboarding } from './StudioOnboarding';
+import {
+  loadGraphicsQuality,
+  loadReducedMotionOverride,
+  StudioSettingsModal,
+} from './StudioSettingsModal';
 import { TransparencyModal } from './TransparencyModal';
 import {
   loadStudioKeepsakes,
@@ -27,13 +36,11 @@ import {
   type StudioKeepsake,
   type StudioKeepsakeSnapshot,
 } from './studioKeepsakes';
-import { getStudioFigurineMeta } from './worldCatalog';
 
 const STUDIO_LANG_STORAGE_KEY = 'tohe_studio_lang_v1';
 
 const StudioLanguageContext = createContext<StudioLang>('vi');
 
-// Keep the Three.js workshop out of the illustrated opening.
 const StudioWorkshop = dynamic(() => import('./StudioWorkshop'), {
   ssr: false,
   loading: () => <StudioLoading />,
@@ -72,7 +79,8 @@ function clearShareParamFromUrl() {
 export function StudioApp() {
   const [lang, setLangState] = useState<StudioLang>('vi');
   const [festival, setFestivalState] = useState<StudioFestivalId>('default');
-  const [booth, setBooth] = useState(false);
+  // Open straight into the living sunlit 3D Booth by default (no dark empty menu, no 3D intro blocker).
+  const [booth, setBooth] = useState(true);
   const stage = useRef<HTMLElement>(null);
   const origin = useRef<Destination>('tray');
   const [trip, setTrip] = useState<Travel | null>(null);
@@ -81,15 +89,18 @@ export function StudioApp() {
   const globe = useRef<HTMLButtonElement>(null);
   const [codexOpen, setCodexOpen] = useState(false);
   const [transparencyOpen, setTransparencyOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [onboardingOpen, setOnboardingOpen] = useState(false);
   const [scene, setScene] = useState<Scene | null>(null);
   const [fair, setFair] = useState<FairMode | null>(null);
   const [activeSnapshot, setActiveSnapshot] = useState<StudioKeepsakeSnapshot | null>(null);
   const [savedKeepsakes, setSavedKeepsakes] = useState<StudioKeepsake[]>([]);
 
   const setLang = useCallback((next: StudioLang) => {
-    setLangState(next);
+    const safe = resolveUiLang(next);
+    setLangState(safe);
     try {
-      window.localStorage.setItem(STUDIO_LANG_STORAGE_KEY, next);
+      window.localStorage.setItem(STUDIO_LANG_STORAGE_KEY, safe);
     } catch {
       // Ignore storage errors in private browsing modes.
     }
@@ -106,6 +117,8 @@ export function StudioApp() {
     setSavedKeepsakes(loadStudioKeepsakes());
     setShopEntry(false);
     setTransparencyOpen(false);
+    setSettingsOpen(false);
+    setBooth(true);
     setScene('modes');
   }, []);
 
@@ -138,17 +151,23 @@ export function StudioApp() {
   useEffect(() => {
     hydrateGameAudioPrefs();
     ensureMobileAudioUnlock();
+    try {
+      document.documentElement.dataset.graphics = loadGraphicsQuality();
+      document.documentElement.dataset.reducedMotion = loadReducedMotionOverride() ? 'true' : 'false';
+    } catch {}
     let cancelled = false;
     queueMicrotask(() => {
       if (cancelled) return;
       try {
         const stored = window.localStorage.getItem(STUDIO_LANG_STORAGE_KEY);
-        if (stored && isStudioLang(stored)) {
+        if (stored && isVisibleStudioLang(stored)) {
           setLangState(stored);
         } else if (typeof navigator !== 'undefined' && navigator.language) {
           const baseCode = navigator.language.toLowerCase().split('-')[0] ?? '';
-          if (isStudioLang(baseCode)) {
+          if (isVisibleStudioLang(baseCode)) {
             setLangState(baseCode);
+          } else {
+            setLangState('en');
           }
         }
       } catch {
@@ -158,6 +177,7 @@ export function StudioApp() {
       const shared = readStudioShareFromLocation(window.location.search, window.location.hash);
       if (shared) {
         setActiveSnapshot(shared);
+        setBooth(false);
         setScene('viewer');
       } else {
         setSavedKeepsakes(loadStudioKeepsakes());
@@ -165,9 +185,17 @@ export function StudioApp() {
         const mode = query.has('join') ? 'join' : query.has('stage') ? 'stage' : null;
         if (mode) {
           setFair(mode);
-          setLangState(current => current === 'vi' || current === 'en' ? current : 'en');
+          setBooth(false);
+          setScene('modes');
+        } else if (query.get('intro') === '1') {
+          setBooth(false);
+          setScene('film');
+        } else {
+          // Living 3D Booth default landing!
+          setBooth(true);
+          setScene('modes');
+          if (!isOnboarded()) setOnboardingOpen(true);
         }
-        setScene(mode ? 'modes' : 'film');
       }
     });
     return () => {
@@ -179,6 +207,8 @@ export function StudioApp() {
     unlockAndStartBgm();
     setActiveSnapshot(null);
     setTransparencyOpen(false);
+    setSettingsOpen(false);
+    setOnboardingOpen(false);
     playGameSfx('sfx-bamboo-tap', 0.32);
     setScene(nextMode);
     if (typeof window !== 'undefined') window.scrollTo(0, 0);
@@ -187,6 +217,7 @@ export function StudioApp() {
   const openSavedKeepsake = useCallback((item: StudioKeepsake) => {
     unlockAndStartBgm();
     setActiveSnapshot(snapshotFromKeepsake(item));
+    setOnboardingOpen(false);
     setScene('free');
     if (typeof window !== 'undefined') window.scrollTo(0, 0);
   }, []);
@@ -194,76 +225,120 @@ export function StudioApp() {
   const remixSharedSnapshot = useCallback((snapshot: StudioKeepsakeSnapshot) => {
     clearShareParamFromUrl();
     setActiveSnapshot(snapshot);
+    setBooth(false);
     setScene('free');
     if (typeof window !== 'undefined') window.scrollTo(0, 0);
   }, []);
 
   const copy = STUDIO_COPY[lang];
+  const ui = getStudioUi(lang);
   const codexUi = getCodexUi(lang);
 
-  if (!scene) return <StudioLoading />;
+  if (!scene) return <StudioBootLoader lang={lang} />;
 
   if (fair && scene === 'modes') {
-    return <main className="stitch-studio" data-scene="welcome" data-fair={fair} lang={lang}>
-      <FairEntry works={savedKeepsakes} reopen={openSavedKeepsake} mode={fair} vi={lang === 'vi'} choose={setLang} start={() => enterMode('carp')}
-        leave={() => {
-          const url = new URL(location.href);
-          url.searchParams.delete('stage');
-          url.searchParams.delete('join');
-          history.replaceState(history.state, '', url);
-          setFair(null);
-        }}/>
-    </main>;
+    return (
+      <StudioErrorBoundary lang={lang}>
+        <main className="stitch-studio" data-scene="welcome" data-fair={fair} lang={lang}>
+          <FairEntry
+            works={savedKeepsakes}
+            reopen={openSavedKeepsake}
+            mode={fair}
+            lang={lang}
+            choose={setLang}
+            start={() => enterMode('carp')}
+            leave={() => {
+              const url = new URL(location.href);
+              url.searchParams.delete('stage');
+              url.searchParams.delete('join');
+              history.replaceState(history.state, '', url);
+              setFair(null);
+              setBooth(true);
+            }}
+          />
+        </main>
+      </StudioErrorBoundary>
+    );
   }
 
   if (scene === 'film') {
     return (
-      <>
+      <StudioErrorBoundary lang={lang}>
         <CraftFilm lang={lang} onFinish={finish} skipLabel={copy.skipFilm} />
         <div className="film-sound">
           <StudioAudioToggle lang={lang} />
         </div>
-      </>
+      </StudioErrorBoundary>
     );
   }
 
   return (
-    <main ref={stage} data-trip={trip ? trip.returning ? 'out' : 'in' : undefined}
-      inert={!!trip} aria-busy={!!trip} className="stitch-studio" data-fair={fair ?? undefined} data-scene={scene} data-booth={booth && scene === 'modes'} lang={lang} dir={getStudioLangDir(lang)} data-festival={festival}>
-      {scene === 'modes' && (
-        <div className="stitch-modes-top">
-          {!booth && <button type="button" className="present-fair" onClick={() => {
-            if (lang !== 'vi' && lang !== 'en') setLangState('en');
-            const url = new URL(location.href);
-            url.searchParams.set('stage', '');
-            history.replaceState(history.state, '', url);
-            setTransparencyOpen(false);
-            setFair('stage');
-            window.scrollTo(0, 0);
-          }}><Presentation size={19}/>{lang === 'vi' ? 'Trình chiếu' : lang === 'id' ? 'Presentasi' : 'Present'}</button>}
-          <StudioLangToggle buttonRef={globe} lang={lang} onChange={setLang} />
-          <StudioAudioToggle buttonRef={radio} lang={lang} />
-          <button
-            type="button"
-            className="stitch-shop-trigger stitch-codex-trigger"
-            aria-label={codexUi.buttonLabel}
-            onClick={() => setCodexOpen(true)}
-          >
-            <BookOpen size={15} aria-hidden="true" />
-            <span>{codexUi.buttonLabel}</span>
-          </button>
-          <button
-            type="button"
-            className="stitch-shop-trigger stitch-trust-trigger"
-            aria-label={lang === 'vi' ? 'Nguồn & Minh bạch' : 'Sources & Credits'}
-            onClick={() => setTransparencyOpen(true)}
-          >
-            <ShieldCheck size={15} aria-hidden="true" />
-            <span>{lang === 'vi' ? 'Minh bạch' : 'Sources'}</span>
-          </button>
-        </div>
-      )}
-      {scene === 'modes' && (
+    <StudioErrorBoundary lang={lang}>
+      <main
+        ref={stage}
+        data-trip={trip ? (trip.returning ? 'out' : 'in') : undefined}
+        inert={!!trip}
+        aria-busy={!!trip}
+        className="stitch-studio"
+        data-fair={fair ?? undefined}
+        data-scene={scene}
+        data-booth={booth && scene === 'modes'}
+        lang={lang}
+        dir={getStudioLangDir(lang)}
+        data-festival={festival}
+      >
+        {scene === 'modes' && (
+          <div className="stitch-modes-top">
+            <button
+              type="button"
+              className="present-fair"
+              onClick={() => {
+                const url = new URL(location.href);
+                url.searchParams.set('stage', '');
+                history.replaceState(history.state, '', url);
+                setTransparencyOpen(false);
+                setSettingsOpen(false);
+                setBooth(false);
+                setFair('stage');
+                window.scrollTo(0, 0);
+              }}
+            >
+              <Presentation size={17} aria-hidden="true" />
+              <span>{ui.topBar.present}</span>
+            </button>
+            <StudioLangToggle buttonRef={globe} lang={lang} onChange={setLang} />
+            <StudioAudioToggle buttonRef={radio} lang={lang} />
+            <button
+              type="button"
+              className="stitch-shop-trigger stitch-codex-trigger"
+              aria-label={codexUi.buttonLabel}
+              onClick={() => setCodexOpen(true)}
+            >
+              <BookOpen size={15} aria-hidden="true" />
+              <span>{codexUi.buttonLabel}</span>
+            </button>
+            <button
+              type="button"
+              className="stitch-shop-trigger stitch-trust-trigger"
+              aria-label={ui.topBar.sourcesAria}
+              onClick={() => setTransparencyOpen(true)}
+            >
+              <ShieldCheck size={15} aria-hidden="true" />
+              <span>{ui.topBar.sources}</span>
+            </button>
+            <button
+              type="button"
+              className="stitch-shop-trigger stitch-settings-trigger"
+              aria-label={ui.topBar.settings}
+              onClick={() => setSettingsOpen(true)}
+            >
+              <Settings2 size={15} aria-hidden="true" />
+              <span>{ui.topBar.settings}</span>
+            </button>
+          </div>
+        )}
+
+        {scene === 'modes' && (
           <>
             <StudioCodexModal
               open={codexOpen}
@@ -274,120 +349,93 @@ export function StudioApp() {
             />
             <TransparencyModal
               open={transparencyOpen}
-              vi={lang === 'vi'}
+              lang={lang}
               onClose={() => setTransparencyOpen(false)}
             />
+            <StudioSettingsModal
+              open={settingsOpen}
+              lang={lang}
+              onClose={() => setSettingsOpen(false)}
+              onResetOnboarding={() => {
+                setOnboarded(false);
+                setOnboardingOpen(true);
+              }}
+            />
+            <StudioOnboarding
+              open={onboardingOpen && !codexOpen && !transparencyOpen && !settingsOpen}
+              lang={lang}
+              onDone={() => setOnboardingOpen(false)}
+            />
           </>
-      )}
-      {booth && (
-        <div className="booth-layer" inert={scene !== 'modes'}>
+        )}
+
+        {booth && (
+          <div className="booth-layer" inert={scene !== 'modes'}>
+            <StudioLanguageContext.Provider value={lang}>
+              <Booth
+                live={scene === 'modes' && !trip && !codexOpen && !transparencyOpen && !settingsOpen}
+                lang={lang}
+                works={savedKeepsakes}
+                onOpen={(item) => {
+                  depart('shelf');
+                  openSavedKeepsake(item);
+                }}
+                actions={{
+                  back: () => setBooth(true),
+                  tray: () => {
+                    depart('tray');
+                    enterMode('carp');
+                  },
+                  free: () => {
+                    depart('tray');
+                    enterMode('free');
+                  },
+                  orders: () => {
+                    depart('orders');
+                    enterMode('orders');
+                  },
+                  book: () => setCodexOpen(true),
+                  chest: () => {
+                    depart('chest');
+                    setShopEntry(true);
+                    enterMode('free');
+                  },
+                  radio: () => radio.current?.click(),
+                  globe: () => globe.current?.click(),
+                }}
+              />
+            </StudioLanguageContext.Provider>
+          </div>
+        )}
+
+        {scene === 'carp' ? (
           <StudioLanguageContext.Provider value={lang}>
-            <Booth live={scene === 'modes' && !trip && !codexOpen && !transparencyOpen} lang={lang} works={savedKeepsakes} onOpen={item => { depart('shelf'); openSavedKeepsake(item); }}
-              actions={{
-                back: () => setBooth(false),
-                tray: () => { depart('tray'); enterMode(lang === 'vi' || lang === 'en' ? 'carp' : 'orders'); },
-                free: () => { depart('tray'); enterMode('free'); },
-                orders: () => { depart('orders'); enterMode('orders'); },
-                book: () => setCodexOpen(true),
-                chest: () => { depart('chest'); setShopEntry(true); enterMode('free'); },
-                radio: () => radio.current?.click(),
-                globe: () => globe.current?.click(),
-              }} />
+            <CarpDemo fair={fair} lang={lang} onLangChange={setLang} onBack={backToMenu} />
           </StudioLanguageContext.Provider>
-        </div>
-      )}
-      {scene === 'modes' ? booth ? null : (
-        <section className="stitch-modes" aria-labelledby="craft-title">
-          <button className="fair-invitation" onClick={() => { setBooth(true); window.scrollTo(0, 0); }}>
-            <CarpModel />
-            <span>{lang === 'vi' ? 'Ghé gánh tò he' : lang === 'id' ? 'Kunjungi stan tò he' : 'Explore the tò he stall'} <ArrowRight size={17}/></span>
-          </button>
-          <div className="village-sign">
-            <p className="stitch-eyebrow">{lang === 'vi' ? 'Nghề nặn bột dân gian' : lang === 'en' ? 'Tò He Craft · Folk Art' : copy.studioBadge}</p>
-            <h1 id="craft-title">{copy.title}</h1>
-          </div>
-          <p className="stitch-tagline">{copy.tagline}</p>
-          <div className="stitch-choices">
-            <button type="button" aria-label={copy.challenge} aria-describedby="challenge-description"
-              onClick={() => enterMode(lang === 'vi' || lang === 'en' ? 'carp' : 'orders')}>
-              <Timer aria-hidden="true" />
-              <span>{copy.challenge}<small id="challenge-description">{lang === 'vi' ? 'Nặn cá chép đội nón lá\u00A0· 60–90\u00A0giây' : lang === 'en' ? 'Carp in a conical hat · 60–90\u00A0sec' : copy.challengeDesc}</small></span>
-              <ArrowRight aria-hidden="true" />
-            </button>
-            <button type="button" aria-label={copy.free} aria-describedby="free-description"
-              onClick={() => enterMode('free')}>
-              <Hand aria-hidden="true" />
-              <span>{copy.free}<small id="free-description">{copy.freeDesc}</small></span>
-              <ArrowRight aria-hidden="true" />
-            </button>
-          </div>
-          {(lang === 'vi' || lang === 'en') && (
-            <button type="button" className="stitch-orders" onClick={() => enterMode('orders')}>
-              {lang === 'vi' ? 'Đơn hàng tính giờ' : 'Timed orders'}
-            </button>
-          )}
-          <button type="button" className="visit-booth" onClick={() => {
-            setBooth(true);
-            window.scrollTo(0, 0);
-          }}>
-            {lang === 'vi' ? 'Ghé gian hàng' : lang === 'id' ? 'Kunjungi stan' : 'Visit the stall'}
-          </button>
-          <button type="button" className="village-replay" onClick={() => {
-            unlockAndStartBgm();
-            setScene('film');
-          }}>
-            <Film size={16} aria-hidden="true" />
-            {copy.replayFilm}
-          </button>
-          {savedKeepsakes.length > 0 && (
-            <div className="stitch-modes-keepsakes">
-              <span className="stitch-keepsakes-label">
-                {copy.modesKeepsakesTitle} ({savedKeepsakes.length})
-              </span>
-              <div className="stitch-modes-keepsake-row">
-                {savedKeepsakes.slice(0, 4).map((item) => {
-                  const meta = getStudioFigurineMeta(item.baseId);
-                  const baseName = lang === 'vi' ? meta.nameVi : meta.nameEn;
-                  return (
-                    <button
-                      key={item.id}
-                      type="button"
-                      className="stitch-modes-keepsake-chip"
-                      aria-label={`${copy.reopenKeepsake}: ${baseName}`}
-                      onClick={() => openSavedKeepsake(item)}
-                    >
-                      {/* eslint-disable-next-line @next/next/no-img-element */}
-                      <img src={item.dataUrl} alt={baseName} />
-                      <span>{baseName}</span>
-                      <RotateCcw size={13} aria-hidden="true" />
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          )}
-        </section>
-      ) : scene === 'carp' ? (
-        <StudioLanguageContext.Provider value={lang}>
-          <CarpDemo fair={fair} lang={lang} onLangChange={setLang} onBack={backToMenu} />
-        </StudioLanguageContext.Provider>
-      ) : (
-        <StudioLanguageContext.Provider value={lang}>
-          <StudioWorkshop
-            key={scene === 'viewer' ? 'viewer' : activeSnapshot ? `reopen-${activeSnapshot.studioBaseId}-${activeSnapshot.dna.seed}` : scene}
-            mode={scene === 'viewer' ? 'free' : scene}
-            onBack={backToMenu}
-            lang={lang}
-            onLangChange={setLang}
-            festival={festival}
-            onFestivalChange={setFestival}
-            startInShop={shopEntry}
-            initialSnapshot={activeSnapshot}
-            readOnlyViewer={scene === 'viewer'}
-            onRemixSnapshot={remixSharedSnapshot}
-          />
-        </StudioLanguageContext.Provider>
-      )}
-    </main>
+        ) : scene !== 'modes' ? (
+          <StudioLanguageContext.Provider value={lang}>
+            <StudioWorkshop
+              key={
+                scene === 'viewer'
+                  ? 'viewer'
+                  : activeSnapshot
+                    ? `reopen-${activeSnapshot.studioBaseId}-${activeSnapshot.dna.seed}`
+                    : scene
+              }
+              mode={scene === 'viewer' ? 'free' : scene}
+              onBack={backToMenu}
+              lang={lang}
+              onLangChange={setLang}
+              festival={festival}
+              onFestivalChange={setFestival}
+              startInShop={shopEntry}
+              initialSnapshot={activeSnapshot}
+              readOnlyViewer={scene === 'viewer'}
+              onRemixSnapshot={remixSharedSnapshot}
+            />
+          </StudioLanguageContext.Provider>
+        ) : null}
+      </main>
+    </StudioErrorBoundary>
   );
 }

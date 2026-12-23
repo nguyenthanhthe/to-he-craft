@@ -1,9 +1,11 @@
+import type { UiLang } from './studioI18n';
+
 export type FeedbackRole = 'international' | 'ulis' | 'visitor';
 
 export interface FeedbackEntry {
   id: string;
   createdAt: string;
-  lang: 'vi' | 'en';
+  lang: UiLang;
   role: FeedbackRole;
   recalledTwoDetails: boolean;
   surpriseAnswer: string;
@@ -36,7 +38,7 @@ export function loadFeedbackEntries(storage?: Pick<Storage, 'getItem'>): Feedbac
         Boolean(item) &&
         typeof item.id === 'string' &&
         typeof item.createdAt === 'string' &&
-        (item.lang === 'vi' || item.lang === 'en') &&
+        (item.lang === 'vi' || item.lang === 'en' || item.lang === 'ja' || item.lang === 'ko' || item.lang === 'zh' || item.lang === 'fr') &&
         (item.role === 'international' || item.role === 'ulis' || item.role === 'visitor') &&
         typeof item.recalledTwoDetails === 'boolean' &&
         typeof item.surpriseAnswer === 'string' &&

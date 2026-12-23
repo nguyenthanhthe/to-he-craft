@@ -1,8 +1,9 @@
 'use client';
 
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import { Check, Coins, Lock, Sparkles, X } from 'lucide-react';
 import { STUDIO_COPY, type StudioLang } from './copy';
+import { getStudioUi } from './studioI18n';
 import {
   isItemUnlocked,
   STUDIO_FINISHES,
@@ -31,6 +32,7 @@ export interface StudioShopModalProps {
   onEquipAccessory: (id: StudioAccessoryId) => void;
   onEquipFinish: (id: StudioFinishId) => void;
   onClose: () => void;
+  ordersMode?: boolean;
 }
 
 const SHOP_TABS: readonly ShopItemKind[] = ['base', 'accessory', 'finish'];
@@ -49,16 +51,25 @@ export function StudioShopModal({
   onEquipAccessory,
   onEquipFinish,
   onClose,
+  ordersMode = false,
 }: StudioShopModalProps) {
   const copy = STUDIO_COPY[lang];
+  const ui = getStudioUi(lang).workshop;
+  const closeRef = useRef<HTMLButtonElement | null>(null);
+  const openerRef = useRef<HTMLElement | null>(null);
 
   useEffect(() => {
     if (!open) return;
+    openerRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    queueMicrotask(() => closeRef.current?.focus());
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') onClose();
     };
     window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      openerRef.current?.focus();
+    };
   }, [open, onClose]);
 
   if (!open) return null;
@@ -83,7 +94,7 @@ export function StudioShopModal({
         <div className="stitch-shop-head">
           <div>
             <h2 id="stitch-shop-title">{copy.shopTitle}</h2>
-            <p className="stitch-shop-sub">{copy.shopSubtitle}</p>
+            <p className="stitch-shop-sub">{ordersMode ? ui.ordersOnlyNotice : copy.shopSubtitle}</p>
           </div>
           <div className="stitch-shop-head-right">
             <span className="stitch-coin-pill" aria-label={copy.coinsLabel}>
@@ -91,6 +102,7 @@ export function StudioShopModal({
               <strong>{economy.coins}</strong>
             </span>
             <button
+              ref={closeRef}
               type="button"
               className="stitch-shop-close"
               aria-label={copy.shopClose}

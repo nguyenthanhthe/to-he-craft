@@ -21,7 +21,12 @@ export function travelPose(t: number, returning: boolean) {
 }
 
 export function moveBetweenScenes(root: HTMLElement, trip: Travel, done: () => void) {
-  const layer = root.querySelector<HTMLElement>('.booth-layer')!;
+  const layerEl = root.querySelector<HTMLElement>('.booth-layer');
+  if (!layerEl) {
+    done();
+    return () => {};
+  }
+  const layer = layerEl;
   const reduced = matchMedia('(prefers-reduced-motion: reduce)');
   const animations: Animation[] = [];
   const duration = trip.returning ? 690 : 840;
@@ -39,7 +44,7 @@ export function moveBetweenScenes(root: HTMLElement, trip: Travel, done: () => v
   }
   function finish() {
     if (stopped) return;
-    stopped = true;
+    cleanup();
     done();
   }
   function prepare(now: number) {
@@ -60,7 +65,8 @@ export function moveBetweenScenes(root: HTMLElement, trip: Travel, done: () => v
     // A pan and zoom of an orthographic camera has the same screen transform
     // at every depth. Composite that projection, including the wooden counter,
     // rather than submitting both WebGL scenes during a dissolve on Android.
-    const booth = layer.querySelector<HTMLElement>('.craft-booth')!;
+    const booth = layer.querySelector<HTMLElement>('.craft-booth');
+    if (!booth) return finish();
     const bench = root.querySelector<HTMLElement>('.stitch-bench, .stitch-ticket');
     const bounds = booth.getBoundingClientRect();
     const cx = bounds.left + bounds.width / 2;

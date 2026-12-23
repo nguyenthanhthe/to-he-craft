@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { BookOpen, Check, Flame, Palette, Sparkles, X } from 'lucide-react';
 import { FOLK_PIGMENTS, type PigmentId } from '@/atelier/engine/pigmentRecipes';
 import type { StudioLang } from './copy';
@@ -33,14 +33,21 @@ export function StudioCodexModal({
 }: StudioCodexModalProps) {
   const [tab, setTab] = useState<CodexTab>('heritage');
   const ui = getCodexUi(lang);
+  const closeRef = useRef<HTMLButtonElement | null>(null);
+  const openerRef = useRef<HTMLElement | null>(null);
 
   useEffect(() => {
     if (!open) return;
+    openerRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    queueMicrotask(() => closeRef.current?.focus());
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') onClose();
     };
     window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      openerRef.current?.focus();
+    };
   }, [open, onClose]);
 
   if (!open) return null;
@@ -70,6 +77,7 @@ export function StudioCodexModal({
           </div>
           <div className="stitch-shop-head-right">
             <button
+              ref={closeRef}
               type="button"
               className="stitch-shop-close"
               aria-label={ui.close}

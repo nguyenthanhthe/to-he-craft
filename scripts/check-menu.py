@@ -11,11 +11,9 @@ def check(browser, url, width, height):
     page.on('pageerror', lambda error: errors.append(str(error)))
     page.goto(url, wait_until='domcontentloaded')
     for theme in ('default', 'tet', 'trungthu', 'village'):
-        page.evaluate("theme => localStorage.setItem('tohe_studio_festival_v1', theme)", theme)
+        page.evaluate("theme => { localStorage.setItem('tohe_studio_festival_v1', theme); localStorage.setItem('tohe_onboarded_v1', 'true'); }", theme)
         page.reload(wait_until='domcontentloaded')
-        # Wait for the 3D intro stage to mount and attach input handlers.
-        page.locator('.intro-3d-stage').wait_for(state='attached')
-        page.click('.stitch-film-hud')
+        page.locator('.craft-booth').wait_for(state='visible')
         menu = page.locator(f'.stitch-studio[data-scene="modes"][data-festival="{theme}"]')
         menu.wait_for()
         assert menu.evaluate("""async el => {

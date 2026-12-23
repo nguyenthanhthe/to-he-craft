@@ -28,20 +28,11 @@ def run(browser, width, height, lang):
     page.set_default_timeout(6000)
     errors = []
     page.on('pageerror', lambda err: errors.append(str(err)))
-    page.add_init_script(f"localStorage.setItem('tohe_studio_lang_v1', '{lang}')")
+    page.add_init_script(f"localStorage.setItem('tohe_studio_lang_v1', '{lang}'); localStorage.setItem('tohe_onboarded_v1', 'true');")
     page.goto('https://demo.invalid/', wait_until='domcontentloaded')
-    page.wait_for_selector('.stitch-film-skip-pill')
-    if width < 600:
-        page.tap('.stitch-film-skip-pill')
-    else:
-        page.wait_for_selector('.intro-3d-stage[data-shot="1"]', timeout=10000)
-        page.wait_for_selector('.stitch-orders', timeout=20000)
-        page.click('.village-replay')
-        page.wait_for_selector('.stitch-film-skip-pill')
-        page.keyboard.press('Escape')
-    page.wait_for_selector('.stitch-orders')
+    page.wait_for_selector('.craft-booth .booth-cta-primary', timeout=12000)
     page.screenshot(path=shots / f'{width}-village.jpg')
-    page.click('.stitch-choices button:first-child')
+    page.click('.booth-cta-primary')
     demo = page.locator('.carp-demo')
 
     def shot(name):
@@ -114,7 +105,7 @@ def run(browser, width, height, lang):
     action.click()
     page.get_by_text('Đã lưu trên máy' if lang == 'vi' else 'Saved on this device').click()
     if width >= 960:
-        page.click('.fair-invitation')
+        page.wait_for_selector('.craft-booth', timeout=10000)
         page.click('[data-prop=shelf]')
         page.wait_for_selector('.booth-preview figcaption')
         assert page.locator('.booth-works button[aria-pressed=true]').count() == 1
@@ -122,7 +113,8 @@ def run(browser, width, height, lang):
         page.click('.craft-booth dialog footer button')
         page.wait_for_selector('main[data-trip]', state='detached')
     else:
-        page.click('.stitch-modes-keepsake-chip')
+        page.wait_for_selector('.craft-booth .booth-cta-secondary', timeout=10000)
+        page.click('.craft-booth .booth-cta-secondary')
     page.wait_for_selector('[data-scene="free"] .stitch-tray canvas[data-painted]')
     shot('reopened')
     assert not page.locator('[role=timer]').count()

@@ -49,7 +49,7 @@ export function StudioAudioToggle({ lang, buttonRef }: { lang: StudioLang; butto
       onClick={handleToggle}
     >
       {soundActive ? <Volume2 size={16} aria-hidden="true" /> : <VolumeX size={16} aria-hidden="true" />}
-      <span>{soundActive ? copy.soundOnShort : lang === 'vi' ? 'Bật âm thanh' : lang === 'en' ? 'Sound on' : copy.soundOffShort}</span>
+      <span>{soundActive ? copy.soundOnShort : copy.soundOffShort}</span>
     </button>
   );
 }

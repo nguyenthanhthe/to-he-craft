@@ -115,9 +115,10 @@ export function advanceCraftSession(session: CraftSession, event: CraftSessionEv
     dna: session.dna,
     elapsedSec: elapsedMs / 1000,
   });
-  // As in the stall, a wrong greeting leaves the order open for another attempt.
-  if (!result.registerMatched) return next;
-  return { ...next, status: 'delivered', clock: null, result };
+    if (result.registerMatched) {
+      return { ...next, status: 'delivered', clock: null, result };
+    }
+    return { ...next, streak: 0 } as CraftSession;
 }
 
 /** Ready mounts the bench, but its clock waits until the first active 3D signal. */

@@ -2,6 +2,8 @@
 
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { Camera, Download, ExternalLink, RotateCcw } from 'lucide-react';
+import type { StudioLang } from './copy';
+import { getStudioUi } from './studioI18n';
 import './CarpGift.module.css';
 
 export const GIFT_CARD_WIDTH = 720;
@@ -34,20 +36,29 @@ export const CARP_WISHES: readonly CarpWishOption[] = [
   },
 ];
 
-export function formatGiftRecipient(rawName: string, vi: boolean): string {
+export function formatGiftRecipient(rawName: string, langOrVi: boolean | StudioLang): string {
   // Slice by Unicode code points so emoji/surrogate pairs are never split.
   const cleaned = [...rawName.trim()].slice(0, GIFT_NAME_MAX).join('');
-  if (!cleaned) return vi ? 'Tặng bạn' : 'For you';
-  return `${vi ? 'Tặng ' : 'For '}${cleaned}`;
+  if (typeof langOrVi === 'boolean') {
+    if (!cleaned) return langOrVi ? 'Tặng bạn' : 'For you';
+    return `${langOrVi ? 'Tặng ' : 'For '}${cleaned}`;
+  }
+  if (!cleaned) return langOrVi === 'vi' ? 'Tặng bạn' : getStudioUi(langOrVi).carp.emptyRecipient;
+  return getStudioUi(langOrVi).carp.formatRecipient(cleaned);
 }
 
-export function getWishText(wishId: CarpWishId, vi: boolean): string {
-  const found = CARP_WISHES.find((w) => w.id === wishId) ?? CARP_WISHES[0];
-  return vi ? found.vi : found.en;
+export function getWishText(wishId: CarpWishId, langOrVi: boolean | StudioLang): string {
+  if (typeof langOrVi === 'boolean') {
+    const found = CARP_WISHES.find((w) => w.id === wishId) ?? CARP_WISHES[0];
+    return langOrVi ? found.vi : found.en;
+  }
+  const idx = wishId === 'shade' ? 0 : wishId === 'joy' ? 1 : 2;
+  return getStudioUi(langOrVi).carp.wishes[idx] ?? getStudioUi(langOrVi).carp.wishes[0];
 }
 
-export function giftRenderKey(src: string, vi: boolean, name: string, wishId: CarpWishId): string {
-  return `${vi ? '1' : '0'}|${wishId}|${name}|${src.length}|${src.slice(-24)}`;
+export function giftRenderKey(src: string, langOrVi: boolean | StudioLang, name: string, wishId: CarpWishId): string {
+  const tag = typeof langOrVi === 'boolean' ? (langOrVi ? '1' : '0') : langOrVi;
+  return `${tag}|${wishId}|${name}|${src.length}|${src.slice(-24)}`;
 }
 
 export function computeGiftImageRect(imgW: number, imgH: number): {
@@ -69,7 +80,17 @@ export function computeGiftImageRect(imgW: number, imgH: number): {
 }
 
 export function wrapWishLines(text: string, maxCharsPerLine = 34): string[] {
-  const words = text.trim().split(/\s+/).filter(Boolean);
+  const trimmed = text.trim();
+  if (!trimmed) return [''];
+  // CJK scripts (ja/zh) have no spaces — wrap by character count so lines never squish.
+  const hasCjk = /[\u3040-\u30ff\u4e00-\u9fff]/.test(trimmed);
+  if (hasCjk && !trimmed.includes(' ')) {
+    const chars = [...trimmed];
+    const limit = Math.min(maxCharsPerLine, 18);
+    if (chars.length <= limit) return [trimmed];
+    return [chars.slice(0, limit).join(''), chars.slice(limit, limit * 2).join('')].filter(Boolean);
+  }
+  const words = trimmed.split(/\s+/).filter(Boolean);
   if (words.length === 0) return [''];
   const lines: string[] = [];
   let current = words[0];
@@ -89,8 +110,12 @@ export function wrapWishLines(text: string, maxCharsPerLine = 34): string[] {
 export function renderGiftCardToCanvas(
   card: HTMLCanvasElement,
   image: HTMLImageElement,
-  opts: { vi: boolean; name: string; wishId: CarpWishId },
+  opts: { vi: boolean; lang?: StudioLang; name: string; wishId: CarpWishId },
 ): void {
+  const langOrVi: boolean | StudioLang = opts.lang ?? opts.vi;
+  const heading = opts.lang
+    ? getStudioUi(opts.lang).carp.keepsakeLabel
+    : opts.vi ? 'Quà hội làng' : 'A gift from the fair';
   card.width = GIFT_CARD_WIDTH;
   card.height = GIFT_CARD_HEIGHT;
   const ctx = card.getContext('2d');
@@ -108,7 +133,7 @@ export function renderGiftCardToCanvas(
   ctx.textAlign = 'center';
   ctx.fillStyle = '#8e2c16';
   ctx.font = 'bold 42px "Times New Roman", "Segoe UI", serif';
-  ctx.fillText(opts.vi ? 'Quà hội làng' : 'A gift from the fair', GIFT_CARD_WIDTH / 2, 92);
+  ctx.fillText(heading, GIFT_CARD_WIDTH / 2, 92);
 
   const rect = computeGiftImageRect(image.width, image.height);
   ctx.save();
@@ -120,9 +145,9 @@ export function renderGiftCardToCanvas(
 
   ctx.fillStyle = '#1e5548';
   ctx.font = 'italic bold 40px "Times New Roman", "Segoe UI", serif';
-  ctx.fillText(formatGiftRecipient(opts.name, opts.vi), GIFT_CARD_WIDTH / 2, 746, 600);
+  ctx.fillText(formatGiftRecipient(opts.name, langOrVi), GIFT_CARD_WIDTH / 2, 746, 600);
 
-  const wishLines = wrapWishLines(getWishText(opts.wishId, opts.vi), 34);
+  const wishLines = wrapWishLines(getWishText(opts.wishId, langOrVi), 34);
   ctx.font = '500 26px "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif';
   wishLines.forEach((line, idx) => {
     const y = wishLines.length === 1 ? 814 : 802 + idx * 36;
@@ -165,9 +190,9 @@ function canvasToPngUrl(canvas: HTMLCanvasElement): Promise<{ url: string; isBlo
   });
 }
 
-function triggerAnchorDownload(href: string): void {
+function triggerAnchorDownload(href: string, filename = 'to-he-ca-chep.png'): void {
   const link = document.createElement('a');
-  link.download = 'to-he-ca-chep.png';
+  link.download = filename;
   link.href = href;
   link.rel = 'noopener';
   document.body.appendChild(link);
@@ -175,7 +200,19 @@ function triggerAnchorDownload(href: string): void {
   document.body.removeChild(link);
 }
 
-export function CarpGift({ vi, capture }: { vi: boolean; capture: () => string | null }) {
+export function CarpGift({
+  lang = 'vi',
+  vi: viProp,
+  capture,
+  captureDisabled = false,
+}: {
+  lang?: StudioLang;
+  vi?: boolean;
+  capture: () => string | null;
+  captureDisabled?: boolean;
+}) {
+  const effectiveLang: StudioLang = viProp !== undefined ? (viProp ? 'vi' : 'en') : lang;
+  const ui = getStudioUi(effectiveLang).carp;
   const wishGroupId = useId();
   const [name, setName] = useState('');
   const [wishId, setWishId] = useState<CarpWishId>('shade');
@@ -192,24 +229,26 @@ export function CarpGift({ vi, capture }: { vi: boolean; capture: () => string |
   const decodedCacheRef = useRef<{ src: string; img: HTMLImageElement } | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const activeBlobUrlRef = useRef<string | null>(null);
+  const pendingRevokeUrlsRef = useRef<Set<string>>(new Set());
   const revokeTimersRef = useRef<number[]>([]);
-  const latestStateRef = useRef({ vi, name, wishId });
-  const prevViWishRef = useRef({ vi, wishId });
+  const latestStateRef = useRef({ effectiveLang, name, wishId });
+  const prevLangWishRef = useRef({ effectiveLang, wishId });
 
   useEffect(() => {
     captureRef.current = capture;
   }, [capture]);
 
   useEffect(() => {
-    latestStateRef.current = { vi, name, wishId };
-  }, [vi, name, wishId]);
+    latestStateRef.current = { effectiveLang, name, wishId };
+  }, [effectiveLang, name, wishId]);
 
   const setManagedCardUrl = useCallback((nextUrl: string, isBlob: boolean) => {
     const prev = activeBlobUrlRef.current;
     if (prev && prev !== nextUrl) {
-      // Delay revoking replaced blob URL so a freshly opened fallback tab finishes loading.
+      pendingRevokeUrlsRef.current.add(prev);
       const timer = window.setTimeout(() => {
         URL.revokeObjectURL(prev);
+        pendingRevokeUrlsRef.current.delete(prev);
         revokeTimersRef.current = revokeTimersRef.current.filter((id) => id !== timer);
       }, 15000);
       revokeTimersRef.current.push(timer);
@@ -220,10 +259,13 @@ export function CarpGift({ vi, capture }: { vi: boolean; capture: () => string |
 
   useEffect(() => {
     mountedRef.current = true;
+    const pendingSet = pendingRevokeUrlsRef.current;
     return () => {
       mountedRef.current = false;
       for (const timer of revokeTimersRef.current) window.clearTimeout(timer);
       revokeTimersRef.current = [];
+      for (const u of pendingSet) URL.revokeObjectURL(u);
+      pendingSet.clear();
       if (activeBlobUrlRef.current) {
         URL.revokeObjectURL(activeBlobUrlRef.current);
         activeBlobUrlRef.current = null;
@@ -232,7 +274,7 @@ export function CarpGift({ vi, capture }: { vi: boolean; capture: () => string |
   }, []);
 
   const buildCardFromSource = useCallback(
-    async (src: string, nextVi: boolean, nextName: string, nextWishId: CarpWishId) => {
+    async (src: string, nextLang: StudioLang, nextName: string, nextWishId: CarpWishId) => {
       let image: HTMLImageElement;
       if (decodedCacheRef.current?.src === src) {
         image = decodedCacheRef.current.img;
@@ -242,7 +284,8 @@ export function CarpGift({ vi, capture }: { vi: boolean; capture: () => string |
       }
       if (!canvasRef.current) canvasRef.current = document.createElement('canvas');
       renderGiftCardToCanvas(canvasRef.current, image, {
-        vi: nextVi,
+        vi: nextLang === 'vi',
+        lang: nextLang,
         name: nextName,
         wishId: nextWishId,
       });
@@ -268,9 +311,9 @@ export function CarpGift({ vi, capture }: { vi: boolean; capture: () => string |
               return;
             }
             const latest = latestStateRef.current;
-            const built = await buildCardFromSource(raw, latest.vi, latest.name, latest.wishId);
+            const built = await buildCardFromSource(raw, latest.effectiveLang, latest.name, latest.wishId);
             if (!cancelled && mountedRef.current && myGen === genRef.current) {
-              renderedKeyRef.current = giftRenderKey(raw, latest.vi, latest.name, latest.wishId);
+              renderedKeyRef.current = giftRenderKey(raw, latest.effectiveLang, latest.name, latest.wishId);
               setSnapshotUrl(raw);
               setManagedCardUrl(built.url, built.isBlob);
               setError(false);
@@ -294,9 +337,9 @@ export function CarpGift({ vi, capture }: { vi: boolean; capture: () => string |
   // Wish & language changes re-render immediately (0ms); name typing debounces lightly (60ms).
   useEffect(() => {
     if (!snapshotUrl) return;
-    const targetKey = giftRenderKey(snapshotUrl, vi, name, wishId);
-    const instant = prevViWishRef.current.vi !== vi || prevViWishRef.current.wishId !== wishId;
-    prevViWishRef.current = { vi, wishId };
+    const targetKey = giftRenderKey(snapshotUrl, effectiveLang, name, wishId);
+    const instant = prevLangWishRef.current.effectiveLang !== effectiveLang || prevLangWishRef.current.wishId !== wishId;
+    prevLangWishRef.current = { effectiveLang, wishId };
     if (targetKey === renderedKeyRef.current) return;
 
     let cancelled = false;
@@ -304,7 +347,7 @@ export function CarpGift({ vi, capture }: { vi: boolean; capture: () => string |
     const run = () => {
       void (async () => {
         try {
-          const built = await buildCardFromSource(snapshotUrl, vi, name, wishId);
+          const built = await buildCardFromSource(snapshotUrl, effectiveLang, name, wishId);
           if (!cancelled && mountedRef.current && myGen === genRef.current) {
             renderedKeyRef.current = targetKey;
             setManagedCardUrl(built.url, built.isBlob);
@@ -330,7 +373,7 @@ export function CarpGift({ vi, capture }: { vi: boolean; capture: () => string |
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [buildCardFromSource, name, setManagedCardUrl, snapshotUrl, vi, wishId]);
+  }, [buildCardFromSource, effectiveLang, name, setManagedCardUrl, snapshotUrl, wishId]);
 
   async function handleRetake() {
     if (busyRef.current) return;
@@ -345,9 +388,9 @@ export function CarpGift({ vi, capture }: { vi: boolean; capture: () => string |
         return;
       }
       const latest = latestStateRef.current;
-      const built = await buildCardFromSource(raw, latest.vi, latest.name, latest.wishId);
+      const built = await buildCardFromSource(raw, latest.effectiveLang, latest.name, latest.wishId);
       if (mountedRef.current && myGen === genRef.current) {
-        renderedKeyRef.current = giftRenderKey(raw, latest.vi, latest.name, latest.wishId);
+        renderedKeyRef.current = giftRenderKey(raw, latest.effectiveLang, latest.name, latest.wishId);
         setSnapshotUrl(raw);
         setManagedCardUrl(built.url, built.isBlob);
       } else if (built.isBlob) {
@@ -367,9 +410,9 @@ export function CarpGift({ vi, capture }: { vi: boolean; capture: () => string |
     if (
       snapshotUrl &&
       cardUrl &&
-      renderedKeyRef.current === giftRenderKey(snapshotUrl, latest.vi, latest.name, latest.wishId)
+      renderedKeyRef.current === giftRenderKey(snapshotUrl, latest.effectiveLang, latest.name, latest.wishId)
     ) {
-      triggerAnchorDownload(cardUrl);
+      triggerAnchorDownload(cardUrl, ui.downloadFilename);
       return;
     }
 
@@ -383,13 +426,15 @@ export function CarpGift({ vi, capture }: { vi: boolean; capture: () => string |
         if (mountedRef.current && myGen === genRef.current) setError(true);
         return;
       }
-      const built = await buildCardFromSource(src, latest.vi, latest.name, latest.wishId);
+      const built = await buildCardFromSource(src, latest.effectiveLang, latest.name, latest.wishId);
       if (mountedRef.current && myGen === genRef.current) {
-        renderedKeyRef.current = giftRenderKey(src, latest.vi, latest.name, latest.wishId);
+        renderedKeyRef.current = giftRenderKey(src, latest.effectiveLang, latest.name, latest.wishId);
         setSnapshotUrl(src);
         setManagedCardUrl(built.url, built.isBlob);
+        triggerAnchorDownload(built.url, ui.downloadFilename);
+      } else if (built.isBlob) {
+        URL.revokeObjectURL(built.url);
       }
-      triggerAnchorDownload(built.url);
     } catch {
       if (mountedRef.current && myGen === genRef.current) setError(true);
     } finally {
@@ -401,7 +446,7 @@ export function CarpGift({ vi, capture }: { vi: boolean; capture: () => string |
   return (
     <div className="carp-gift">
       <label className="carp-gift-field">
-        {vi ? 'Bạn tặng cá cho ai? (không bắt buộc)' : 'Who is your carp for? (optional)'}
+        {ui.recipientLabel}
         <input
           type="text"
           data-gift-input="name"
@@ -410,16 +455,16 @@ export function CarpGift({ vi, capture }: { vi: boolean; capture: () => string |
           maxLength={GIFT_NAME_MAX}
           autoComplete="off"
           enterKeyHint="done"
-          placeholder={vi ? 'Tên người nhận' : 'Recipient’s name'}
+          placeholder={ui.recipientPlaceholder}
           onChange={(event) => setName(event.target.value)}
         />
       </label>
 
       <fieldset className="carp-gift-wishes">
         <legend className="carp-gift-wish-legend">
-          {vi ? 'Chọn lời chúc ngắn' : 'Choose a short wish'}
+          {ui.wishLabel}
         </legend>
-        {CARP_WISHES.map((wish) => (
+        {CARP_WISHES.map((wish, idx) => (
           <label key={wish.id} className="carp-gift-wish">
             <input
               type="radio"
@@ -429,7 +474,7 @@ export function CarpGift({ vi, capture }: { vi: boolean; capture: () => string |
               checked={wishId === wish.id}
               onChange={() => setWishId(wish.id)}
             />
-            <span>{vi ? wish.vi : wish.en}</span>
+            <span>{ui.wishes[idx] ?? wish.en}</span>
           </label>
         ))}
       </fieldset>
@@ -441,27 +486,17 @@ export function CarpGift({ vi, capture }: { vi: boolean; capture: () => string |
             <img
               className="carp-gift-preview-img"
               src={cardUrl}
-              alt={vi ? 'Xem trước thiệp cá chép tò he' : 'Preview of the tò he carp gift card'}
+              alt={ui.altPreview}
               width={GIFT_CARD_WIDTH}
               height={GIFT_CARD_HEIGHT}
             />
           ) : (
             <div className="carp-gift-placeholder" role="status" aria-live="polite">
-              {error
-                ? vi
-                  ? 'Chưa chụp được hình cá từ bàn 3D.'
-                  : 'Could not capture the carp from the 3D bench.'
-                : vi
-                  ? 'Đang chuẩn bị xem trước thiệp…'
-                  : 'Preparing card preview…'}
+              {error ? ui.cardError : ui.giftCardTitle}
             </div>
           )}
         </div>
-        <p className="carp-gift-privacy">
-          {vi
-            ? 'Tên chỉ nằm trên máy bạn, không đưa vào QR hay gửi đi.'
-            : 'Names stay on this device and are never added to QR codes or sent online.'}
-        </p>
+        <p className="carp-gift-privacy">{ui.privacyNote}</p>
       </div>
 
       <div className="carp-gift-actions">
@@ -474,7 +509,7 @@ export function CarpGift({ vi, capture }: { vi: boolean; capture: () => string |
           onClick={() => void handleDownload()}
         >
           <Download size={18} aria-hidden="true" />
-          {vi ? 'Tải thiệp PNG' : 'Download PNG'}
+          {ui.download}
         </button>
 
         <button
@@ -482,11 +517,11 @@ export function CarpGift({ vi, capture }: { vi: boolean; capture: () => string |
           className="carp-gift-btn-secondary"
           data-gift-action="retake"
           aria-busy={busy}
-          disabled={busy}
+          disabled={busy || captureDisabled}
           onClick={() => void handleRetake()}
         >
           <Camera size={18} aria-hidden="true" />
-          {vi ? 'Chụp góc mới' : 'Retake angle'}
+          {ui.retake}
         </button>
 
         {cardUrl && (
@@ -497,27 +532,23 @@ export function CarpGift({ vi, capture }: { vi: boolean; capture: () => string |
             rel="noopener noreferrer"
           >
             <ExternalLink size={18} aria-hidden="true" />
-            {vi ? 'Mở ảnh để lưu (nếu tải bị chặn)' : 'Open image to save'}
+            {ui.openImage}
           </a>
         )}
       </div>
 
       {error && (
         <div className="carp-gift-alert" role="alert">
-          <span>
-            {vi
-              ? 'Chưa chụp được thiệp từ bàn 3D. Kiểm tra hình cá rồi thử lại nhé.'
-              : 'Could not capture the card from the 3D bench. Check your carp and try again.'}
-          </span>
+          <span>{ui.cardError}</span>
           <button
             type="button"
             className="carp-gift-btn-secondary"
             aria-busy={busy}
-            disabled={busy}
+            disabled={busy || captureDisabled}
             onClick={() => void handleRetake()}
           >
             <RotateCcw size={16} aria-hidden="true" />
-            {vi ? 'Thử lại' : 'Try again'}
+            {ui.reset}
           </button>
         </div>
       )}

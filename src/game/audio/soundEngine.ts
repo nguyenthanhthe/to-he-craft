@@ -39,9 +39,36 @@ export type TactileSurfaceMode = 'knead' | 'sculpt' | 'carve';
 const BGM_URL = '/audio/sfx/bgm-folk-stall.mp3';
 const MUTE_KEY = 'tohe_v4_muted';
 const BGM_KEY = 'tohe_v4_bgm';
+const VOL_KEY = 'tohe_v4_volumes';
 const BGM_BASE_VOL = 0.22;
 const BGM_DUCK_VOL = 0.06;
 
+export type AudioChannel = 'bgm' | 'sfx' | 'voice';
+export interface AudioVolumes {
+  bgm: number;
+  sfx: number;
+  voice: number;
+}
+
+const VOICE_DIR_MAP: Record<string, string> = {
+  vi: 'vi',
+  en: 'en',
+  ja: 'jp',
+  ko: 'kr',
+  zh: 'cn',
+  fr: 'fr',
+};
+
+const TTS_LOCALE_MAP: Record<string, string> = {
+  vi: 'vi-VN',
+  en: 'en-US',
+  ja: 'ja-JP',
+  ko: 'ko-KR',
+  zh: 'zh-CN',
+  fr: 'fr-FR',
+};
+
+let volumes: AudioVolumes = { bgm: 1.0, sfx: 0.9, voice: 1.0 };
 let muted = false;
 let bgmWanted = true;
 let hydrated = false;
@@ -111,15 +138,15 @@ function getAudioContext(): AudioContext | null {
       masterGain.connect(audioCtx.destination);
 
       bgmGain = audioCtx.createGain();
-      bgmGain.gain.value = BGM_BASE_VOL;
+      bgmGain.gain.value = BGM_BASE_VOL * volumes.bgm;
       bgmGain.connect(masterGain);
 
       sfxGain = audioCtx.createGain();
-      sfxGain.gain.value = 0.9;
+      sfxGain.gain.value = volumes.sfx;
       sfxGain.connect(masterGain);
 
       voiceGain = audioCtx.createGain();
-      voiceGain.gain.value = 1.0;
+      voiceGain.gain.value = volumes.voice;
       voiceGain.connect(masterGain);
     } catch {
       audioCtx = null;
@@ -186,20 +213,23 @@ async function loadAudioBuffer(url: string): Promise<AudioBuffer | null> {
   return job;
 }
 
-function playHtmlVoiceFallback(url: string): void {
+function playHtmlVoiceFallback(url: string, onFail?: () => void): void {
   try {
     const el = new Audio(url);
     htmlVoice = el;
-    el.volume = 1;
-    const finish = () => {
+    el.volume = volumes.voice;
+    const finish = (failed: boolean) => {
       if (htmlVoice !== el) return;
       htmlVoice = null;
-      restoreBgmGain();
+      if (failed && onFail) onFail();
+      else restoreBgmGain();
     };
-    el.onended = el.onerror = finish;
-    void el.play().catch(finish);
+    el.onended = () => finish(false);
+    el.onerror = () => finish(true);
+    void el.play().catch(() => finish(true));
   } catch {
-    restoreBgmGain();
+    if (onFail) onFail();
+    else restoreBgmGain();
   }
 }
 
@@ -507,7 +537,7 @@ function restoreBgmGain(): void {
     const now = audioCtx.currentTime;
     bgmGain.gain.cancelScheduledValues(now);
     bgmGain.gain.setValueAtTime(bgmGain.gain.value, now);
-    bgmGain.gain.linearRampToValueAtTime(BGM_BASE_VOL, now + 0.35);
+    bgmGain.gain.linearRampToValueAtTime(BGM_BASE_VOL * volumes.bgm, now + 0.35);
   }
 }
 
@@ -516,7 +546,7 @@ function duckBgmGain(): void {
   const now = audioCtx.currentTime;
   bgmGain.gain.cancelScheduledValues(now);
   bgmGain.gain.setValueAtTime(bgmGain.gain.value, now);
-  bgmGain.gain.linearRampToValueAtTime(BGM_DUCK_VOL, now + 0.14);
+  bgmGain.gain.linearRampToValueAtTime(BGM_DUCK_VOL * volumes.bgm, now + 0.14);
   if (duckTimer !== null) window.clearTimeout(duckTimer);
   duckTimer = window.setTimeout(restoreBgmGain, 3200);
 }
@@ -579,7 +609,7 @@ function startHowlerBgmFallback(): void {
       bgmHowlFallback = new Howl({
         src: [BGM_URL],
         loop: true,
-        volume: BGM_BASE_VOL,
+        volume: BGM_BASE_VOL * volumes.bgm,
         html5: true,
       });
     }
@@ -605,7 +635,7 @@ function startBgmBuffer(): void {
     const now = ctx.currentTime;
     bgmGain.gain.cancelScheduledValues(now);
     bgmGain.gain.setValueAtTime(0.001, now);
-    bgmGain.gain.linearRampToValueAtTime(BGM_BASE_VOL, now + 0.55);
+    bgmGain.gain.linearRampToValueAtTime(BGM_BASE_VOL * volumes.bgm, now + 0.55);
     src.start(0);
     bgmSource = src;
     bgmPlaying = true;
@@ -622,7 +652,7 @@ function silenceEffects(): void {
   if (!sfxGain || !audioCtx || !masterGain) return;
   sfxGain.disconnect();
   sfxGain = audioCtx.createGain();
-  sfxGain.gain.value = .9;
+  sfxGain.gain.value = volumes.sfx;
   sfxGain.connect(masterGain);
 }
 
@@ -669,6 +699,15 @@ export function hydrateGameAudioPrefs(): { muted: boolean; bgm: boolean } {
       muted = window.localStorage.getItem(MUTE_KEY) === 'true';
       const savedBgm = window.localStorage.getItem(BGM_KEY);
       bgmWanted = savedBgm === null ? true : savedBgm === 'true';
+      const rawVol = window.localStorage.getItem(VOL_KEY);
+      if (rawVol) {
+        const parsed = JSON.parse(rawVol) as Partial<AudioVolumes>;
+        volumes = {
+          bgm: typeof parsed.bgm === 'number' ? clamp01(parsed.bgm) : 1.0,
+          sfx: typeof parsed.sfx === 'number' ? clamp01(parsed.sfx) : 0.9,
+          voice: typeof parsed.voice === 'number' ? clamp01(parsed.voice) : 1.0,
+        };
+      }
     } catch {
       muted = false;
       bgmWanted = true;
@@ -705,6 +744,37 @@ export function subscribeGameAudio(fn: () => void): () => void {
 
 export function getGameAudioState(): { muted: boolean; bgm: boolean } {
   return { muted, bgm: bgmWanted };
+}
+
+export function getAudioVolumes(): AudioVolumes {
+  return { ...volumes };
+}
+
+export function setAudioVolume(channel: AudioChannel, value: number): void {
+  const safe = clamp01(value);
+  volumes = { ...volumes, [channel]: safe };
+  if (typeof window !== 'undefined') {
+    try {
+      window.localStorage.setItem(VOL_KEY, JSON.stringify(volumes));
+    } catch {}
+  }
+  if (audioCtx) {
+    const now = audioCtx.currentTime;
+    if (channel === 'bgm' && bgmGain) {
+      bgmGain.gain.cancelScheduledValues(now);
+      bgmGain.gain.setValueAtTime(BGM_BASE_VOL * safe, now);
+    } else if (channel === 'sfx' && sfxGain) {
+      sfxGain.gain.setValueAtTime(safe, now);
+    } else if (channel === 'voice' && voiceGain) {
+      voiceGain.gain.setValueAtTime(safe, now);
+    }
+  }
+  if (channel === 'bgm' && bgmHowlFallback) {
+    try {
+      bgmHowlFallback.volume(BGM_BASE_VOL * safe);
+    } catch {}
+  }
+  notify();
 }
 
 export function isMusicRequested(): boolean {
@@ -1046,20 +1116,54 @@ export function playGameSfx(id: GameSfxId, volume = 0.65, minGapMs = 65, figurin
 }
 
 /**
- * Play a crisp pre-baked Neural native voice clip (`/audio/voice/{lang}/{audioKey}.mp3`)
- * directly through the unlocked Web Audio API context (zero autoplay block after fetch,
- * zero HTML5 pool limit, <5ms cached replay, automatic BGM ducking).
+ * Speak text via Web Speech API as a graceful fallback when an MP3 clip is missing
+ * (e.g., the 12 world figurines outside the starter 10) or cannot decode.
+ */
+function speakFallbackTts(lang: StudioLang, text: string, mySeq: number): void {
+  if (typeof window === 'undefined' || !text.trim() || !('speechSynthesis' in window)) {
+    restoreBgmGain();
+    return;
+  }
+  try {
+    const synth = window.speechSynthesis;
+    synth.cancel();
+    const utter = new SpeechSynthesisUtterance(text);
+    utter.lang = TTS_LOCALE_MAP[lang] ?? 'en-US';
+    utter.volume = volumes.voice;
+    if (utter.volume <= 0) {
+      restoreBgmGain();
+      return;
+    }
+    utter.rate = lang === 'vi' ? 0.94 : 0.98;
+    duckBgmGain();
+    utter.onend = () => {
+      if (mySeq === voiceSeq) restoreBgmGain();
+    };
+    utter.onerror = () => {
+      if (mySeq === voiceSeq) restoreBgmGain();
+    };
+    synth.speak(utter);
+  } catch {
+    restoreBgmGain();
+  }
+}
+
+/**
+ * Play a crisp pre-baked Neural native voice clip (`/audio/voice/{dir}/{audioKey}.mp3`)
+ * matching all 6 ULIS locales (`vi, en, ja->jp, ko->kr, zh->cn, fr->fr`).
+ * Awaits `ctx.resume()` before starting playback and falls back cleanly to Web Speech TTS
+ * when an MP3 clip is absent (e.g., the 12 multicultural world figurines).
  */
 export function playNativeVoice(
   lang: StudioLang,
   audioKey: string,
-  _fallbackText: string,
+  fallbackText: string,
   options?: { forceUnmute?: boolean },
 ): void {
   if (typeof window === 'undefined') return;
   hydrateGameAudioPrefs();
   if (muted) {
-    if (options?.forceUnmute) {
+    if (options?.forceUnmute !== false) {
       setGameMuted(false);
     } else {
       return;
@@ -1068,37 +1172,53 @@ export function playNativeVoice(
 
   const ctx = unlockContextSync();
   stopActiveVoice();
+  if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+    try {
+      window.speechSynthesis.cancel();
+    } catch {}
+  }
   const mySeq = voiceSeq;
-  const voiceLocale = lang === 'vi' ? 'vi' : 'en';
-  const url = `/audio/voice/${voiceLocale}/${audioKey}.mp3`;
+  const voiceDir = VOICE_DIR_MAP[lang] ?? 'en';
+  const url = `/audio/voice/${voiceDir}/${audioKey}.mp3`;
 
   if (!ctx || !voiceGain) {
-    playHtmlVoiceFallback(url);
+    if (audioKey) playHtmlVoiceFallback(url, () => speakFallbackTts(lang, fallbackText, mySeq));
+    else speakFallbackTts(lang, fallbackText, mySeq);
     return;
   }
 
   const playDecoded = (buf: AudioBuffer) => {
     if (muted || mySeq !== voiceSeq || !voiceGain) return;
-    if (ctx.state === 'suspended') {
-      void ctx.resume().catch(() => {});
-    }
-    try {
-      duckBgmGain();
-      const src = ctx.createBufferSource();
-      src.buffer = buf;
-      src.connect(voiceGain);
-      activeVoiceSource = src;
-      src.onended = () => {
-        if (activeVoiceSource === src) {
-          activeVoiceSource = null;
-          restoreBgmGain();
-        }
-      };
-      src.start(0);
-    } catch {
-      restoreBgmGain();
+    const startPlayback = () => {
+      if (muted || mySeq !== voiceSeq || !voiceGain) return;
+      try {
+        duckBgmGain();
+        const src = ctx.createBufferSource();
+        src.buffer = buf;
+        src.connect(voiceGain);
+        activeVoiceSource = src;
+        src.onended = () => {
+          if (activeVoiceSource === src) {
+            activeVoiceSource = null;
+            restoreBgmGain();
+          }
+        };
+        src.start(0);
+      } catch {
+        speakFallbackTts(lang, fallbackText, mySeq);
+      }
+    };
+    if (isContextResumable(ctx)) {
+      void ctx.resume().then(startPlayback).catch(() => speakFallbackTts(lang, fallbackText, mySeq));
+    } else {
+      startPlayback();
     }
   };
+
+  if (!audioKey) {
+    speakFallbackTts(lang, fallbackText, mySeq);
+    return;
+  }
 
   const cached = bufferCache.get(url);
   if (cached) {
@@ -1111,7 +1231,7 @@ export function playNativeVoice(
     if (buf) {
       playDecoded(buf);
     } else {
-      playHtmlVoiceFallback(url);
+      speakFallbackTts(lang, fallbackText, mySeq);
     }
   });
 }

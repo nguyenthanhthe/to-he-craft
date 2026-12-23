@@ -5,14 +5,17 @@ import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.j
 // One orthographic camera. The accessible controls also define the layout of the props.
 export function createCounter(canvas: HTMLCanvasElement) {
   const renderer = new T.WebGLRenderer({ canvas, alpha: true, antialias: true });
+  renderer.toneMapping = T.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = 1.06;
+  renderer.outputColorSpace = T.SRGBColorSpace;
   const scene = new T.Scene();
   const camera = new T.OrthographicCamera(-1, 1, 1, -1, .1, 5000);
   camera.position.z = 2000;
-  const sun = new T.DirectionalLight(0xffedcd, 2.25);
+  const sun = new T.DirectionalLight(0xffebca, 1.65);
   sun.position.set(-4, 7, 5);
-  const edge = new T.DirectionalLight(0xffc064, 1.7);
+  const edge = new T.DirectionalLight(0xffb85c, 1.15);
   edge.position.set(4, 3, -4);
-  scene.add(new T.HemisphereLight(0xfff6ec, 0xe0a477, 1.65), sun, edge);
+  scene.add(new T.HemisphereLight(0xfff6e5, 0xd4945e, 1.15), sun, edge);
 
   const gold = 0xf9b63a, red = 0xb9311c, teal = 0x107272, wood = 0x833719;
   const paper = 0xffdf9c, ink = 0x3c1710, jade = 0x56ad6c;
@@ -159,7 +162,8 @@ export function createCounter(canvas: HTMLCanvasElement) {
     const bounds=canvas.getBoundingClientRect();
     const {width:w,height:h}=bounds;
     if(!w || !h) return;
-    renderer.setPixelRatio(Math.min(1.75,devicePixelRatio));
+    const lowGfx = document.documentElement.getAttribute('data-graphics') === 'low';
+    renderer.setPixelRatio(lowGfx ? 1 : Math.min(1.75, devicePixelRatio));
     renderer.setSize(w,h,false);
     Object.assign(camera,{left:0,right:w,top:h,bottom:0});
     camera.updateProjectionMatrix();
@@ -168,9 +172,9 @@ export function createCounter(canvas: HTMLCanvasElement) {
       const id=button.dataset.prop!;
       const g=groups.get(id)!;
       const rect=button.getBoundingClientRect();
-      const scale=Math.min(rect.width*.47,(rect.height-32)*.59);
+      const scale=Math.max(0.01, Math.min(rect.width*.47,(rect.height-32)*.59));
       g.position.set(rect.x-bounds.x+rect.width/2,h-(rect.y-bounds.y)-(rect.height-30)*.52,0);
-      rows.add(rect.bottom-bounds.y);
+      rows.add(Math.round((rect.bottom-bounds.y)/8)*8);
       homes.set(id,g.position.y);
       g.scale.setScalar(scale);
       g.rotation.x=['orders', 'book'].includes(id) ? .95 : id === 'tray' ? .68 : .2;
@@ -180,7 +184,7 @@ export function createCounter(canvas: HTMLCanvasElement) {
     rails.forEach((rail,i) => {
       rail.visible = i < bottoms.length;
       rail.scale.set(w, Math.max(10,h/bottoms.length*.095), 10);
-      rail.position.set(w/2,h-bottoms[i]+12,-w);
+      rail.position.set(w/2,h-bottoms[i]+12,-900);
     });
     draw();
   }
@@ -196,19 +200,22 @@ export function createCounter(canvas: HTMLCanvasElement) {
     note.visible=false;
     return note;
   });
+  function isReducedMotion(): boolean {
+    return motion.matches || document.documentElement.getAttribute('data-reduced-motion') === 'true';
+  }
   function schedule() {
     cancelAnimationFrame(frame);
     frame=0;
     last=0;
-    if(live && !document.hidden && !motion.matches) frame=requestAnimationFrame(animate);
-    else if(motion.matches) {
+    if(live && !document.hidden && !isReducedMotion()) frame=requestAnimationFrame(animate);
+    else if(isReducedMotion()) {
       lid.rotation.x=0;
       leaf.rotation.z=.15;
       earth.rotation.y=0;
       shelf.rotation.z=tray.rotation.z=0;
       pencil.position.x=.36;
       needle.position.x=.35;
-      edge.intensity=1.7;
+      edge.intensity=1.15;
       groups.forEach((g,id)=>{
         g.rotation.y=id==='orders'?-.29:.14;
         g.position.y=homes.get(id) ?? g.position.y;
@@ -245,7 +252,7 @@ export function createCounter(canvas: HTMLCanvasElement) {
       note.position.y=.43+.39*t;
       note.scale.setScalar(.054*Math.sin(t*Math.PI));
     });
-    edge.intensity=1.7+.14*Math.sin(clock*2.3);
+    edge.intensity=1.15+.12*Math.sin(clock*2.3);
     draw();
   }
   motion.addEventListener('change',schedule);
@@ -261,6 +268,7 @@ export function createCounter(canvas: HTMLCanvasElement) {
     };
   });
   return {draw,
+    resize: layout,
     setLive(value:boolean){
       live=value;
       if(!value)active=null;

@@ -2,24 +2,27 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { CheckCircle2, Download, MessageSquareHeart, X } from 'lucide-react';
+import type { StudioLang } from './copy';
 import {
-  FEEDBACK_QUESTIONS,
   loadFeedbackEntries,
   saveFeedbackEntry,
   serializeFeedbackReport,
   type FeedbackEntry,
   type FeedbackRole,
 } from './feedbackStore';
+import { getStudioUi, resolveUiLang } from './studioI18n';
 
 export function FeedbackModal({
   open,
-  vi,
+  lang,
   onClose,
 }: {
   open: boolean;
-  vi: boolean;
+  lang: StudioLang;
   onClose: () => void;
 }) {
+  const ui = getStudioUi(lang).feedback;
+  const uiLang = resolveUiLang(lang);
   const [role, setRole] = useState<FeedbackRole>('international');
   const [recalledTwoDetails, setRecalledTwoDetails] = useState(false);
   const [surpriseAnswer, setSurpriseAnswer] = useState('');
@@ -55,7 +58,7 @@ export function FeedbackModal({
       return;
     }
     const result = saveFeedbackEntry({
-      lang: vi ? 'vi' : 'en',
+      lang: uiLang,
       role,
       recalledTwoDetails,
       surpriseAnswer,
@@ -100,17 +103,15 @@ export function FeedbackModal({
           <div>
             <p className="info-modal-eyebrow">
               <MessageSquareHeart size={15} aria-hidden="true" />
-              {vi ? 'Phản hồi tự nguyện · Không chấm điểm' : 'Optional Reflection · Ungraded'}
+              {ui.eyebrow}
             </p>
-            <h2 id="feedback-modal-title">
-              {vi ? 'Chia sẻ cảm nhận (2 câu hỏi)' : 'Share Your Reflection (2 Questions)'}
-            </h2>
+            <h2 id="feedback-modal-title">{ui.title}</h2>
           </div>
           <button
             ref={closeBtnRef}
             type="button"
             className="info-modal-close"
-            aria-label={vi ? 'Đóng phiếu cảm nhận' : 'Close feedback panel'}
+            aria-label={ui.closeAria}
             onClick={onClose}
           >
             <X size={20} aria-hidden="true" />
@@ -119,11 +120,11 @@ export function FeedbackModal({
 
         <form className="info-modal-body info-feedback-form" onSubmit={handleSave}>
           <fieldset className="info-role-group">
-            <legend>{vi ? 'Bạn là… (tùy chọn)' : 'You are… (optional)'}</legend>
+            <legend>{ui.roleLegend}</legend>
             {([
-              ['international', vi ? 'Sinh viên quốc tế' : 'International student'],
-              ['ulis', vi ? 'Sinh viên ULIS' : 'ULIS student'],
-              ['visitor', vi ? 'Khách tham quan' : 'Festival visitor'],
+              ['international', ui.roles.international],
+              ['ulis', ui.roles.ulis],
+              ['visitor', ui.roles.visitor],
             ] as const).map(([id, label]) => (
               <label key={id} className="info-role-option">
                 <input
@@ -139,7 +140,7 @@ export function FeedbackModal({
           </fieldset>
 
           <label className="info-field">
-            <span>{vi ? `1. ${FEEDBACK_QUESTIONS.q1.vi}` : `1. ${FEEDBACK_QUESTIONS.q1.en}`}</span>
+            <span>{`1. ${ui.q1}`}</span>
             <textarea
               rows={2}
               maxLength={400}
@@ -148,12 +149,12 @@ export function FeedbackModal({
                 setSurpriseAnswer(e.target.value);
                 if (status !== 'idle') setStatus('idle');
               }}
-              placeholder={vi ? 'Ví dụ: Bột làm từ gạo luộc và màu lấy từ lá cây…' : 'e.g., It’s boiled rice dough dyed with natural plants…'}
+              placeholder={ui.q1Placeholder}
             />
           </label>
 
           <label className="info-field">
-            <span>{vi ? `2. ${FEEDBACK_QUESTIONS.q2.vi}` : `2. ${FEEDBACK_QUESTIONS.q2.en}`}</span>
+            <span>{`2. ${ui.q2}`}</span>
             <textarea
               rows={2}
               maxLength={400}
@@ -162,7 +163,7 @@ export function FeedbackModal({
                 setGiftAnswer(e.target.value);
                 if (status !== 'idle') setStatus('idle');
               }}
-              placeholder={vi ? 'Ví dụ: Một chú cá hoặc hoa sen tặng bạn cùng lớp…' : 'e.g., A carp or lotus for a classmate back home…'}
+              placeholder={ui.q2Placeholder}
             />
           </label>
 
@@ -172,35 +173,25 @@ export function FeedbackModal({
               checked={recalledTwoDetails}
               onChange={(e) => setRecalledTwoDetails(e.target.checked)}
             />
-            <span>
-              {vi
-                ? 'Sau lượt chơi, mình nhớ được ít nhất 2 chi tiết về cách làm tò he.'
-                : 'After playing, I can recall at least 2 real details about how tò he is made.'}
-            </span>
+            <span>{ui.recallLabel}</span>
           </label>
 
           {status === 'saved' && (
             <p className="info-feedback-ok" role="status">
               <CheckCircle2 size={16} aria-hidden="true" />
-              {vi
-                ? 'Cảm ơn bạn! Phản hồi đã được lưu cục bộ trên máy này.'
-                : 'Thank you! Your reflection was saved locally on this device.'}
+              {ui.savedMsg}
             </p>
           )}
           {status === 'empty' && (
-            <p className="info-feedback-err" role="alert">
-              {vi ? 'Hãy viết vài chữ cho ít nhất một câu hỏi trước khi lưu.' : 'Please jot a few words in at least one box before saving.'}
-            </p>
+            <p className="info-feedback-err" role="alert">{ui.emptyMsg}</p>
           )}
           {status === 'error' && (
-            <p className="info-feedback-err" role="alert">
-              {vi ? 'Không thể lưu cục bộ. Kiểm tra bộ nhớ trình duyệt rồi thử lại.' : 'Could not save locally. Check browser storage and try again.'}
-            </p>
+            <p className="info-feedback-err" role="alert">{ui.errorMsg}</p>
           )}
 
           <div className="info-feedback-actions">
             <button type="submit" className="info-btn-primary">
-              {vi ? 'Lưu cảm nhận' : 'Save reflection'}
+              {ui.saveBtn}
             </button>
             <button
               type="button"
@@ -209,16 +200,10 @@ export function FeedbackModal({
               onClick={handleExportJson}
             >
               <Download size={16} aria-hidden="true" />
-              {vi
-                ? `Xuất JSON (${entries.length})`
-                : `Export JSON (${entries.length})`}
+              {ui.exportBtn(entries.length)}
             </button>
           </div>
-          <p className="info-footnote">
-            {vi
-              ? 'Vui lòng không nhập tên cá nhân hoặc thông tin liên hệ. Dữ liệu chỉ lưu trên trình duyệt này (localStorage) để nhóm xuất JSON ẩn danh.'
-              : 'Please do not enter personal names or contact details. Responses stay only in this browser (localStorage) for anonymized JSON export.'}
-          </p>
+          <p className="info-footnote">{ui.privacyNote}</p>
         </form>
       </div>
     </div>

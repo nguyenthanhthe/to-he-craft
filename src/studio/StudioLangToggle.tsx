@@ -5,9 +5,9 @@ import { Check, ChevronDown, Globe } from 'lucide-react';
 import {
   STUDIO_COPY,
   STUDIO_LANG_META,
-  STUDIO_LANGS,
   type StudioLang,
 } from './copy';
+import { VISIBLE_STUDIO_LANGS } from './studioI18n';
 
 export function StudioLangToggle({
   lang,
@@ -43,6 +43,7 @@ export function StudioLangToggle({
     }
     function handleKeyDown(event: KeyboardEvent) {
       if (event.key === 'Escape') {
+        event.stopPropagation();
         setOpen(false);
       }
     }
@@ -84,7 +85,7 @@ export function StudioLangToggle({
           aria-label={copy.languageLabel}
           className={alignLeft ? 'stitch-lang-popover is-align-left' : 'stitch-lang-popover'}
         >
-          {STUDIO_LANGS.map((code) => {
+          {VISIBLE_STUDIO_LANGS.map((code) => {
             const selected = code === lang;
             return (
               <button
