@@ -106,9 +106,9 @@ def run(browser, width, height, lang):
     action.click()
     page.wait_for_selector('blockquote')
     shot('hat')
-    page.fill('.carp-gift input', 'Bà')
+    page.fill('.carp-gift [data-gift-input="name"]', 'Bà')
     with page.expect_download() as download:
-        page.click('.carp-gift button')
+        page.click('.carp-gift [data-gift-action="download"]')
     file = shots / f'{width}-gift.png'
     download.value.save_as(file)
     assert file.read_bytes()[:8] == bytes.fromhex('89504e470d0a1a0a')

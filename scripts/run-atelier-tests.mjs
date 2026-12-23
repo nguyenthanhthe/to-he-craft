@@ -19,6 +19,8 @@ const testEntries = [
   resolve(root, 'tests', 'studio-invariants.test.ts'),
   resolve(root, 'tests', 'studio-challenges.test.ts'),
   resolve(root, 'tests', 'studio-sculpt-brushes.test.ts'),
+  resolve(root, 'tests', 'carp-awakening.test.ts'),
+  resolve(root, 'tests', 'carp-gift.test.ts'),
 ];
 
 async function walkFiles(dir) {
@@ -46,15 +48,23 @@ async function rewritePathAliases(outRoot) {
   const srcRoot = join(outRoot, 'src');
   for (const file of files) {
     const original = await readFile(file, 'utf8');
-    if (!original.includes('@/')) continue;
-    const fileDir = dirname(file);
-    const rewritten = original.replace(
-      /require\((['"])@\/([^'"]+)\1\)/g,
-      (_match, quote, subPath) => {
-        const target = join(srcRoot, subPath);
-        return `require(${quote}${toPosixRelative(fileDir, target)}${quote})`;
-      },
-    );
+    let rewritten = original;
+    if (rewritten.includes('.module.css')) {
+      rewritten = rewritten.replace(
+        /require\((['"])[^'"]+\.module\.css\1\)/g,
+        '({ __esModule: true, default: {} })',
+      );
+    }
+    if (rewritten.includes('@/')) {
+      const fileDir = dirname(file);
+      rewritten = rewritten.replace(
+        /require\((['"])@\/([^'"]+)\1\)/g,
+        (_match, quote, subPath) => {
+          const target = join(srcRoot, subPath);
+          return `require(${quote}${toPosixRelative(fileDir, target)}${quote})`;
+        },
+      );
+    }
     if (rewritten !== original) {
       await writeFile(file, rewritten, 'utf8');
     }
@@ -64,18 +74,24 @@ async function rewritePathAliases(outRoot) {
 const workDir = await mkdtemp(join(tmpdir(), 'tohe-atelier-tests-'));
 
 try {
-  const rootFiles = testEntries;
+  const cssDts = join(workDir, 'css-modules.d.ts');
+  await writeFile(
+    cssDts,
+    "declare module '*.module.css' { const styles: Record<string, string>; export default styles; }\n",
+    'utf8',
+  );
+  const rootFiles = [...testEntries, cssDts];
 
   const options = {
     target: ts.ScriptTarget.ES2022,
     module: ts.ModuleKind.CommonJS,
     moduleResolution: ts.ModuleResolutionKind.Node10,
+    jsx: ts.JsxEmit.ReactJSX,
     esModuleInterop: true,
     allowJs: true,
     resolveJsonModule: true,
     skipLibCheck: true,
     strict: true,
-    rootDir: root,
     outDir: workDir,
     baseUrl: root,
     paths: {
@@ -101,16 +117,9 @@ try {
     process.exitCode = 1;
   } else {
     await rewritePathAliases(workDir);
-    const compiledTests = [
-      join(workDir, 'tests', 'atelier-engine.test.js'),
-      join(workDir, 'tests', 'studio-world.test.js'),
-      join(workDir, 'tests', 'studio-economy.test.js'),
-      join(workDir, 'tests', 'studio-keepsakes.test.js'),
-      join(workDir, 'tests', 'studio-codex.test.js'),
-      join(workDir, 'tests', 'studio-invariants.test.js'),
-      join(workDir, 'tests', 'studio-challenges.test.js'),
-      join(workDir, 'tests', 'studio-sculpt-brushes.test.js'),
-    ];
+    const compiledTests = testEntries.map((entry) =>
+      join(workDir, relative(root, entry).replace(/\.tsx?$/, '.js')),
+    );
     const result = spawnSync(process.execPath, ['--test', ...compiledTests], {
       cwd: root,
       stdio: 'inherit',

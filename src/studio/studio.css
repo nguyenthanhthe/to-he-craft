@@ -648,17 +648,17 @@
   font-weight: 700;
   box-shadow: 0 3px #6d2110;
 }
-.stitch-tools label { display: grid; gap: .3rem; font-weight: 700; font-size: .9rem; }
-.stitch-tools input { width: 100%; accent-color: var(--red); }
-.stitch-tools button[aria-pressed="true"] { background: #efd5a4; border-color: #975220; }
-.stitch-tools p { font-size: .9rem; }
+.stitch-tools label:not(:where(.carp-gift *)) { display: grid; gap: .3rem; font-weight: 700; font-size: .9rem; }
+.stitch-tools input:not(:where(.carp-gift *)) { width: 100%; accent-color: var(--red); }
+.stitch-tools button[aria-pressed="true"]:not(:where(.carp-gift *)) { background: #efd5a4; border-color: #975220; }
+.stitch-tools p:not(:where(.carp-gift *)) { font-size: .9rem; }
 .stitch-row {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: .6rem;
 }
 
-.stitch-tools select, .stitch-tools button, .stitch-action {
+.stitch-tools select, .stitch-tools button:not(:where(.carp-gift *)), .stitch-action {
   width: 100%;
   min-width: 0;
   padding: .6rem .75rem;
@@ -689,14 +689,14 @@
   color: #2b170b;
 }
 
-.stitch-studio button:focus-visible,
+.stitch-studio button:not(:where(.carp-gift *)):focus-visible,
 .stitch-studio select:focus-visible,
-.stitch-studio input:focus-visible {
+.stitch-studio input:not(:where(.carp-gift *)):focus-visible {
   outline: 2px solid var(--red);
   outline-offset: 2px;
 }
 
-.stitch-studio button:disabled { cursor: default; opacity: .45; }
+.stitch-studio button:not(:where(.carp-gift *)):disabled { cursor: default; opacity: .45; }
 .stitch-studio button:enabled:hover { filter: brightness(1.04); }
 .stitch-studio button:enabled:active { transform: translateY(2px); }
 
@@ -1909,21 +1909,12 @@
 .river-waves { position: absolute; bottom: 0; width: 100%; height: 37%; background: linear-gradient(transparent,#0d5653); }
 @media (max-height: 460px) { .river-gift { width: 54dvh; } .river-light { padding-bottom: 28dvh; } }
 
-.carp-gift {
-  display: flex; flex-wrap: wrap; align-items: end; gap: .5rem;
-  background: #fff5d9; padding: .8rem; border: 1px dashed #b6793e; border-radius: .8rem;
-}
-.carp-gift label { font: bold 1rem var(--font-display), serif; flex: 1 1 9rem; min-width: 0; }
-.carp-gift input { display: block; width: 100%; font: 1rem var(--font-sans),sans-serif;
-  margin-top: .4rem; height: 46px; padding: .35rem; border-bottom: 1px solid #b57128; }
-.carp-demo .carp-gift button { display: inline-flex; align-items: center; justify-content: center;
-  gap: .35rem; padding: .5rem .75rem; background: #19574e; color: #fff4ce; border-radius: .6rem; }
+/* CarpGift styles live in CarpGift.module.css (Phase 4.4). */
 @media (max-width: 560px) {
   .carp-demo header .stitch-audio-toggle span { display: none; }
-  .carp-demo header .stitch-audio-toggle { min-width: 44px; padding: .45rem; justify-content: center; }
+  .carp-demo header .stitch-audio-toggle { min-width: 48px; padding: .45rem; justify-content: center; }
   .carp-demo header .stitch-lang-btn { padding-inline: .45rem; }
   .carp-demo header h1 { font-size: 1rem; }
-  .carp-demo .carp-gift button { flex: 1 0 auto; }
 }
 
 .carp-study { display: none; }
@@ -2064,7 +2055,7 @@
   [data-fair=stage] .carp-demo .stitch-tray { height: clamp(26rem, calc(100dvh - 13rem), 66rem); }
   [data-fair=stage] .stitch-tools { align-content: center; gap: clamp(.7rem,1.9vh,1.6rem); }
   [data-fair=stage] .carp-demo h2 { font-size: clamp(1.65rem,2.35vw,3rem); }
-  [data-fair=stage] .stitch-tools :is(p,.dough-recipe,.stitch-action,.carp-undo) { font-size: clamp(1.15rem,1.5vw,2rem); line-height: 1.38; }
+  [data-fair=stage] .stitch-tools :is(p,.dough-recipe,.stitch-action,.carp-undo):not(:where(.carp-gift *)) { font-size: clamp(1.15rem,1.5vw,2rem); line-height: 1.38; }
   [data-fair=stage] .carp-colors i { width: 3vw; height: 3vw; }
 }
 @media (max-width: 899px) {
@@ -2087,7 +2078,7 @@
   [data-fair] .carp-demo .stitch-tray { height: clamp(12rem,40dvh,23rem); }
   [data-fair] .carp-demo .stitch-tools { gap: .45rem; }
   [data-fair] .carp-steps { margin-bottom: .4rem; }
-  [data-fair] .carp-demo .stitch-tools p { font-size: 1rem; }
+  [data-fair] .carp-demo .stitch-tools p:not(:where(.carp-gift *)) { font-size: 1rem; }
   [data-fair] .carp-demo .carp-colors button { padding-inline: .1rem; }
   [data-fair] .carp-demo .stitch-action { padding-block: .55rem; }
 }
@@ -2139,7 +2130,8 @@
   grid-template-columns: repeat(4,minmax(0,1fr));
   gap: .4rem;
 }
-.carp-demo .carp-toolbox button {
+.carp-demo .carp-toolbox button,
+.carp-demo .carp-toolbox button.carp-undo {
   display: grid;
   justify-items: center;
   align-content: center;
@@ -2173,4 +2165,36 @@
 .fair-shelf span { width: 100%; aspect-ratio: 1.6; border-radius: .6rem; background: #eed6a0 center / contain no-repeat; }
 @media (orientation: landscape) and (min-width: 601px) and (max-height: 540px) {
   .fair-collection { grid-column: 1; }
+}
+
+/* Phase 4.2 craft notes + 01-Stitch 48px targets & gift/action separation */
+.craft-note {
+  margin: .45rem 0 0;
+  padding: .45rem .65rem;
+  border-inline-start: 3px solid #155044;
+  border-radius: 0 .45rem .45rem 0;
+  background: #f6ecd2;
+  color: #3a200f;
+  font-size: clamp(.86rem, 1.05vw, 1.12rem);
+  line-height: 1.38;
+}
+.carp-demo :is(button, input:not([type="radio"])):not(:where(.carp-gift *)) { min-height: 48px; }
+.carp-demo .carp-gift { margin-top: .35rem; }
+.carp-fiction-cue {
+  margin: -.25rem 0 0;
+  font-size: .82rem;
+  color: #6b3c1b;
+  font-style: italic;
+}
+@media (max-width: 600px) {
+  .carp-demo { min-width: 0; max-width: 100%; overflow-x: clip; }
+  .carp-demo .stitch-tools { min-width: 0; }
+  .carp-demo[data-step="4"] .stitch-tray { position: static; height: clamp(11rem, 32dvh, 15rem); }
+  .craft-note { font-size: .88rem; padding: .35rem .55rem; }
+}
+@media (min-width: 900px) {
+  .carp-demo[data-step="4"] .stitch-workspace {
+    grid-template-columns: minmax(0, 1.85fr) minmax(21rem, 1fr);
+  }
+  .carp-demo header .fair-share { margin-inline-start: auto; }
 }

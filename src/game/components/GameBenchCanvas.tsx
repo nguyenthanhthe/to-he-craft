@@ -1662,8 +1662,9 @@ export function GameBenchCanvas({
         )}
       />
 
-      {is3DActive && glaze && phase === 'style' && !stepRotation && !brushActive && !paintActive && !combActive && (
+      {is3DActive && glaze && phase === 'style' && carpTool === 'turn' && !stepRotation && !brushActive && !paintActive && !combActive && (
         <button type="button" className="replay-awakening" onClick={() => {
+          if (typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
           studioRef.current?.replayAwakening();
           sounds?.playGameSfx('sfx-glaze', .5, 300, studioBaseId ?? dna.baseId);
           wakeRef.current?.();

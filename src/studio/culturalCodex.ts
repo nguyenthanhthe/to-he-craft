@@ -89,8 +89,8 @@ export interface HeritageChapter {
 export const HERITAGE_CHAPTERS: readonly HeritageChapter[] = [
   {
     id: 'origins',
-    tagVi: 'Di sản 300+ năm',
-    tagEn: '300+ Years of Craft',
+    tagVi: 'Di sản lâu đời',
+    tagEn: 'Long-standing Craft',
     titleVi: 'Nghề Nặn Tò He Đồng Bằng Bắc Bộ',
     titleEn: 'Rice-Dough Sculpting of the Northern Delta',
     bodyVi:
@@ -127,9 +127,42 @@ export const HERITAGE_CHAPTERS: readonly HeritageChapter[] = [
     titleVi: 'Sắc Màu Thiên Nhiên & Tượng Đất Dân Gian Thế Giới',
     titleEn: 'Botanical Pigments & World Folk Figurines',
     bodyVi:
-      'Màu truyền thống hoàn toàn từ thảo mộc: đỏ quả gấc, vàng hoa hòe, xanh lá chàm, đen nhọ nồi và trắng bột gạo. Trong xưởng Tò He, sắc bột Việt còn hòa quyện cùng các biểu tượng dân gian thế giới như Daruma Nhật Bản, búp bê Hanbok Hàn Quốc hay linh thú Alebrije Mexico.',
+      'Màu truyền thống bắt nguồn từ thảo mộc: đỏ quả gấc, vàng hoa hòe, xanh lá chàm, đen nhọ nồi và trắng bột gạo; nay nhiều nghệ nhân cũng dùng thêm màu thực phẩm. Trong xưởng Tò He, sắc bột Việt còn hòa quyện cùng các biểu tượng dân gian thế giới như Daruma Nhật Bản, búp bê Hanbok Hàn Quốc hay linh thú Alebrije Mexico.',
     bodyEn:
-      'Traditional colors come purely from nature: ripe gấc fruit red, pagoda-tree blossom gold, crushed indigo leaf green, roasted straw ink, and pure rice white. In the Studio, this Vietnamese palette also celebrates global folk clay traditions including Japanese Daruma, Korean Hanbok dolls, and Mexican Alebrijes.',
+      'Traditional dyes come from plants: ripe gấc fruit red, pagoda-tree blossom gold, crushed indigo leaf green, false daisy ink, and rice white; modern makers may also use food coloring. In the Studio, this Vietnamese palette celebrates global folk clay traditions including Japanese Daruma, Korean Hanbok dolls, and Mexican Alebrijes.',
+  },
+  {
+    id: 'craft-dough-colors',
+    tagVi: 'Sổ nghề · Bột & Màu',
+    tagEn: 'Craft Note · Dough & Color',
+    titleVi: 'Bột gạo và sắc màu tự nhiên',
+    titleEn: 'Rice Dough and Natural Colors',
+    bodyVi:
+      'Bột tò he làm từ gạo tẻ trộn gạo nếp, ngâm xay, nhào kỹ rồi luộc chín. Theo nghệ nhân Đặng Văn Hậu, thợ phải chỉnh độ dẻo theo thời tiết. Truyền thống dùng bốn màu từ quả gấc, hoa hòe, lá chàm và nhọ nồi, còn nay nhiều thợ dùng thêm màu thực phẩm.',
+    bodyEn:
+      'Tò he dough mixes plain and glutinous rice, soaked, ground, kneaded, and boiled. Artisan Đặng Văn Hậu notes that dough softness must be adjusted for the weather. Traditional accounts cite four plant dyes from gấc, pagoda flowers, indigo leaves, and false daisy, while modern makers also use food coloring.',
+  },
+  {
+    id: 'craft-bare-hands',
+    tagVi: 'Sổ nghề · Dụng cụ tay',
+    tagEn: 'Craft Note · Hand Tools',
+    titleVi: 'Đôi tay trần, que tre và chiếc lược nhỏ',
+    titleEn: 'Bare Hands, Bamboo Stick, and a Small Comb',
+    bodyVi:
+      'Dụng cụ nặn tò he rất giản dị: que tre, dao nhỏ, sáp ong chống dính và một chiếc lược. Nghệ nhân Đặng Đình Hơn chia sẻ ông ấn, vuốt, tạo vân bằng que tre và lược gãy, không cần khuôn đúc hay bản vẽ, hoàn thành hình nặn chỉ trong vài phút.',
+    bodyEn:
+      'Tò he tools stay remarkably simple: a bamboo stick, a small knife, beeswax to prevent sticking, and a small comb. Artisan Đặng Đình Hơn shares that he presses, smooths, and carves textures using only a bamboo stick and a broken comb, sculpting figurines freehand in minutes without molds or sketches.',
+  },
+  {
+    id: 'craft-ritual-to-gift',
+    tagVi: 'Sổ nghề · Lịch sử & Quà tặng',
+    tagEn: 'Craft Note · Heritage & Gift',
+    titleVi: 'Từ lễ cúng xưa đến món quà tuổi thơ',
+    titleEn: 'From Ritual Offerings to a Childhood Gift',
+    bodyVi:
+      'Xưa, con giống bột dùng để cúng lễ, sau đó chia cho trẻ nhỏ chơi và hấp ăn. Khi gắn thêm còi thổi kêu "tò te", tên gọi dần thành tò he. Nay nghệ nhân Nguyễn Văn Thành đưa tò he vào trường học, còn học viên của Đặng Văn Hậu mang tặng trẻ em bệnh viện.',
+    bodyEn:
+      'Historically, rice-dough figurines served as ritual offerings before being shared with children to play with and steam to eat. Adding a tiny whistle sounding "tò te" inspired the name tò he. Today, artisan Nguyễn Văn Thành teaches tò he in schools, while Đặng Văn Hậu\'s apprentices gift figurines to children in hospitals.',
   },
 ] as const;
 

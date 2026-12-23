@@ -1,6 +1,6 @@
 'use client';
 
-import { useRef, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import { guidedTail, SCALE_LIMIT, type CarpForm, type CarpTool } from '@/atelier/engine/carpForm';
 import { ArrowLeft, Camera, Check, Undo2, Rotate3D, Waves, MoveDiagonal2 } from 'lucide-react';
 import { createDefaultDna } from '@/atelier/engine/figurineDna';
@@ -48,12 +48,32 @@ export default function CarpDemo({ lang, onLangChange, onBack, fair }: {
   const [renderer, setRenderer] = useState<BenchRendererState>('initializing');
   const [retry, setRetry] = useState(0);
   const capture = useRef<(() => string | null) | null>(null);
+  const registerSnapshot = useCallback((fn: (() => string | null) | null) => {
+    capture.current = fn;
+  }, []);
   const [saveState, setSaveState] = useState<'idle' | 'saved' | 'error'>('idle');
   const phase = sculpt.completed ? 'style' : shaping ? 'sculpt' : 'dye';
   const step = hat ? 4 : sculpt.completed ? 3 : shaping ? 2 : color ? 1 : 0;
   const titles = vi
     ? ['Chọn màu bột', 'Nhào bột', 'Vuốt hình cá', 'Nặn nét riêng', 'Quà hội làng']
     : ['Choose a dough colour', 'Knead the dough', 'Shape the carp', 'Make it yours', 'A gift from the fair'];
+  // Verified Phase 4.2 craft notes (L01–L05 from task/gemini/CULTURE.md).
+  // Conical hat and awakening shadow remain game fiction, not stated as tradition.
+  const craftNotes = vi
+    ? [
+        'Tò he làm từ bột gạo tẻ, gạo nếp nhào kỹ rồi luộc chín.',
+        'Bốn màu gốc lấy từ gấc, hoa hòe, lá chàm, nhọ nồi rồi pha thêm.',
+        'Nghệ nhân vê bột bằng tay trần, ấn miết và kẻ vân bằng lược nhỏ.',
+        'Không dùng khuôn đúc, từng mảnh bột nhỏ được đắp trực tiếp lên que tre.',
+        'Từ đồ cúng chia lộc xưa, tò he nay là món quà gửi niềm vui.',
+      ]
+    : [
+        'Tò he, Vietnamese rice-dough figurines, begin with kneaded, boiled rice dough.',
+        'Traditional colors come from gấc fruit, pagoda flowers, indigo leaves, and false daisy.',
+        'Artisans roll dough by hand, pressing details and fine lines with a small comb.',
+        'Without molds, tiny pieces of dough are shaped directly onto a thin bamboo stick.',
+        'Once festival offerings shared with children, tò he are now handmade gifts of joy.',
+      ];
   const dna = { ...base, lang, squash,
     ...(form ? {v: 2 as const, carpForm: form} : {}), p1: color ?? 'rice' as const, p2: color ?? 'rice' as const,
     mix: shaping ? 100 : mix, accId: hat ? 'nonla' as const : 'none' as const };
@@ -153,16 +173,17 @@ export default function CarpDemo({ lang, onLangChange, onBack, fair }: {
             carpTool={step === 3 ? tool : 'turn'} onCarpEdit={editCarp}
             sculptChallenge={sculpt} onSculptStroke={stroke} celebrationTick={0}
             resetSimTick={reset} onMixChange={setMix} onAddGroove={noop}
-            onRegisterSnapshot={fn => { capture.current = fn; }}
+            onRegisterSnapshot={registerSnapshot}
             rendererRetryTick={retry} onRendererStateChange={setRenderer} />
         </div>
-        <fieldset className="stitch-tools" disabled={renderer !== 'active'}>
+        <fieldset className="stitch-tools" disabled={renderer !== 'active' && !hat}>
           <div aria-live="polite">
             <div className="carp-steps" aria-hidden="true">{titles.map((t,i) => <i key={t} data-lit={i <= step} />)}</div>
             {fair !== 'join' && <h2>{step + 1}/5 · {titles[step]}</h2>}
             {fair === 'stage' && <strong className="craft-term">{[
               'Bột gạo · Rice dough', 'Vê tròn · Roll', 'Miết · Smooth', 'Khắc vảy · Carve scales', 'Trao tặng · Give'
             ][step]}</strong>}
+            <p className="craft-note">{craftNotes[step]}</p>
           </div>
           {phase === 'dye' && <>
             <p>{!color ? (vi ? 'Chạm vào một màu cho thân cá.' : 'Pick a colour for your carp.')
@@ -237,12 +258,15 @@ export default function CarpDemo({ lang, onLangChange, onBack, fair }: {
             {!fair && <blockquote>{vi
               ? 'Ở hội làng, bà vê một viên bột gạo, vuốt ra chiếc đuôi rồi đặt cá lên que tre. Cháu ngắt một nhúm bột, ép mỏng thành chiếc nón. “Để cá khỏi nắng, bà ạ.” Trên đường về, bóng hai bà cháu và chú cá nhỏ cùng bơi trên mặt đê.'
               : 'At the village fair, Grandma rolled a ball of rice dough, pinched out a tail and set the carp on a bamboo stick. I pressed a pinch of dough into a tiny hat. “To keep the sun off, Grandma.” On the way home, our two shadows and a little fish swam along the riverbank.'}</blockquote>}
+            <p className="carp-fiction-cue">{vi
+              ? 'Chi tiết cá đội nón và bóng thức tỉnh là sáng tác riêng của trò chơi.'
+              : 'The conical hat and awakening shadow are playful game fiction, not traditional lore.'}</p>
             {fair !== 'join' && <p>{vi ? 'Kéo để xoay cá trước khi lưu.' : 'Drag to turn your carp before saving.'}</p>}
             <CarpGift vi={vi} capture={() => capture.current?.() ?? null} />
             {saveState === 'saved' ? <button className="stitch-action" onClick={onBack}>
               {fair ? (vi ? 'Đã lưu · Nặn lượt mới' : 'Saved · Start again')
                 : (vi ? 'Đã lưu trên máy · Về làng' : 'Saved on this device · Back to village')}
-            </button> : <button className="stitch-action" onClick={save}><Camera size={18} />
+            </button> : <button className="stitch-action" disabled={renderer !== 'active'} onClick={save}><Camera size={18} />
               {vi ? 'Lưu vào bộ sưu tập' : 'Save to collection'}</button>}
             {saveState === 'error' && <p role="alert">{vi ? 'Chưa lưu được. Kiểm tra bộ nhớ trình duyệt rồi thử lại.' : 'Unable to save. Check browser storage and try again.'}</p>}
           </>}

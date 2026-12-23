@@ -13,6 +13,7 @@ import { previewTail } from './carpRelief';
  */
 import * as THREE from 'three';
 import { awakeningAccent, awakeningPose } from '../awakening';
+import { CarpAwakeningController, CarpTailShadow } from './carpAwakening';
 import { GlazeLight } from './glazeLight';
 import { createDefaultDna, type AccessoryId, type FigurineDNA, type GrooveStroke } from '@/atelier/engine/figurineDna';
 import type { CraftPhase, FestivalTimeOfDay } from '@/game/engine/craftLoopEngine';
@@ -290,6 +291,10 @@ export class ToHe3DStudio {
   private reticleInnerMat: THREE.MeshBasicMaterial;
   private particlePoints: THREE.Points<THREE.BufferGeometry, THREE.PointsMaterial>;
   private readonly glazeLight = new GlazeLight();
+  private readonly carpAwakening = new CarpAwakeningController();
+  private readonly carpTailShadow = new CarpTailShadow();
+  private readonly baseKeyLightPos = new THREE.Vector3(-3.1, 5.5, 4.3);
+  private baseKeyLightIntensity = 2.15;
   private particlePositions: Float32Array;
   private particleSeeds: Float32Array;
   private lanternPropsGroup: THREE.Group;
@@ -452,6 +457,7 @@ export class ToHe3DStudio {
     this.figurineContactShadow.position.set(0, -1.655, 0.15);
     this.figurineContactShadow.visible = false;
     this.stageRoot.add(this.figurineContactShadow);
+    this.stageRoot.add(this.carpTailShadow.group);
 
     // Phase 3/4 Figurine turntable pivot (unit scale for rotation & vertical bounce)
     this.figurinePivot = new THREE.Group();
@@ -906,6 +912,8 @@ export class ToHe3DStudio {
       pMat.color.set('#FFE175');
       pMat.size = 0.17;
     }
+    this.baseKeyLightPos.copy(this.keyLight.position);
+    this.baseKeyLightIntensity = this.keyLight.intensity;
   }
 
   private syncFigurineModel(
@@ -1477,16 +1485,63 @@ export class ToHe3DStudio {
 
   replayAwakening() {
     this.glazeLight.replay();
+    this.carpAwakening.replay();
   }
 
   render(state: Scene3DState, timeSec: number): void {
     if (this.disposed) return;
+    const figureId = state.studioBaseId ?? state.dna.baseId;
+    const hasCarpForm = Boolean(state.dna.carpForm && state.dna.carpForm.length > 0);
+    if (this.isContextLost()) {
+      this.carpAwakening.update({
+        figureId,
+        hasCarpForm,
+        phase: state.phase,
+        glazed: state.glaze,
+        reducedMotion: Boolean(state.reducedMotion),
+        pointerDown: false,
+        isOrbiting: false,
+        yaw: state.yaw,
+        toolBlocked: false,
+        contextLost: true,
+        timeSec,
+      });
+      return;
+    }
     this.applyAtmosphere(state.timeOfDay);
 
-    const figureId = state.studioBaseId ?? state.dna.baseId;
-    const progress = this.glazeLight.update(state.glaze, state.phase === 'style' && !state.reducedMotion,
-      timeSec, this.renderer.getPixelRatio(), figureId);
-    const gesture = state.pointerDown || state.combActive || state.brushActive || state.paintActive ? 0 : progress;
+    const isCarpWithForm = figureId === 'carp' && hasCarpForm;
+    const carpFrame = this.carpAwakening.update({
+      figureId,
+      hasCarpForm,
+      phase: state.phase,
+      glazed: state.glaze,
+      reducedMotion: Boolean(state.reducedMotion),
+      pointerDown: state.pointerDown,
+      isOrbiting: Boolean(state.isOrbiting),
+      yaw: state.yaw,
+      toolBlocked: Boolean(state.combActive || state.brushActive || state.paintActive || state.carpEditing),
+      timeSec,
+    });
+    if (carpFrame.active) {
+      this.keyLight.position.set(
+        this.baseKeyLightPos.x + carpFrame.lightSweepX,
+        this.baseKeyLightPos.y + carpFrame.lightSweepY,
+        this.baseKeyLightPos.z + carpFrame.lightSweepZ,
+      );
+      this.keyLight.intensity = this.baseKeyLightIntensity + carpFrame.lightIntensityBoost;
+    } else {
+      this.keyLight.position.copy(this.baseKeyLightPos);
+      this.keyLight.intensity = this.baseKeyLightIntensity;
+    }
+    const progress = this.glazeLight.update(
+      state.glaze,
+      state.phase === 'style' && !state.reducedMotion && !isCarpWithForm,
+      timeSec,
+      this.renderer.getPixelRatio(),
+      figureId,
+    );
+    const gesture = isCarpWithForm || state.pointerDown || state.combActive || state.brushActive || state.paintActive ? 0 : progress;
     const awakened = awakeningPose(figureId, gesture);
     const accent = awakeningAccent(figureId, gesture);
     const arc = Math.sin(gesture * Math.PI) ** 2;
@@ -1495,14 +1550,15 @@ export class ToHe3DStudio {
 
     // Smooth camera framing per phase (with optional pinch/wheel zoom)
     const zoom = Math.max(0.78, Math.min(1.35, state.zoom ?? 1));
-    const targetCamY = isDoughView ? 3.25 : 1.15;
-    const targetCamZ = (isDoughView ? 4.45 : 5.75) / zoom;
-    const targetLookY = isDoughView ? -1.18 : 0.05;
+    const carpPullback = isCarpWithForm && carpFrame.active ? Math.sin(carpFrame.progress * Math.PI) * 0.35 : 0;
+    const targetCamY = (isDoughView ? 3.25 : 1.15) + (isCarpWithForm ? carpFrame.cameraDipY : 0);
+    const targetCamZ = (isDoughView ? 4.45 : 5.75 + carpPullback) / zoom;
+    const targetLookY = (isDoughView ? -1.18 : 0.05) + (isCarpWithForm ? carpFrame.cameraLookOffsetY : 0);
     const easing = state.reducedMotion ? 1 : 0.14;
     this.camera.position.y += (targetCamY - this.camera.position.y) * easing;
     this.camera.position.z += (targetCamZ - this.camera.position.z) * easing;
     // A short arc around the skewer. Never write a cinematic pose into player yaw.
-    this.camera.position.x = arc * .72 * Math.sin(gesture * Math.PI * 2);
+    this.camera.position.x = isCarpWithForm ? 0 : arc * .72 * Math.sin(gesture * Math.PI * 2);
     this.camera.lookAt(0, targetLookY + .09 * arc, 0);
 
     // Subtle warm breathing on the pooled lantern PointLight at night
@@ -1527,6 +1583,7 @@ export class ToHe3DStudio {
       this.doughGroup.visible = true;
       this.figurinePivot.visible = false;
       this.figurineContactShadow.visible = false;
+      this.carpTailShadow.group.visible = false;
 
       // Update dynamic 3D domain-warped marbling shader uniforms on the 3D rice dough
       syncDoughClayMaterial(this.doughMat, state.dna, state.swirlAngle, state.glaze, state.activeFinish);
@@ -1699,6 +1756,18 @@ export class ToHe3DStudio {
       this.figurineContactShadow.scale.setScalar(shadowScale);
       (this.figurineContactShadow.material as THREE.MeshBasicMaterial).opacity =
         Math.max(0.24, 0.72 * shadowScale);
+      if (carpFrame.shadowVisible && state.dna.carpForm && state.dna.carpForm.length > 0) {
+        this.carpTailShadow.syncTail(state.dna.carpForm[0]);
+        this.carpTailShadow.applyFrame(
+          carpFrame,
+          state.yaw,
+          this.keyLight.position.x,
+          this.keyLight.position.z,
+          this.keyLight.position.y,
+        );
+      } else {
+        this.carpTailShadow.group.visible = false;
+      }
 
       // Hold figurine steady while the bamboo comb or clay brush is active so strokes align 1:1 with the pointer
       const sculptToolSteady = state.phase === 'style' && (state.carpEditing || state.combActive || Boolean(state.brushActive));
@@ -1961,6 +2030,8 @@ export class ToHe3DStudio {
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
+    this.carpAwakening.reset();
+    this.carpTailShadow.dispose();
     this.activeClayMats?.dispose();
     for (const tex of Object.values(this.bgTextures)) tex?.dispose();
     this.particlePoints.material.map?.dispose();
@@ -2017,13 +2088,16 @@ export function renderToHe3DSnapshot(
       scene: THREE.Scene;
       tableGroup: THREE.Group;
       particlePoints: THREE.Points;
+      carpTailShadow: CarpTailShadow;
       camera: THREE.PerspectiveCamera;
     });
     const prevTableVis = sceneRef.tableGroup.visible;
     const prevPartVis = sceneRef.particlePoints.visible;
+    const prevShadowVis = sceneRef.carpTailShadow.group.visible;
     if (options.transparentBg) {
       sceneRef.tableGroup.visible = false;
       sceneRef.particlePoints.visible = false;
+      sceneRef.carpTailShadow.group.visible = false;
     }
 
     // Snap camera immediately without lerp lag
@@ -2076,6 +2150,7 @@ export function renderToHe3DSnapshot(
       sceneRef.scene.background = prevBg;
       sceneRef.tableGroup.visible = prevTableVis;
       sceneRef.particlePoints.visible = prevPartVis;
+      sceneRef.carpTailShadow.group.visible = prevShadowVis;
     }
 
     const out = document.createElement('canvas');
