@@ -1,3 +1,5 @@
+import type { CarpForm } from '../../../atelier/engine/carpForm';
+import { carveScales, scaleInlay, shapeLeaf } from './carpRelief';
 /**
  * 10 Original Hand-Sculpted Multi-Tone 3D Clay Tò He Mascots.
  *
@@ -234,7 +236,7 @@ export function addNeckFillet(
   parent.add(fillet);
 }
 
-function buildCarp(faceId: FaceId, mats: ClayMaterialSet): BuiltMascot3D {
+function buildCarp(faceId: FaceId, mats: ClayMaterialSet, form?: CarpForm): BuiltMascot3D {
   const g = new THREE.Group();
 
   // Plump teardrop clay fish body (lathe profile from tail waist to rounded head)
@@ -248,18 +250,31 @@ function buildCarp(faceId: FaceId, mats: ClayMaterialSet): BuiltMascot3D {
     new THREE.Vector2(0.20, 0.90),
     new THREE.Vector2(0.01, 0.95),
   ];
-  const smoothProfile = new THREE.SplineCurve(profile).getPoints(44);
-  const body = new THREE.Mesh(new THREE.LatheGeometry(smoothProfile, 56), mats.primary);
+  const detailed = form && form.length > 1;
+  const smoothProfile = new THREE.SplineCurve(profile).getPoints(detailed ? 88 : 44);
+  const body = new THREE.Mesh(new THREE.LatheGeometry(smoothProfile, detailed ? 128 : 56), mats.primary);
+  body.name = 'carp-body';
   body.scale.set(1.0, 1.0, 0.88);
+  if (form) carveScales(body,form);
   attachClayThickness(body, 'thick');
   g.add(body);
 
-  // Soft warm cream belly apron nestled smoothly without harsh Z seams
-  const belly = new THREE.Mesh(new THREE.SphereGeometry(0.32, 40, 30), mats.cream);
-  belly.scale.set(0.84, 1.08, 0.52);
-  belly.position.set(0, 0.02, 0.27);
-  attachClayThickness(belly, 'medium');
-  g.add(belly);
+  // A joined work surface for hand-carved scales. The old separate belly
+  // intersected the skin at oblique angles. Preserve it on pre-workshop fish.
+  if (!form) {
+    const belly = new THREE.Mesh(new THREE.SphereGeometry(0.32, 40, 30), mats.cream);
+    belly.scale.set(0.84, 1.08, 0.52);
+    belly.position.set(0, 0.02, 0.27);
+    attachClayThickness(belly, 'medium');
+    g.add(belly);
+  } else {
+    for (const mark of form.slice(1)) {
+      const line = new THREE.Mesh(scaleInlay(smoothProfile,mark),mats.gold);
+      line.userData.nonCarveable = true;
+      attachClayThickness(line,'thin');
+      g.add(line);
+    }
+  }
 
   // Sculpted gill-cover crescents ("mang cá") framing the cheeks & body transition
   for (const side of [-1, 1]) {
@@ -298,7 +313,7 @@ function buildCarp(faceId: FaceId, mats: ClayMaterialSet): BuiltMascot3D {
     for (let i = 0; i < row.count; i += 1) {
       const ang = -1.65 + (i / Math.max(1, row.count - 1)) * 3.3;
       // Leave clean cream center belly clear
-      if (Math.abs(ang) < 0.42 && row.y < 0.22) continue;
+      if (form ? Math.abs(ang) < 1.45 : Math.abs(ang) < 0.42 && row.y < 0.22) continue;
       const scale = new THREE.Mesh(new THREE.SphereGeometry(0.088, 12, 10), mats.accent);
       scale.scale.set(1.05, 0.82, 0.44);
       scale.position.set(Math.sin(ang) * row.rx * 0.96, row.y, Math.cos(ang) * row.rz * 0.92);
@@ -309,7 +324,7 @@ function buildCarp(faceId: FaceId, mats: ClayMaterialSet): BuiltMascot3D {
   }
 
   // Sculpted flared pectoral fins & graceful fan-shaped forked V-tail
-  for (const side of [-1, 1]) {
+  for (const side of [-1, 1] as const) {
     const fin = new THREE.Mesh(new THREE.ConeGeometry(0.18, 0.38, 28, 12), mats.accent);
     fin.scale.set(0.95, 1.0, 0.34);
     fin.position.set(side * 0.52, 0.20, 0.02);
@@ -324,6 +339,15 @@ function buildCarp(faceId: FaceId, mats: ClayMaterialSet): BuiltMascot3D {
     attachClayThickness(pFin, 'thin');
     g.add(pFin);
 
+    if (form) {
+      const leaf = new THREE.Mesh(new THREE.SphereGeometry(1,32,24), mats.accent);
+      leaf.userData.leafSide = side;
+      leaf.name = side < 0 ? 'carp-left' : 'carp-right';
+      shapeLeaf(leaf.geometry,side,form[0]);
+      attachClayThickness(leaf,'thin');
+      g.add(leaf);
+      continue;
+    }
     // Sweeping curved carp tail fin lobe (flared cone-fan instead of blunt oval)
     const tailLobe = new THREE.Mesh(new THREE.ConeGeometry(0.24, 0.56, 32, 16), mats.accent);
     tailLobe.scale.set(0.92, 1.0, 0.30);
@@ -1421,10 +1445,11 @@ export function buildMascot3D(
   baseId: FolkBaseId,
   faceId: FaceId,
   mats: ClayMaterialSet,
+  form?: CarpForm,
 ): BuiltMascot3D {
   switch (baseId) {
     case 'carp':
-      return buildCarp(faceId, mats);
+      return buildCarp(faceId, mats, form);
     case 'lotus':
       return buildLotus(faceId, mats);
     case 'dragon':

@@ -1,3 +1,5 @@
+import type { CarpMark } from '../../../atelier/engine/carpForm';
+import { previewTail } from './carpRelief';
 /**
  * Real-Time 3D Clay Workshop Scene Engine (`ToHe3DScene`) & Offscreen 3D Snapshot Renderer.
  *
@@ -135,6 +137,7 @@ export interface Scene3DState {
   dragPreviewAcc: DragPreview3D | null;
   /** Active bamboo comb tool state in Style mode */
   combActive: boolean;
+  carpEditing?: boolean;
   /** Direct 3D tap-to-paint mode in Style phase */
   paintActive?: boolean;
   /** Hex color of the active paint pigment swatch for the 3D surface reticle */
@@ -927,8 +930,9 @@ export class ToHe3DStudio {
     const swirlKey = Math.round(swirlAngle * 100);
 
     const materialKey = `${dna.p1}|${dna.p2}|${dna.mix}|${dna.seed}|${glaze ? 1 : 0}|${finishKey}|${swirlKey}|${partKey}`;
-    const mascotCoreKey = `${effectiveBaseId}|${dna.faceId}|${opsKey}`;
-    const baseGeometryKey = `${effectiveBaseId}|${dna.faceId}|${squashKey}|${groovesKey}`;
+    const shapeKey = effectiveBaseId === 'carp' && dna.carpForm ? dna.carpForm.flat().join(',') : '';
+    const mascotCoreKey = `${effectiveBaseId}|${dna.faceId}|${shapeKey}|${opsKey}`;
+    const baseGeometryKey = `${effectiveBaseId}|${dna.faceId}|${shapeKey}|${squashKey}|${groovesKey}`;
     const geometryKey = `${baseGeometryKey}|${opsKey}`;
     const accessoryKey = `${effectiveAccId}`;
     const fullKey = `${geometryKey}|${accessoryKey}|${materialKey}`;
@@ -947,7 +951,7 @@ export class ToHe3DStudio {
       mascotCoreKey === this.lastMascotCoreKey ||
       (this.liveAppliedOpsKey.length > 0 &&
         opsKey === this.liveAppliedOpsKey &&
-        this.lastMascotCoreKey.startsWith(`${effectiveBaseId}|${dna.faceId}|`));
+        this.lastMascotCoreKey.startsWith(`${effectiveBaseId}|${dna.faceId}|${shapeKey}|`));
 
     const incrementalGrooveStart =
       !needsInit &&
@@ -1023,7 +1027,7 @@ export class ToHe3DStudio {
 
       const mascot = isWorldBaseId(effectiveBaseId)
         ? buildWorldMascot3D(effectiveBaseId, dna.faceId, mats)
-        : buildMascot3D(effectiveBaseId, dna.faceId, mats);
+        : buildMascot3D(effectiveBaseId, dna.faceId, mats, dna.carpForm);
       this.activeSockets = mascot.sockets;
       this.activeMascotGroup = mascot.group;
 
@@ -1449,6 +1453,28 @@ export class ToHe3DStudio {
     return op;
   }
 
+  previewCarpTail(tail: CarpMark) {
+    if (this.activeMascotGroup) previewTail(this.activeMascotGroup, tail);
+  }
+
+  // Work in fish coordinates so the same stroke survives orbit, zoom and resize.
+  carpPoint(nx: number, ny: number, tail: boolean) {
+    const root = this.activeMascotGroup;
+    if (!root || this.disposed || !Number.isFinite(nx+ny)) return null;
+    this.camera.updateMatrixWorld();
+    root.updateWorldMatrix(true,true);
+    this.rayNdc.set(nx*2-1, 1-ny*2);
+    this.raycaster.setFromCamera(this.rayNdc,this.camera);
+    if (tail) {
+      const ray = this.raycaster.ray.clone().applyMatrix4(root.matrixWorld.clone().invert());
+      if (Math.abs(ray.direction.z) < .28) return null;
+      return ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0,0,1),-.06),new THREE.Vector3());
+    }
+    const targets = root.children.filter(m => m.name === 'carp-body');
+    const hit = this.raycaster.intersectObjects(targets,false)[0];
+    return hit ? root.worldToLocal(hit.point) : null;
+  }
+
   replayAwakening() {
     this.glazeLight.replay();
   }
@@ -1540,7 +1566,7 @@ export class ToHe3DStudio {
           const yOff = -dent * 0.085 + bulge * 0.045;
           const radialScale = 1 + bulge * 0.045;
           const safeY = Math.max(0.02, py + yOff);
-          posAttr.setXYZ(i, px * radialScale, safeY, pz * radialScale);
+          posAttr.setXYZ(i, localDentX + (px-localDentX)*radialScale, safeY, localDentZ + (pz-localDentZ)*radialScale);
         }
         posAttr.needsUpdate = true;
         this.doughMesh.geometry.computeVertexNormals();
@@ -1675,7 +1701,7 @@ export class ToHe3DStudio {
         Math.max(0.24, 0.72 * shadowScale);
 
       // Hold figurine steady while the bamboo comb or clay brush is active so strokes align 1:1 with the pointer
-      const sculptToolSteady = state.phase === 'style' && (state.combActive || Boolean(state.brushActive));
+      const sculptToolSteady = state.phase === 'style' && (state.carpEditing || state.combActive || Boolean(state.brushActive));
       const idleSway = sculptToolSteady ? 0 : Math.sin(timeSec * 1.9) * 0.055;
       this.figurinePivot.rotation.y = state.yaw + idleSway + awakened.turn;
       this.figurinePivot.rotation.x = state.pitch + accent.pitch;

@@ -201,7 +201,7 @@ export function StudioApp() {
 
   if (fair && scene === 'modes') {
     return <main className="stitch-studio" data-scene="welcome" data-fair={fair} lang={lang}>
-      <FairEntry mode={fair} vi={lang === 'vi'} choose={setLang} start={() => enterMode('carp')}
+      <FairEntry works={savedKeepsakes} reopen={openSavedKeepsake} mode={fair} vi={lang === 'vi'} choose={setLang} start={() => enterMode('carp')}
         leave={() => {
           const url = new URL(location.href);
           url.searchParams.delete('stage');

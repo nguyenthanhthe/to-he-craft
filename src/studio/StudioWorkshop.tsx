@@ -431,9 +431,9 @@ export default function StudioWorkshop({
     setSculptHistory([]);
     if (isWorldBaseId(nextBase)) {
       const meta = getStudioFigurineMeta(nextBase);
-      edit({ p1: meta.defaultP1, p2: meta.defaultP2, mix: 100, grooves: [] });
+      edit({ p1: meta.defaultP1, p2: meta.defaultP2, mix: 100, grooves: [], carpForm: undefined });
     } else {
-      edit({ baseId: nextBase, grooves: [] });
+      edit({ baseId: nextBase, grooves: [], carpForm: undefined });
       if (session.mode !== 'free') {
         setSculpt(createSculptChallenge(nextBase));
         setPhase('sculpt');

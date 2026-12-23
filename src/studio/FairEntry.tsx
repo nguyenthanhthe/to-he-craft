@@ -2,6 +2,7 @@
 
 import { useRef } from 'react';
 import { ArrowLeft, ArrowRight, QrCode, X } from 'lucide-react';
+import type { StudioKeepsake } from './studioKeepsakes';
 import { QRCodeSVG } from 'qrcode.react';
 
 export type FairMode = 'stage' | 'join';
@@ -35,14 +36,18 @@ export function ShowInvitation({ vi }: { vi: boolean }) {
   </>;
 }
 
-export function FairEntry({ mode, vi, choose, start, leave }: {
+export function FairEntry({ mode, vi, choose, start, leave, works, reopen }: {
   mode: FairMode;
+  works: StudioKeepsake[];
+  reopen: (item: StudioKeepsake) => void;
   vi: boolean;
   choose: (code: 'vi' | 'en') => void;
   start: () => void;
   leave: () => void;
 }) {
   const presenting = mode === 'stage';
+  const gallery = useRef<HTMLDialogElement>(null);
+  const fish = works.filter(w => w.baseId === 'carp' && w.snapshot?.dna.carpForm);
   return <section className="fair-welcome" aria-labelledby="fair-title">
     <div className="fair-intro">
       <button className="fair-return" onClick={leave}><ArrowLeft size={18}/> {vi ? 'Về làng' : 'Village'}</button>
@@ -50,7 +55,25 @@ export function FairEntry({ mode, vi, choose, start, leave }: {
         <button lang="vi" aria-pressed={vi} onClick={() => choose('vi')}>Tiếng Việt</button>
         <button lang="en" aria-pressed={!vi} onClick={() => choose('en')}>English</button>
       </div>
-      <CarpModel/>
+      {!presenting && fish.length > 0 ? <div className="fair-collection">
+        <button onClick={() => gallery.current?.showModal()}>
+          <CarpModel/>
+          <span>{vi ? 'Cá đã nặn' : 'My carp'} · {fish.length}</span>
+        </button>
+        <dialog ref={gallery} className="fair-dialog" aria-labelledby="collection-title">
+          <button onClick={() => gallery.current?.close()} aria-label={vi ? 'Đóng' : 'Close'}><X/></button>
+          <h2 id="collection-title">{vi ? 'Cá đã nặn trên máy này' : 'Carp on this device'}</h2>
+          <div className="fair-shelf">
+            {fish.map((item,i) => <button key={item.id} onClick={() => {
+              gallery.current?.close();
+              reopen(item);
+            }}>
+              <span style={{backgroundImage: 'url("' + item.dataUrl + '")'}}/>
+              {vi ? 'Cá' : 'Carp'} {fish.length-i} · {item.snapshot!.dna.carpForm!.length-1} {vi ? 'vảy' : 'scales'}
+            </button>)}
+          </div>
+        </dialog>
+      </div> : <CarpModel/>}
       <div className="fair-copy">
         <span>TÒ HE · VIỆT NAM</span>
         <h1 id="fair-title">{vi ? 'Cá chép đội nón' : 'A carp in a conical hat'}</h1>

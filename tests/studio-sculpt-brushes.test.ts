@@ -451,3 +451,69 @@ test('switching models stops the previous trail and a replay targets the new mod
   light.points.geometry.dispose();
   (light.points.material as THREE.Material).dispose();
 });
+
+import { guidedTail, pullTail, readCarpForm, stampScale, SCALE_LIMIT, type CarpForm } from '../src/atelier/engine/carpForm';
+import { carveScales, scaleRelief, shapeLeaf } from '../src/game/engine/tohe3d/carpRelief';
+
+test('carp: roots stay pinned and either leaf replays independently of event rate', () => {
+  const start = guidedTail(0,.16);
+  const left = pullTail(start,-1,-.31,-.2);
+  assert.deepEqual(left.slice(2),start.slice(2));
+  assert.deepEqual(pullTail(start,1,42,-9),[42,35,76,66]);
+  const geo = new THREE.SphereGeometry(1,32,24);
+  const vertices = () => [...geo.attributes.position.array];
+  shapeLeaf(geo,-1,start);
+  const before=vertices();
+  for (let i=1; i<=60; i++) shapeLeaf(geo,-1,pullTail(start,-1,-.31*i/60,-.2*i/60));
+  const dense=vertices();
+  assert.deepEqual(before.slice(0,3),dense.slice(0,3));
+  assert.notDeepEqual(before,dense);
+  shapeLeaf(geo,-1,left);
+  assert.deepEqual(vertices(),dense);
+  shapeLeaf(geo,-1,start);
+  assert.deepEqual(vertices(),before);
+  geo.dispose();
+});
+
+test('carp: relief is recessed with raised edges, contiguous around the spine', () => {
+  const mark = stampScale([[40,40,40,40]],Math.PI,0,.1,0)[1];
+  const cut = scaleRelief(Math.PI,-.038,mark);
+  assert.ok(cut < -.03);
+  assert.ok(scaleRelief(Math.PI,0,mark) > 0);
+  assert.equal(scaleRelief(0,0,mark),0);
+  assert.ok(Math.abs(cut-scaleRelief(-Math.PI,-.038,mark)) < 1e-6);
+  const mesh = new THREE.Mesh(new THREE.CylinderGeometry(.42,.42,1,96,64),new THREE.MeshStandardMaterial());
+  const before = [...mesh.geometry.attributes.position.array];
+  carveScales(mesh,[[40,40,40,40],mark]);
+  assert.notDeepEqual([...mesh.geometry.attributes.position.array],before);
+  assert.ok(mesh.geometry.attributes.normal.array.every(Number.isFinite));
+  mesh.geometry.dispose();
+  mesh.material.dispose();
+});
+
+test('carp: twelve marks survive keepsake, canonical DNA and share. Reject bad bounds, versions and extra data', () => {
+  let form: CarpForm = [guidedTail(.04,.13)];
+  for (let i=0; i<SCALE_LIMIT; i++) form=stampScale(form,-3+i*.5,.06,.09,.1);
+  assert.equal(form.length,13);
+  assert.equal(stampScale(form,1,.23,.1,0),form);
+  const dna = createDefaultDna({baseId:'carp', v:2, carpForm:form});
+  const snapshot: StudioKeepsakeSnapshot = {v:1,dna,studioBaseId:'carp',studioAccId:'nonla',
+    light:'golden',partColors:{},glaze:true,activeFinish:null};
+  assert.deepEqual(sanitizeKeepsakeSnapshot(snapshot)?.dna.carpForm,form);
+  assert.deepEqual(parseFigurineDna(serializeFigurineDna(dna)).carpForm,form);
+  assert.deepEqual(decodeStudioSharePayload(encodeStudioSharePayload(snapshot))?.dna.carpForm,form);
+  for (const bad of [[],[...form,form[1]],[[40,40,40,0]],[form[0],[999,5,7,50]],[form[0],['x',5,7,50]]]) {
+    assert.equal(readCarpForm(bad),undefined);
+    assert.equal(validateStrictDnaPayload({...dna,carpForm:bad}).ok,false);
+  }
+  assert.equal(validateStrictDnaPayload({...dna,v:1}).ok,false);
+  assert.equal(validateStrictDnaPayload({...dna,baseId:'lotus'}).ok,false);
+  assert.equal(parseFigurineDna({...dna,v:1}).carpForm,undefined);
+});
+
+test('carp: duplicate, off-body and nonfinite presses leave the same history entry', () => {
+  const form = stampScale([guidedTail(0,.16)],Math.PI,0,.12,.3);
+  assert.equal(stampScale(form,-Math.PI,0,.1,0),form);
+  assert.equal(stampScale(form,0,.75,.1,0),form);
+  assert.equal(stampScale(form,0,NaN,.1,0),form);
+});

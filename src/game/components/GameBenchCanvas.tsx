@@ -62,6 +62,7 @@ import {
   type DragPreview3D,
 } from '@/game/engine/tohe3d/ToHe3DScene';
 import type { ClayPartChannel, ClayPartColors } from '@/game/engine/tohe3d/clayMaterials';
+import { pullTail, stampScale, type CarpTool, type CarpForm } from '@/atelier/engine/carpForm';
 import type { ClayBrushTool, ClaySculptOp } from '@/game/engine/tohe3d/clayBrushEngine';
 import {
   computeTangentStrokeOffsets,
@@ -137,7 +138,9 @@ interface GameBenchCanvasProps {
   resetSimTick: number;
   mascotPicked?: boolean;
   sculptChallenge?: SculptChallengeState | null;
-  onSculptStroke?: (accuracy01: number) => void;
+  onSculptStroke?: (accuracy01: number, dx: number, dy: number) => void;
+  carpTool?: CarpTool;
+  onCarpEdit?: (form: CarpForm | null) => void;
   dragAcc?: AccDragState | null;
   onAccDrop?: (accId: PropId, snapped: boolean) => void;
   showSocketForAcc?: PropId | null;
@@ -193,6 +196,8 @@ export function GameBenchCanvas({
   mascotPicked = true,
   sculptChallenge = null,
   onSculptStroke,
+  carpTool = 'turn',
+  onCarpEdit,
   dragAcc = null,
   onAccDrop,
   showSocketForAcc = null,
@@ -222,6 +227,11 @@ export function GameBenchCanvas({
   const is3DActive = rendererState === 'active';
 
   const simRef = useRef<ClaySimState>(createClaySim(require3D ? dna.mix / 100 : 0));
+  const carpToolRef = useRef(carpTool);
+  const carpDrag = useRef<{
+    id: number; x: number; y: number; angle: number; side: -1 | 1;
+    start: CarpForm; pressure: number; tool: 'tail' | 'scale';
+  } | null>(null);
   const dnaRef = useRef<FigurineDNA>(dna);
   const phaseRef = useRef<CraftPhase>(phase);
   const dyeReadyRef = useRef<boolean>(dyeReady);
@@ -398,6 +408,7 @@ export function GameBenchCanvas({
           ptrRef.current.isOrbiting = false;
           ptrRef.current.isKneading = false;
           brushStrokeOpsRef.current = [];
+          carpDrag.current = null;
           hoverRef.current.over = false;
           if (overClay3DRef.current) {
             overClay3DRef.current = false;
@@ -748,7 +759,7 @@ export function GameBenchCanvas({
           v.yaw = spin.current.yaw;
           spin.current = null;
         }
-      } else if (!ptrRef.current.isOrbiting && !reducedMotion) {
+      } else if (!carpDrag.current && !ptrRef.current.isOrbiting && !reducedMotion) {
         v.yaw += v.yawVel * dt;
         v.yawVel *= Math.exp(-3.4 * dt);
         // Gentle elastic settle toward flattering 3/4 showcase when idle & near front
@@ -811,7 +822,8 @@ export function GameBenchCanvas({
             strokeDirY: hv.strokeDirY,
             isOrbiting: p.isOrbiting,
             reducedMotion: reducedMotion || travelling,
-            zoom: v.zoom,
+            carpEditing: carpToolRef.current !== 'turn',
+            zoom: v.zoom * (carpToolRef.current === 'scale' ? 1.25 : 1),
             partColors: partColorsRef.current,
             studioBaseId: studioBaseIdRef.current,
             studioAccId: studioAccIdRef.current,
@@ -982,6 +994,57 @@ export function GameBenchCanvas({
     return { x: e.clientX - r.left, y: e.clientY - r.top, w: r.width, h: r.height };
   };
 
+  // A captured gesture edits one leaf or embosses one scale. Preview vertices
+  // are transient. Commit a single history entry only on pointer release.
+  function cancelCarp() {
+    const drag = carpDrag.current;
+    if (!drag) return;
+    if (drag.tool === 'tail') studioRef.current?.previewCarpTail(drag.start[0]);
+    carpDrag.current = null;
+    wakeRef.current?.();
+  }
+
+  useEffect(() => {
+    cancelCarp();
+    carpToolRef.current = carpTool;
+    if (carpTool !== 'turn') {
+      spin.current = null;
+      viewRef.current.yawVel = 0;
+    }
+    wakeRef.current?.();
+  }, [carpTool, phase, rendererRetryTick, dna.carpForm]);
+
+  function updateCarp(e: React.PointerEvent<HTMLCanvasElement>, commit: boolean) {
+    const drag = carpDrag.current;
+    if (!drag || drag.id !== e.pointerId) return;
+    const {x,y,w,h} = toLocal(e);
+    const point = studioRef.current?.carpPoint(x/w,y/h,drag.tool === 'tail');
+    const dx = (point?.x ?? drag.x)-drag.x;
+    const dy = (point?.y ?? drag.y)-drag.y;
+    if (drag.tool === 'tail') {
+      const leaf = pullTail(drag.start[0],drag.side,dx,dy);
+      studioRef.current?.previewCarpTail(leaf);
+      if (commit) {
+        carpDrag.current = null;
+        if (leaf.some((n,i) => n !== drag.start[0][i])) {
+          onCarpEdit?.([leaf,...drag.start.slice(1)]);
+          sounds?.playGameSfx('sfx-clay-pop',.38);
+          triggerHaptic('carveTick');
+        } else onCarpEdit?.(null);
+      }
+    } else if (commit) {
+      carpDrag.current = null;
+      const form = stampScale(drag.start, drag.angle, drag.y,
+        .07+.055*drag.pressure+Math.abs(dx)*.3, dy/(Math.abs(dx)+.1)*Math.sign(dx));
+      onCarpEdit?.(form === drag.start ? null : form);
+      if (form !== drag.start) {
+        sounds?.playGameSfx('sfx-comb-carve',.52);
+        triggerHaptic('carveTick');
+      }
+    }
+    wakeRef.current?.();
+  }
+
   const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
     if (require3DRef.current && rendererStateRef.current !== 'active') return;
     if (e.pointerType === 'mouse' && e.button !== 0) return;
@@ -989,6 +1052,26 @@ export function GameBenchCanvas({
     sounds?.unlockAndStartBgm();
     const { x, y, w, h } = toLocal(e);
     const curPhase = phaseRef.current;
+
+    if (curPhase === 'style' && carpTool !== 'turn' && dna.carpForm && onCarpEdit) {
+      if (carpDrag.current || !e.isPrimary) return;
+      const point = studioRef.current?.carpPoint(x/w,y/h,carpTool === 'tail');
+      if (!point) return onCarpEdit(null);
+      const side = point.x < 0 ? -1 : 1;
+      if (carpTool === 'tail') {
+        const i = side === -1 ? 0 : 2;
+        const u = dna.carpForm[0][i]/100;
+        const v = dna.carpForm[0][i+1]/100;
+        const a = side*point.x-.048, b = -point.y-.44;
+        const t = Math.max(0,Math.min(1,(u*a+v*b)/(u*u+v*v)));
+        if (point.y > -.32 || Math.hypot(a-t*u,b-t*v) > .24) return onCarpEdit(null);
+      }
+      viewRef.current.yawVel = 0;
+      e.currentTarget.setPointerCapture(e.pointerId);
+      carpDrag.current = {id:e.pointerId, tool:carpTool, side, x:point.x, y:point.y,
+        angle:Math.atan2(point.x,point.z), pressure:e.pressure || .5, start:dna.carpForm};
+      return;
+    }
 
     activePointersRef.current.set(e.pointerId, { x, y });
     if (activePointersRef.current.size === 2 && (curPhase === 'style' || curPhase === 'serve')) {
@@ -1110,6 +1193,7 @@ export function GameBenchCanvas({
     if (require3DRef.current && rendererStateRef.current !== 'active') return;
     const { x, y, w, h } = toLocal(e);
 
+    if (carpDrag.current) return updateCarp(e,false);
     if (activePointersRef.current.has(e.pointerId)) {
       activePointersRef.current.set(e.pointerId, { x, y });
       if (activePointersRef.current.size >= 2 && (phaseRef.current === 'style' || phaseRef.current === 'serve')) {
@@ -1166,10 +1250,16 @@ export function GameBenchCanvas({
 
       // Scale drag stamp strength by pointer travel so high-refresh screens do not over-carve
       const moveDist = Math.hypot(dx, dy);
-      const dragStrength = Math.min(0.45, (moveDist / Math.max(1, rad)) * 0.95);
-      if (dragStrength > 0.008) {
-        studioRef.current?.stampDoughImpression(ndcX, ndcY, dragStrength*contact.force,
-          contact.radius, dx/moveDist, dy/moveDist);
+      // Integrate by travelled distance, including small high-rate pen events.
+      // Interpolate coarse touch events to avoid a dotted trail on slow devices.
+      if (moveDist > 0) {
+        const count = Math.min(6, Math.ceil(moveDist / Math.max(6,rad*.17)));
+        const strength = Math.min(.45,moveDist / Math.max(1,rad) * .95)/count;
+        for (let j=0; j<count; j++) {
+          const t = 1-(j+.5)/count;
+          studioRef.current?.stampDoughImpression(ndcX-2*dx*t/w, ndcY+2*dy*t/h,
+            strength*contact.force, contact.radius, dx/moveDist, dy/moveDist);
+        }
       }
 
       // The review uses foldGain's unit-circle endpoints. Keep the existing
@@ -1294,6 +1384,7 @@ export function GameBenchCanvas({
   };
 
   const handlePointerUp = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (carpDrag.current) return updateCarp(e,true);
     activePointersRef.current.delete(e.pointerId);
     if (activePointersRef.current.size < 2) {
       pinchStartDistRef.current = 0;
@@ -1339,9 +1430,10 @@ export function GameBenchCanvas({
         // well as coverage, otherwise a stationary tap can finish that step.
         if (manualOnly) {
           const guided = sd.ready;
-          onSculptStroke?.(guided ? score.accuracy : 0);
-        } else if (score.complete) onSculptStroke?.(score.accuracy);
-        else if (pathLen > 24) onSculptStroke?.(0);
+          const size = Math.max(1, Math.min(w*.84,h*.88));
+          onSculptStroke?.(guided ? score.accuracy : 0, (x-samples[0].x)/size, (y-samples[0].y)/size);
+        } else if (score.complete) onSculptStroke?.(score.accuracy,0,0);
+        else if (pathLen > 24) onSculptStroke?.(0,0,0);
       }
       wakeRef.current?.();
       return;
@@ -1449,6 +1541,7 @@ export function GameBenchCanvas({
 
   /** Dedicated cancel path: never commits grooves, sculpt strokes or flicks. */
   const handlePointerCancel = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (carpDrag.current?.id === e.pointerId) return cancelCarp();
     activePointersRef.current.delete(e.pointerId);
     if (activePointersRef.current.size < 2) {
       pinchStartDistRef.current = 0;
@@ -1559,6 +1652,7 @@ export function GameBenchCanvas({
         onWheel={handleWheel}
         onLostPointerCapture={(e) => {
           activePointersRef.current.delete(e.pointerId);
+          if (carpDrag.current?.id === e.pointerId) cancelCarp();
           if (ptrRef.current.active && ptrRef.current.id === e.pointerId) handlePointerCancel(e);
         }}
         data-testid="bench-canvas"
@@ -1580,7 +1674,7 @@ export function GameBenchCanvas({
       )}
 
       {/* Interactive 360° Spin pill in Style & Serve phases */}
-      {is3DActive && (phase === 'style' || phase === 'serve') && (
+      {is3DActive && carpTool === 'turn' && (phase === 'style' || phase === 'serve') && (
         <button
           type="button"
           onClick={handleSpin360}

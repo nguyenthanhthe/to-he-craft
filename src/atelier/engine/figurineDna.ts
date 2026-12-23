@@ -1,3 +1,4 @@
+import { readCarpForm, type CarpForm } from './carpForm';
 /**
  * Versioned compact FigurineDNA (v: 1) contract, Zod validation, safe parsing & deterministic PRNG.
  * Strictly enum-only + quantized [0..255] bamboo-comb strokes + uint32 seed; <= 400 UTF-8 bytes.
@@ -82,6 +83,7 @@ export interface FigurineDNA {
   grooves: GrooveStroke[];
   /** Optional quantized 3D clay brush sculpting ops (DNA v2). */
   ops?: ClaySculptOp[];
+  carpForm?: CarpForm;
   lang: AtelierLangId;
   tier: PolitenessTier;
   seed: number;
@@ -114,7 +116,7 @@ const DNA_V1_KEYS = new Set([
   'seed',
 ]);
 
-const DNA_V2_KEYS = new Set([...DNA_V1_KEYS, 'ops']);
+const DNA_V2_KEYS = new Set([...DNA_V1_KEYS, 'ops', 'carpForm']);
 
 function isIntInRange(value: unknown, min: number, max: number): value is number {
   return typeof value === 'number' && Number.isInteger(value) && value >= min && value <= max;
@@ -187,6 +189,11 @@ function parseStrictFigurineDnaCandidate(raw: unknown): FigurineDNA | null {
     tier: obj.tier as PolitenessTier,
     seed: obj.seed,
   };
+  if (obj.carpForm !== undefined) {
+    const form = readCarpForm(obj.carpForm);
+    if (version !== 2 || obj.baseId !== 'carp' || !form) return null;
+    base.carpForm = form;
+  }
   if (version === 2 && ops) {
     base.ops = ops;
   }
@@ -334,6 +341,7 @@ export function parseFigurineDna(raw: unknown): FigurineDNA {
     }
   }
 
+  const carpForm = isV2 && obj.baseId === 'carp' ? readCarpForm(obj.carpForm) : undefined;
   const cleanOps = isV2 ? sanitizeClaySculptOps(obj.ops, MAX_SCULPT_OPS) : [];
 
   const result: FigurineDNA = {
@@ -346,6 +354,7 @@ export function parseFigurineDna(raw: unknown): FigurineDNA {
     faceId: pickEnum(obj.faceId, FACE_IDS, 'smile'),
     accId: pickEnum(obj.accId, ACCESSORY_IDS, 'none'),
     grooves: cleanGrooves,
+    ...(carpForm ? { carpForm } : {}),
     ...(isV2 && cleanOps.length > 0 ? { ops: cleanOps } : {}),
     lang: pickEnum(obj.lang, ATELIER_LANG_IDS, 'en'),
     tier: pickEnum(obj.tier, POLITENESS_TIERS, 'friendly'),

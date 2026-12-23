@@ -1,7 +1,8 @@
 'use client';
 
 import { useRef, useState } from 'react';
-import { ArrowLeft, Camera, Check } from 'lucide-react';
+import { guidedTail, SCALE_LIMIT, type CarpForm, type CarpTool } from '@/atelier/engine/carpForm';
+import { ArrowLeft, Camera, Check, Undo2, Rotate3D, Waves, MoveDiagonal2 } from 'lucide-react';
 import { createDefaultDna } from '@/atelier/engine/figurineDna';
 import { FOLK_PIGMENTS, getPigmentMeta, type PigmentId } from '@/atelier/engine/pigmentRecipes';
 import { GameBenchCanvas } from '@/game/components/GameBenchCanvas';
@@ -36,6 +37,12 @@ export default function CarpDemo({ lang, onLangChange, onBack, fair }: {
   const [reset, setReset] = useState(0);
   const [sculpt, setSculpt] = useState(() => createSculptChallenge('carp'));
   const [missed, setMissed] = useState(false);
+  const [history, setHistory] = useState<CarpForm[]>([]);
+  const [tool, setTool] = useState<CarpTool>('tail');
+  const [hint, setHint] = useState(false);
+  const [squash, setSquash] = useState(0);
+  const form = history.at(-1);
+  const scales = form ? form.length-1 : 0;
   const [hat, setHat] = useState(false);
   const [shaping, setShaping] = useState(false);
   const [renderer, setRenderer] = useState<BenchRendererState>('initializing');
@@ -45,9 +52,10 @@ export default function CarpDemo({ lang, onLangChange, onBack, fair }: {
   const phase = sculpt.completed ? 'style' : shaping ? 'sculpt' : 'dye';
   const step = hat ? 4 : sculpt.completed ? 3 : shaping ? 2 : color ? 1 : 0;
   const titles = vi
-    ? ['Chọn màu bột', 'Nhào bột', 'Vuốt hình cá', 'Đội nón cho cá', 'Quà hội làng']
-    : ['Choose a dough colour', 'Knead the dough', 'Shape the carp', 'Add a conical hat', 'A gift from the fair'];
-  const dna = { ...base, lang, p1: color ?? 'rice' as const, p2: color ?? 'rice' as const,
+    ? ['Chọn màu bột', 'Nhào bột', 'Vuốt hình cá', 'Nặn nét riêng', 'Quà hội làng']
+    : ['Choose a dough colour', 'Knead the dough', 'Shape the carp', 'Make it yours', 'A gift from the fair'];
+  const dna = { ...base, lang, squash,
+    ...(form ? {v: 2 as const, carpForm: form} : {}), p1: color ?? 'rice' as const, p2: color ?? 'rice' as const,
     mix: shaping ? 100 : mix, accId: hat ? 'nonla' as const : 'none' as const };
 
   function trackContact(event: React.PointerEvent<HTMLDivElement>) {
@@ -66,15 +74,31 @@ export default function CarpDemo({ lang, onLangChange, onBack, fair }: {
     playGameSfx('sfx-clay-pop', .4);
   }
 
-  function stroke(accuracy: number) {
+  function stroke(accuracy: number, dx: number, dy: number) {
     const result = recordSculptStroke(sculpt, accuracy);
     setMissed(!result.stepJustCompleted);
     if (!result.stepJustCompleted) return;
+    if (!sculpt.stepIndex) setHistory([[guidedTail(dx,dy)]]);
+    else setSquash(Math.round(Math.max(-16,Math.min(16,(.31-dy)*115))));
     setSculpt(result.next);
     playGameSfx(result.finishedNow ? 'sfx-sculpt-pop' : 'sfx-clay-pop', .42);
   }
 
+  function editCarp(next: CarpForm | null) {
+    setHint(!next);
+    // Keep the guided baseline and the last 24 changes, one undo per release.
+    if (next) setHistory(prev => [prev[0],...prev.slice(1).slice(-23),next]);
+  }
+
   function undoStroke() {
+    setHint(false);
+    if (history.length > 1) {
+      setHistory(prev => prev.slice(0,-1));
+      playGameSfx('sfx-bamboo-tap', .3);
+      return;
+    }
+    if (!sculpt.completed) setHistory([]);
+    setSquash(0);
     const start = createSculptChallenge('carp');
     setSculpt(sculpt.completed ? recordSculptStroke(start, sculpt.accuracies[0]).next : start);
     setMissed(false);
@@ -95,7 +119,7 @@ export default function CarpDemo({ lang, onLangChange, onBack, fair }: {
   }
 
   return (
-    <section className="stitch-bench carp-demo" data-step={step}>
+    <section className="stitch-bench carp-demo" data-step={step} data-tool={step === 3 ? tool : undefined}>
       <header>
         <button className="stitch-back" onClick={onBack} aria-label={fair ? (vi ? 'Về đầu lượt' : 'Back to start') : vi ? 'Về làng' : 'Back to village'}><ArrowLeft /></button>
         <h1 aria-live="polite">{fair === 'join' ? titles[step] : vi ? 'Cá chép' : 'The carp'}</h1>
@@ -126,6 +150,7 @@ export default function CarpDemo({ lang, onLangChange, onBack, fair }: {
           <GameBenchCanvas sounds={sounds} normalizedFolds manualOnly require3D phase={phase}
             dyeReady={!!color} dna={dna} studioBaseId="carp" studioAccId={dna.accId}
             lang={lang} timeOfDay={hat ? 'golden' : 'morning'} glaze={hat} combActive={false}
+            carpTool={step === 3 ? tool : 'turn'} onCarpEdit={editCarp}
             sculptChallenge={sculpt} onSculptStroke={stroke} celebrationTick={0}
             resetSimTick={reset} onMixChange={setMix} onAddGroove={noop}
             onRegisterSnapshot={fn => { capture.current = fn; }}
@@ -136,7 +161,7 @@ export default function CarpDemo({ lang, onLangChange, onBack, fair }: {
             <div className="carp-steps" aria-hidden="true">{titles.map((t,i) => <i key={t} data-lit={i <= step} />)}</div>
             {fair !== 'join' && <h2>{step + 1}/5 · {titles[step]}</h2>}
             {fair === 'stage' && <strong className="craft-term">{[
-              'Bột gạo · Rice dough', 'Vê tròn · Roll', 'Miết · Smooth', 'Nón lá · Conical hat', 'Trao tặng · Give'
+              'Bột gạo · Rice dough', 'Vê tròn · Roll', 'Miết · Smooth', 'Khắc vảy · Carve scales', 'Trao tặng · Give'
             ][step]}</strong>}
           </div>
           {phase === 'dye' && <>
@@ -166,27 +191,46 @@ export default function CarpDemo({ lang, onLangChange, onBack, fair }: {
               ? (sculpt.stepIndex ? 'Vuốt từ đầu cá xuống lưng' : 'Kéo đuôi cá xuống dưới') + ', từ vòng tròn đến mũi tên. Thả tay khi thấy dấu tích xanh.'
               : (sculpt.stepIndex ? 'Shape the back' : 'Pull the tail down') + ' by dragging from the circle to the arrow. Release at the green check.'}
           </p>}
-          {shaping && !hat && sculpt.stepIndex > 0 && <button className="carp-undo" onClick={undoStroke}>
+          {step === 2 && sculpt.stepIndex > 0 && <button className="carp-undo" onClick={undoStroke}>
             {vi ? 'Nặn lại nét vừa rồi' : 'Redo last stroke'}
           </button>}
           {step === 3 && <>
-            <p>{vi ? 'Kéo để ngắm cá từ mọi phía. Chiếc nón lá nhỏ đang chờ bạn.' : 'Drag to turn your carp. A tiny palm-leaf hat awaits.'}</p>
+            <div className="carp-toolbox" role="group" aria-label={vi ? 'Dụng cụ nặn' : 'Shaping tools'}>
+              {(['tail','scale','turn'] as const).map(id => {
+                const Icon = { tail: MoveDiagonal2, scale: Waves, turn: Rotate3D }[id];
+                const label = vi ? {tail:'Kéo đuôi',scale:'Khắc vảy',turn:'Xoay'} : {tail:'Tail',scale:'Scales',turn:'Turn'};
+                return <button key={id} data-carp-tool={id} aria-pressed={tool === id}
+                  onClick={() => { setTool(id); setHint(false); }}><Icon size={20} aria-hidden/>{label[id]}</button>;
+              })}
+              <button className="carp-undo" onClick={undoStroke}>
+                <Undo2 size={20} aria-hidden/>{vi ? 'Lùi nét' : 'Undo'}
+              </button>
+            </div>
+            <p role="status" data-missed={hint}>
+              {tool === 'tail' ? hint
+                ? (vi ? 'Kéo từ chóp đuôi. Xoay cá về phía trước nếu cần.' : 'Drag a tail tip. Turn the carp to face you if needed.')
+                : (vi ? 'Kéo riêng mỗi bên đuôi, rồi chọn Khắc vảy.' : 'Stretch either tail tip, then choose Scales.')
+              : tool === 'scale' ? <>
+                <b>{scales}/{SCALE_LIMIT} · </b>
+                {scales === SCALE_LIMIT ? (vi ? 'Lùi một nét để khắc lại.' : 'Undo to replace a scale.')
+                  : hint ? (vi ? 'Chọn chỗ trống trên bụng hoặc sườn cá.' : 'Choose a bare spot on the belly or flank.')
+                  : (vi ? 'Chạm bụng cá hoặc miết ngang để khắc vảy rộng.' : 'Tap the belly or drag across it for a wider scale.')}
+              </> : (vi ? 'Kéo để xem hai mặt. Chọn Khắc vảy để làm tiếp.' : 'Drag to inspect both sides. Select Scales to keep carving.')}
+            </p>
             <button className="stitch-action" onClick={() => { setHat(true); playGameSfx('sfx-glaze', .5, 900); }}>
               {vi ? 'Gắn nón lá' : 'Attach the hat'}
             </button>
           </>}
-          {!hat && <figure className="carp-study">
+          {step < 3 && <figure className="carp-study">
             <CarpModel/>
             <figcaption>{vi ? [
               'Chọn áo mới cho cá ngày hội.',
               'Vê tròn trong lòng bàn tay, cho bột đều màu.',
               sculpt.stepIndex ? 'Miết nhẹ cho lưng cá cong mềm.' : 'Kéo một ít bột làm đuôi cá.',
-              '“Để cá khỏi nắng, bà ạ.”',
             ][step] : [
               'Choose a festival colour for your carp.',
               'Roll the dough until the colour is even.',
               sculpt.stepIndex ? 'Smooth the curve of the back.' : 'Pull a pinch of dough into a tail.',
-              '“To keep the sun off, Grandma.”',
             ][step]}</figcaption>
           </figure>}
           {hat && <>
