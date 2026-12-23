@@ -13,6 +13,7 @@ import {
   playGameSfx, startTactileDrag, stopTactileDrag, unlockAndStartBgm, updateTactileDrag,
 } from '@/game/audio/soundEngine';
 import { STUDIO_COPY, type StudioLang } from './copy';
+import { CarpPrint } from './CarpPrint';
 import { CarpGift } from './CarpGift';
 import { StudioAudioToggle } from './StudioAudioToggle';
 import { StudioLangToggle } from './StudioLangToggle';
@@ -149,6 +150,20 @@ export default function CarpDemo({ lang, onLangChange, onBack }: {
               {vi ? 'Gắn nón lá' : 'Attach the hat'}
             </button>
           </>}
+          {!hat && <figure className="carp-study">
+            <CarpPrint pigment={color ? getPigmentMeta(color).hex : undefined}/>
+            <figcaption>{vi ? [
+              'Chọn áo mới cho cá ngày hội.',
+              'Vê tròn trong lòng bàn tay, cho bột đều màu.',
+              sculpt.stepIndex ? 'Miết nhẹ cho lưng cá cong mềm.' : 'Kéo một ít bột làm đuôi cá.',
+              '“Để cá khỏi nắng, bà ạ.”',
+            ][step] : [
+              'Choose a festival colour for your carp.',
+              'Roll the dough until the colour is even.',
+              sculpt.stepIndex ? 'Smooth the curve of the back.' : 'Pull a pinch of dough into a tail.',
+              '“To keep the sun off, Grandma.”',
+            ][step]}</figcaption>
+          </figure>}
           {hat && <>
             <blockquote>{vi
               ? 'Ở hội làng, bà vê một viên bột gạo, vuốt ra chiếc đuôi rồi đặt cá lên que tre. Cháu ngắt một nhúm bột, ép mỏng thành chiếc nón. “Để cá khỏi nắng, bà ạ.” Trên đường về, bóng hai bà cháu và chú cá nhỏ cùng bơi trên mặt đê.'

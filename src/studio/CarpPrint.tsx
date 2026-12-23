@@ -1,5 +1,5 @@
 /** Layered paper cutout shared by the invitation and the last film shot. */
-export function CarpPrint() {
+export function CarpPrint({ pigment }: { pigment?: string }) {
   return (
     <svg className="carp-print" viewBox="0 0 360 220" fill="none" aria-hidden="true">
       <g stroke="#79361c" strokeWidth="2.5" strokeLinejoin="round" strokeLinecap="round">
@@ -16,12 +16,12 @@ export function CarpPrint() {
             <path stroke="#ffbf49" d="M53 101q33 5 50 26m-45 34q33-5 45-29"/>
           </g>
           <path fill="#e45422" d="M118 101q19-51 77-25l-1 29m-64 39q4 40 56 31l-4-29"/>
-          <path fill="#f58426" d="M97 129Q151 56 222 86q34 13 36 43-40 69-161 0Z"/>
+          <path fill={pigment ?? "#f58426"} d="M97 129Q151 56 222 86q34 13 36 43-40 69-161 0Z"/>
           <path fill="#ffcc62" stroke="none" d="M108 133q82 34 141-1-42 54-141 1"/>
           {[0,1,2].map(row => Array.from({length: row === 1 ? 5 : 4}, (_, i) =>
             <path key={i} transform={`translate(${124 + i*16 + (row===1?-8:0)} ${110 + row*13})`}
               d="M0 0q11 7 0 14" stroke="#b3391a" fill="#ffb539"/>))}
-          <path fill="#df3d20" d="M202 82q-36 35-5 73 40 0 62-27-7-42-57-46Z"/>
+          <path fill={pigment ?? "#df3d20"} d="M202 82q-36 35-5 73 40 0 62-27-7-42-57-46Z"/>
           <path fill="#f55625" d="M190 132q-12-15-44 13 24 18 44-13Z"/>
           <circle cx="224" cy="112" r="13" fill="#fff4cc"/>
           <circle cx="227" cy="112" r="8" fill="#331d1b"/>
