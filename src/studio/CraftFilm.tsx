@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
+import { CarpPrint } from './CarpPrint';
 import { isMusicRequested, playGameSfx, unlockAndStartBgm } from '@/game/audio/soundEngine';
 
 const noopSubscribe = () => () => {};
@@ -16,7 +17,7 @@ export const CRAFT_FILM_SHOTS = [
   { file: 'trays', ms: 1650, from: 2.35, to: 2.8, focus: '96% 84%' },
   { file: 'artisan', ms: 1650, from: 2.32, to: 2.06, focus: '53% 19%' },
   { file: 'artisan', ms: 1600, from: 2.7, to: 3.12, focus: '60% 54%' },
-  { file: 'artisan', ms: 4400, from: 1.48, to: 1, focus: '56% 56%' },
+  { file: 'artisan', ms: 5800, from: 1.48, to: 1, focus: '56% 56%' },
 ] as const;
 
 // Track the light in painting coordinates so the camera and glints move together.
@@ -45,6 +46,36 @@ const finale = CRAFT_FILM_SHOTS.length - 1;
 
 function src(index: number) {
   return `/art/stitch-${CRAFT_FILM_SHOTS[index].file}.avif`;
+}
+
+const story = [
+  ['Ngày hội, tôi theo bà ra đình.', 'Grandma took me to the village fair.'],
+  ['Bà vê bột gạo trong lòng tay.', 'She rolled rice dough in her palm.'],
+  ['Một cái đuôi, hai chiếc vây…', 'A tail, two fins…'],
+  ['Tôi nặn thêm chiếc nón cho cá.', 'I made a little hat for the carp.'],
+];
+
+function RiverLight({ reduced }: { reduced: boolean }) {
+  return (
+    <motion.div className="river-light" aria-hidden="true"
+      initial={{ opacity: 0 }} animate={{ opacity: 1 }}
+      transition={{ delay: 2.12, duration: reduced ? 0 : .74 }}>
+      <svg viewBox="0 0 1000 260" preserveAspectRatio="none" className="river-waves">
+        {Array.from({length: 9}, (_, i) => (
+          <motion.path key={i} fill="none" stroke="#ffe5a6" strokeWidth={1.4}
+            opacity={.68-i*.065} d={`M-300 ${30+i*21} q75 -32 150 0 ${'t150 0 '.repeat(9)}`}
+            initial={{ x: 0 }} animate={{ x: reduced ? 0 : i%2 ? 140 : -140 }}
+            transition={{ delay: 2.1, duration: 4, ease: 'easeOut' }}/>
+        ))}
+      </svg>
+      <motion.div className="river-gift"
+        initial={reduced ? false : { y: 72, rotate: -12, scale: .44 }}
+        animate={{ y: 0, rotate: 0, scale: 1 }}
+        transition={{ delay: 2.1, duration: 1.36, ease: [.17,.78,.24,1] }}>
+        <CarpPrint />
+      </motion.div>
+    </motion.div>
+  );
 }
 
 export function CraftFilm({
@@ -124,6 +155,7 @@ export function CraftFilm({
   }, [active]);
 
   const currentIndex = Math.max(0, active);
+  const line = story[Math.floor(currentIndex / 2)][lang === 'vi' ? 0 : 1];
   const nextIndex = active + 1;
   const firstLayer = reduced ? currentIndex : Math.max(0, currentIndex - 1);
   const nextShot = CRAFT_FILM_SHOTS[nextIndex];
@@ -163,6 +195,7 @@ export function CraftFilm({
                   fetchPriority={index === 0 ? 'high' : 'auto'}
                   onError={finishOnce}
                 />
+                {index === 0 && !reduced && <span className="dawn-shafts" />}
                 {!reduced && glints[index] && <LightTrail points={glints[index]} />}
                 {index === finale && (
                   <svg className="village-light" viewBox="-200 -200 400 400">
@@ -205,6 +238,23 @@ export function CraftFilm({
         })}
       </AnimatePresence>
 
+      <div className="film-vignette" aria-hidden="true" />
+      {!reduced && <div className="film-grains" aria-hidden="true">
+        {Array.from({length: 16}, (_, i) => <i key={i} style={{
+          left: (i * 37 % 100) + '%', top: (i * 17 % 95) + '%',
+          animationDuration: 3 + i % 5 + 's', animationDelay: -i*.73 + 's',
+        }} />)}
+      </div>}
+      {active === finale && <RiverLight reduced={reduced} />}
+      {(lang === 'vi' || lang === 'en') && (
+        <motion.span key={line} className="film-line" aria-live="polite"
+          initial={{ opacity: 0, y: reduced ? 0 : 10 }}
+          animate={{ opacity: active === finale ? 0 : 1, y: 0 }}
+          transition={{ delay: active === finale ? 1.85 : .12, duration: reduced ? 0 : .36 }}>
+          {line}
+        </motion.span>
+      )}
+
       {/* Hidden pre-decode node for the upcoming shot so cuts never flash blank */}
       {nextShot && active >= 0 && (
         <span
@@ -229,7 +279,7 @@ export function CraftFilm({
         <motion.span className="film-invitation" aria-hidden="true"
           initial={{ opacity: reduced ? 1 : 0 }}
           animate={{ opacity: 1 }}
-          transition={{ delay: reduced ? 0 : 2.55, duration: reduced ? 0 : .4 }}>
+          transition={{ delay: 2.76, duration: reduced ? 0 : .4 }}>
           {lang === 'vi' ? 'Bạn sẽ nặn tò he tặng ai?' : 'Who will you make a tò he for?'}
         </motion.span>
       )}
