@@ -189,7 +189,7 @@ test('stitch delivery: offline decoded fidelity and byte budgets hold', async ()
   assert.ok(derivativeBytes.all < sourceBytes.all);
 });
 
-test('stitch delivery: CraftFilm animates four Stitch paintings across five shots with Motion and no WebGL', async () => {
+test('stitch delivery: CraftFilm animates four Stitch paintings across eight shots with Motion and no WebGL', async () => {
   const source = fs.readFileSync(path.join(repoRoot, 'src', 'studio', 'CraftFilm.tsx'), 'utf8');
   for (const frame of ['village', 'trays', 'hands', 'artisan']) {
     assert.ok(source.includes(`file: '${frame}'`));
@@ -199,7 +199,7 @@ test('stitch delivery: CraftFilm animates four Stitch paintings across five shot
     assert.equal(meta.height, 768);
     assert.ok(fs.statSync(file).size < 200000);
   }
-  assert.equal(source.match(/file: 'artisan'/g)?.length, 2);
+  assert.equal(source.match(/file: 'artisan'/g)?.length, 4);
   assert.ok(source.includes('image.decode()'));
   assert.ok(source.includes('toheSpiritGrad'), 'CraftFilm must render the swirling golden light stream');
   assert.ok(source.includes('toheLifeHalo'), 'CraftFilm must render the breath-of-life bloom halo');

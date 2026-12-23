@@ -105,10 +105,10 @@ async def run(page, mobile, gate):
         print(tag,n,info,errors,flush=True)
         (out/f'{tag}-{n}.json').write_text(json.dumps(dict(info, errors=errors),indent=2))
         assert info['peak'] > .0001 if n else info['peak'] == 0
-        assert [x[0] for x in info['shots']]==[1,2,3,4,5]
-        assert info['fades']==[2,3,4,5] and not info['blank']
+        assert [x[0] for x in info['shots']]==[1,2,3,4,5,6,7,8]
+        assert info['fades']==[2,3,4,5,6,7,8] and not info['blank']
         assert min(info[k] for k in ['glow','path','spark'])>.65 and info['travel']>90
-        assert 13000<info['ms']<18500 and not errors
+        assert 16500<info['ms']<21000 and not errors
     await press('.village-replay')
     await press('.stitch-film-hud')
     await page.wait_for_selector('.stitch-modes')

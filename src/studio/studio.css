@@ -62,7 +62,26 @@
   .film-painting { width: min(137dvh, 278vw); }
   .stitch-frame[data-shot="1"] .film-painting { left: 75%; }
   .stitch-frame[data-shot="2"] .film-painting { left: 69%; width: 151vw; }
-  .stitch-frame[data-shot="5"] .film-painting { left: 38%; }
+  .stitch-frame[data-shot="5"] .film-painting { left: 15%; }
+  .stitch-frame[data-shot="6"] .film-painting { left: 42%; }
+  .stitch-frame[data-shot="7"] .film-painting,
+  .stitch-frame[data-shot="8"] .film-painting { left: 34%; }
+}
+.film-spark {
+  position: absolute;
+  width: 3.8%;
+  aspect-ratio: 1;
+  translate: -50% -50%;
+  border-radius: 50%;
+  background: radial-gradient(circle, #fff 3%, #fff6ae 10%, #ffbb41a8 28%, transparent 70%);
+  mix-blend-mode: screen;
+}
+.film-spark::after {
+  content: "";
+  position: absolute;
+  inset: 48% -52%;
+  background: linear-gradient(90deg, transparent, #fffbd1, transparent);
+  transform: rotate(-18deg);
 }
 .village-light {
   position: absolute;
@@ -178,6 +197,22 @@
   color: #fff2cc;
 }
 
+/* Keep the rack of figures visible to the left of the menu. */
+@media (min-width: 960px) and (min-aspect-ratio: 4/3) {
+  .stitch-modes { width: min(42vw, 26rem); margin-left: 33vw; }
+}
+@media (max-height: 750px) {
+  .stitch-studio[data-scene="modes"] { padding-block: 4.6rem 1rem; }
+  .stitch-modes .village-sign { padding: .6rem 1rem; }
+  .stitch-modes h1 { font-size: clamp(2rem, 7vh, 3.4rem); }
+  .stitch-modes .stitch-tagline { margin: .7rem auto .85rem; }
+  .stitch-modes .stitch-choices button { padding: .55rem .8rem; }
+  .stitch-modes .stitch-choices { gap: .65rem; }
+  .stitch-studio .stitch-modes :is(.village-replay, .stitch-orders, .visit-booth) {
+    margin-top: .75rem; padding-inline: .65rem;
+  }
+}
+
 .stitch-modes-top {
   position: absolute;
   inset-block-start: max(1rem, env(safe-area-inset-top));
@@ -197,7 +232,7 @@
   border: 1px solid #ae7f48;
   border-radius: .65rem;
   box-shadow: 0 3px #211009, 0 6px 14px #27150955;
-  min-height: 40px;
+  min-height: 44px;
   padding: .5rem .85rem;
   display: inline-flex;
   align-items: center;
@@ -289,6 +324,7 @@
 .stitch-choices svg:last-child { margin-inline: auto 0; width: 20px; }
 .stitch-choices span { min-width: 0; overflow-wrap: anywhere; font-size: 1.38rem; }
 .stitch-choices small {
+  text-wrap: pretty;
   margin-top: .16rem;
   display: block;
   font: 500 .82rem/1.45 var(--font-sans), sans-serif;
@@ -1263,33 +1299,18 @@
   --red: #b91c1c;
   --ink: #451a12;
   --cream: #fff5f0;
-  background:
-    repeating-linear-gradient(53deg, #b91c1c08 0 1px, transparent 1px 4px),
-    radial-gradient(ellipse at 50% 30%, #fff6f2 10%, #fde7df 68%, #f4c8b8);
-  box-shadow: inset 0 0 0 6px var(--red), inset 0 0 0 8px #eab308,
-    inset 0 0 0 12px var(--red), inset 0 0 0 13px #92400e;
 }
 
 .stitch-studio[data-festival="trungthu"] {
   --red: #b45309;
   --ink: #2a1f16;
   --cream: #fdf7e7;
-  background:
-    repeating-linear-gradient(53deg, #fbbf2409 0 1px, transparent 1px 4px),
-    radial-gradient(ellipse at 50% 25%, #fff3d1 8%, #edd8a8 65%, #c5a676);
-  box-shadow: inset 0 0 0 6px #1e293b, inset 0 0 0 8px #f59e0b,
-    inset 0 0 0 12px #1e293b, inset 0 0 0 13px #b45309;
 }
 
 .stitch-studio[data-festival="village"] {
   --red: #166534;
   --ink: #1e3322;
   --cream: #f7fbf3;
-  background:
-    repeating-linear-gradient(53deg, #16653408 0 1px, transparent 1px 4px),
-    radial-gradient(ellipse at 50% 35%, #f9fdf6 10%, #e8f2e4 68%, #cde0c4);
-  box-shadow: inset 0 0 0 6px var(--red), inset 0 0 0 8px #c58b2b,
-    inset 0 0 0 12px var(--red), inset 0 0 0 13px #713f12;
 }
 
 .stitch-codex-heading {

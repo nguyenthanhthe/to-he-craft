@@ -172,7 +172,7 @@ def run_viewport_qa(page: Page, url: str, vp_name: str, errors: list[str]) -> No
     # Automatic Stitch opening, including the shelf detail and wide finale.
     page.goto(url, wait_until="domcontentloaded")
     page.wait_for_selector(".stitch-film", timeout=10_000)
-    for index, name in enumerate(("village", "artisan", "trays", "hands", "artisan"), 1):
+    for index, name in enumerate(("village", "artisan", "trays", "hands", "trays", "artisan", "artisan", "artisan"), 1):
         frame = f'.stitch-frame:not(.stitch-frame-staged)[data-shot="{index}"] img'
         page.wait_for_function(
             """([selector, name]) => {
@@ -181,10 +181,10 @@ def run_viewport_qa(page: Page, url: str, vp_name: str, errors: list[str]) -> No
               const r = image.closest(".stitch-frame").getBoundingClientRect();
               return r.left <= 1 && r.top <= 1 && r.right >= innerWidth - 1 && r.bottom >= innerHeight - 1;
             }""", arg=[frame, name], timeout=6000)
-        if index == 5:
+        if index == 8:
             page.wait_for_selector(".village-light #toheLifeHalo", state="attached", timeout=1000)
             check_common_invariants(page, f"{vp_name}:intro", errors)
-        page.wait_for_timeout(1450 if index == 5 else 560)
+        page.wait_for_timeout(1450 if index == 8 else 560)
         page.screenshot(path=str(SCREENSHOT_DIR / f"qa-frame-{index}-{vp_name}.png"))
 
 
@@ -352,7 +352,7 @@ def main() -> int:
         return 1
 
     print("WEB UI QA GATE PASSED (DESIGN.md locked, desktop 1440x900 & mobile 390x844)")
-    print(f"Screenshots written to {SCREENSHOT_DIR}/qa-{{frame-1..4,modes,order-modal,studio,shop,codex}}-{{desktop,mobile}}.png")
+    print(f"Screenshots written to {SCREENSHOT_DIR}/qa-{{frame-1..8,modes,order-modal,studio,shop,codex}}-{{desktop,mobile}}.png")
     return 0
 
 

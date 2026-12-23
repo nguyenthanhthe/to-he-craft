@@ -27,17 +27,20 @@ Bản thử `OpeningFilm.tsx`, `soulShot.ts` và `villageFilm.ts` được giữ
 
 | Thời gian dự kiến | Cảnh |
 | --- | --- |
-| 0–2,45 giây | Toàn cảnh làng và hồ sen |
-| 2,45–4,60 giây | Cận cảnh kệ tò he trong gian hàng |
-| 4,60–6,90 giây | Mẹt bột nhiều màu |
-| 6,90–9,40 giây | Đôi tay vê bột |
-| 9,40–14,20 giây | Lùi dần từ món tò he ra toàn cảnh nghệ nhân, vệt sáng và lời mời |
+| 0–2,10 giây | Tiến từ hồ sen vào cổng làng |
+| 2,10–3,75 giây | Lùi khỏi kệ tò he |
+| 3,75–5,45 giây | Nhìn chếch xuống mẹt bột |
+| 5,45–7,40 giây | Cận tay vê bột đỏ, đốm sáng đầu tiên |
+| 7,40–9,05 giây | Bám theo ánh sáng đến con giống bên mép mẹt |
+| 9,05–10,70 giây | Ánh sáng hắt lên mắt nghệ nhân |
+| 10,70–12,30 giây | Đặc tả món tò he trên tay |
+| 12,30–16,70 giây | Lùi ra toàn gian hàng, vòng sáng, tiếng chuông khi bật âm và lời mời |
 
-Bốn tranh gốc có chung phong cách. Kệ và toàn cảnh dùng hai góc nhìn của tranh nghệ nhân. Giải mã tranh tiếp theo trong khi giữ tranh cũ. Khi chuyển cảnh, lớp dưới vẫn đục trong lúc lớp trên hiện dần trong 880 ms. Màn hình dọc dùng nền mở rộng từ chính tranh. Chế độ giảm chuyển động giữ hình tĩnh, phim vẫn tự chuyển. Đồng hồ thực tế có thể dài hơn nếu tải tài sản chậm.
+Bốn tranh gốc có chung phong cách. Kệ và toàn cảnh dùng hai góc nhìn của tranh nghệ nhân. Giải mã tranh tiếp theo trong khi giữ tranh cũ. Khi chuyển cảnh, lớp dưới vẫn đục trong lúc lớp trên hiện dần trong 520 ms. Màn hình dọc dùng nền mở rộng từ chính tranh. Chế độ giảm chuyển động giữ hình tĩnh, phim vẫn tự chuyển. Đồng hồ thực tế có thể dài hơn nếu tải tài sản chậm.
 
 ### Kiểm tra ngoại tuyến
 
-Sau `npm run build`, chạy `python scripts/check-film.py` để kiểm tra cả năm cảnh tự chạy đến menu ở 960 × 540 và 390 × 844. Script kiểm tra lớp ảnh chuyển tiếp, bật/tắt/bật lại Web Audio trên lượt xem lại, phím Esc và bỏ qua khi giảm chuyển động. Ảnh mới nằm trong `build/cinema/stitch-*.jpg`. Chạy `python scripts/check-carp.py` để thử tiếp bàn nặn Three.js. Kết quả PC và MuMu qua ADB ở phần sau. Chưa nghe qua loa thật.
+Sau `npm run build`, chạy `python scripts/check-film.py` để kiểm tra cả tám cảnh tự chạy đến menu ở 960 × 540 và 390 × 844. Script kiểm tra lớp ảnh chuyển tiếp, bật/tắt/bật lại Web Audio trên lượt xem lại, phím Esc và bỏ qua khi giảm chuyển động. Ảnh mới nằm trong `build/cinema/stitch-*.jpg`. Chạy `python scripts/check-carp.py` để thử tiếp bàn nặn Three.js. Kết quả PC và MuMu qua ADB ở phần sau. Chưa nghe qua loa thật.
 
 ### Kiểm tra đồng thời qua ADB
 
@@ -45,10 +48,14 @@ Chạy `python scripts/check-paired-film.py --booth` sau khi thiết lập các 
 
 | Môi trường | Tự chạy | Phát lại | Nhịp khung hình ước tính | Tải trang |
 | --- | --- | --- | --- | --- |
-| PC Chromium SwiftShader 1440 × 900 | 14,244 s | 14,206 s | 59 / 58 FPS | 112 ms |
-| MuMu Chromium 360 × 560 CSS px | 14,335 s | 14,384 s | 53 / 54 FPS | 291 ms |
+| PC Chromium SwiftShader 1440 × 900 | 16,770 s | 16,686 s | 54 / 56 FPS | 116 ms |
+| MuMu Chromium 360 × 560 CSS px | 17,112 s | 17,277 s | 35 / 36 FPS | 717 ms |
 
-Hai lượt ở mỗi máy đều đạt 5 cảnh, 4 lần chuyển có lớp nền đục, vệt sáng đi hết đường và quầng sáng xuất hiện. Không ghi nhận khung thiếu ảnh hoặc lỗi JavaScript. Lượt đầu tự vào menu, tín hiệu âm thanh bằng 0. Phát lại đã thử bật, tắt về 0 và bật lại bằng AnalyserNode ở đầu ra Web Audio. Số FPS tính từ requestAnimationFrame trong intro, không đại diện tốc độ dựng bàn nặn. Thời gian tải đo trên mạng nội bộ. Không suy ra chất lượng loa hay hiệu năng điện thoại thật.
+Hai lượt ở mỗi máy đều đạt 8 cảnh, 7 lần chuyển có lớp nền đục, vệt sáng đi hết đường và quầng sáng xuất hiện. Không ghi nhận khung thiếu ảnh hoặc lỗi JavaScript. Lượt đầu tự vào menu, tín hiệu âm thanh bằng 0. Phát lại đã thử bật, tắt về 0 và bật lại bằng AnalyserNode ở đầu ra Web Audio. Số FPS tính từ requestAnimationFrame trong intro, không đại diện tốc độ dựng bàn nặn. Thời gian tải đo trên mạng nội bộ. Không suy ra chất lượng loa hay hiệu năng điện thoại thật.
+
+#### Kiểm tra menu trước và sau khi phát hành
+
+Chạy `python scripts/check-menu.py http://127.0.0.1:4918/` trên thư mục xuất rồi chạy lại với URL Pages. Bài thử tải lại trang với từng giá trị mặc định, Tết, Trung thu và Hội làng ở 1440 × 900, 390 × 600 và 320 × 560. Ảnh làng phải giải mã được và xuất hiện trong CSS thực tế. Giữ màu chữ và nút theo chủ đề. Không để chủ đề ghi đè tranh hoặc yêu cầu xóa dữ liệu người chơi.
 
 ### 3 · Gian hàng tương tác
 
@@ -81,4 +88,20 @@ Cả 8 lượt chuyển của mỗi máy đạt điều kiện có ít nhất 6 
 - `src/game/engine/awakening.ts` khai báo 22 câu nhạc năm nốt và tham số quay, nhấc, nghiêng cho các mẫu. Khi phủ men lần đầu trong một lượt hoặc gắn nón cho cá, chuyển động bám theo vệt sáng 1,45 giây. Không ghi tư thế động vào dữ liệu mẫu. Không tự phát lại khi mở một bản đã phủ men. Công cụ nặn, kéo và chế độ giảm chuyển động được ưu tiên.
 - Bài thử cá chép kiểm tra đường sai, hai nét đúng, nón và 10 bộ dao động cho 5 nốt cùng lệnh vẽ vệt sáng. Kiểm thử logic bao phủ 22 mẫu. Chưa nghiệm thu hình và tiếng từng mẫu trên thiết bị thật.
 
-Chưa mở rộng giai đoạn 5–6. Không thay hồ sơ sơ tuyển hoặc phát hành.
+### 5 · Gánh Tò He vòng quanh thế giới
+
+- Bắt đầu bằng một đơn quà song ngữ Việt – Anh. Người chơi chọn lời chào, xem ý nghĩa của mẫu, nặn, tặng và mở lại món quà từ giá trưng bày. Ghi nguồn cho từng câu chuyện trước khi dịch thêm.
+- Thử đổi ngôn ngữ giữa lượt, tải lại sau khi tặng và mở bản lưu cũ. Nghiệm thu khi không mất tiến độ, không thưởng hai lần và tắt âm có hiệu lực xuyên suốt lượt.
+- Mở rộng lần lượt theo từng mẫu đã kiểm chứng. Kiểm tra chữ dài, bố cục phải sang trái và lời mời cuối phim ở từng ngôn ngữ.
+
+### 6 · Điều khiển tùy chọn và tổng duyệt
+
+- Thử nghiệm MediaPipe riêng sau khi luồng chạm ổn định. Chỉ mở camera khi người chơi chọn, xử lý trên máy và dừng luồng khi thoát. Thử từ chối quyền, mất dấu và quay lại thao tác chạm trong cùng lượt.
+- Tổng duyệt từ tải lạnh đến trao cá chép trên PC, MuMu và điện thoại thật. Đo riêng intro và lượt nặn 60–90 giây, ghi FPS, bộ nhớ, thời gian vào xưởng và lỗi. Chạy lại khi giảm chuyển động và khi mất WebGL.
+- Trước bản thi, đối chiếu tài sản và giấy phép, xác nhận hồ sơ với nhóm, lưu URL bản ổn định trước đó để quay lại nếu có lỗi. Hồ sơ sơ tuyển giữ nguyên.
+
+## Thứ tự sau bản tạm
+
+1. Hoàn tất kiểm kê tài sản và đo lại trên điện thoại thật. Ưu tiên cảnh cận và thời gian chờ khung đầu của xưởng.
+2. Thử mở lại tác phẩm từ giá, kiểm tra đủ 22 chuyển động và âm thanh. Giữ đường vào nhanh cho demo cá chép.
+3. Chạy trọn đơn quà song ngữ trước khi nhân rộng. Nếu camera làm chậm lượt chơi, giữ thao tác chạm làm đường trình diễn.

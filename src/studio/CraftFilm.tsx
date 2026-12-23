@@ -9,14 +9,38 @@ const getClientHydrated = () => true;
 const getServerHydrated = () => false;
 
 export const CRAFT_FILM_SHOTS = [
-  { file: 'village', ms: 2450, from: 1, to: 1.07, focus: '40% 48%' },
-  { file: 'artisan', ms: 2150, from: 2.08, to: 1.92, focus: '18% 24%' },
-  { file: 'trays', ms: 2300, from: 1.09, to: 1, focus: '57% 53%' },
-  { file: 'hands', ms: 2500, from: 1, to: 1.09, focus: '47% 50%' },
-  { file: 'artisan', ms: 4800, from: 1.34, to: 1, focus: '56% 56%' },
+  { file: 'village', ms: 2100, from: 1, to: 1.12, focus: '36% 48%' },
+  { file: 'artisan', ms: 1650, from: 2.35, to: 2, focus: '18% 24%' },
+  { file: 'trays', ms: 1700, from: 1.17, to: 1, focus: '43% 60%' },
+  { file: 'hands', ms: 1950, from: 1, to: 1.38, focus: '43% 65%' },
+  { file: 'trays', ms: 1650, from: 2.35, to: 2.8, focus: '96% 84%' },
+  { file: 'artisan', ms: 1650, from: 2.32, to: 2.06, focus: '53% 19%' },
+  { file: 'artisan', ms: 1600, from: 2.7, to: 3.12, focus: '60% 54%' },
+  { file: 'artisan', ms: 4400, from: 1.48, to: 1, focus: '56% 56%' },
 ] as const;
 
-const DISSOLVE = .88;
+// Track the light in painting coordinates so the camera and glints move together.
+const glints: Record<number, [number, number][]> = {
+  3: [[38, 73], [43, 70], [48, 64], [53, 56]],
+  4: [[79, 77], [81, 73], [83, 68], [85, 65]],
+  5: [[55, 45], [54, 40], [52, 33], [55, 33]],
+  6: [[51, 59], [54, 54], [57, 51], [59, 49]],
+};
+
+function LightTrail({ points }: { points: [number, number][] }) {
+  return points.map((_, i) => (
+    <motion.span key={i} className="film-spark"
+      initial={{ opacity: 0 }}
+      animate={{
+        left: points.map(([x]) => x + '%'), top: points.map(([, y]) => y + '%'),
+        opacity: [0, .96, .8, 0], scale: [0, 1.25, .85, .2].map(s => s / (1 + i)),
+      }}
+      transition={{ duration: 1.1, delay: .26 + i * .085, ease: 'easeInOut' }}
+    />
+  ));
+}
+
+const DISSOLVE = .52;
 const finale = CRAFT_FILM_SHOTS.length - 1;
 
 function src(index: number) {
@@ -113,7 +137,7 @@ export function CraftFilm({
       <AnimatePresence mode="sync" initial={false}>
         {CRAFT_FILM_SHOTS.slice(firstLayer, currentIndex + 1).map((currentShot, offset) => {
           const index = firstLayer + offset;
-          const still = index === 1 ? currentShot.to : 1;
+          const still = currentShot.to;
           return (
             <motion.span
               key={index}
@@ -139,6 +163,7 @@ export function CraftFilm({
                   fetchPriority={index === 0 ? 'high' : 'auto'}
                   onError={finishOnce}
                 />
+                {!reduced && glints[index] && <LightTrail points={glints[index]} />}
                 {index === finale && (
                   <svg className="village-light" viewBox="-200 -200 400 400">
                     <defs>
