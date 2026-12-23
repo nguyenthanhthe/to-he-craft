@@ -1845,3 +1845,12 @@
 .booth-counter button:is(:hover,:focus-visible) { background: radial-gradient(ellipse,#ffec993d,transparent 70%); }
 .craft-booth footer button:last-child { color: #42220d; background: linear-gradient(#ffeda8,#efac4d); }
 @media (max-width: 640px) { .booth-counter { --rows: 3; } }
+
+.craft-booth dialog { max-height: 90dvh; border: 4px double #935322; }
+.booth-preview img { margin: auto; max-height: 36dvh; border-radius: .75rem; }
+.booth-preview strong { display: block; margin: .5rem; font: 700 1.35rem var(--font-display), serif; }
+.booth-works button { border: 2px solid transparent; padding: .2rem; border-radius: .75rem; }
+.booth-works button[aria-pressed=true] { border-color: #b43616; }
+.craft-booth dialog footer { margin: .8rem auto; }
+.craft-booth > p { min-height: 1.5em; }
+@media (max-width: 640px) { .craft-booth > p { font-size: .78rem; } }
