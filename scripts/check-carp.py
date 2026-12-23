@@ -34,11 +34,8 @@ def run(browser, width, height, lang):
     if width < 600:
         page.tap('.stitch-film-skip-pill')
     else:
-        page.wait_for_selector('.stitch-frame[data-shot="1"] img', timeout=10000)
-        page.wait_for_selector('.film-invitation', timeout=20000)
-        page.wait_for_timeout(3100)
-        page.screenshot(path=shots / 'invitation.jpg')
-        page.wait_for_selector('.stitch-orders')
+        page.wait_for_selector('.intro-3d-stage[data-shot="1"]', timeout=10000)
+        page.wait_for_selector('.stitch-orders', timeout=20000)
         page.click('.village-replay')
         page.wait_for_selector('.stitch-film-skip-pill')
         page.keyboard.press('Escape')

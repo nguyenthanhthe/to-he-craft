@@ -2,7 +2,7 @@
 
 import { useCallback, useRef, useState } from 'react';
 import { guidedTail, SCALE_LIMIT, type CarpForm, type CarpTool } from '@/atelier/engine/carpForm';
-import { ArrowLeft, Camera, Check, Undo2, Rotate3D, Waves, MoveDiagonal2 } from 'lucide-react';
+import { ArrowLeft, Camera, Check, MessageSquareHeart, ShieldCheck, Undo2, Rotate3D, Waves, MoveDiagonal2 } from 'lucide-react';
 import { createDefaultDna } from '@/atelier/engine/figurineDna';
 import { FOLK_PIGMENTS, getPigmentMeta, type PigmentId } from '@/atelier/engine/pigmentRecipes';
 import { GameBenchCanvas } from '@/game/components/GameBenchCanvas';
@@ -16,9 +16,11 @@ import {
 import { STUDIO_COPY, type StudioLang } from './copy';
 import { CarpModel, ShowInvitation, type FairMode } from './FairEntry';
 import { CarpGift } from './CarpGift';
+import { FeedbackModal } from './FeedbackModal';
 import { StudioAudioToggle } from './StudioAudioToggle';
 import { StudioLangToggle } from './StudioLangToggle';
 import { saveStudioKeepsakeWithStatus } from './studioKeepsakes';
+import { TransparencyModal } from './TransparencyModal';
 
 const sounds = { playGameSfx, startTactileDrag, stopTactileDrag, unlockAndStartBgm, updateTactileDrag };
 const noop = () => {};
@@ -52,6 +54,8 @@ export default function CarpDemo({ lang, onLangChange, onBack, fair }: {
     capture.current = fn;
   }, []);
   const [saveState, setSaveState] = useState<'idle' | 'saved' | 'error'>('idle');
+  const [transparencyOpen, setTransparencyOpen] = useState(false);
+  const [feedbackOpen, setFeedbackOpen] = useState(false);
   const phase = sculpt.completed ? 'style' : shaping ? 'sculpt' : 'dye';
   const step = hat ? 4 : sculpt.completed ? 3 : shaping ? 2 : color ? 1 : 0;
   const titles = vi
@@ -69,7 +73,7 @@ export default function CarpDemo({ lang, onLangChange, onBack, fair }: {
       ]
     : [
         'Tò he, Vietnamese rice-dough figurines, begin with kneaded, boiled rice dough.',
-        'Traditional colors come from gấc fruit, pagoda flowers, indigo leaves, and false daisy.',
+        'Traditional colors come from gấc fruit, pagoda tree buds, indigo leaves, and false daisy leaves.',
         'Artisans roll dough by hand, pressing details and fine lines with a small comb.',
         'Without molds, tiny pieces of dough are shaped directly onto a thin bamboo stick.',
         'Once festival offerings shared with children, tò he are now handmade gifts of joy.',
@@ -269,9 +273,21 @@ export default function CarpDemo({ lang, onLangChange, onBack, fair }: {
             </button> : <button className="stitch-action" disabled={renderer !== 'active'} onClick={save}><Camera size={18} />
               {vi ? 'Lưu vào bộ sưu tập' : 'Save to collection'}</button>}
             {saveState === 'error' && <p role="alert">{vi ? 'Chưa lưu được. Kiểm tra bộ nhớ trình duyệt rồi thử lại.' : 'Unable to save. Check browser storage and try again.'}</p>}
+            <div className="carp-trust-links">
+              <button type="button" onClick={() => setFeedbackOpen(true)}>
+                <MessageSquareHeart size={16} aria-hidden="true" />
+                {vi ? 'Gửi cảm nhận (2 câu hỏi)' : 'Share feedback (2 questions)'}
+              </button>
+              <button type="button" onClick={() => setTransparencyOpen(true)}>
+                <ShieldCheck size={16} aria-hidden="true" />
+                {vi ? 'Nguồn & Minh bạch' : 'Sources & Credits'}
+              </button>
+            </div>
           </>}
         </fieldset>
       </div>
+      <TransparencyModal open={transparencyOpen} vi={vi} onClose={() => setTransparencyOpen(false)} />
+      <FeedbackModal open={feedbackOpen} vi={vi} onClose={() => setFeedbackOpen(false)} />
     </section>
   );
 }

@@ -1,9 +1,7 @@
 import assert from 'node:assert/strict';
-import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
-import sharp from 'sharp';
 import { Scene } from 'three';
 import { travelPose } from '@/studio/boothTravel';
 import { signatures, traceSignature, SPARKS } from '@/game/engine/tohe3d/awakeningArt';
@@ -31,190 +29,21 @@ import { FESTIVAL_ORDERS } from '@/game/engine/craftLoopEngine';
 
 const ORIGIN = 'https://tohe.example';
 
-type StitchManifestAsset = {
-  shot: string;
-  orientation: '16x9' | '9x16';
-  source: { path: string; sha256: string; bytes: number; width: number; height: number };
-  derivative: {
-    path: string;
-    url: string;
-    sha256: string;
-    bytes: number;
-    width: number;
-    height: number;
-    format: string;
-    fidelity: { psnrDb: number; mae: number; maxChannelDiff: number };
-  };
-};
-
-type StitchManifest = {
-  schema: number;
-  recipe: {
-    encoder: string;
-    format: string;
-    options: { quality: number; effort: number };
-    resize: string;
-    crop: string;
-    color: string;
-  };
-  budgets: {
-    maxTotalDerivativeBytes: number;
-    maxOrientationDerivativeBytes: number;
-    minPsnrDb: number;
-    maxAvgMae: number;
-  };
-  totals: {
-    sourceBytes: Record<'16x9' | '9x16' | 'all', number>;
-    derivativeBytes: Record<'16x9' | '9x16' | 'all', number>;
-    reductionPercent: Record<'16x9' | '9x16' | 'all', number>;
-    minPsnrDb: number;
-    avgMae: number;
-  };
-  assets: StitchManifestAsset[];
-};
-
 const repoRoot = process.cwd();
 
-function readStitchManifest(): StitchManifest {
-  return JSON.parse(
-    fs.readFileSync(path.join(repoRoot, 'assets', 'stitch', 'manifest.json'), 'utf8'),
-  ) as StitchManifest;
-}
-
-function sha256(buffer: Buffer): string {
-  return createHash('sha256').update(buffer).digest('hex');
-}
-
-async function decodedRgb(buffer: Buffer) {
-  const { data, info } = await sharp(buffer).removeAlpha().raw().toBuffer({ resolveWithObject: true });
-  return { data, width: info.width, height: info.height, channels: info.channels };
-}
-
-test('stitch delivery: manifest pins provenance and only optimized AVIF derivatives ship in public', async () => {
-  const manifest = readStitchManifest();
-  assert.equal(manifest.schema, 1);
-  assert.equal(manifest.recipe.encoder, 'sharp');
-  assert.equal(manifest.recipe.format, 'avif');
-  assert.deepEqual(manifest.recipe.options, { quality: 70, effort: 6 });
-  assert.equal(manifest.recipe.resize, 'none');
-  assert.equal(manifest.recipe.crop, 'none');
-  assert.equal(manifest.recipe.color, 'unchanged');
-  assert.equal(manifest.assets.length, 8);
-
-  const publicDir = path.join(repoRoot, 'public', 'stitch');
-  const shipped = fs.readdirSync(publicDir).sort();
-  const expected = manifest.assets.map((asset) => path.basename(asset.derivative.path)).sort();
-  assert.deepEqual(shipped, expected);
-  assert.equal(shipped.some((name) => /\.(jpe?g|png)$/i.test(name)), false);
-
-  for (const asset of manifest.assets) {
-    assert.match(asset.source.path, /^assets\/stitch\/.+\.jpg$/);
-    assert.match(asset.derivative.path, /^public\/stitch\/.+\.avif$/);
-    assert.equal(asset.derivative.url, `/stitch/${path.basename(asset.derivative.path)}`);
-    assert.equal(asset.derivative.format, 'avif');
-
-    const source = fs.readFileSync(path.join(repoRoot, asset.source.path));
-    assert.equal(source.length, asset.source.bytes, `${asset.source.path} bytes`);
-    assert.equal(sha256(source), asset.source.sha256, `${asset.source.path} sha256`);
-    const sourceMeta = await sharp(source).metadata();
-    assert.equal(sourceMeta.width, asset.source.width);
-    assert.equal(sourceMeta.height, asset.source.height);
-
-    const derivative = fs.readFileSync(path.join(repoRoot, asset.derivative.path));
-    assert.equal(derivative.length, asset.derivative.bytes, `${asset.derivative.path} bytes`);
-    assert.equal(sha256(derivative), asset.derivative.sha256, `${asset.derivative.path} sha256`);
-    const derivativeMeta = await sharp(derivative).metadata();
-    assert.equal(derivativeMeta.mediaType, 'image/avif');
-    assert.equal(derivativeMeta.width, asset.derivative.width);
-    assert.equal(derivativeMeta.height, asset.derivative.height);
-    assert.equal(derivativeMeta.width, asset.source.width);
-    assert.equal(derivativeMeta.height, asset.source.height);
-  }
-});
-
-test('stitch delivery: offline decoded fidelity and byte budgets hold', async () => {
-  const manifest = readStitchManifest();
-  const { budgets } = manifest;
-  const derivativeBytes = { '16x9': 0, '9x16': 0, all: 0 };
-  const sourceBytes = { '16x9': 0, '9x16': 0, all: 0 };
-  const psnrs: number[] = [];
-  const maes: number[] = [];
-
-  for (const asset of manifest.assets) {
-    const sourceBuffer = fs.readFileSync(path.join(repoRoot, asset.source.path));
-    const derivativeBuffer = fs.readFileSync(path.join(repoRoot, asset.derivative.path));
-    const source = await decodedRgb(sourceBuffer);
-    const derivative = await decodedRgb(derivativeBuffer);
-    assert.equal(source.channels, 3);
-    assert.equal(derivative.channels, 3);
-    assert.equal(derivative.width, source.width);
-    assert.equal(derivative.height, source.height);
-
-    let squaredError = 0;
-    let absoluteError = 0;
-    let maxChannelDiff = 0;
-    for (let i = 0; i < source.data.length; i += 1) {
-      const diff = source.data[i] - derivative.data[i];
-      const abs = Math.abs(diff);
-      squaredError += diff * diff;
-      absoluteError += abs;
-      if (abs > maxChannelDiff) maxChannelDiff = abs;
-    }
-    const mse = squaredError / source.data.length;
-    const psnr = 10 * Math.log10((255 * 255) / mse);
-    const mae = absoluteError / source.data.length;
-    assert.ok(Math.abs(psnr - asset.derivative.fidelity.psnrDb) < 0.01, `${asset.shot} PSNR`);
-    assert.ok(Math.abs(mae - asset.derivative.fidelity.mae) < 0.001, `${asset.shot} MAE`);
-    assert.equal(maxChannelDiff, asset.derivative.fidelity.maxChannelDiff);
-    assert.ok(psnr >= budgets.minPsnrDb, `${asset.shot} ${asset.orientation} PSNR ${psnr}`);
-
-    psnrs.push(psnr);
-    maes.push(mae);
-    sourceBytes[asset.orientation] += sourceBuffer.length;
-    sourceBytes.all += sourceBuffer.length;
-    derivativeBytes[asset.orientation] += derivativeBuffer.length;
-    derivativeBytes.all += derivativeBuffer.length;
-  }
-
-  const avgMae = maes.reduce((sum, value) => sum + value, 0) / maes.length;
-  assert.ok(avgMae <= budgets.maxAvgMae);
-  assert.deepEqual(manifest.totals.sourceBytes, sourceBytes);
-  assert.deepEqual(manifest.totals.derivativeBytes, derivativeBytes);
-  assert.ok(manifest.totals.minPsnrDb >= budgets.minPsnrDb);
-  assert.ok(manifest.totals.avgMae <= budgets.maxAvgMae);
-  for (const orientation of ['16x9', '9x16'] as const) {
-    assert.ok(derivativeBytes[orientation] <= budgets.maxOrientationDerivativeBytes);
-    assert.ok(derivativeBytes[orientation] < sourceBytes[orientation]);
-  }
-  assert.ok(derivativeBytes.all <= budgets.maxTotalDerivativeBytes);
-  assert.ok(derivativeBytes.all < sourceBytes.all);
-});
-
-test('stitch delivery: CraftFilm animates four Stitch paintings across eight shots with Motion and no WebGL', async () => {
+test('intro 3d delivery: CraftFilm lazy-loads procedural ToHeIntroScene with 4 acts and no 2D Stitch images', () => {
   const source = fs.readFileSync(path.join(repoRoot, 'src', 'studio', 'CraftFilm.tsx'), 'utf8');
-  for (const frame of ['village', 'trays', 'hands', 'artisan']) {
-    assert.ok(source.includes(`file: '${frame}'`));
-    const file = path.join(repoRoot, 'public', 'art', `stitch-${frame}.avif`);
-    const meta = await sharp(file).metadata();
-    assert.equal(meta.width, 1376);
-    assert.equal(meta.height, 768);
-    assert.ok(fs.statSync(file).size < 200000);
-  }
-  assert.equal(source.match(/file: 'artisan'/g)?.length, 4);
-  assert.ok(source.includes('image.decode()'));
-  assert.ok(source.includes('toheSpiritGrad'), 'CraftFilm must render the swirling golden light stream');
-  assert.ok(source.includes('toheLifeHalo'), 'CraftFilm must render the breath-of-life bloom halo');
-  assert.ok(source.includes('unlockAndStartBgm'), 'CraftFilm skip gesture must unlock mobile Web Audio');
-  assert.equal(/from ['"]three['"]|ToHe3DScene|WebGLRenderer/i.test(source), false, 'CraftFilm must remain WebGL-free');
-  assert.equal(source.includes('/stitch/shot_'), false);
-  assert.equal(/image-rendering:\s*pixelated/i.test(source), false, 'CraftFilm must not use pixel-art');
-  const manifest = readStitchManifest();
-  for (const asset of manifest.assets) {
-    assert.ok(
-      fs.existsSync(path.join(repoRoot, asset.derivative.path)),
-      `${asset.derivative.path} missing`,
-    );
-  }
+  assert.ok(source.includes("import('@/game/engine/tohe3d/ToHeIntroScene')"));
+  assert.ok(source.includes('unlockAndStartBgm'));
+  assert.ok(source.includes('useReducedMotion'));
+  assert.ok(source.includes('webglcontextlost'));
+  assert.ok(source.includes('sceneInstance?.dispose()'));
+  assert.equal(source.includes('/art/stitch-'), false, 'CraftFilm must not use 2D Stitch AVIF frames');
+  assert.equal(source.includes('/stitch/'), false);
+  assert.equal(source.includes('landing-village.webp'), false);
+  assert.equal(fs.existsSync(path.join(repoRoot, 'src', 'studio', 'CarpPrint.tsx')), false);
+  assert.equal(fs.existsSync(path.join(repoRoot, 'docs', 'HANDOFF.html')), false);
+  assert.equal(fs.existsSync(path.join(repoRoot, 'public', 'game-art', 'landing-village.webp')), false);
 });
 
 function createFakeCanvas() {
@@ -395,9 +224,7 @@ test('studio 3D contract: both modes require Three.js, surface recovery outside 
   assert.equal(workshop.includes('stitch-film'), false);
 
   const film = fs.readFileSync(path.join(repoRoot, 'src', 'studio', 'CraftFilm.tsx'), 'utf8');
-  assert.equal(film.includes('renderer'), false);
-  assert.equal(film.includes('webgl'), false);
-  assert.equal(film.includes('webglRetry'), false);
+  assert.ok(film.includes('webglFallback'));
   assert.equal(film.includes('stitch-renderer-state'), false);
 });
 
@@ -550,11 +377,11 @@ test('stitch delivery: fixed-name derivatives are revalidated instead of immutab
   assert.ok(!stitch?.includes('immutable'));
 });
 
-test('studio motion & audio: CraftFilm uses AnimatePresence with hydration-safe reduced motion and unlocks BGM', () => {
+test('studio motion & audio: CraftFilm uses hydration-safe reduced motion, WebGL fallback, and unlocks BGM', () => {
   const film = fs.readFileSync(path.join(repoRoot, 'src', 'studio', 'CraftFilm.tsx'), 'utf8');
-  assert.ok(film.includes('AnimatePresence'));
   assert.ok(film.includes('useReducedMotion'));
   assert.ok(film.includes('unlockAndStartBgm'));
+  assert.ok(film.includes('webglFallback'));
 
   const workshop = fs.readFileSync(path.join(repoRoot, 'src', 'studio', 'StudioWorkshop.tsx'), 'utf8');
   assert.equal(workshop.includes('sounds={null}'), false, 'StudioWorkshop must wire real sound engine callbacks');

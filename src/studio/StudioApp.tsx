@@ -2,7 +2,7 @@
 
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import dynamic from 'next/dynamic';
-import { ArrowRight, BookOpen, Film, Hand, Presentation, RotateCcw, Timer } from 'lucide-react';
+import { ArrowRight, BookOpen, Film, Hand, Presentation, RotateCcw, ShieldCheck, Timer } from 'lucide-react';
 import type { CraftSession } from '@/game/engine/craftSession';
 import { ensureMobileAudioUnlock, hydrateGameAudioPrefs, playGameSfx, unlockAndStartBgm } from '@/game/audio/soundEngine';
 import { moveBetweenScenes, type Destination, type Travel } from './boothTravel';
@@ -18,6 +18,7 @@ import {
 import { StudioAudioToggle } from './StudioAudioToggle';
 import { StudioCodexModal } from './StudioCodexModal';
 import { StudioLangToggle } from './StudioLangToggle';
+import { TransparencyModal } from './TransparencyModal';
 import {
   loadStudioKeepsakes,
   readStudioShareFromLocation,
@@ -79,6 +80,7 @@ export function StudioApp() {
   const radio = useRef<HTMLButtonElement>(null);
   const globe = useRef<HTMLButtonElement>(null);
   const [codexOpen, setCodexOpen] = useState(false);
+  const [transparencyOpen, setTransparencyOpen] = useState(false);
   const [scene, setScene] = useState<Scene | null>(null);
   const [fair, setFair] = useState<FairMode | null>(null);
   const [activeSnapshot, setActiveSnapshot] = useState<StudioKeepsakeSnapshot | null>(null);
@@ -103,6 +105,7 @@ export function StudioApp() {
     setActiveSnapshot(null);
     setSavedKeepsakes(loadStudioKeepsakes());
     setShopEntry(false);
+    setTransparencyOpen(false);
     setScene('modes');
   }, []);
 
@@ -175,6 +178,7 @@ export function StudioApp() {
   const enterMode = useCallback((nextMode: 'carp' | CraftSession['mode']) => {
     unlockAndStartBgm();
     setActiveSnapshot(null);
+    setTransparencyOpen(false);
     playGameSfx('sfx-bamboo-tap', 0.32);
     setScene(nextMode);
     if (typeof window !== 'undefined') window.scrollTo(0, 0);
@@ -233,6 +237,7 @@ export function StudioApp() {
             const url = new URL(location.href);
             url.searchParams.set('stage', '');
             history.replaceState(history.state, '', url);
+            setTransparencyOpen(false);
             setFair('stage');
             window.scrollTo(0, 0);
           }}><Presentation size={19}/>{lang === 'vi' ? 'Trình chiếu' : lang === 'id' ? 'Presentasi' : 'Present'}</button>}
@@ -247,21 +252,37 @@ export function StudioApp() {
             <BookOpen size={15} aria-hidden="true" />
             <span>{codexUi.buttonLabel}</span>
           </button>
+          <button
+            type="button"
+            className="stitch-shop-trigger stitch-trust-trigger"
+            aria-label={lang === 'vi' ? 'Nguồn & Minh bạch' : 'Sources & Credits'}
+            onClick={() => setTransparencyOpen(true)}
+          >
+            <ShieldCheck size={15} aria-hidden="true" />
+            <span>{lang === 'vi' ? 'Minh bạch' : 'Sources'}</span>
+          </button>
         </div>
       )}
       {scene === 'modes' && (
-          <StudioCodexModal
-            open={codexOpen}
-            lang={lang}
-            activeFestival={festival}
-            onSelectFestival={setFestival}
-            onClose={() => setCodexOpen(false)}
-          />
+          <>
+            <StudioCodexModal
+              open={codexOpen}
+              lang={lang}
+              activeFestival={festival}
+              onSelectFestival={setFestival}
+              onClose={() => setCodexOpen(false)}
+            />
+            <TransparencyModal
+              open={transparencyOpen}
+              vi={lang === 'vi'}
+              onClose={() => setTransparencyOpen(false)}
+            />
+          </>
       )}
       {booth && (
         <div className="booth-layer" inert={scene !== 'modes'}>
           <StudioLanguageContext.Provider value={lang}>
-            <Booth live={scene === 'modes' && !trip && !codexOpen} lang={lang} works={savedKeepsakes} onOpen={item => { depart('shelf'); openSavedKeepsake(item); }}
+            <Booth live={scene === 'modes' && !trip && !codexOpen && !transparencyOpen} lang={lang} works={savedKeepsakes} onOpen={item => { depart('shelf'); openSavedKeepsake(item); }}
               actions={{
                 back: () => setBooth(false),
                 tray: () => { depart('tray'); enterMode(lang === 'vi' || lang === 'en' ? 'carp' : 'orders'); },
@@ -290,7 +311,7 @@ export function StudioApp() {
             <button type="button" aria-label={copy.challenge} aria-describedby="challenge-description"
               onClick={() => enterMode(lang === 'vi' || lang === 'en' ? 'carp' : 'orders')}>
               <Timer aria-hidden="true" />
-              <span>{copy.challenge}<small id="challenge-description">{lang === 'vi' ? 'Nặn cá chép đội nón lá · 60–90 giây' : lang === 'en' ? 'Shape a carp in a conical hat · 60–90 sec' : copy.challengeDesc}</small></span>
+              <span>{copy.challenge}<small id="challenge-description">{lang === 'vi' ? 'Nặn cá chép đội nón lá\u00A0· 60–90\u00A0giây' : lang === 'en' ? 'Carp in a conical hat · 60–90\u00A0sec' : copy.challengeDesc}</small></span>
               <ArrowRight aria-hidden="true" />
             </button>
             <button type="button" aria-label={copy.free} aria-describedby="free-description"

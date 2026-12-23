@@ -1,11 +1,5 @@
 {
   "scenes": {
-    "landing-village": {
-      "webp": "/game-art/landing-village.webp",
-      "width": 1600,
-      "height": 900,
-      "bytes": 225534
-    },
     "stall-workbench": {
       "webp": "/game-art/stall-workbench.webp",
       "width": 1600,

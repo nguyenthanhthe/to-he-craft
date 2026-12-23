@@ -13,17 +13,16 @@ def check(browser, url, width, height):
     for theme in ('default', 'tet', 'trungthu', 'village'):
         page.evaluate("theme => localStorage.setItem('tohe_studio_festival_v1', theme)", theme)
         page.reload(wait_until='domcontentloaded')
-        # Wait for React to decode the first painting and attach input handlers.
-        page.locator('.stitch-frame-staged').wait_for(state='attached')
+        # Wait for the 3D intro stage to mount and attach input handlers.
+        page.locator('.intro-3d-stage').wait_for(state='attached')
         page.click('.stitch-film-hud')
         menu = page.locator(f'.stitch-studio[data-scene="modes"][data-festival="{theme}"]')
         menu.wait_for()
         assert menu.evaluate("""async el => {
             await document.fonts.ready;
-            const image = new Image();
-            image.src = '/game-art/landing-village.webp';
-            await image.decode();
-            return getComputedStyle(el).backgroundImage.includes(image.src)
+            const bg = getComputedStyle(el).backgroundImage;
+            return bg.includes('gradient')
+                && !bg.includes('landing-village.webp')
                 && document.documentElement.scrollWidth <= innerWidth
                 && [...el.querySelectorAll('button')].every(button => {
                     const rect = button.getBoundingClientRect();

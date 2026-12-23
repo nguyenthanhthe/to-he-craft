@@ -169,28 +169,19 @@ def run_viewport_qa(page: Page, url: str, vp_name: str, errors: list[str]) -> No
     page.on("console", on_console)
     page.on("pageerror", lambda err: page_errors.append(str(err)))
 
-    # Automatic Stitch opening, including the shelf detail and wide finale.
+    # Procedural 3D Three.js opening (4 acts: village -> materials -> dot-eye -> settle).
     page.goto(url, wait_until="domcontentloaded")
-    page.wait_for_selector(".stitch-film", timeout=10_000)
-    for index, name in enumerate(("village", "artisan", "trays", "hands", "trays", "artisan", "artisan", "artisan"), 1):
-        frame = f'.stitch-frame:not(.stitch-frame-staged)[data-shot="{index}"] img'
-        page.wait_for_function(
-            """([selector, name]) => {
-              const image = document.querySelector(selector);
-              if (!image || !image.naturalWidth || !image.src.endsWith('/art/stitch-' + name + '.avif')) return false;
-              const r = image.closest(".stitch-frame").getBoundingClientRect();
-              return r.left <= 1 && r.top <= 1 && r.right >= innerWidth - 1 && r.bottom >= innerHeight - 1;
-            }""", arg=[frame, name], timeout=6000)
-        if index == 8:
-            page.wait_for_selector(".village-light #toheLifeHalo", state="attached", timeout=1000)
-            check_common_invariants(page, f"{vp_name}:intro", errors)
-        page.wait_for_timeout(1450 if index == 8 else 560)
-        page.screenshot(path=str(SCREENSHOT_DIR / f"qa-frame-{index}-{vp_name}.png"))
+    page.wait_for_selector(".intro-3d-stage", timeout=10_000)
+    page.wait_for_selector(".stitch-film-skip-pill", timeout=10_000)
+    check_common_invariants(page, f"{vp_name}:intro", errors)
+    page.screenshot(path=str(SCREENSHOT_DIR / f"qa-frame-intro-{vp_name}.png"))
+    page.click(".stitch-film-hud")
+    page.wait_for_selector(".stitch-modes", timeout=10_000)
 
-
-    # Verify automatic completion and tap-to-skip on replay.
+    # Verify replay and tap-to-skip.
     page.wait_for_selector(".village-replay", timeout=8000)
     page.click(".village-replay")
+    page.wait_for_selector(".intro-3d-stage", timeout=10_000)
     page.click(".stitch-film-hud")
     page.wait_for_selector(".stitch-modes", timeout=10_000)
     page.wait_for_timeout(300)

@@ -140,7 +140,7 @@ export const HERITAGE_CHAPTERS: readonly HeritageChapter[] = [
     bodyVi:
       'Bột tò he làm từ gạo tẻ trộn gạo nếp, ngâm xay, nhào kỹ rồi luộc chín. Theo nghệ nhân Đặng Văn Hậu, thợ phải chỉnh độ dẻo theo thời tiết. Truyền thống dùng bốn màu từ quả gấc, hoa hòe, lá chàm và nhọ nồi, còn nay nhiều thợ dùng thêm màu thực phẩm.',
     bodyEn:
-      'Tò he dough mixes plain and glutinous rice, soaked, ground, kneaded, and boiled. Artisan Đặng Văn Hậu notes that dough softness must be adjusted for the weather. Traditional accounts cite four plant dyes from gấc, pagoda flowers, indigo leaves, and false daisy, while modern makers also use food coloring.',
+      'Tò he dough mixes plain and glutinous rice, soaked, ground, kneaded, and boiled. Artisan Đặng Văn Hậu notes that dough softness must be adjusted for the weather. Traditional accounts cite four plant dyes from gấc fruit, pagoda tree buds, indigo leaves, and false daisy leaves, while modern makers also use food coloring.',
   },
   {
     id: 'craft-bare-hands',
@@ -151,7 +151,7 @@ export const HERITAGE_CHAPTERS: readonly HeritageChapter[] = [
     bodyVi:
       'Dụng cụ nặn tò he rất giản dị: que tre, dao nhỏ, sáp ong chống dính và một chiếc lược. Nghệ nhân Đặng Đình Hơn chia sẻ ông ấn, vuốt, tạo vân bằng que tre và lược gãy, không cần khuôn đúc hay bản vẽ, hoàn thành hình nặn chỉ trong vài phút.',
     bodyEn:
-      'Tò he tools stay remarkably simple: a bamboo stick, a small knife, beeswax to prevent sticking, and a small comb. Artisan Đặng Đình Hơn shares that he presses, smooths, and carves textures using only a bamboo stick and a broken comb, sculpting figurines freehand in minutes without molds or sketches.',
+      'Tò he tools stay remarkably simple: a bamboo stick, a small knife, beeswax to prevent sticking, and a repurposed small comb. Artisan Đặng Đình Hơn shares that he presses, smooths, and carves textures using only a bamboo stick and a small comb, sculpting figurines freehand in minutes without molds or sketches.',
   },
   {
     id: 'craft-ritual-to-gift',
