@@ -49,8 +49,8 @@ export class GlazeLight {
         void main() {
           vec2 p = abs(gl_PointCoord * 2. - 1.);
           float r = length(p);
-          float star = pow(max(0., 1. - r), 2.) * exp(-48. * p.x * p.y);
-          float halo = .54 * pow(max(0., 1. - r), 3.);
+          float star = pow(max(0., 1. - r), 1.3) * exp(-26. * p.x * p.y);
+          float halo = .76 * pow(max(0., 1. - r), 3.);
           gl_FragColor = vec4(1., .68 + .28 * star, .22 + .48 * star, brightness * (star + halo));
         }
       `,

@@ -13,6 +13,7 @@ import {
   playGameSfx, startTactileDrag, stopTactileDrag, unlockAndStartBgm, updateTactileDrag,
 } from '@/game/audio/soundEngine';
 import { STUDIO_COPY, type StudioLang } from './copy';
+import { CarpGift } from './CarpGift';
 import { StudioAudioToggle } from './StudioAudioToggle';
 import { StudioLangToggle } from './StudioLangToggle';
 import { saveStudioKeepsakeWithStatus } from './studioKeepsakes';
@@ -153,6 +154,7 @@ export default function CarpDemo({ lang, onLangChange, onBack }: {
               ? 'Ở hội làng, bà vê một viên bột gạo, vuốt ra chiếc đuôi rồi đặt cá lên que tre. Cháu ngắt một nhúm bột, ép mỏng thành chiếc nón. “Để cá khỏi nắng, bà ạ.” Trên đường về, bóng hai bà cháu và chú cá nhỏ cùng bơi trên mặt đê.'
               : 'At the village fair, Grandma rolled a ball of rice dough, pinched out a tail and set the carp on a bamboo stick. I pressed a pinch of dough into a tiny hat. “To keep the sun off, Grandma.” On the way home, our two shadows and a little fish swam along the riverbank.'}</blockquote>
             <p>{vi ? 'Kéo để xoay cá trước khi lưu.' : 'Drag to turn your carp before saving.'}</p>
+            <CarpGift vi={vi} capture={() => capture.current?.() ?? null} />
             {saveState === 'saved' ? <button className="stitch-action" onClick={onBack}>
               {vi ? 'Đã lưu trên máy · Về làng' : 'Saved on this device · Back to village'}
             </button> : <button className="stitch-action" onClick={save}><Camera size={18} />

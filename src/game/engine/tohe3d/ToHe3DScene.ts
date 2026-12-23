@@ -1650,6 +1650,9 @@ export class ToHe3DStudio {
         eyeNode.group.position.set(ex, ey, ez);
         eyeNode.group.visible = eyeFactor > 0.02;
         eyeNode.group.scale.setScalar(Math.max(0.01, eyeFactor));
+        // A quick blink before the five-note phrase resolves.
+        const blink = Math.max(0, 1 - Math.abs(gesture - .58) / .075);
+        eyeNode.group.scale.y *= 1 - .93 * blink;
       }
 
       const lift = awakened.lift + Math.abs(Math.sin(state.bounce * Math.PI)) * 0.20 + state.flickOffset * 2.2;
