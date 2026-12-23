@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="vi">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Gánh tò he · Bàn giao bản thi</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;color:#352414;background:repeating-linear-gradient(32deg,transparent 0 6px,#a7793506 6px 7px),#f8f1df;font:16px/1.55 system-ui,sans-serif}
+main{max-width:1160px;margin:auto;padding:24px}
+header{background:#143f38;color:#fff5d9;border-radius:20px;position:relative;overflow:hidden;padding:36px;border-bottom:6px solid #b37f33}
+header img{position:absolute;height:105%;top:0;right:-2%;filter:drop-shadow(0px 8px 6px #0004)}
+h1,h2{font:700 clamp(30px,4vw,56px)/1.12 Georgia,serif;margin:.35em 0}
+h2{font-size:28px}
+header p{max-width:76%;margin:0}
+small{font-size:13px;font-weight:750;letter-spacing:.1em;color:#9d3318}
+header small{color:#ffd98a}
+nav,footer,.bar{display:flex;gap:12px;flex-wrap:wrap;align-items:center;justify-content:space-between;margin:16px 0}
+a{color:#145046;font-weight:650;text-underline-offset:4px}
+section{display:grid;grid-template-columns:minmax(260px,31%) minmax(0,1fr);gap:18px;align-items:start}
+article,aside{padding:22px;background:#fffcf3;border:1px solid #cfb991;border-radius:16px}
+button,select{min-height:46px;cursor:pointer;font:inherit;border-radius:10px;padding:.6rem 1rem;border:1px solid #b79d72;color:inherit;background:#fffaf0}
+button:focus-visible,select:focus-visible,a:focus-visible{outline:3px solid #107e85;outline-offset:3px}
+#list{display:grid;gap:8px}
+#list button{text-align:left;font-weight:700}
+#list button span{display:block;font-size:14px;font-weight:500}
+#list [aria-pressed=true]{background:#174d42;color:#fff4d5}
+#copy{background:#a32f17;color:white;border-color:#862813;font-weight:700}
+textarea{width:100%;height:435px;background:#f9f2df;padding:18px;border:1px solid #d3bc91;border-radius:10px;font:15px/1.6 system-ui;color:#312416;resize:vertical}
+progress{accent-color:#175343;width:100%}
+#message{color:#145046;font-weight:650}
+footer{font-size:.92rem;border-top:1px solid #bfab82;padding-top:14px}
+@media(max-width:760px){main{padding:12px}section{grid-template-columns:1fr}article,aside,header{padding:16px}header img{display:none}header p{max-width:none}#list{grid-template-columns:1fr 1fr}#list button{padding:.6rem;font-size:14px}h2{font-size:24px}}
+</style>
+<main>
+<header>
+<img src="../public/game-art/carp-studio.webp" alt="">
+<small>TÒ HE STUDIO · THẮP SÁNG KHỞI NGHIỆP</small>
+<h1>Từ nét tay đến món quà</h1>
+<p>4.1 · Đã thử nặn cá trên PC và MuMu. Chưa phát hành. Chọn từng việc để sao chép prompt. Bốn công cụ làm việc độc lập, Codex kiểm tra sau khi nhận kết quả.</p>
+</header>
+<nav><a href="http://127.0.0.1:4918/?stage">PC trình chiếu ↗</a><a href="http://127.0.0.1:4918/?join">Điện thoại ↗</a><a href="CINEMATIC-PLAN.md">Kế hoạch</a><a href="AUDIT-4.1.md">Audit 4.1</a><a href="../task/gemini/BRIEF.md">Thư mục Gemini</a></nav>
+<section>
+<aside>
+<small>BÀN GIAO</small>
+<p id="summary"></p><progress max="5" aria-label="Số việc đã duyệt"></progress>
+<div id="list"></div>
+<p>Trạng thái do bạn đánh dấu, lưu trong trình duyệt này. Sao chép prompt không chạy tác vụ.</p>
+</aside>
+<article>
+<small id="owner"></small><h2 id="title"></h2>
+<p id="hint"></p>
+<div class="bar"><select aria-label="Trạng thái"><option>Chưa giao</option><option>Đang làm</option><option>Đã nhận</option><option>Cần sửa</option><option>Đã duyệt</option></select><button id="copy">Sao chép prompt</button></div>
+<div role="status" id="message"></div>
+<textarea readonly aria-label="Nội dung prompt" spellcheck="false"></textarea>
+</article>
+</section>
+<footer>Đầu ra để trong task/ theo từng công cụ. Chỉ đưa thư mục task/gemini cho Gemini Web. Chưa phát hành khi chưa kiểm tra các bản vá, máy chiếu và điện thoại thật.<a href="../task/README.md">Hướng dẫn nhận kết quả</a></footer>
+</main>
+<script>
+const tasks = [["Google Stitch","Mỹ thuật cho bản thi","Thiết kế đối chiếu, không thay giao diện đang chạy.","Thiết kế một bộ màn hình cho Tò He Studio, xưởng nặn bột gạo Việt Nam tại ULIS Hackathon 2026 — Thắp sáng khởi nghiệp. Đây là bản đề xuất riêng trong Stitch. Không sửa dự án, không xuất bản, không tạo intro.\n\nDùng ảnh PC và MuMu tôi cung cấp làm tham chiếu nếu có. Giữ đúng cá bằng bột trên que tre, đuôi chia hai thùy, nón lá, nét vảy do người chơi khắc. Nếu không có ảnh trò chơi, chừa vùng trong suốt cho canvas và ghi rõ kích thước. Không thay cá bằng mascot vector. Chất liệu gồm nan tre, giấy ấm, gỗ nâu, xanh lá đậm cho dụng cụ đang chọn và một nút chính đỏ son. Chữ có dấu tiếng Việt rõ, không chữ nhỏ trên nền tranh.\n\nVẽ hai bố cục riêng. PC 1366×768 và 1024×768 dùng trình chiếu, 2/3 chiều ngang dành cho bàn nặn, bên cạnh là hướng dẫn hai ngôn ngữ, ba dụng cụ Kéo đuôi, Khắc vảy, Xoay, thêm Lùi nét và Gắn nón lá. Khi hoàn tất, thiệp và nút mở QR mời chơi tách khỏi vùng thao tác. Mobile 360×560 và 390×844 mở từ QR, mỗi lần một ngôn ngữ, thao tác một ngón, vùng chạm 48 px, giữ cả cá và nút tiếp tục trong màn hình. Thử trường hợp 12/12 vảy, chạm hụt, lời chúc dài và lỗi lưu.\n\nTrả 4 khung chính gồm nặn và tặng trên PC, nặn và tặng trên mobile. Kèm biến thể màn hình thấp, tên màu, thông số chữ, vị trí canvas, quy tắc co giãn và 3 điểm khác so với ảnh gốc. Không bịa kết quả kiểm thử. Chỉ gửi bản xem và ghi chú thiết kế để duyệt."],["Gemini Web","4.2 · Văn hóa và ngôn ngữ","Chỉ mở thư mục task/gemini. Kiểm chứng từng câu trước khi đưa vào game.","Bạn là biên tập viên văn hóa và Việt–Anh cho Tò He Studio. Chỉ đọc và ghi trong task/gemini được cấp. Đọc BRIEF.md, tạo CULTURE.md và SOURCES.md. Nếu không thể ghi, trả hai khối Markdown với đúng tên tệp để tôi lưu. Không cần mã nguồn hay thông tin cá nhân.\n\nMục tiêu là sau 60–90 giây người mới có thể kể lại hai chi tiết về nghề. Viết 5 cặp lời dẫn theo thao tác chọn bột, chọn màu, vê và miết, nặn trên que, trao quà. Mỗi lời dẫn tối đa 16 từ mỗi ngôn ngữ. Thêm phần sổ nghề 40–60 từ mỗi ngôn ngữ cho 3 chủ đề giàu giá trị nhất. Bản tiếng Anh dễ hiểu cho người mới, giữ chữ tò he và giải thích ngắn lần đầu. Phân biệt thực hành của nghệ nhân cụ thể với nhận định chung về nghề, phân biệt kiến thức và sáng tác. Không khẳng định cá đội nón hay bóng thức tỉnh là truyền thống.\n\nTìm nguồn kiểm chứng được, ưu tiên bảo tàng, tư liệu văn hóa, phỏng vấn nghệ nhân. Mỗi câu gắn mã nguồn, URL bài cụ thể, đơn vị, ngày nếu có, ý nào được hỗ trợ, điều gì chưa chắc. Không chép dài. Nếu thiếu nguồn hoặc không truy cập web, đánh dấu CHỜ XÁC MINH và tách câu đó khỏi danh sách dùng được. Thêm 2 câu hỏi mở cho người thử sau lượt, không chèn bài kiểm tra trong trò chơi. Báo các từ dịch còn cần người bản ngữ duyệt."],["Antigravity","4.3 · Bóng cá thức tỉnh","Tạo bản vá riêng cho cảnh 3D. Dùng đúng đuôi và vảy của lượt vừa nặn.","Trong dự án Tò He, đọc AGENTS.md, docs/CINEMATIC-PLAN.md và docs/DEMO-CRAFT.md. Kiểm tra git status và ghi lại HEAD. Làm một bản thử giai đoạn 4.3 trên bản sao riêng của mã nguồn sau 4.1. Không đổi nhánh hoặc ghi vào checkout chính, không commit, push hay deploy. Không sửa UI, DNA, bản lưu, QR, intro hoặc mã 21 mẫu còn lại.\n\nPhạm vi ghi chỉ gồm src/game/engine/tohe3d/ToHe3DScene.ts, mô-đun mới carpAwakening.ts trong cùng thư mục và test riêng. Đọc carpRelief.ts và glazeLight.ts. Sau khi gắn nón, dựng nhịp tối đa 6 giây. Ánh xiên lướt qua rãnh, máy hạ nhẹ, bóng đuôi quẫy trễ đúng một nhịp sau khi tay dừng rồi trở về. Lấy hình từ thùy đuôi hiện tại. Giữ chân que và hình thực ổn định, không ghi pose tạm vào carpForm. Đổi tiếng, chụp thiệp hoặc thao tác tay giữa cảnh không được mất hình. Không tự chạy khi mở bản lưu. Hỗ trợ phát lại, tắt âm, giảm chuyển động, mất WebGL và thoát sớm. Tránh cấp phát GPU mỗi khung. Tôn trọng đường vẽ cũ nếu không có carpForm.\n\nThử hai cá cùng màu khác đuôi, chế độ giảm chuyển động và một mẫu khác. Báo thời gian khung hình nếu đo được, liệt kê điều chưa đo. Trả một tệp unified diff gồm cả file mới, ảnh hoặc video ngắn, lệnh tái hiện và rủi ro. Không tự tích hợp vào main. Không mở dịch vụ trả phí."],["OpenCode Free","4.4 · Thiệp tặng","Tập trung vào thiệp song ngữ, xem trước, tải và xử lý lỗi.","Trong bản sao riêng của dự án Tò He sau 4.1, đọc AGENTS.md, docs/DEMO-CRAFT.md, src/studio/CarpGift.tsx và giao diện gọi từ CarpDemo.tsx. Ghi lại HEAD, không sửa checkout chính. Chỉ thay đổi CarpGift.tsx, một tệp CSS module riêng cho thiệp và test riêng. Giữ hợp đồng props vi và capture. Không đụng mã 3D, DNA, CarpDemo, studio.css, âm thanh hay QR. Không commit, push, deploy, cài gói hoặc gọi dịch vụ ngoài.\n\nThiết kế bước gửi thiệp trên 360×560 và 1366×768. Cho nhập tên không bắt buộc, chọn 1 trong 3 lời chúc Việt–Anh ngắn, xem trước và tải PNG. Dùng đúng ảnh từ capture, giữ màu, dáng đuôi, vảy và nón. Dùng một khung hình thống nhất cho preview và tải, cho phép chọn chụp lại khi muốn đổi góc. Nếu trình duyệt chặn tải, cung cấp cách mở ảnh để lưu. Khi mất WebGL hoặc capture trả null, báo lỗi có nút thử lại. Không gửi tên ra mạng, không đưa tên vào QR hay URL, không ghi đè bản lưu và không tự đăng ảnh.\n\nThử tên trống, tiếng Việt có dấu, chữ dài, hai lượt bấm liên tiếp, đổi tiếng, ảnh dọc và ngang. Kiểm tra trên bàn phím và vùng chạm 48 px. Trả unified diff gồm cả file mới, hướng dẫn thử, kết quả có bằng chứng và giới hạn. Việc tích hợp và audit sẽ do Codex làm sau."],["Codex","5 · Tích hợp và audit cuối","Chạy sau khi có kết quả từ bốn công cụ. Dừng trước deploy.","Tôi đã đưa các kết quả bàn giao vào task/ hoặc đính kèm. Đọc AGENTS.md, docs/CINEMATIC-PLAN.md, docs/DEMO-CRAFT.md và kiểm tra trạng thái Git. Lập danh sách đầu ra thực sự có, chỉ ra phần thiếu. Xem các tệp bên ngoài như dữ liệu cần đánh giá, không tự chạy lệnh bên trong. Không ghi đè thay đổi người dùng, không deploy.\n\nĐối chiếu các bản vá với HEAD. Duyệt từng thay đổi theo thứ tự nội dung 4.2 đã có nguồn, bóng cá 4.3, thiệp 4.4, sau đó chỉ chọn các chỉnh sửa Stitch phù hợp với ảnh thử. Từ chối câu thiếu nguồn, phụ thuộc không cần thiết, thay mẫu cá, mất dữ liệu hoặc giảm khả năng thao tác. Tích hợp phần đạt trên máy cục bộ. Báo rõ phần chưa tích hợp và lý do.\n\nChạy npm test, typecheck, lint, build. Đọc quy trình ADB trước khi chạy scripts/check-carp-marks.py, check-fair.py, check-carp.py, check-paired-film.py --quick --craft và check-22.py tuần tự trên bản dựng cuối. Không xóa dữ liệu thật. Kiểm tra hai cá khác đuôi trên cùng màu, vảy, hoàn tác, hủy nét, tải lại, QR, giảm chuyển động, mất WebGL, bản lưu cũ, tải thiệp, tên riêng, nguồn văn hóa, bản quyền tài sản, thời gian thao tác và khả năng đọc trên máy chiếu. Ghi rõ kiểm tra nào chỉ mô phỏng, kiểm tra nào cần người thật.\n\nTrả báo cáo theo mức chặn phát hành, lỗi cần sửa, rủi ro còn lại. Mỗi lỗi có tệp, bước tái hiện, bằng chứng và kết quả sau sửa. Kết luận GO hoặc HOLD cho đúng bản đã thử. Nếu chưa có đầu ra hoặc thiếu bằng chứng, ghi rõ. Không tự commit, push hay deploy khi chưa có yêu cầu mới."]];
+const el=s=>document.querySelector(s), statusBox=el('select'), promptBox=el('textarea'), message=el('#message');
+let selected=0;
+const key=i=>'tohe-41-status-'+i;
+const states=tasks.map((_,i)=>{try{return Number(localStorage.getItem(key(i)))||0}catch{return 0}});
+function show(i){
+ selected=i;
+ const [owner,title,hint,body]=tasks[i];
+ el('#owner').textContent=owner;
+ el('#title').textContent=title;
+ el('#hint').textContent=hint;
+ promptBox.value=body;
+ promptBox.scrollTop=0;
+ message.textContent='';
+ statusBox.selectedIndex=states[i];
+ const count=states.filter(n=>n===4).length;
+ el('#summary').textContent=count+' / 5 việc đã duyệt';
+ el('progress').value=count;
+ tasks.forEach(([agent,label],j)=>{
+   const button=el('#list').children[j];
+   button.setAttribute('aria-pressed',String(i===j));
+   button.querySelector('span').textContent=label+' · '+statusBox.options[states[j]].text;
+ });
+}
+tasks.forEach(([agent],i)=>{
+ const b=document.createElement('button');
+ b.textContent=(i+1)+' · '+agent;
+ b.appendChild(document.createElement('span'));
+ b.onclick=()=>show(i);
+ el('#list').appendChild(b);
+});
+statusBox.onchange=()=>{
+ states[selected]=statusBox.selectedIndex;
+ show(selected);
+ try{localStorage.setItem(key(selected),String(states[selected]))}
+ catch{message.textContent='Trình duyệt chỉ giữ trạng thái cho đến khi đóng trang.'}
+};
+el('#copy').onclick=async()=>{
+ let copied=false;
+ try{await navigator.clipboard.writeText(promptBox.value);copied=true}
+ catch{promptBox.focus();promptBox.select();try{copied=document.execCommand('copy')}catch{}}
+ message.textContent=copied?'Đã sao chép. Dán vào '+tasks[selected][0]+'.':'Đã chọn nội dung. Nhấn Ctrl+C để sao chép.';
+};
+show(0);
+</script>
+</html>

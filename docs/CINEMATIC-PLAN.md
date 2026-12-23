@@ -4,6 +4,8 @@
 
 Tên cuộc thi theo xác nhận của nhóm. Chưa gán hạn nộp, trọng số chấm hoặc điều kiện dự thi khi chưa có thể lệ đúng chương trình. Các ngưỡng dưới đây là mục tiêu nội bộ. Giữ hồ sơ sơ tuyển và đường quay lại Nuance cho đến khi xác minh phạm vi đề tài với BTC.
 
+**Mốc 4.1** · [Kiểm tra hai cá cùng màu](AUDIT-4.1.md) · [Dashboard và prompt cho từng công cụ](HANDOFF.html). Phần kế tiếp là 4.2–4.4. Giữ intro ở giai đoạn sau cuộc thi.
+
 ## Trước cuộc thi · Một lượt cá chép trọn vẹn
 
 **Làm trước tiên** hai bản cá cùng màu, cùng nón, khác nét tay. Đặt cạnh nhau sau khi lưu và mở lại. Nếu chưa phân biệt được, tiếp tục sửa trải nghiệm nặn trước khi đầu tư thêm hiệu ứng.

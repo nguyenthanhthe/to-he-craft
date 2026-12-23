@@ -2,12 +2,14 @@
 
 Theo [kế hoạch chính](CINEMATIC-PLAN.md). Đây là kịch bản mục tiêu để tổng duyệt. Các tính năng ghi ở đây cần được kiểm tra trước khi đưa vào lời giới thiệu.
 
-## Mở bản giai đoạn 3
+## Mở bản giai đoạn 4.1
 
 - Trên PC chọn **Trình chiếu** ở trang làng hoặc mở [màn chờ PC](http://127.0.0.1:4918/?stage). Nút **Mời chơi** mở lại QR ngay tại bàn mà vẫn giữ lượt đang diễn. Nhấn Escape để đóng. Mũi tên quay về màn chờ sẽ bỏ lượt đang làm. Bấm **Về làng** để thoát trình chiếu.
 - [Lối vào điện thoại](http://127.0.0.1:4918/?join) mở lựa chọn Việt – Anh và đi thẳng vào lượt nặn. Đường dẫn cục bộ này chỉ dùng trên máy chạy trang hoặc thiết bị được chuyển tiếp cổng qua ADB.
 - QR dùng đúng máy chủ của trang đang chiếu. Khi chạy tại hội trường, mở màn chờ từ địa chỉ HTTPS đã phát hành có hỗ trợ cả hai đường vào, rồi thử bằng mạng di động. Mã trên localhost không dành cho khách trong phòng. Chưa phát hành trong giai đoạn này.
-- Phần nặn cá và làm thiệp đang dùng cơ chế hiện có. Các thao tác giữ hình đuôi riêng, vết khắc, bóng quẫy và lựa chọn lời chúc trong kịch bản bên dưới thuộc giai đoạn 4.
+- Sau hai nét hướng dẫn, chọn **Kéo đuôi** và kéo một thùy từ chóp. Chọn **Khắc vảy**, chạm hoặc miết nhẹ ngang thân cá. Chọn **Xoay** để xem sườn, rồi khắc tiếp. **Lùi nét** bỏ một lần thả tay. Tối đa 12 vảy, có thể bỏ qua nếu khách muốn nặn nhanh.
+- Gắn nón và bấm **Lưu vào bộ sưu tập** để giữ mô hình trong trình duyệt. **Tải thiệp** chỉ xuất ảnh. Sau khi tải lại, khách vào **Cá đã nặn** từ màn hình QR, người dẫn chọn **Về làng** rồi mở ảnh đã lưu. Xưởng Tự do cho xem lại mô hình. Lịch sử hoàn tác không đi theo bản lưu. Cùng trình duyệt và địa chỉ dùng chung một bộ sưu tập tối đa 8 tác phẩm, có thể ít hơn khi thiếu dung lượng.
+- Bóng quẫy riêng, lời chúc tùy chọn và nội dung văn hóa được kiểm chứng là các phần 4.2–4.4 đang chờ. Xem [dashboard](HANDOFF.html) và [biên bản kiểm tra](AUDIT-4.1.md).
 
 ## Trước khi bấm giờ
 

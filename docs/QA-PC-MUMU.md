@@ -74,3 +74,14 @@ python scripts/check-fair.py
 ```
 
 Ảnh trong `build/fair`. Máy tính giải mã QR từ ảnh màn hình bằng OpenCV. Chrome MuMu nhận địa chỉ vừa giải mã qua ADB. Bài thử giữ lượt điện thoại khi PC đặt lại, gửi thao tác chạm nặn cá, đổi ngôn ngữ, kiểm tra dữ liệu PNG trước khi tải trên Android và tải thiệp thật trên PC. Vẫn cần thử máy chiếu, camera quét từ cuối phòng và lưu vào thư viện trên điện thoại thật.
+
+## Giai đoạn 4.1 · Hai cá cùng màu
+
+Giữ máy chủ tĩnh 4918, Chrome MuMu mở đúng http://127.0.0.1:4918/ và cổng CDP 4921 như trên. Cổng 4924 dành cho dữ liệu thử. Đóng lượt nặn còn dở trước khi đổi trang.
+
+```powershell
+adb -s 127.0.0.1:16608 reverse tcp:4924 tcp:4918
+python scripts/check-carp-marks.py
+```
+
+Bài thử dừng nếu bộ sưu tập tại địa chỉ thử đã có dữ liệu. Không chạy song song với các script khác dùng cùng tab. Kiểm tra ảnh tại build/marks, đối chiếu cá kéo đuôi trái và phải, dấu vảy trên ảnh trước và sau khi mở lại. Trên PC thử hủy kéo trước nét thật. Trên MuMu mở bộ sưu tập từ màn hình QR. Để thử lại toàn bộ 22 mẫu, chạy riêng check-22.py sau bài này.
