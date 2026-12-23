@@ -3,7 +3,7 @@
 import { useRef, useState } from 'react';
 import { ArrowLeft, Camera, Check } from 'lucide-react';
 import { createDefaultDna } from '@/atelier/engine/figurineDna';
-import { FOLK_PIGMENTS, type PigmentId } from '@/atelier/engine/pigmentRecipes';
+import { FOLK_PIGMENTS, getPigmentMeta, type PigmentId } from '@/atelier/engine/pigmentRecipes';
 import { GameBenchCanvas } from '@/game/components/GameBenchCanvas';
 import type { BenchRendererState } from '@/game/engine/benchRenderer';
 import {
@@ -63,6 +63,13 @@ export default function CarpDemo({ lang, onLangChange, onBack }: {
     playGameSfx(result.finishedNow ? 'sfx-sculpt-pop' : 'sfx-clay-pop', .42);
   }
 
+  function undoStroke() {
+    const start = createSculptChallenge('carp');
+    setSculpt(sculpt.completed ? recordSculptStroke(start, sculpt.accuracies[0]).next : start);
+    setMissed(false);
+    playGameSfx('sfx-bamboo-tap', .3);
+  }
+
   function save() {
     const dataUrl = capture.current?.();
     if (!dataUrl) return setSaveState('error');
@@ -116,6 +123,11 @@ export default function CarpDemo({ lang, onLangChange, onBack }: {
                   {vi ? p.shortVi : p.shortEn}
                 </button>)}
             </div>
+            {color && <div className="dough-recipe">
+              <span>{vi ? 'Bột gạo' : 'Rice dough'} + {vi ? getPigmentMeta(color).sourceVi : getPigmentMeta(color).sourceEn}</span>
+              <progress value={Math.min(mix, KNEAD_READY_THRESHOLD)} max={KNEAD_READY_THRESHOLD}
+                aria-label={vi ? 'Độ dẻo' : 'Kneading progress'}/>
+            </div>}
             {color && <button className="stitch-action" disabled={mix < KNEAD_READY_THRESHOLD}
               onClick={() => { setShaping(true); playGameSfx('sfx-bamboo-tap', .3); }}>
               {vi ? 'Tạo hình cá' : 'Shape the carp'}
@@ -124,9 +136,12 @@ export default function CarpDemo({ lang, onLangChange, onBack }: {
           {phase === 'sculpt' && <p role="status" data-missed={missed}>
             {missed && (vi ? 'Thử lại nhé. ' : 'Try again. ')}
             {vi
-              ? (sculpt.stepIndex ? 'Vuốt từ đầu cá xuống lưng' : 'Kéo đuôi cá xuống dưới') + ', từ vòng tròn đến mũi tên rồi thả tay.'
-              : (sculpt.stepIndex ? 'Shape the back' : 'Pull the tail down') + ' by dragging from the circle to the arrow, then release.'}
+              ? (sculpt.stepIndex ? 'Vuốt từ đầu cá xuống lưng' : 'Kéo đuôi cá xuống dưới') + ', từ vòng tròn đến mũi tên. Thả tay khi thấy dấu tích xanh.'
+              : (sculpt.stepIndex ? 'Shape the back' : 'Pull the tail down') + ' by dragging from the circle to the arrow. Release at the green check.'}
           </p>}
+          {shaping && !hat && sculpt.stepIndex > 0 && <button className="carp-undo" onClick={undoStroke}>
+            {vi ? 'Nặn lại nét vừa rồi' : 'Redo last stroke'}
+          </button>}
           {step === 3 && <>
             <p>{vi ? 'Kéo để ngắm cá từ mọi phía. Chiếc nón lá nhỏ đang chờ bạn.' : 'Drag to turn your carp. A tiny palm-leaf hat awaits.'}</p>
             <button className="stitch-action" onClick={() => { setHat(true); playGameSfx('sfx-glaze', .5, 900); }}>

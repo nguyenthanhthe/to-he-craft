@@ -398,3 +398,14 @@ test('milestone 14: landing bundle decoupling guards keep Three.js, Zod, and Buf
   );
   assert.equal(/\bBuffer\.from\b/.test(keepsakeSrc), false, 'studioKeepsakes.ts must use Web TextEncoder/btoa instead of Buffer');
 });
+
+test('guided release accepts a short pull and rejects reverse, sideways and stationary traces', async () => {
+  const { canReleaseStroke } = await import('../src/game/engine/accessoryAnchors');
+  const score = { complete: true, coverage: 1, progress: 1, accuracy: 1 };
+  const a = { x: 50, y: 30 }, b = { x: 50, y: 62 };
+  const guide = [a,b];
+  assert.ok(canReleaseStroke(score, [a,b], guide));
+  for (const samples of [[b,a], [a,a], [a], [a,{x:90,y:30}]]) {
+    assert.equal(canReleaseStroke(score, samples, guide), false);
+  }
+});

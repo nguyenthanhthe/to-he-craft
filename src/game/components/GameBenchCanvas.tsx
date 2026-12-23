@@ -50,7 +50,7 @@ import {
   type CanvasRect,
 } from '@/game/engine/claySpriteRenderer';
 import {
-  evaluateSculptGesture,
+  evaluateSculptGesture, canReleaseStroke,
   getSculptStrokeCanvasPoints,
 } from '@/game/engine/accessoryAnchors';
 import {
@@ -295,6 +295,7 @@ export function GameBenchCanvas({
   });
   const sculptDragRef = useRef<{
     active: boolean;
+    ready?: boolean;
     samples: Array<{ x: number; y: number }>;
     progress: number;
     pointer: { x: number; y: number } | null;
@@ -683,7 +684,24 @@ export function GameBenchCanvas({
       // Player's live stroke trace
       const samples = sculptDragRef.current.samples;
       if (samples.length >= 2) {
-        ctx.strokeStyle = '#F59E0B';
+        const ready = sculptDragRef.current.ready;
+        ctx.strokeStyle = ready ? '#097459' : '#F59E0B';
+        if (ready) {
+          // Offset the release mark so a thumb cannot cover it.
+          const cx = end.x + 36;
+          ctx.fillStyle = '#097459';
+          ctx.beginPath();
+          ctx.arc(cx,end.y,14,0,2*Math.PI);
+          ctx.fill();
+          ctx.strokeStyle = '#fff9dd';
+          ctx.lineWidth = 3;
+          ctx.beginPath();
+          ctx.moveTo(cx-7,end.y);
+          ctx.lineTo(cx-2,end.y+5);
+          ctx.lineTo(cx+7,end.y-6);
+          ctx.stroke();
+          ctx.strokeStyle = '#097459';
+        }
         ctx.lineWidth = 5;
         ctx.beginPath();
         samples.forEach((p, i) => (i === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y)));
@@ -1205,6 +1223,8 @@ export function GameBenchCanvas({
         const strokeIdx = Math.min(1, sculptRef.current.stepIndex) as 0 | 1;
         const score = evaluateSculptGesture(rectRef.current, dnaRef.current.baseId, strokeIdx, sd.samples, dnaRef.current);
         sd.progress = score.progress;
+        const guide = getSculptStrokeCanvasPoints(rectRef.current, dnaRef.current.baseId, strokeIdx, dnaRef.current);
+        sd.ready = manualOnly ? canReleaseStroke(score, sd.samples, guide) : score.complete;
         studioRef.current?.stampSculptBlank(x / Math.max(1, w), y / Math.max(1, h), 0.08);
       }
       sd.pointer = { x, y };
@@ -1311,7 +1331,7 @@ export function GameBenchCanvas({
         // The short tail guide fits within a fingertip. Require travel as
         // well as coverage, otherwise a stationary tap can finish that step.
         if (manualOnly) {
-          const guided = pathLen >= 18 && (score.complete || (score.coverage >= .5 && score.progress >= .45));
+          const guided = sd.ready;
           onSculptStroke?.(guided ? score.accuracy : 0);
         } else if (score.complete) onSculptStroke?.(score.accuracy);
         else if (pathLen > 24) onSculptStroke?.(0);
@@ -1588,6 +1608,7 @@ export function GameBenchCanvas({
           <span className="truncate">
             {!mascotPicked
               ? benchCopy.sculptPickMascotFirst
+              : manualOnly ? benchCopy.sculptStepProgress(sculptChallenge?.stepIndex ?? 0, 2)
               : `${benchCopy.sculptStepProgress(sculptChallenge?.stepIndex ?? 0, 2)} · ${benchCopy.sculptGestureHints[dna.baseId]}`}
           </span>
         </div>

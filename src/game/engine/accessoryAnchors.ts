@@ -592,3 +592,18 @@ export function evaluateSculptGesture(
     complete: coverage >= 0.68 && dirOk,
   };
 }
+
+/** Only count movement along the indicated direction. A tap or a sideways
+ * scribble can cover most of the short tail within the finger tolerance. */
+export function canReleaseStroke(score: SculptGestureScore,
+  samples: ReadonlyArray<{ x: number; y: number }>,
+  guide: ReadonlyArray<{ x: number; y: number }>) {
+  if (samples.length < 2 || guide.length < 2 || score.coverage < .5 || score.progress < .45) return false;
+  const a = guide[0], b = guide[guide.length - 1];
+  const dx = b.x - a.x, dy = b.y - a.y;
+  const length = Math.hypot(dx, dy);
+  const start = samples[0], end = samples[samples.length - 1];
+  const travel = (end.x - start.x) * dx + (end.y - start.y) * dy;
+  return length > 0 && travel >= length * Math.max(12, length * .36)
+    && Math.hypot(start.x - a.x, start.y - a.y) <= Math.max(22, length * .5);
+}

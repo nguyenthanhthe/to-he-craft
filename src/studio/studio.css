@@ -1854,3 +1854,11 @@
 .craft-booth dialog footer { margin: .8rem auto; }
 .craft-booth > p { min-height: 1.5em; }
 @media (max-width: 640px) { .craft-booth > p { font-size: .78rem; } }
+
+.carp-demo .stitch-tray { outline: 3px double #ae6b33; outline-offset: 2px; }
+.carp-demo .stitch-tools { align-content: start; }
+.dough-recipe { display: grid; gap: .4rem; color: #71401f; font-size: .85rem; font-weight: 600; }
+.dough-recipe progress { accent-color: #197053; width: 100%; height: .65rem; }
+.carp-demo .carp-undo { justify-self: start; text-decoration: underline; text-underline-offset: .24em; color: #743416; }
+.carp-demo [data-missed=true] { padding-inline-start: .7rem; border-inline-start: .24rem solid #b13c1e; }
+.carp-demo .carp-colors i { box-shadow: inset .25rem .25rem .5rem #fff5, inset -.24rem -.25rem .4rem #32140555,0 3px 4px #43160633; }
