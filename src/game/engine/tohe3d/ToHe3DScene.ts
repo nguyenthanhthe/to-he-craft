@@ -10,7 +10,7 @@
  *    physically attached 3D accessories + 3D carved comb grooves + interactive 360° turntable!
  */
 import * as THREE from 'three';
-import { awakeningPose } from '../awakening';
+import { awakeningAccent, awakeningPose } from '../awakening';
 import { GlazeLight } from './glazeLight';
 import { createDefaultDna, type AccessoryId, type FigurineDNA, type GrooveStroke } from '@/atelier/engine/figurineDna';
 import type { CraftPhase, FestivalTimeOfDay } from '@/game/engine/craftLoopEngine';
@@ -259,6 +259,8 @@ export class ToHe3DStudio {
   private stageRoot: THREE.Group;
   private doughGroup: THREE.Group;
   private doughMesh: THREE.Mesh;
+  private readonly contact = new THREE.Vector2();
+  private hasContact = false;
   private doughBasePos: Float32Array;
   private doughPlasticPos: Float32Array;
   private doughBaseThickness: Float32Array;
@@ -1239,6 +1241,7 @@ export class ToHe3DStudio {
     ndcY: number,
     strength: number,
     radius = DEFAULT_STAMP_RADIUS,
+    dragX = 0, dragY = 0,
   ): boolean {
     if (this.disposed) return false;
     if (
@@ -1288,12 +1291,17 @@ export class ToHe3DStudio {
       return false;
     }
 
+    const c = Math.cos(this.doughMesh.rotation.y), s = Math.sin(this.doughMesh.rotation.y);
+    this.contact.set(this.rayHitLocal.x,this.rayHitLocal.z);
+    this.hasContact = true;
     const stamped = applyPlasticDoughStamp(
       this.doughBasePos,
       this.doughPlasticPos,
       this.rayHitLocal,
       strength,
       radius,
+      dragX*c - dragY*s,
+      dragX*s + dragY*c,
     );
     if (stamped) {
       this.doughPlasticDirty = true;
@@ -1303,6 +1311,7 @@ export class ToHe3DStudio {
 
   /** Restore the 3D rice-dough mesh and Phase 2 clay blank to their smooth initial shapes. */
   resetDoughShape(): void {
+    this.hasContact = false;
     if (this.disposed) return;
     this.doughPlasticPos.set(this.doughBasePos);
     this.doughPlasticDirty = false;
@@ -1448,10 +1457,12 @@ export class ToHe3DStudio {
     if (this.disposed) return;
     this.applyAtmosphere(state.timeOfDay);
 
+    const figureId = state.studioBaseId ?? state.dna.baseId;
     const progress = this.glazeLight.update(state.glaze, state.phase === 'style' && !state.reducedMotion,
-      timeSec, this.renderer.getPixelRatio());
+      timeSec, this.renderer.getPixelRatio(), figureId);
     const gesture = state.pointerDown || state.combActive || state.brushActive || state.paintActive ? 0 : progress;
-    const awakened = awakeningPose(state.studioBaseId ?? state.dna.baseId, gesture);
+    const awakened = awakeningPose(figureId, gesture);
+    const accent = awakeningAccent(figureId, gesture);
     const arc = Math.sin(gesture * Math.PI) ** 2;
     const isDoughView = state.phase === 'dye';
     const isMorphingSculpt = state.phase === 'sculpt' && state.sculptStep < 2;
@@ -1507,8 +1518,8 @@ export class ToHe3DStudio {
         const sinR = Math.sin(doughRot);
         const rawDentX = state.dentX * 0.85;
         const rawDentZ = state.dentY * 0.85;
-        const localDentX = rawDentX * cosR - rawDentZ * sinR;
-        const localDentZ = rawDentX * sinR + rawDentZ * cosR;
+        const localDentX = this.hasContact ? this.contact.x : rawDentX * cosR - rawDentZ * sinR;
+        const localDentZ = this.hasContact ? this.contact.y : rawDentX * sinR + rawDentZ * cosR;
         const hasElastic = elasticStrength > DOUGH_ELASTIC_EPSILON;
 
         for (let i = 0; i < posAttr.count; i += 1) {
@@ -1656,6 +1667,7 @@ export class ToHe3DStudio {
       }
 
       const lift = awakened.lift + Math.abs(Math.sin(state.bounce * Math.PI)) * 0.20 + state.flickOffset * 2.2;
+      this.figurinePivot.position.x = accent.slide;
       this.figurinePivot.position.y = 0.34 + lift;
       const shadowScale = Math.max(0.55, 1 - Math.max(0, lift) * 0.45);
       this.figurineContactShadow.scale.setScalar(shadowScale);
@@ -1666,7 +1678,7 @@ export class ToHe3DStudio {
       const sculptToolSteady = state.phase === 'style' && (state.combActive || Boolean(state.brushActive));
       const idleSway = sculptToolSteady ? 0 : Math.sin(timeSec * 1.9) * 0.055;
       this.figurinePivot.rotation.y = state.yaw + idleSway + awakened.turn;
-      this.figurinePivot.rotation.x = state.pitch;
+      this.figurinePivot.rotation.x = state.pitch + accent.pitch;
       this.figurinePivot.rotation.z = sculptToolSteady ? 0 : Math.sin(timeSec * 1.3) * 0.024 + awakened.lean;
 
       // Whistle pulse & gentle lantern sway

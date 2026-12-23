@@ -1935,3 +1935,46 @@
   }
   .carp-study .carp-print { width: min(68%, 26vh); margin-bottom: .4rem; }
 }
+
+/* Two ribbed paper lanterns suspended from the timber lintel. */
+.craft-booth { position: relative; }
+.stall-canopy {
+  pointer-events: none; position: absolute; inset: 0 5% auto;
+  display: flex; justify-content: space-between;
+}
+.stall-lantern {
+  position: relative; width: clamp(1.35rem,4vw,2.9rem); aspect-ratio: .93;
+  margin-top: .8rem; transform-origin: 50% -.8rem;
+  border: 1px solid #ae4319; border-radius: 46%;
+  background: repeating-linear-gradient(0deg, #75110950 0 1px,transparent 1px 13%),
+    radial-gradient(ellipse, #ffe487 1%,#fc9e32 28%,#c52e12 67%,#711609);
+  box-shadow: 0 0 1.2rem #ff9a3180, inset 0 0 .4rem #80210c;
+}
+.stall-lantern::before, .stall-lantern::after {
+  content: ''; position: absolute; left: 30%; width: 40%; height: 9%;
+  border-radius: 2px; background: linear-gradient(90deg,#96542c,#ffd26b,#a15a25);
+}
+.stall-lantern::before { top: -7%; }
+.stall-lantern::after { bottom: -7%; }
+.stall-lantern span {
+  position: absolute; width: 2px; bottom: 106%; left: 50%; height: .8rem; background: #ffbd55;
+}
+.stall-lantern span::after {
+  content: ''; position: absolute; top: calc(100% + clamp(1.45rem,4.4vw,3.1rem));
+  left: -3px; width: 7px; height: .88rem;
+  background: repeating-linear-gradient(90deg,#ee5b23 0 1px,#b52a09 1px 2px);
+  clip-path: polygon(45% 0,55% 0,100% 100%,0 100%);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .stitch-studio[data-booth=true]:not([data-trip]) .stall-lantern {
+    animation: sway-lantern 3.6s ease-in-out infinite alternate;
+  }
+  .stitch-studio[data-booth=true]:not([data-trip]) .stall-lantern:last-child { animation-delay: -2.2s; }
+}
+@keyframes sway-lantern { from { transform: rotate(-7deg); } to { transform: rotate(7deg); } }
+@media (max-width: 480px) {
+  .stall-canopy { inset-inline: 3%; }
+  .stall-lantern { margin-top: .48rem; width: 1.1rem; }
+  .stall-lantern span::after { display: none; }
+  .craft-booth h1::before, .craft-booth h1::after { display: none; }
+}

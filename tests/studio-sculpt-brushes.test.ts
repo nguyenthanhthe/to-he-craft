@@ -17,6 +17,7 @@ import {
   type ClaySculptOp,
 } from '../src/game/engine/tohe3d/clayBrushEngine';
 import { canIncrementallyCarveGrooves } from '../src/game/engine/tohe3d/ToHe3DScene';
+import { applyPlasticDoughStamp, doughContact } from '../src/game/engine/tohe3d/doughPlasticity';
 import { GlazeLight } from '../src/game/engine/tohe3d/glazeLight';
 import {
   MAX_DNA_V2_BYTES,
@@ -414,4 +415,39 @@ test('guided release accepts a short pull and rejects reverse, sideways and stat
   for (const samples of [[b,a], [a,a], [a], [a,{x:90,y:30}]]) {
     assert.equal(canReleaseStroke(score, samples, guide), false);
   }
+});
+
+test('kneading follows pressure and creates a leading fold without pulling the tray surface', () => {
+  assert.deepEqual(doughContact(0, 0), doughContact(.5, 0));
+  assert.deepEqual(doughContact(NaN, NaN), doughContact(.5, 0));
+  assert.ok(doughContact(.9, 0).force > doughContact(.2, 0).force);
+  assert.ok(doughContact(.5, 0).radius > doughContact(.5, 1).radius);
+  const base = new Float32Array([-.21,.5,0, 0,.6,0, .21,.5,0, 0,-.1,0]);
+  for (const sign of [-1,1]) {
+    const shape = base.slice();
+    const press = () => applyPlasticDoughStamp(base,shape,{x:0,y:.6,z:0},.8,.42,sign,0);
+    press();
+    assert.ok(shape[3]*sign > 0);
+    assert.ok((shape[7]-shape[1])*sign > 0);
+    for (let i=0; i<300; i++) press();
+    assert.ok(Math.abs(shape[3]) <= .221);
+    assert.deepEqual(shape.slice(-3),base.slice(-3));
+  }
+});
+
+test('switching models stops the previous trail and a replay targets the new model', () => {
+  const light = new GlazeLight();
+  light.update(false,true,0,1,'carp');
+  light.update(true,true,.1,1,'carp');
+  assert.ok(light.points.visible);
+  const attr = light.points.geometry.getAttribute('destination');
+  const first = attr.array.slice();
+  light.update(true,true,.3,1,'lotus');
+  assert.equal(light.points.visible,false);
+  light.replay();
+  light.update(true,true,.4,1,'lotus');
+  assert.notDeepEqual(attr.array, first);
+  assert.ok(light.points.visible);
+  light.points.geometry.dispose();
+  (light.points.material as THREE.Material).dispose();
 });

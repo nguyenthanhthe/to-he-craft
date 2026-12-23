@@ -15,6 +15,7 @@
  *    so an unavailable/lost context is surfaced explicitly and never plays as a
  *    fallback success.
  */
+import { doughContact } from '@/game/engine/tohe3d/doughPlasticity';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ArrowUp, Hand, RotateCw, Sparkles, Wand2 } from 'lucide-react';
 import {
@@ -736,7 +737,10 @@ export function GameBenchCanvas({
       if (whistlePulseRef.current > 0) whistlePulseRef.current = Math.max(0, whistlePulseRef.current - dt * 1.4);
 
       const v = viewRef.current;
-      v.dentStrength = Math.max(0, v.dentStrength - dt * 3.8);
+      if (!ptrRef.current.isKneading) {
+        // The elastic component springs back after release. Keep the plastic fold.
+        v.dentStrength = reducedMotion ? 0 : v.dentStrength * Math.exp(-dt * 12);
+      }
       if (spin.current) {
         const t = Math.max(0, Math.min(1, (ts - spin.current.start) / 1850));
         v.yaw = spin.current.yaw + Math.PI * 2 * t * t * (3 - 2 * t);
@@ -1056,8 +1060,9 @@ export function GameBenchCanvas({
       const ndcY = 1 - (y / Math.max(1, h)) * 2;
       viewRef.current.dentX = nx;
       viewRef.current.dentY = ny;
-      viewRef.current.dentStrength = 0.85;
-      studioRef.current?.stampDoughImpression(ndcX, ndcY, 0.55);
+      const contact = doughContact(e.pressure, 0);
+      viewRef.current.dentStrength = .85 * contact.force;
+      studioRef.current?.stampDoughImpression(ndcX, ndcY, .55 * contact.force, contact.radius);
       kneadSampleRef.current.lastX = x;
       kneadSampleRef.current.lastY = y;
       kneadSampleRef.current.hasDir = false;
@@ -1156,13 +1161,15 @@ export function GameBenchCanvas({
       const rad = Math.min(w, h) * 0.34;
       viewRef.current.dentX = nx;
       viewRef.current.dentY = ny;
-      viewRef.current.dentStrength = 1.0;
+      const contact = doughContact(e.pressure, speed01);
+      viewRef.current.dentStrength = contact.force;
 
       // Scale drag stamp strength by pointer travel so high-refresh screens do not over-carve
       const moveDist = Math.hypot(dx, dy);
       const dragStrength = Math.min(0.45, (moveDist / Math.max(1, rad)) * 0.95);
       if (dragStrength > 0.008) {
-        studioRef.current?.stampDoughImpression(ndcX, ndcY, dragStrength);
+        studioRef.current?.stampDoughImpression(ndcX, ndcY, dragStrength*contact.force,
+          contact.radius, dx/moveDist, dy/moveDist);
       }
 
       // The review uses foldGain's unit-circle endpoints. Keep the existing
@@ -1534,6 +1541,7 @@ export function GameBenchCanvas({
       <canvas
         key={rendererRetryTick}
         ref={glCanvasRef}
+        data-figurine={studioBaseId ?? dna.baseId}
         aria-hidden="true"
         className={cn('pointer-events-none absolute inset-0 block h-full w-full', !is3DActive && 'hidden')}
       />

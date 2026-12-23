@@ -230,7 +230,7 @@ export function StudioApp() {
       {booth && (
         <div className="booth-layer" inert={scene !== 'modes'}>
           <StudioLanguageContext.Provider value={lang}>
-            <Booth lang={lang} works={savedKeepsakes} onOpen={item => { depart('shelf'); openSavedKeepsake(item); }}
+            <Booth live={scene === 'modes' && !trip && !codexOpen} lang={lang} works={savedKeepsakes} onOpen={item => { depart('shelf'); openSavedKeepsake(item); }}
               actions={{
                 back: () => setBooth(false),
                 tray: () => { depart('tray'); enterMode(lang === 'vi' || lang === 'en' ? 'carp' : 'orders'); },

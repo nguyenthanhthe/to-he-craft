@@ -42,3 +42,38 @@ export function awakeningPose(id: StudioBaseId, progress: number) {
   return { turn: arc * turn * wave, lift: arc * lift * (.72 + .28 * wave),
     lean: arc * turn * .36 * Math.cos(progress * Math.PI * 2 * cycles) };
 }
+
+const stillAccent = { slide: 0, pitch: 0 };
+
+// Transient lateral movement and nod in skewer space. Never saved to DNA.
+export function awakeningAccent(id: StudioBaseId, progress: number) {
+  if (!(progress > 0 && progress < 1)) return stillAccent;
+  const phase = progress * Math.PI;
+  const envelope = Math.sin(phase) ** 2;
+  const wave = (frequency: number, offset = 0) => Math.sin(phase * frequency + offset);
+  const move = (slide: number, pitch: number) => ({ slide: slide * envelope, pitch: pitch * envelope });
+  switch (id) {
+    case 'carp': return move(.24*wave(3), .22*wave(2));
+    case 'lotus': return move(0, -.12*wave(1));
+    case 'dragon': return move(.26*wave(4), -.18*wave(4,1));
+    case 'cat': return move(.1*wave(2), .21*wave(3,.6));
+    case 'dragonfly': return move(.27*wave(3), .09*wave(10));
+    case 'rabbit': return move(.11*wave(4), -.23*wave(4,.7));
+    case 'phoenix': return move(.18*wave(2), -.26*wave(1));
+    case 'buffalo': return move(.04*wave(2), .31*wave(1));
+    case 'teu': return move(.15*wave(5), .18*wave(6));
+    case 'monkey': return move(.21*wave(3,1), .26*wave(5));
+    case 'maneki': return move(.08, .15*wave(6));
+    case 'haetae': return move(.05*wave(3), -.24*wave(2));
+    case 'panda': return move(.19*wave(2), .17*wave(1));
+    case 'rooster': return move(.06*wave(6), -.32*wave(3,3));
+    case 'matryoshka': return move(.1*wave(3), .13*wave(2));
+    case 'elephant': return move(.13*wave(2), -.21*wave(2,.7));
+    case 'axolotl': return move(.19*wave(5), .09*wave(4));
+    case 'bastet': return move(-.06, -.16*wave(1));
+    case 'giong': return move(.19*wave(2,1), -.17*wave(6));
+    case 'turtle': return move(-.12*wave(1), .11*wave(2));
+    case 'daruma': return move(.07*wave(6), .27*wave(5));
+    case 'llama': return move(.11*wave(4,1), -.19*wave(3));
+  }
+}

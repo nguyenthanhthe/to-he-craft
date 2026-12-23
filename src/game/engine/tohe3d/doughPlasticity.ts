@@ -10,6 +10,17 @@ export interface LocalPoint3 {
   z: number;
 }
 
+// Pressureless mice and touch screens usually report 0 or 0.5. Keep their
+// response neutral while allowing a stylus to change the area and depth.
+export function doughContact(rawPressure: number, speed: number) {
+  const pressure = Number.isFinite(rawPressure) && rawPressure > 0 ? Math.min(rawPressure, 1) : .5;
+  const travel = Number.isFinite(speed) ? Math.min(1,Math.max(0,speed)) : 0;
+  return {
+    radius: .33 + pressure*.18 - travel*.045,
+    force: (.52 + pressure*.96) * (1 - .23*travel),
+  };
+}
+
 export const DEFAULT_STAMP_RADIUS = 0.42;
 export const MAX_STAMP_STRENGTH = 1.5;
 export const MAX_PLASTIC_Y_DEPRESS = 0.28;
@@ -33,6 +44,8 @@ export function applyPlasticDoughStamp(
   hitLocal: LocalPoint3,
   rawStrength: number,
   rawRadius = DEFAULT_STAMP_RADIUS,
+  pullX = 0,
+  pullZ = 0,
 ): boolean {
   if (
     !Number.isFinite(hitLocal.x) ||
@@ -46,6 +59,11 @@ export function applyPlasticDoughStamp(
     return false;
   }
 
+  // A drag shears the surface along the finger, leaving a ridge on the
+  // leading edge. Limit the tangent so coarse pointer samples stay stable.
+  const tangent = Math.hypot(pullX,pullZ);
+  const tx = Number.isFinite(tangent) ? pullX / Math.max(1,tangent) : 0;
+  const tz = Number.isFinite(tangent) ? pullZ / Math.max(1,tangent) : 0;
   const strength = Math.min(MAX_STAMP_STRENGTH, rawStrength);
   const radius = Math.max(0.12, Math.min(1.2, rawRadius));
   const dentSigmaSq = (radius * 0.55) * (radius * 0.55);
@@ -88,7 +106,9 @@ export function applyPlasticDoughStamp(
 
     // Taper vertical depression near the equator so the rim meets the tray smoothly
     const heightWeight = Math.min(1, by / 0.18);
-    const yDelta = (-dent * 0.16 + bulge * 0.085) * heightWeight;
+    const ahead = (dx*tx + dz*tz)/radius;
+    const ridge = ahead * (dent*.11 + bulge*.063);
+    const yDelta = (-dent * 0.16 + bulge * 0.085 + ridge) * heightWeight;
 
     let pushX = 0;
     let pushZ = 0;
@@ -102,8 +122,9 @@ export function applyPlasticDoughStamp(
     const maxY = by + MAX_PLASTIC_Y_BULGE;
     const nextY = Math.max(minY, Math.min(maxY, py + yDelta));
 
-    let offX = px + pushX - bx;
-    let offZ = pz + pushZ - bz;
+    const shear = dent * .19 * heightWeight;
+    let offX = px + pushX + shear*tx - bx;
+    let offZ = pz + pushZ + shear*tz - bz;
     const offLen = Math.hypot(offX, offZ);
     if (offLen > MAX_PLASTIC_XZ_OFFSET) {
       const scale = MAX_PLASTIC_XZ_OFFSET / offLen;

@@ -76,6 +76,8 @@ Từ menu chọn cá chép trên nền trời hoặc **Ghé gian hàng** ở mà
 - Sách văn hóa mở bộ sưu tập kiến thức. Giá trưng bày mở các bản lưu trên máy. Radio điều khiển âm thanh. Địa cầu mở danh sách ngôn ngữ.
 - Đã thử cả bảy vùng nhấn trên PC và MuMu, thử quay lại, mở Chơi tự do và kiểm tra không có đồng hồ.
 
+Gian hàng có đèn giấy đung đưa, địa cầu quay, trang sách và nắp hòm chuyển động luân phiên cả khi không có chuột. Kim radio và ba đốm sáng chạy theo trạng thái bật âm. Khi ẩn tab, mở sách văn hóa, mở giá, di chuyển vào xưởng hoặc bật giảm chuyển động, vòng vẽ nền 3D của quầy tạm dừng.
+
 #### Chuyển cảnh hai chiều
 
 Vào **Ghé gian hàng** và chọn mẹt bột, sổ đơn, hòm đồ hoặc một món đã lưu. Chơi tự do xuất phát từ mẹt bột. Nút quay lại đưa người chơi về vị trí ban đầu. Lối nhanh ngoài menu giữ nguyên. Chế độ giảm chuyển động bỏ qua toàn bộ đoạn di chuyển.
@@ -96,10 +98,17 @@ Cả 8 lượt chuyển của mỗi máy đạt điều kiện có ít nhất 6 
 ### 4 · Nặn theo hướng dẫn và thức tỉnh
 
 - Lượt cá chép yêu cầu rê theo hướng dẫn ở đuôi và lưng. Vuốt trượt được thử lại. Chạm vào một điểm không thay được nét vuốt. Ở màn rộng, tranh mẫu đổi màu theo bột đã chọn. Dấu tích xanh xuất hiện khi kéo đúng chiều và đủ xa. Người chơi có thể lùi một nét, giữ lại màu và độ dẻo.
-- `src/game/engine/awakening.ts` khai báo 22 câu nhạc năm nốt và tham số quay, nhấc, nghiêng cho các mẫu. Khi phủ men lần đầu trong một lượt hoặc gắn nón cho cá, chuyển động bám theo vệt sáng 1,45 giây. Vệt sáng mở thành hoa tám cánh, camera đảo nhẹ và mắt chớp nếu mẫu có mắt rời. Có thể bấm **Thức tỉnh lại** khi không dùng dụng cụ. Không ghi tư thế động vào dữ liệu mẫu. Không tự phát lại khi mở một bản đã phủ men. Công cụ nặn, kéo và chế độ giảm chuyển động được ưu tiên.
+- `src/game/engine/awakening.ts` khai báo 22 câu nhạc năm nốt và tham số quay, nhấc, nghiêng cho các mẫu. Khi phủ men lần đầu trong một lượt hoặc gắn nón cho cá, chuyển động bám theo vệt sáng 1,45 giây. Vệt sáng mở theo đường riêng cho từng mẫu, camera đảo nhẹ và mắt chớp nếu mẫu có mắt rời. Có thể bấm **Thức tỉnh lại** khi không dùng dụng cụ. Không ghi tư thế động vào dữ liệu mẫu. Không tự phát lại khi mở một bản đã phủ men. Công cụ nặn, kéo và chế độ giảm chuyển động được ưu tiên.
 - Bài thử cá chép kiểm tra đường sai, hai nét đúng, nón và 10 bộ dao động cho 5 nốt cùng lệnh vẽ vệt sáng. Kiểm thử logic bao phủ 22 mẫu. Chưa nghiệm thu hình và tiếng từng mẫu trên thiết bị thật.
 
 - Thiệp có tên người nhận được vẽ trong trình duyệt từ góc nhìn đang chọn. Tên chỉ nằm trong biểu mẫu và tệp PNG 720 × 960. Nút tải thiệp và nút lưu mẫu 3D hoạt động độc lập.
+
+#### Bột và 22 hiệu ứng riêng
+
+- Điểm giao giữa tia nhìn và lưới bột xác định chỗ lõm khi giữ tay. Rê trên bề mặt kéo lớp bột theo hướng ngón tay, dồn gờ ở mép trước. Khi nhấc tay, phần đàn hồi hồi lại dần và phần đã nặn vẫn còn. Lực bút và tốc độ rê điều chỉnh độ sâu, bán kính. Chuột không báo lực dùng mức trung tính.
+- Mỗi mẫu có đường sáng, màu, độ nghiêng trước sau và dịch ngang riêng. Ví dụ cá chép rẽ nước, sen nở tám cánh, trâu hạ sừng, chú Tễu gợn sóng và Thánh Gióng có hai nhánh tre. Các đường trong `awakeningArt.ts` dùng lại cùng bộ đệm 108 hạt mỗi khung hình. Đây là cách diễn họa của trò chơi.
+- Sau khi xuất bản dựng cục bộ trên 4918, dùng ADB chuyển tiếp 4921 đến `chrome_devtools_remote`, đảo chiều cổng 4923 và 4924 về 4918. Mở tab thử tại 4923. Chạy `python scripts/check-22.py` với Chromium trên Windows và MuMu. Bài thử dùng bộ sưu tập tạm trên cổng 4924 trống, không thay bộ sưu tập trên 4918 hoặc 4923.
+- Kiểm tra ngày 23/12/2026 với RTX 4050 và MuMu qua ADB đã ghi nhận lệnh vẽ hiệu ứng và ảnh chụp từng mẫu trong `build/awakenings/` trên cả hai máy. Bài thử dùng bản lưu giả lập trong xưởng Tự do. Chưa thử bút cảm ứng thật hay kiểm âm qua loa cho từng mẫu.
 
 ### 5 · Gánh Tò He vòng quanh thế giới
 
@@ -116,5 +125,5 @@ Cả 8 lượt chuyển của mỗi máy đạt điều kiện có ít nhất 6 
 ## Thứ tự sau bản tạm
 
 1. Hoàn tất kiểm kê tài sản và đo lại trên điện thoại thật. Ưu tiên cảnh cận và thời gian chờ khung đầu của xưởng.
-2. Thử mở lại tác phẩm từ giá, kiểm tra đủ 22 chuyển động và âm thanh. Giữ đường vào nhanh cho demo cá chép.
+2. Kiểm tra lại 22 mẫu trên điện thoại thật và nghe từng câu nhạc qua loa. Giữ đường vào nhanh cho demo cá chép.
 3. Chạy trọn đơn quà song ngữ trước khi nhân rộng. Nếu camera làm chậm lượt chơi, giữ thao tác chạm làm đường trình diễn.

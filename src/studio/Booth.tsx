@@ -9,13 +9,14 @@ import { createCounter } from './boothScene';
 import type { StudioKeepsake } from './studioKeepsakes';
 
 type Props = {
+  live: boolean;
   lang: StudioLang;
   works: StudioKeepsake[];
   onOpen: (work: StudioKeepsake) => void;
   actions: Record<'orders' | 'tray' | 'chest' | 'book' | 'radio' | 'globe' | 'back' | 'free', () => void>;
 };
 
-export default function Booth({ lang, works, onOpen, actions }: Props) {
+export default function Booth({ live, lang, works, onOpen, actions }: Props) {
   const vi = lang === 'vi';
   const copy = STUDIO_COPY[lang];
   const sound = useSyncExternalStore(subscribeGameAudio, isMusicRequested, () => false);
@@ -45,6 +46,7 @@ export default function Booth({ lang, works, onOpen, actions }: Props) {
       display.current = null;
     };
   }, []);
+  useEffect(() => { display.current?.setLive(live && !gallery && !failed); }, [live, gallery, failed]);
   useEffect(() => { display.current?.radio(sound); }, [sound]);
   useEffect(() => { if (gallery) album.current?.showModal(); }, [gallery]);
 
@@ -74,6 +76,9 @@ export default function Booth({ lang, works, onOpen, actions }: Props) {
   const title = vi ? 'Gian hàng tò he' : 'Tò he stall';
   return (
     <section className="craft-booth" aria-label={title}>
+      <div className="stall-canopy" aria-hidden="true">
+        {[0,1].map(i => <i key={i} className="stall-lantern"><span /></i>)}
+      </div>
       <h1>{title}</h1>
       <p>{focus ? hints[focus] : vi ? 'Chạm vào món đồ để khám phá' : 'Choose an object to explore'}</p>
       <div className="booth-counter" data-fallback={failed}>

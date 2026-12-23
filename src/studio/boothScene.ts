@@ -48,7 +48,8 @@ export function createCounter(canvas: HTMLCanvasElement) {
   part(orders,paper,0,.11,0,1.08,.13,1.26);
   for(let i=0;i<4;i++)part(orders,wood,-.11,.18,-.35+i*.19,.6,.016,.03);
   part(orders,red,.29,.186,.32,.26,.03,.23);
-  part(orders,ink,.36,.219,-.19,.049,.056,1.26).rotation.y=.25;
+  const pencil=part(orders,ink,.36,.219,-.19,.049,.056,1.26);
+  pencil.rotation.y=.25;
   const book = prop('book');
   for(const s of [-1,1]){
     part(book,teal,.418*s,-.14,0,.89,.12,1.1).rotation.z=s*.15;
@@ -57,10 +58,25 @@ export function createCounter(canvas: HTMLCanvasElement) {
     part(book,red,.41*s,.131,-.33,.32,.02,.068).rotation.z=s*.15;
   }
   part(book,red,.08,.11,.46,.085,.028,.57);
+  const leaf = new T.Group();
+  book.add(leaf);
+  leaf.position.y=.16;
+  part(leaf,0xffefbd,.39,0,0,.78,.015,1);
+  for(let i=0;i<4;i++)part(leaf,wood,.39,.012,-.26+i*.145,.49,.008,.021);
+  part(leaf,red,.54,.014,.33,.16,.012,.16);
   const chest = prop('chest');
   part(chest,red,0,-.14,0,1.41,.61,.85);
-  part(chest,wood,0,.22,0,1.44,.3,.88);
-  for(const x of [-.55,.55])part(chest,gold,x,-.025,0,.088,.84,.91);
+  const lid = new T.Group();
+  chest.add(lid);
+  lid.position.set(0,.14,-.44);
+  part(lid,wood,0,.14,.44,1.44,.28,.88);
+  for(const x of [-.55,.55]) {
+    part(chest,gold,x,-.14,0,.088,.61,.91);
+    part(lid,gold,x,.14,.44,.088,.31,.91);
+  }
+  part(chest,ink,0,.169,0,1.24,.023,.71);
+  for(let i=-2;i<=2;i++)part(chest,gold,i*.22,.186,.1,.126,.04,.126,ball);
+  part(lid,gold,0,.13,.895,.28,.16,.02);
   part(chest,gold,0,.072,0,1.47,.045,.92);
   part(chest,gold,0,-.036,.479,.27,.31,.047);
   part(chest,ink,0,-.036,.509,.045,.113,.023);
@@ -75,10 +91,12 @@ export function createCounter(canvas: HTMLCanvasElement) {
   const globe=prop('globe');
   part(globe,wood,0,-.56,0,.405,.075,.28,ball);
   part(globe,gold,0,-.39,0,.085,.37,.087);
-  part(globe,teal,0,.12,0,.504,.504,.504,ball);
-  part(globe,jade,-.17,.27,.401,.225,.131,.088,ball);
-  part(globe,jade,-.13,.064,.457,.119,.18,.065,ball).rotation.z=.32;
-  part(globe,jade,.25,.25,.38,.171,.19,.091,ball);
+  const earth = new T.Group();
+  globe.add(earth);
+  part(earth,teal,0,.12,0,.504,.504,.504,ball);
+  part(earth,jade,-.17,.27,.401,.225,.131,.088,ball);
+  part(earth,jade,-.13,.064,.457,.119,.18,.065,ball).rotation.z=.32;
+  part(earth,jade,.25,.25,.38,.171,.19,.091,ball);
   part(globe,gold,0,.12,0,1,1,1,new T.TorusGeometry(.58,.025,8,48)).rotation.y=.45;
   const shelf=prop('shelf');
   part(shelf,wood,0,-.45,0,1.55,.175,.46);
@@ -116,7 +134,8 @@ export function createCounter(canvas: HTMLCanvasElement) {
     part(tray,wood,x+.43,-.045+.32*x,.63,.27,.07,.07).rotation.z=x*.75;
   }
   for (const x of [-.62,.62]) {
-    for (const y of [-.33,.32]) part(chest,paper,x,y,.46,.037,.037,.025,ball);
+    part(chest,paper,x,-.33,.46,.037,.037,.025,ball);
+    part(lid,paper,x,.17,.90,.037,.037,.025,ball);
   }
   for (const z of [-.48,-.16,.16,.48]) part(orders,gold,-.53,.12,z,.21,.22,.046);
   // Each row is a continuous wooden ledge behind the interactive objects.
@@ -168,19 +187,69 @@ export function createCounter(canvas: HTMLCanvasElement) {
   const observer=new ResizeObserver(layout);
   observer.observe(canvas);
   layout();
-  function animate(){
-    let pending=false;
+  // Stop the scene behind modal dialogs, during travel and while the tab is
+  // hidden. Ease towards the actual frame time on both 60 and 120 Hz screens.
+  let live=false, last=0, clock=0;
+  const needle = part(radio,red,.35,.099,.355,.027,.12,.02);
+  const notes = [0,1,2].map(i=>{
+    const note = part(radio,gold,.2+i*.14,.5,0,.052,.042,.03,ball);
+    note.visible=false;
+    return note;
+  });
+  function schedule() {
+    cancelAnimationFrame(frame);
+    frame=0;
+    last=0;
+    if(live && !document.hidden && !motion.matches) frame=requestAnimationFrame(animate);
+    else if(motion.matches) {
+      lid.rotation.x=0;
+      leaf.rotation.z=.15;
+      earth.rotation.y=0;
+      shelf.rotation.z=tray.rotation.z=0;
+      pencil.position.x=.36;
+      needle.position.x=.35;
+      edge.intensity=1.7;
+      groups.forEach((g,id)=>{
+        g.rotation.y=id==='orders'?-.29:.14;
+        g.position.y=homes.get(id) ?? g.position.y;
+      });
+      notes.forEach(note=>{note.visible=false;});
+      draw();
+    }
+  }
+  function animate(now:number){
+    frame=requestAnimationFrame(animate);
+    if(last && now-last < (active ? 24 : 55))return;
+    const dt=last ? Math.min(.1,(now-last)/1000) : .016;
+    clock+=dt;
+    last=now;
+    const ease=1-Math.exp(-dt*10);
     groups.forEach((g,id)=>{
       const target=(id==='orders'?-.29:.14)+(active === id ? .34 : 0);
-      const delta=target-g.rotation.y;
-      g.rotation.y+=delta*.21;
-      const dy = homes.get(id)! + (active === id ? g.scale.x*.1 : 0) - g.position.y;
-      g.position.y += dy*.21;
-      if(Math.abs(delta)>.005 || Math.abs(dy)>.1)pending=true;
+      g.rotation.y+=(target-g.rotation.y)*ease;
+      const home=homes.get(id);
+      if(home!==undefined)g.position.y+=(home+(active===id ? g.scale.x*.08 : 0)-g.position.y)*ease;
     });
+    // Brief alternating previews let touch-only visitors discover the hinges.
+    const peek = (offset:number) => active ? 0 : Math.max(0, Math.sin(clock*.76 + offset)) ** 12;
+    lid.rotation.x+=((active==='chest' ? -.83 : -.53*peek(0))-lid.rotation.x)*ease;
+    leaf.rotation.z+=((active==='book' ? 1.14 : .15+.82*peek(Math.PI))-leaf.rotation.z)*ease;
+    earth.rotation.y+=dt*(active==='globe' ? 1.1 : .19);
+    pencil.position.x=.36+(active==='orders' ? .14*Math.sin(clock*6) : 0);
+    shelf.rotation.z=.035*Math.sin(clock*1.6);
+    tray.rotation.z=.022*Math.sin(clock*1.3);
+    needle.position.x=.35+(led.visible ? .1*Math.sin(clock*4) : 0);
+    notes.forEach((note,i)=>{
+      const t=(clock*.81+i/3)%1;
+      note.visible=led.visible;
+      note.position.y=.43+.39*t;
+      note.scale.setScalar(.054*Math.sin(t*Math.PI));
+    });
+    edge.intensity=1.7+.14*Math.sin(clock*2.3);
     draw();
-    frame=pending?requestAnimationFrame(animate):0;
   }
+  motion.addEventListener('change',schedule);
+  document.addEventListener('visibilitychange',schedule);
   counters.set(canvas, id => {
     cancelAnimationFrame(frame);
     frame = 0;
@@ -192,13 +261,20 @@ export function createCounter(canvas: HTMLCanvasElement) {
     };
   });
   return {draw,
+    setLive(value:boolean){
+      live=value;
+      if(!value)active=null;
+      schedule();
+    },
     focus(id:string|null){
       active=id;
-      if(!motion.matches && !frame)frame=requestAnimationFrame(animate);
+      if(!frame && live)schedule();
     },
     radio(on:boolean){led.material.emissive.setHex(on?0xff6600:0);led.visible=on;draw();},
     dispose(){
       cancelAnimationFrame(frame);
+      motion.removeEventListener('change',schedule);
+      document.removeEventListener('visibilitychange',schedule);
       counters.delete(canvas);
       observer.disconnect();
       const geometries=new Set<T.BufferGeometry>();

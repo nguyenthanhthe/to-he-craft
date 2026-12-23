@@ -6,7 +6,8 @@ import test from 'node:test';
 import sharp from 'sharp';
 import { Scene } from 'three';
 import { travelPose } from '@/studio/boothTravel';
-import { awakeningNotes, awakeningPose } from '@/game/engine/awakening';
+import { signatures, traceSignature, SPARKS } from '@/game/engine/tohe3d/awakeningArt';
+import { awakeningAccent, awakeningNotes, awakeningPose } from '@/game/engine/awakening';
 import { FOLK_BASE_IDS } from '@/atelier/engine/figurineDna';
 import { WORLD_BASE_IDS } from '@/studio/worldCatalog';
 import { modelKit, soulShot } from '@/studio/soulShot';
@@ -604,4 +605,20 @@ test('all figurines have distinct five-note awakenings that settle without chang
     assert.deepEqual(awakeningPose(id, 1), rest);
   }
   assert.equal(notes.size, ids.length);
+});
+
+test('every studio figure has a distinct bounded ribbon, tint and skewer gesture', () => {
+  const ids = [...FOLK_BASE_IDS, ...WORLD_BASE_IDS];
+  const paths = new Set<string>(), colours = new Set<number>(), gestures = new Set<string>();
+  assert.equal(ids.length, 22);
+  for (const id of ids) {
+    const points = traceSignature(id);
+    assert.equal(points.length, SPARKS * 3);
+    assert.ok(points.every(x => Number.isFinite(x) && Math.abs(x) < 1.9), id);
+    paths.add(JSON.stringify(points));
+    colours.add(signatures[id].colour);
+    gestures.add(JSON.stringify([.21,.43,.65,.86].map(t => awakeningAccent(id,t))));
+    for (const t of [0,1,NaN]) assert.deepEqual(awakeningAccent(id,t), { slide: 0, pitch: 0 });
+  }
+  for (const set of [paths,colours,gestures]) assert.equal(set.size, ids.length);
 });
