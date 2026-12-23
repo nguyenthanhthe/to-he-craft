@@ -4,6 +4,7 @@ import json
 import sys
 from runpy import run_path
 from pathlib import Path
+import os
 from playwright.async_api import async_playwright
 
 helpers = run_path(str(Path(__file__).with_name('verify-paired.py')))
@@ -251,7 +252,9 @@ async def main():
     async with async_playwright() as p:
         device=await p.chromium.connect_over_cdp('http://127.0.0.1:4921')
         tab=next(t for t in device.contexts[0].pages if t.url in (helpers['DEVICE_URL'],helpers['URL']))
-        desktop=await p.chromium.launch(args=['--enable-unsafe-swiftshader'])
+        desktop=await p.chromium.launch(**(
+            dict(channel='chromium', args=['--enable-gpu', '--use-angle=d3d11'])
+            if os.getenv('TOHE_D3D11') == '1' else dict(args=['--enable-unsafe-swiftshader'])))
         pc=await desktop.new_page(viewport=dict(width=1440,height=900),locale='vi')
         gate=asyncio.Barrier(2)
         results=await asyncio.gather(run(pc,False,gate),run(tab,True,gate),return_exceptions=True)

@@ -1,5 +1,6 @@
 # Run after npm run build. No web server or external requests.
 from pathlib import Path
+import os
 from urllib.parse import urlparse, unquote
 from math import cos, sin, pi
 from playwright.sync_api import sync_playwright
@@ -125,7 +126,7 @@ def run(browser, width, height, lang):
         page.wait_for_selector('main[data-trip]', state='detached')
     else:
         page.click('.stitch-modes-keepsake-chip')
-    page.wait_for_selector('[data-scene="free"] canvas')
+    page.wait_for_selector('[data-scene="free"] .stitch-tray canvas[data-painted]')
     shot('reopened')
     assert not page.locator('[role=timer]').count()
     assert not errors, errors
@@ -135,7 +136,9 @@ def run(browser, width, height, lang):
 
 if __name__ == '__main__':
     with sync_playwright() as pw:
-        browser = pw.chromium.launch(args=['--enable-unsafe-swiftshader'])
+        browser = pw.chromium.launch(**(
+            dict(channel='chromium', args=['--enable-gpu', '--use-angle=d3d11'])
+            if os.getenv('TOHE_D3D11') == '1' else dict(args=['--enable-unsafe-swiftshader'])))
         run(browser, 1366, 768, 'vi')
         run(browser, 390, 844, 'en')
         browser.close()

@@ -34,9 +34,9 @@ Bản thử `OpeningFilm.tsx`, `soulShot.ts` và `villageFilm.ts` được giữ
 | 7,40–9,05 giây | Bám theo ánh sáng đến con giống bên mép mẹt |
 | 9,05–10,70 giây | Ánh sáng hắt lên mắt nghệ nhân |
 | 10,70–12,30 giây | Đặc tả món tò he trên tay |
-| 12,30–16,70 giây | Lùi ra toàn gian hàng, vòng sáng, tiếng chuông khi bật âm và lời mời |
+| 12,30–18,10 giây | Lùi ra gian hàng, vệt sáng và tiếng chuông. Cá chép giấy hiện trên sóng nước cùng câu hỏi tặng ai |
 
-Bốn tranh gốc có chung phong cách. Kệ và toàn cảnh dùng hai góc nhìn của tranh nghệ nhân. Giải mã tranh tiếp theo trong khi giữ tranh cũ. Khi chuyển cảnh, lớp dưới vẫn đục trong lúc lớp trên hiện dần trong 520 ms. Màn hình dọc dùng nền mở rộng từ chính tranh. Chế độ giảm chuyển động giữ hình tĩnh, phim vẫn tự chuyển. Đồng hồ thực tế có thể dài hơn nếu tải tài sản chậm.
+Bốn tranh gốc có chung phong cách. Lời kể Việt – Anh nối lần đi hội với bà và chiếc nón người chơi gắn vào cá. Hình cá giấy ở cảnh kết cũng là lối vào gian hàng trên màn hình ngang rộng. Kệ và toàn cảnh dùng hai góc nhìn của tranh nghệ nhân. Giải mã tranh tiếp theo trong khi giữ tranh cũ. Khi chuyển cảnh, lớp dưới vẫn đục trong lúc lớp trên hiện dần trong 520 ms. Màn hình dọc dùng nền mở rộng từ chính tranh. Chế độ giảm chuyển động giữ hình tĩnh, phim vẫn tự chuyển. Đồng hồ thực tế có thể dài hơn nếu tải tài sản chậm.
 
 ### Kiểm tra ngoại tuyến
 
@@ -48,18 +48,29 @@ Chạy `python scripts/check-paired-film.py --booth` sau khi thiết lập các 
 
 | Môi trường | Tự chạy | Phát lại | Nhịp khung hình ước tính | Tải trang |
 | --- | --- | --- | --- | --- |
-| PC Chromium SwiftShader 1440 × 900 | 16,770 s | 16,686 s | 54 / 56 FPS | 116 ms |
-| MuMu Chromium 360 × 560 CSS px | 17,112 s | 17,277 s | 35 / 36 FPS | 717 ms |
+| PC Chromium SwiftShader 1440 × 900 | 18,511 s | 18,078 s | 43 / 42 FPS | 157 ms |
+| MuMu Chromium 360 × 560 CSS px | 18,528 s | 18,580 s | 31 / 32 FPS | 622 ms |
 
-Hai lượt ở mỗi máy đều đạt 8 cảnh, 7 lần chuyển có lớp nền đục, vệt sáng đi hết đường và quầng sáng xuất hiện. Không ghi nhận khung thiếu ảnh hoặc lỗi JavaScript. Lượt đầu tự vào menu, tín hiệu âm thanh bằng 0. Phát lại đã thử bật, tắt về 0 và bật lại bằng AnalyserNode ở đầu ra Web Audio. Số FPS tính từ requestAnimationFrame trong intro, không đại diện tốc độ dựng bàn nặn. Thời gian tải đo trên mạng nội bộ. Không suy ra chất lượng loa hay hiệu năng điện thoại thật.
+Đo lại sau khi giảm bề mặt làm mờ và bỏ lớp tranh đã khuất. Bộ nhớ JS ghi nhận 10 MB trên PC và 8 MB trên MuMu. PC còn dưới mục tiêu 60 FPS. Hai lượt ở mỗi máy đều đạt 8 cảnh, 7 lần chuyển có lớp nền đục, vệt sáng đi hết đường và quầng sáng xuất hiện. Không ghi nhận khung thiếu ảnh hoặc lỗi JavaScript. Lượt đầu tự vào menu, tín hiệu âm thanh bằng 0. Phát lại đã thử bật, tắt về 0 và bật lại bằng AnalyserNode ở đầu ra Web Audio. Số FPS tính từ requestAnimationFrame trong intro, không đại diện tốc độ dựng bàn nặn. Thời gian tải đo trên mạng nội bộ. Không suy ra chất lượng loa hay hiệu năng điện thoại thật.
 
 #### Kiểm tra menu trước và sau khi phát hành
 
 Chạy `python scripts/check-menu.py http://127.0.0.1:4918/` trên thư mục xuất rồi chạy lại với URL Pages. Bài thử tải lại trang với từng giá trị mặc định, Tết, Trung thu và Hội làng ở 1440 × 900, 390 × 600 và 320 × 560. Ảnh làng phải giải mã được và xuất hiện trong CSS thực tế. Giữ màu chữ và nút theo chủ đề. Không để chủ đề ghi đè tranh hoặc yêu cầu xóa dữ liệu người chơi.
 
+#### Đối chiếu với GPU của máy
+
+Trên Windows, đặt `$env:TOHE_D3D11='1'` rồi dùng `python scripts/check-paired-film.py --booth --craft` để chạy Chromium qua Direct3D 11. Bỏ biến này để kiểm tra SwiftShader. Chromium đã nhận RTX 4050 trong lượt thử. Cùng lúc đó MuMu chạy qua ADB.
+
+| Cấu hình | Mở đầu / xem lại | FPS mở đầu / xem lại | Vào cá / về quầy |
+| --- | --- | --- | --- |
+| PC RTX 4050 | 18,203 / 18,301 giây | 116 / 120 | 2.767 / 728 ms |
+| MuMu | 18,667 / 18,486 giây | 39 / 38 | 1.517 / 767 ms |
+
+Cả hai qua 8 lượt chuyển, thử nét sai, nặn hai nét đúng, gắn nón, phát lại thức tỉnh và mở xưởng tự do. Dùng `python scripts/check-carp.py` để kiểm tra thêm nặn lại, tải thiệp và mở bản lưu. Khi kiểm tra từ giá, xác nhận đúng canvas đã vẽ trong bàn nặn vì canvas quầy vẫn được giữ để quay lại.
+
 ### 3 · Gian hàng tương tác
 
-Từ menu chọn **Ghé gian hàng**. Giữ lối nhanh vào Thử thách để trình diễn. `Booth.tsx` và `boothScene.ts` dùng một camera trực giao cho quầy. Mô hình và nút chữ dùng chung vùng nhấn. Bố cục 2 hàng trên PC, 3 hàng trên màn hình hẹp. Mất WebGL vẫn còn nút chữ.
+Từ menu chọn cá chép trên nền trời hoặc **Ghé gian hàng** ở màn hình nhỏ. Ba con giống trên giá là sen, cá chép và thỏ. Chạm vào giá để xem ảnh và ý nghĩa của mẫu, chọn một tác phẩm và mở lại trong xưởng. Giữ lối nhanh vào Thử thách để trình diễn. `Booth.tsx` và `boothScene.ts` dùng một camera trực giao cho quầy. Mô hình và nút chữ dùng chung vùng nhấn. Bố cục 2 hàng trên PC, 3 hàng trên màn hình hẹp. Mất WebGL vẫn còn nút chữ.
 
 - Mẹt bột mở Thử thách. Sổ đơn vào các đơn hàng tính giờ. Hòm đồ mở cửa hàng trong xưởng tự do.
 - Sách văn hóa mở bộ sưu tập kiến thức. Giá trưng bày mở các bản lưu trên máy. Radio điều khiển âm thanh. Địa cầu mở danh sách ngôn ngữ.
@@ -77,16 +88,18 @@ Kết quả lần chạy đồng thời với `--booth --craft` sau khi giữ l�
 
 | Thiết bị | Vào cá chép | Về quầy | Số mẫu hòa hình vào / ra | Đảo chiều ngoài dự kiến |
 | --- | --- | --- | --- | --- |
-| PC SwiftShader | 2.667 ms | 767 ms | 22 / 25 | 0 |
-| MuMu ADB | 2.450 ms | 817 ms | 20 / 21 | 0 |
+| PC SwiftShader | 3.667 ms | 833 ms | 11 / 24 | 0 |
+| MuMu ADB | 1.650 ms | 767 ms | 24 / 25 | 0 |
 
-Cả 8 lượt chuyển của mỗi máy đạt điều kiện có ít nhất 6 mẫu hòa hình và không đổi chiều. Các đường vào còn chờ dựng khung đầu. Thời gian lâu nhất là 2.833 ms vào Chơi tự do trên MuMu. Bài này chưa mở tác phẩm từ giá trưng bày, chưa đo trên điện thoại thật.
+Cả 8 lượt chuyển của mỗi máy đạt điều kiện có ít nhất 6 mẫu hòa hình và không đổi chiều. Các đường vào còn chờ dựng khung đầu. Thời gian lâu nhất là 3.900 ms vào hòm đồ trên PC SwiftShader. Bài đo chuyển cảnh chưa đo điện thoại thật. Trên SwiftShader, một lượt mở lại từ giá đã vượt 6 giây.
 
 ### 4 · Nặn theo hướng dẫn và thức tỉnh
 
-- Lượt cá chép yêu cầu rê theo hướng dẫn ở đuôi và lưng. Vuốt trượt được thử lại. Chạm vào một điểm không thay được nét vuốt.
-- `src/game/engine/awakening.ts` khai báo 22 câu nhạc năm nốt và tham số quay, nhấc, nghiêng cho các mẫu. Khi phủ men lần đầu trong một lượt hoặc gắn nón cho cá, chuyển động bám theo vệt sáng 1,45 giây. Không ghi tư thế động vào dữ liệu mẫu. Không tự phát lại khi mở một bản đã phủ men. Công cụ nặn, kéo và chế độ giảm chuyển động được ưu tiên.
+- Lượt cá chép yêu cầu rê theo hướng dẫn ở đuôi và lưng. Vuốt trượt được thử lại. Chạm vào một điểm không thay được nét vuốt. Ở màn rộng, tranh mẫu đổi màu theo bột đã chọn. Dấu tích xanh xuất hiện khi kéo đúng chiều và đủ xa. Người chơi có thể lùi một nét, giữ lại màu và độ dẻo.
+- `src/game/engine/awakening.ts` khai báo 22 câu nhạc năm nốt và tham số quay, nhấc, nghiêng cho các mẫu. Khi phủ men lần đầu trong một lượt hoặc gắn nón cho cá, chuyển động bám theo vệt sáng 1,45 giây. Vệt sáng mở thành hoa tám cánh, camera đảo nhẹ và mắt chớp nếu mẫu có mắt rời. Có thể bấm **Thức tỉnh lại** khi không dùng dụng cụ. Không ghi tư thế động vào dữ liệu mẫu. Không tự phát lại khi mở một bản đã phủ men. Công cụ nặn, kéo và chế độ giảm chuyển động được ưu tiên.
 - Bài thử cá chép kiểm tra đường sai, hai nét đúng, nón và 10 bộ dao động cho 5 nốt cùng lệnh vẽ vệt sáng. Kiểm thử logic bao phủ 22 mẫu. Chưa nghiệm thu hình và tiếng từng mẫu trên thiết bị thật.
+
+- Thiệp có tên người nhận được vẽ trong trình duyệt từ góc nhìn đang chọn. Tên chỉ nằm trong biểu mẫu và tệp PNG 720 × 960. Nút tải thiệp và nút lưu mẫu 3D hoạt động độc lập.
 
 ### 5 · Gánh Tò He vòng quanh thế giới
 

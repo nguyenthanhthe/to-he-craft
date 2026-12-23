@@ -1,5 +1,6 @@
 # Offline visual checkpoints. Run after npm run build.
 from pathlib import Path
+import os
 from runpy import run_path
 from playwright.sync_api import sync_playwright
 
@@ -70,7 +71,9 @@ def check(browser, w, h):
 
 
 with sync_playwright() as pw:
-    browser = pw.chromium.launch(args=['--enable-unsafe-swiftshader'])
+    browser = pw.chromium.launch(**(
+            dict(channel='chromium', args=['--enable-gpu', '--use-angle=d3d11'])
+            if os.getenv('TOHE_D3D11') == '1' else dict(args=['--enable-unsafe-swiftshader'])))
     check(browser, 960, 540)
     check(browser, 390, 844)
     browser.close()
