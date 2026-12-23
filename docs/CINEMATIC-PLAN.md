@@ -1,19 +1,96 @@
-# Tò He · Kế hoạch bản thi
+# Tò He · ULIS Hackathon 2026 — Thắp sáng khởi nghiệp
 
-Ưu tiên bản thi ULIS Hackathon, sau đó phát triển sản phẩm văn hóa quốc tế. Ngày nộp chưa được cung cấp. Giữ nhánh riêng, không tự chi phí, đẩy production hay cho Loop ghi đè thiết kế.
+**Mục tiêu trước cuộc thi** là giúp một người mới tự nặn được cá chép có dấu tay riêng, hiểu một phần nghề tò he và mang về món quà song ngữ trong một lượt khoảng 60–90 giây. Người chơi có thể làm lâu hơn. Không ép đếm ngược.
 
-1. Kiểm tra tài sản, giấy phép và hiệu năng. Đã thử Sculta 0.4.7 (GPL-3.0-or-later) làm công cụ ngoại tuyến. Chạy `npm run art:lantern` để dựng, xuất GLB, ảnh xem trước và kiểm tra bằng Three.js. Chưa đo đối chứng Blender.
-2. Mở đầu bằng tranh giấy Stitch và Motion. Phim tự chuyển cảnh rồi vào menu. Giữ nút bỏ qua riêng. Không bật bản thử intro 3D khi mở web hay khi xem lại.
-3. Giữ camera trong gian hàng 3D. Mẹt bột, sổ đơn, sách văn hóa, giá trưng bày, hòm đồ, radio và địa cầu là điểm tương tác có điều khiển thay thế trên màn hình.
-4. Nặn theo mẫu, theo hướng dẫn hoặc tự do. Từng tác phẩm có chuyển động thức tỉnh và âm thanh riêng. Giữ tương thích bản lưu.
-5. Gánh Tò He vòng quanh thế giới kết hợp đơn hàng, ngoại ngữ, nghệ thuật dân gian và trao tặng. Âm thanh gồm nhạc dân gian, môi trường, thao tác nặn và chuyển nhạc theo cảnh.
-6. Thử MediaPipe Hands tùy chọn, xử lý cục bộ khi có sự đồng ý. Kiểm tra độ ổn định và chuẩn bị demo.
+Tên cuộc thi theo xác nhận của nhóm. Chưa gán hạn nộp, trọng số chấm hoặc điều kiện dự thi khi chưa có thể lệ đúng chương trình. Các ngưỡng dưới đây là mục tiêu nội bộ. Giữ hồ sơ sơ tuyển và đường quay lại Nuance cho đến khi xác minh phạm vi đề tài với BTC.
 
-Mỗi thay đổi quan trọng cần thử song song PC và MuMu theo [quy trình QA](QA-PC-MUMU.md), ghi FPS, thời gian tải, bộ nhớ, ảnh và lỗi. Mục tiêu 60 FPS trên PC và 30–60 FPS trên mobile. Không nghiệm thu nếu còn lỗi nghiêm trọng.
+## Trước cuộc thi · Một lượt cá chép trọn vẹn
 
-## Trạng thái ngày 23/12/2026
+**Làm trước tiên** hai bản cá cùng màu, cùng nón, khác nét tay. Đặt cạnh nhau sau khi lưu và mở lại. Nếu chưa phân biệt được, tiếp tục sửa trải nghiệm nặn trước khi đầu tư thêm hiệu ứng.
 
-Đây là kế hoạch chính của bản thi. Sáu giai đoạn là trình tự phát triển. Theo quyết định mới nhất, dùng Stitch cho phần mở và Three.js cho gameplay. Tài liệu [DEMO-CRAFT.md](DEMO-CRAFT.md) chỉ mô tả một lượt chơi thử đã có. Ưu tiên xác minh giai đoạn 1 và 2 trước khi mở rộng gian hàng.
+### 3 · Đường vào bàn nặn
+
+- **3.1 · PC.** Một hành động chính “Bắt đầu nặn”, một hình cá lấy từ mẫu trong xưởng. Thay hai hình cá rời rạc trên trang vào và phiếu đơn. Đưa luật chơi nâng cao ra khỏi lượt đầu. Kiểm tra nhãn tiếng Việt, Anh và các chỗ còn lẫn tiếng Anh trên giao diện Indonesia.
+- **3.2 · Gian hàng.** Giữ chuyển cảnh 3D đã có và bố cục dọc MuMu. Cho vào thẳng bàn hoặc ghé mẹt để xem mẫu. Bỏ qua phim hiện có khi trình diễn. Không sản xuất intro mới trước thi.
+- **Đạt khi** người mới tự tìm được đường vào, thấy bột phản ứng trong 15 giây đầu. Không có màn trắng, nút bị che hay đồng hồ chạy lúc tải.
+
+### 3.3 · Hai giao diện cho hai cách tham gia
+
+**PC là sân khấu chính, điện thoại là bàn nặn riêng của mỗi người.** Dùng chung quy tắc nặn, dữ liệu mẫu, nội dung văn hóa và cách lưu quà. Tách cách bố trí, điều khiển và nhịp hướng dẫn. Chế độ trình chiếu do người dẫn chủ động chọn. Người mở bằng QR vào lượt cá chép độc lập, có thể bắt đầu bất cứ lúc nào. Không cần đồng bộ trực tiếp với PC.
+
+| Quyết định | PC nối máy chiếu | Điện thoại mở từ QR |
+|---|---|---|
+| Mở đầu | Chuẩn bị sẵn bàn nặn. Chiếu QR lúc mời tham gia rồi dành màn hình cho cá | Chọn VI/EN ngay trên màn đầu, chạm để nặn, không cần đăng nhập, cài ứng dụng hay xem phim |
+| Bố cục | Thử dành khoảng 2/3 chiều ngang cho cá, bên cạnh là một chỉ dẫn lớn và mẫu nhỏ. Giữ vùng an toàn quanh mép chiếu | Giữ bố cục dọc đã thuận tay trên MuMu. Chỉ dẫn ngắn phía trên, cá ở giữa, công cụ và hoàn tác dưới ngón cái. Tránh thanh trình duyệt và mép tai thỏ |
+| Thao tác | Con trỏ có vòng tiếp xúc tương phản, nhấn kéo để nặn, nút xoay riêng. Phóng gần phần đuôi khi miết, trả toàn cảnh khi xoay | Một ngón để nặn, nút đổi sang xoay có trạng thái rõ. Gợi ý hiện lệch khỏi ngón tay. Thử vùng chạm tối thiểu 48 CSS px và đổi hướng màn hình giữa lượt |
+| Văn hóa | Một cụm từ song ngữ lớn mỗi bước, có thể đọc từ cuối phòng, người dẫn kể thêm | Nội dung theo tiếng đã chọn, chạm để xem nghĩa hoặc nguồn, đóng lại vẫn ở đúng nét đang làm |
+| Thức tỉnh | Ẩn công cụ, giữ bóng cá đủ lớn và tương phản trên nền chiếu sáng. Dùng được khi phòng không có loa | Giảm hạt và độ phân giải khi cần, giữ nhịp quẫy đuôi và dấu tay. Cho xem lại hoặc đi thẳng đến thiệp |
+| Kết thúc | Giữ thiệp mẫu và QR mời tự nặn, có thao tác đặt lại lượt demo riêng | Xem trước, tải ảnh về máy hoặc mở ảnh để lưu nếu trình duyệt hạn chế tải. Không đưa tên người nhận lên màn chiếu |
+
+**QR tham gia là hạng mục trước thi.** Trỏ tới đường dẫn HTTPS ổn định, truy cập được từ mạng di động. In kèm địa chỉ ngắn tại bàn, đặt lại trên slide cuối để người đến muộn vẫn chơi được. Chừa viền trắng, kiểm tra khả năng quét từ hàng cuối. QR chia sẻ tác phẩm cá nhân là đề xuất sau thi, cần xem xét quyền riêng tư riêng.
+
+**Tổng duyệt hai luồng cùng lúc.** Thử máy chiếu 16:9 và 4:3, xem từ hàng cuối trong ánh sáng thực. Mời nhiều người quét cùng lúc bằng Android và iPhone thật trên Wi-Fi và mạng di động. Đo thời gian từ quét đến chạm bột, thử trình duyệt trong ứng dụng, quay lại sau khi khóa máy và lưu ảnh. Thống kê riêng từng nền tảng. MuMu dùng để kiểm tra lại bố cục và thao tác trong quá trình phát triển.
+
+**Nếu mạng hội trường yếu**, PC chạy bản cục bộ đã thử ngoại tuyến. Điện thoại dùng liên kết công khai qua mạng di động nếu có. Khi mất mạng hoàn toàn, tiếp tục trình chiếu trên PC và phát địa chỉ để chơi sau. Không hứa điện thoại mới quét sẽ tải được khi ngoại tuyến. Nếu máy không hỗ trợ WebGL, báo rõ và cho xem ví dụ thao tác, ghi riêng lượt không vào được xưởng.
+
+### 4.1 · Nặn cá chép — ưu tiên cao nhất
+
+| Thao tác | Điều người chơi nhìn thấy | Cách kiểm chứng |
+|---|---|---|
+| Vê và miết thân | Bột dồn theo hướng rê, chỗ vừa ấn hồi một phần khi nhấc tay | Đảo hướng rê, so vị trí gờ và phần lõm còn lại |
+| Bóp và kéo đuôi | Mép đuôi mỏng, xòe theo hướng tay, chân đuôi vẫn liền thân | Nặn một đuôi ngắn và một đuôi dài, xoay ngang để so |
+| Ấn vảy, chấm mắt | Rãnh nằm đúng chỗ chạm, ánh xiên làm nổi độ sâu | Hoàn tác một nét, các nét trước vẫn còn |
+| Xoay que, gắn nón | Quan sát được hai mặt và nhận ra dấu tay | Đổi ngôn ngữ, thức tỉnh, lưu, tải lại rồi đối chiếu với ảnh trước đó |
+
+Dùng mẫu hướng dẫn để người mới có điểm tựa. Giữ biến dạng của từng người khi chuyển bước. Ưu tiên lưu hình dạng đuôi và đường khắc trước khi mở rộng mô phỏng. Chuột và ngón tay đều phải làm được, bút có lực chỉ là tùy chọn. Thử cùng thao tác ở 30 và 60 FPS. Giữ khả năng mở bản lưu cũ.
+
+### 4.2 · Văn hóa trong từng thao tác
+
+- Chọn bột để biết vật liệu, pha màu để gặp tên nguyên liệu, cắm que để hiểu cách cầm và trưng bày. Mỗi lần chỉ hiện một câu ngắn bằng ngôn ngữ đang chọn. Ai muốn tìm hiểu thêm có thể mở sổ nghề.
+- Hoàn thiện trọn lượt Việt – Anh trước. Ghi nguồn cho từng thông tin về nghề và nhờ người am hiểu rà lại trước khi trình diễn. Phân biệt kiến thức nghề với truyện sáng tác “Quà hội làng”, chiếc nón của cá và phép màu thức tỉnh.
+- **Đạt khi** đổi tiếng giữa lượt vẫn giữ đúng hình, nét và bước. Sau lượt chơi, hỏi mở người chơi nhớ gì về cách làm tò he. Không chèn bài kiểm tra vào game.
+
+### 4.3 · Thức tỉnh ngay trên tác phẩm
+
+Dành khoảng 6 giây sau nét cuối. Giao diện lùi đi, nắng lướt qua rãnh vảy, máy hạ ngang mẹt. Người chơi xoay que, bóng đuôi cá quẫy thêm một nhịp khi tay dừng. Khung cuối chuyển sang thiệp. Giữ cá vừa nặn trong toàn bộ cảnh.
+
+**Đạt khi** tắt âm và hạt sáng vẫn đọc được chuyển động, xem lại không cộng thưởng, có phương án giảm chuyển động. Duy trì 22 hiệu ứng đã có. Chỉ trau chuốt thêm sen và trâu nếu lượt cá đã qua tổng duyệt và còn thời gian.
+
+### 4.4 · Trao tặng và mở lại
+
+Chọn người nhận hoặc bỏ trống, chọn lời chúc Việt – Anh, xem trước rồi lưu thiệp ảnh tại máy. Thiệp giữ đúng màu, dáng đuôi, nét khắc và phụ kiện. Mở lại từ giá trưng bày để xoay cá. Tách rõ lưu tác phẩm trong trình duyệt và tải ảnh để mang đi.
+
+**Đạt khi** mở được ảnh đã tải, tải lại trang vẫn nhận ra tác phẩm và lời chúc. Khi lưu lỗi, có thể thử lại mà không mất cá. Không tự công khai tên hay tác phẩm.
+
+### 5 · Kiểm chứng, khởi nghiệp và tổng duyệt
+
+**5.1 · Người chơi.** Mời 10–20 người mới, ưu tiên sinh viên quốc tế và sinh viên ngoại ngữ. Quan sát lượt đầu không gợi ý. Đo từ lúc mở trang tới lúc lưu thiệp, ghi thiết bị, thời gian, nơi cần trợ giúp và lý do bỏ dở. Báo cáo cả số người trên tổng số đã thử, kể cả lượt bỏ dở.
+
+| Mục tiêu thử nghiệm | Cách đo |
+|---|---|
+| ≥80% tự bắt đầu | Vào được bàn và thao tác mà không nhờ người hướng dẫn |
+| ≥80% hoàn thành trong 90 giây | Tự lưu được thiệp trong thời gian mục tiêu |
+| ≥70% nhớ hai chi tiết nghề | Kể lại sau lượt, đối chiếu với nội dung đã kiểm chứng |
+| ≥70% muốn giữ hoặc gửi quà | Hỏi sau lượt và ghi riêng số người thực sự tải thiệp |
+
+**5.2 · Nhu cầu triển khai.** Thử một tình huống tại quầy giao lưu văn hóa hoặc lớp tiếng Việt. Người chơi là sinh viên, bên có thể tổ chức và chi trả là đơn vị phụ trách hoạt động. Trao đổi với ít nhất một người tổ chức về cách họ đang giới thiệu văn hóa, chi phí, nhân lực, thiết bị và điều kiện để thử lần hai. Ước tính chi phí cho một buổi và mỗi lượt hoàn thành. Ghi riêng phản hồi thực tế, giả định doanh thu và câu hỏi còn mở. Chưa coi lời khen là cam kết mua.
+
+**5.3 · Tổng duyệt.** Dùng [kịch bản 80 giây](DEMO-CRAFT.md) và [quy trình PC và ADB MuMu](QA-PC-MUMU.md). Kiểm tra tải lạnh, mạng yếu, điện thoại thật, máy trình chiếu, chữ dài, mất WebGL, lưu lỗi và mở lại. Ghi FPS, thời gian tải, bộ nhớ và lỗi. Mục tiêu 60 FPS trên PC, 30–60 FPS trên mobile. Chuẩn bị bản chạy cục bộ và video dự phòng ghi đúng lượt thực. Đối chiếu hồ sơ, nguồn nội dung và giấy phép tài sản trước khi nộp.
+
+**Khi thiếu thời gian**, cắt cảnh phụ, mẫu trình diễn bổ sung và trang trí trước. Giữ thao tác nặn có dấu tay, nội dung đã kiểm chứng, thức tỉnh cá, lưu thiệp và thử người dùng. Nếu còn lỗi chặn hoàn thành hoặc mất tác phẩm, ưu tiên sửa lỗi. Báo cáo trung thực mục tiêu chưa đạt.
+
+## Sau cuộc thi · Mở rộng theo kết quả thử
+
+| Giai đoạn | Phạm vi | Điều kiện để tiếp tục |
+|---|---|---|
+| 6.1 · Thử tại đơn vị sử dụng | Sửa điểm vướng lớn nhất, thử lại với lớp hoặc sự kiện, đo thời gian hỗ trợ và chi phí mỗi lượt | Có phản hồi của người tổ chức và dữ liệu lượt chơi thực |
+| 6.2 · Mở rộng mẫu | Áp dụng quy trình nặn, văn hóa, thức tỉnh và quà tặng cho sen, trâu rồi các mẫu còn lại trong bộ 22 | Mỗi mẫu có thao tác đặc trưng, nguồn nội dung và bản lưu mở lại đúng |
+| 6.3 · Intro không lời A + B | Thử một cảnh tay ép đuôi bằng ComfyUI và tư liệu chuyển động, kết hợp hoạt hình 2D, bóng và ánh sáng. Duyệt giải phẫu, tiếp xúc và quyền sử dụng. Sau đó mới dựng phim ngang và dọc theo [Trao que tre](TRAO-QUE-TRE.md) | So với vào thẳng bàn. Giữ phim dài cho mục xem riêng hoặc truyền thông nếu làm chậm lượt đầu |
+| 6.4 · Tính năng tùy chọn | Thêm ngôn ngữ, chia sẻ QR, đơn hàng quốc tế, điều khiển camera hoặc thử WebGPU theo nhu cầu | Có vấn đề người dùng cụ thể và đủ nguồn lực vận hành |
+
+## Phụ lục · Hiện trạng kỹ thuật ngày 23/12/2026
+
+Các mục 1–4 bên dưới lưu lại cách chạy, kiểm tra và kết quả của bản cũ. Thứ tự triển khai mới nằm ở hai phần trước và sau cuộc thi phía trên. Các kết quả kỹ thuật cũ chưa chứng minh người mới đạt mục tiêu trải nghiệm.
 
 ### 1 · Công cụ, tài sản và hiệu năng
 
@@ -109,21 +186,3 @@ Cả 8 lượt chuyển của mỗi máy đạt điều kiện có ít nhất 6 
 - Mỗi mẫu có đường sáng, màu, độ nghiêng trước sau và dịch ngang riêng. Ví dụ cá chép rẽ nước, sen nở tám cánh, trâu hạ sừng, chú Tễu gợn sóng và Thánh Gióng có hai nhánh tre. Các đường trong `awakeningArt.ts` dùng lại cùng bộ đệm 108 hạt mỗi khung hình. Đây là cách diễn họa của trò chơi.
 - Sau khi xuất bản dựng cục bộ trên 4918, dùng ADB chuyển tiếp 4921 đến `chrome_devtools_remote`, đảo chiều cổng 4923 và 4924 về 4918. Mở tab thử tại 4923. Chạy `python scripts/check-22.py` với Chromium trên Windows và MuMu. Bài thử dùng bộ sưu tập tạm trên cổng 4924 trống, không thay bộ sưu tập trên 4918 hoặc 4923.
 - Kiểm tra ngày 23/12/2026 với RTX 4050 và MuMu qua ADB đã ghi nhận lệnh vẽ hiệu ứng và ảnh chụp từng mẫu trong `build/awakenings/` trên cả hai máy. Bài thử dùng bản lưu giả lập trong xưởng Tự do. Chưa thử bút cảm ứng thật hay kiểm âm qua loa cho từng mẫu.
-
-### 5 · Gánh Tò He vòng quanh thế giới
-
-- Bắt đầu bằng một đơn quà song ngữ Việt – Anh. Người chơi chọn lời chào, xem ý nghĩa của mẫu, nặn, tặng và mở lại món quà từ giá trưng bày. Ghi nguồn cho từng câu chuyện trước khi dịch thêm.
-- Thử đổi ngôn ngữ giữa lượt, tải lại sau khi tặng và mở bản lưu cũ. Nghiệm thu khi không mất tiến độ, không thưởng hai lần và tắt âm có hiệu lực xuyên suốt lượt.
-- Mở rộng lần lượt theo từng mẫu đã kiểm chứng. Kiểm tra chữ dài, bố cục phải sang trái và lời mời cuối phim ở từng ngôn ngữ.
-
-### 6 · Điều khiển tùy chọn và tổng duyệt
-
-- Thử nghiệm MediaPipe riêng sau khi luồng chạm ổn định. Chỉ mở camera khi người chơi chọn, xử lý trên máy và dừng luồng khi thoát. Thử từ chối quyền, mất dấu và quay lại thao tác chạm trong cùng lượt.
-- Tổng duyệt từ tải lạnh đến trao cá chép trên PC, MuMu và điện thoại thật. Đo riêng intro và lượt nặn 60–90 giây, ghi FPS, bộ nhớ, thời gian vào xưởng và lỗi. Chạy lại khi giảm chuyển động và khi mất WebGL.
-- Trước bản thi, đối chiếu tài sản và giấy phép, xác nhận hồ sơ với nhóm, lưu URL bản ổn định trước đó để quay lại nếu có lỗi. Hồ sơ sơ tuyển giữ nguyên.
-
-## Thứ tự sau bản tạm
-
-1. Hoàn tất kiểm kê tài sản và đo lại trên điện thoại thật. Ưu tiên cảnh cận và thời gian chờ khung đầu của xưởng.
-2. Kiểm tra lại 22 mẫu trên điện thoại thật và nghe từng câu nhạc qua loa. Giữ đường vào nhanh cho demo cá chép.
-3. Chạy trọn đơn quà song ngữ trước khi nhân rộng. Nếu camera làm chậm lượt chơi, giữ thao tác chạm làm đường trình diễn.

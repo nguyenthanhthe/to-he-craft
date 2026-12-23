@@ -1,5 +1,6 @@
 'use client';
 
+import { CarpModel } from './FairEntry';
 import type { AccessoryId, FolkBaseId } from '@/atelier/engine/figurineDna';
 
 export interface OrderTargetPreviewProps {
@@ -111,7 +112,7 @@ export function OrderTargetPreview({
   return (
     <div className="stitch-order-preview">
       <div className="stitch-order-pedestal" aria-hidden="true">
-        <svg viewBox="0 0 152 128" className="stitch-order-pedestal-svg" role="presentation">
+        {baseId === 'carp' && accId === 'nonla' ? <CarpModel/> : <svg viewBox="0 0 152 128" className="stitch-order-pedestal-svg" role="presentation">
           <defs>
             <radialGradient id="orderGlow" cx="50%" cy="46%" r="52%">
               <stop offset="0%" stopColor={blendPigment.hex} stopOpacity="0.34" />
@@ -135,7 +136,7 @@ export function OrderTargetPreview({
           <FigurineGlyph baseId={baseId} fill={blendPigment.hex} />
           {/* Target accessory crown / emblem */}
           <AccessoryCrown accId={accId} />
-        </svg>
+        </svg>}
       </div>
 
       <div className="stitch-order-details">

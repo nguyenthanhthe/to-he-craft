@@ -1,6 +1,7 @@
 # Trao que tre
 
-**Đề xuất đạo diễn và thiết kế cho Tò He Studio · Giai đoạn 3 và 4**  
+> **Tài liệu tham khảo mỹ thuật.** Phim mở đầu và thứ tự dựng thử trong tài liệu này dành cho sau cuộc thi. Trước thi, ưu tiên nặn cá, văn hóa, thức tỉnh và trao tặng theo [kế hoạch chính](CINEMATIC-PLAN.md).
+
 Mốc đối chiếu `f0422f2` cùng hai ảnh PC ở ngôn ngữ Indonesia. Đây là phương án để duyệt. Các thông số bên dưới là mục tiêu thử nghiệm.
 
 > Trên mặt bàn, bóng một con cá quẫy đuôi. Máy lùi ra. Con cá bằng bột vẫn đứng im. Một bàn tay đang xoay nhẹ que tre giữa hai đầu ngón tay.

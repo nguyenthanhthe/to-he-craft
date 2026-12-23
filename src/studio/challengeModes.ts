@@ -252,7 +252,7 @@ const CHALLENGE_UI_BY_LANG: Record<StudioLang, ChallengeModeUiStrings> = {
     modeBonusLabel: (extra) => `Bonus mode +${extra}`,
     modeNames: {
       classic: 'Klasik · 60d',
-      festival_rush: 'Festival Rush · 90d',
+      festival_rush: 'Festival Kilat · 90d',
       precision_trial: 'Presisi Perajin · 75d',
       alchemy_sprint: 'Alkimia Cepat · 45d',
     },

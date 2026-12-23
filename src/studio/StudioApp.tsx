@@ -2,11 +2,11 @@
 
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import dynamic from 'next/dynamic';
-import { ArrowRight, BookOpen, Film, Hand, RotateCcw, Timer } from 'lucide-react';
+import { ArrowRight, BookOpen, Film, Hand, Presentation, RotateCcw, Timer } from 'lucide-react';
 import type { CraftSession } from '@/game/engine/craftSession';
 import { ensureMobileAudioUnlock, hydrateGameAudioPrefs, playGameSfx, unlockAndStartBgm } from '@/game/audio/soundEngine';
 import { moveBetweenScenes, type Destination, type Travel } from './boothTravel';
-import { CarpPrint } from './CarpPrint';
+import { CarpModel, FairEntry, type FairMode } from './FairEntry';
 import { CraftFilm } from './CraftFilm';
 import { getStudioLangDir, isStudioLang, STUDIO_COPY, type StudioLang } from './copy';
 import {
@@ -79,7 +79,8 @@ export function StudioApp() {
   const radio = useRef<HTMLButtonElement>(null);
   const globe = useRef<HTMLButtonElement>(null);
   const [codexOpen, setCodexOpen] = useState(false);
-  const [scene, setScene] = useState<Scene>('film');
+  const [scene, setScene] = useState<Scene | null>(null);
+  const [fair, setFair] = useState<FairMode | null>(null);
   const [activeSnapshot, setActiveSnapshot] = useState<StudioKeepsakeSnapshot | null>(null);
   const [savedKeepsakes, setSavedKeepsakes] = useState<StudioKeepsake[]>([]);
 
@@ -157,6 +158,13 @@ export function StudioApp() {
         setScene('viewer');
       } else {
         setSavedKeepsakes(loadStudioKeepsakes());
+        const query = new URLSearchParams(window.location.search);
+        const mode = query.has('join') ? 'join' : query.has('stage') ? 'stage' : null;
+        if (mode) {
+          setFair(mode);
+          setLangState(current => current === 'vi' || current === 'en' ? current : 'en');
+        }
+        setScene(mode ? 'modes' : 'film');
       }
     });
     return () => {
@@ -189,6 +197,21 @@ export function StudioApp() {
   const copy = STUDIO_COPY[lang];
   const codexUi = getCodexUi(lang);
 
+  if (!scene) return <StudioLoading />;
+
+  if (fair && scene === 'modes') {
+    return <main className="stitch-studio" data-scene="welcome" data-fair={fair} lang={lang}>
+      <FairEntry mode={fair} vi={lang === 'vi'} choose={setLang} start={() => enterMode('carp')}
+        leave={() => {
+          const url = new URL(location.href);
+          url.searchParams.delete('stage');
+          url.searchParams.delete('join');
+          history.replaceState(history.state, '', url);
+          setFair(null);
+        }}/>
+    </main>;
+  }
+
   if (scene === 'film') {
     return (
       <>
@@ -202,9 +225,17 @@ export function StudioApp() {
 
   return (
     <main ref={stage} data-trip={trip ? trip.returning ? 'out' : 'in' : undefined}
-      inert={!!trip} aria-busy={!!trip} className="stitch-studio" data-scene={scene} data-booth={booth && scene === 'modes'} lang={lang} dir={getStudioLangDir(lang)} data-festival={festival}>
+      inert={!!trip} aria-busy={!!trip} className="stitch-studio" data-fair={fair ?? undefined} data-scene={scene} data-booth={booth && scene === 'modes'} lang={lang} dir={getStudioLangDir(lang)} data-festival={festival}>
       {scene === 'modes' && (
         <div className="stitch-modes-top">
+          {!booth && <button type="button" className="present-fair" onClick={() => {
+            if (lang !== 'vi' && lang !== 'en') setLangState('en');
+            const url = new URL(location.href);
+            url.searchParams.set('stage', '');
+            history.replaceState(history.state, '', url);
+            setFair('stage');
+            window.scrollTo(0, 0);
+          }}><Presentation size={19}/>{lang === 'vi' ? 'Trình chiếu' : lang === 'id' ? 'Presentasi' : 'Present'}</button>}
           <StudioLangToggle buttonRef={globe} lang={lang} onChange={setLang} />
           <StudioAudioToggle buttonRef={radio} lang={lang} />
           <button
@@ -247,8 +278,8 @@ export function StudioApp() {
       {scene === 'modes' ? booth ? null : (
         <section className="stitch-modes" aria-labelledby="craft-title">
           <button className="fair-invitation" onClick={() => { setBooth(true); window.scrollTo(0, 0); }}>
-            <CarpPrint />
-            <span>{lang === 'vi' ? 'Ghé gánh tò he' : 'Explore the tò he stall'} <ArrowRight size={17}/></span>
+            <CarpModel />
+            <span>{lang === 'vi' ? 'Ghé gánh tò he' : lang === 'id' ? 'Kunjungi stan tò he' : 'Explore the tò he stall'} <ArrowRight size={17}/></span>
           </button>
           <div className="village-sign">
             <p className="stitch-eyebrow">{lang === 'vi' ? 'Nghề nặn bột dân gian' : lang === 'en' ? 'Tò He Craft · Folk Art' : copy.studioBadge}</p>
@@ -278,7 +309,7 @@ export function StudioApp() {
             setBooth(true);
             window.scrollTo(0, 0);
           }}>
-            {lang === 'vi' ? 'Ghé gian hàng' : 'Visit the stall'}
+            {lang === 'vi' ? 'Ghé gian hàng' : lang === 'id' ? 'Kunjungi stan' : 'Visit the stall'}
           </button>
           <button type="button" className="village-replay" onClick={() => {
             unlockAndStartBgm();
@@ -317,7 +348,7 @@ export function StudioApp() {
         </section>
       ) : scene === 'carp' ? (
         <StudioLanguageContext.Provider value={lang}>
-          <CarpDemo lang={lang} onLangChange={setLang} onBack={backToMenu} />
+          <CarpDemo fair={fair} lang={lang} onLangChange={setLang} onBack={backToMenu} />
         </StudioLanguageContext.Provider>
       ) : (
         <StudioLanguageContext.Provider value={lang}>

@@ -56,3 +56,21 @@ python scripts/verify-web-ui.py
 ```
 
 Nếu dùng Chromium cài riêng cho bài kiểm tra bố cục, đặt QA_CHROME thành đường dẫn tệp thực thi. Chỉ giữ chuyển tiếp 4918 khi còn dùng bản xem thử. Có thể gỡ bằng `adb -s $env:MUMU_SERIAL reverse --remove tcp:4918`.
+
+## Giai đoạn 3 · QR và trình chiếu
+
+Dùng bản tĩnh trong `out` sau khi build. Cần Python, Playwright với Chromium, OpenCV và Chrome MuMu đang mở trang thử ở 4918. Bài thử chuyển tạm tab này sang 4923 rồi trả lại địa chỉ ban đầu. Dùng tab thử không có lượt nặn dở. Mở một máy chủ PC thứ hai trên 4923 phục vụ cùng bản dựng để tách dữ liệu thử.
+
+```powershell
+python -m http.server 4923 --bind 127.0.0.1 --directory out
+```
+
+Ở cửa sổ khác, thay mã thiết bị nếu cần.
+
+```powershell
+adb -s 127.0.0.1:16608 forward tcp:4921 localabstract:chrome_devtools_remote
+adb -s 127.0.0.1:16608 reverse tcp:4923 tcp:4923
+python scripts/check-fair.py
+```
+
+Ảnh trong `build/fair`. Máy tính giải mã QR từ ảnh màn hình bằng OpenCV. Chrome MuMu nhận địa chỉ vừa giải mã qua ADB. Bài thử giữ lượt điện thoại khi PC đặt lại, gửi thao tác chạm nặn cá, đổi ngôn ngữ, kiểm tra dữ liệu PNG trước khi tải trên Android và tải thiệp thật trên PC. Vẫn cần thử máy chiếu, camera quét từ cuối phòng và lưu vào thư viện trên điện thoại thật.

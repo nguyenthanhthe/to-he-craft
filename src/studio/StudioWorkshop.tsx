@@ -323,10 +323,12 @@ export default function StudioWorkshop({
 
   const nameOfBase = (id: StudioBaseId) => {
     const meta = getStudioFigurineMeta(id);
+    if (lang === 'id' && id === 'carp') return 'Ikan mas pembawa keberuntungan';
     return lang === 'vi' ? meta.nameVi : meta.nameEn;
   };
   const nameOfAccessory = (id: StudioAccessoryId) => {
     const meta = getStudioAccessoryMeta(id);
+    if (lang === 'id' && id === 'nonla') return 'Topi nón lá';
     return lang === 'vi' ? meta.nameVi : meta.nameEn;
   };
   const recipe = [
@@ -540,10 +542,11 @@ export default function StudioWorkshop({
     session.status !== 'paused'
   ) {
     const { hint, result, status } = session;
+    const indonesianCarp = lang === 'id' && session.order.id === 'ord-carp-sunset';
     const parts = {
-      first: lang === 'vi' ? hint.first.shortVi : hint.first.shortEn,
-      second: lang === 'vi' ? hint.second.shortVi : hint.second.shortEn,
-      blend: lang === 'vi' ? hint.blend.nameVi : hint.blend.nameEn,
+      first: indonesianCarp ? 'Merah gac' : lang === 'vi' ? hint.first.shortVi : hint.first.shortEn,
+      second: indonesianCarp ? 'Kuning emas' : lang === 'vi' ? hint.second.shortVi : hint.second.shortEn,
+      blend: indonesianCarp ? 'Jingga senja' : lang === 'vi' ? hint.blend.nameVi : hint.blend.nameEn,
       base: nameOfBase(session.order.targetBase),
       acc: nameOfAccessory(session.order.targetAcc),
     };
@@ -563,7 +566,7 @@ export default function StudioWorkshop({
     const stripDurationPrefix = (tagline: string) =>
       tagline.replace(/^\d+\s*(?:s|giây)\s*·\s*/i, '');
     const stripDurationSuffix = (name: string) =>
-      name.replace(/\s*·\s*\d+\s*(?:s|giây)$/i, '');
+      name.replace(/\s*·\s*\d+\s*(?:s|giây|d)$/i, '');
 
     return (
       <section className="stitch-ticket" aria-label={copy.briefingTitle}>
@@ -614,7 +617,12 @@ export default function StudioWorkshop({
                 {CHALLENGE_MODES.map((m) => {
                   const active = challengeMode === m.id;
                   const seconds = Math.round(m.durationMs / 1000);
-                  const rawTagline = lang === 'vi' ? m.taglineVi : m.taglineEn;
+                  const rawTagline = lang === 'id' ? {
+                    classic: 'Santai seperti di pasar desa',
+                    festival_rush: 'Koin ×1,5 dan bonus 10 koin jika mendapat 3 bintang',
+                    precision_trial: 'Bonus 20 koin untuk akurasi ≥85% dan minimal 2 ukiran',
+                    alchemy_sprint: 'Bonus 15 koin jika warna tepat dalam 25 detik',
+                  }[m.id] : lang === 'vi' ? m.taglineVi : m.taglineEn;
                   return (
                     <button
                       key={m.id}
@@ -627,7 +635,7 @@ export default function StudioWorkshop({
                       <span className="stitch-challenge-pill-top">
                         <span className="stitch-challenge-icon">{modeIconFor(m.id)}</span>
                         <span className="stitch-challenge-badges">
-                          <span className="stitch-challenge-time">{seconds}s</span>
+                          <span className="stitch-challenge-time">{seconds}{lang === 'id' ? ' detik' : 's'}</span>
                           {active && (
                             <span className="stitch-challenge-check" aria-hidden="true">
                               <Check size={12} strokeWidth={3} />

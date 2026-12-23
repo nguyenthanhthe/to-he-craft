@@ -13,7 +13,7 @@ import {
   playGameSfx, startTactileDrag, stopTactileDrag, unlockAndStartBgm, updateTactileDrag,
 } from '@/game/audio/soundEngine';
 import { STUDIO_COPY, type StudioLang } from './copy';
-import { CarpPrint } from './CarpPrint';
+import { CarpModel, ShowInvitation, type FairMode } from './FairEntry';
 import { CarpGift } from './CarpGift';
 import { StudioAudioToggle } from './StudioAudioToggle';
 import { StudioLangToggle } from './StudioLangToggle';
@@ -22,7 +22,8 @@ import { saveStudioKeepsakeWithStatus } from './studioKeepsakes';
 const sounds = { playGameSfx, startTactileDrag, stopTactileDrag, unlockAndStartBgm, updateTactileDrag };
 const noop = () => {};
 
-export default function CarpDemo({ lang, onLangChange, onBack }: {
+export default function CarpDemo({ lang, onLangChange, onBack, fair }: {
+  fair: FairMode | null;
   lang: StudioLang;
   onLangChange: (lang: StudioLang) => void;
   onBack: () => void;
@@ -48,6 +49,14 @@ export default function CarpDemo({ lang, onLangChange, onBack }: {
     : ['Choose a dough colour', 'Knead the dough', 'Shape the carp', 'Add a conical hat', 'A gift from the fair'];
   const dna = { ...base, lang, p1: color ?? 'rice' as const, p2: color ?? 'rice' as const,
     mix: shaping ? 100 : mix, accId: hat ? 'nonla' as const : 'none' as const };
+
+  function trackContact(event: React.PointerEvent<HTMLDivElement>) {
+    const el = event.currentTarget;
+    if (!el.dataset.pressed || event.pointerType !== 'mouse') return;
+    const rect = el.getBoundingClientRect();
+    el.style.setProperty('--contact-x', (event.clientX - rect.left) + 'px');
+    el.style.setProperty('--contact-y', (event.clientY - rect.top) + 'px');
+  }
 
   function choose(id: PigmentId) {
     if (id === color) return;
@@ -88,10 +97,13 @@ export default function CarpDemo({ lang, onLangChange, onBack }: {
   return (
     <section className="stitch-bench carp-demo" data-step={step}>
       <header>
-        <button className="stitch-back" onClick={onBack} aria-label={vi ? 'Về làng' : 'Back to village'}><ArrowLeft /></button>
-        <h1>{vi ? 'Cá chép' : 'The carp'}</h1>
+        <button className="stitch-back" onClick={onBack} aria-label={fair ? (vi ? 'Về đầu lượt' : 'Back to start') : vi ? 'Về làng' : 'Back to village'}><ArrowLeft /></button>
+        <h1 aria-live="polite">{fair === 'join' ? titles[step] : vi ? 'Cá chép' : 'The carp'}</h1>
         <StudioAudioToggle lang={lang} />
-        <StudioLangToggle lang={lang} onChange={onLangChange} />
+        {fair === 'stage' && <ShowInvitation vi={vi}/>}
+        {fair ? <button className="switch-fair-language" onClick={() => onLangChange(vi ? 'en' : 'vi')}
+          aria-label={vi ? 'English' : 'Tiếng Việt'}>{vi ? 'EN' : 'VI'}</button>
+          : <StudioLangToggle lang={lang} onChange={onLangChange} />}
       </header>
       {(renderer === 'unavailable' || renderer === 'context-lost') && (
         <div className="stitch-renderer-state" role="alert">
@@ -100,7 +112,17 @@ export default function CarpDemo({ lang, onLangChange, onBack }: {
         </div>
       )}
       <div className="stitch-workspace">
-        <div className="stitch-tray">
+        <div className="stitch-tray"
+          onPointerDownCapture={event => {
+            if (fair === 'stage' && event.pointerType === 'mouse') {
+              event.currentTarget.dataset.pressed = 'true';
+              trackContact(event);
+            }
+          }}
+          onPointerMoveCapture={trackContact}
+          onPointerUpCapture={e => delete e.currentTarget.dataset.pressed}
+          onPointerCancelCapture={e => delete e.currentTarget.dataset.pressed}
+          onPointerLeave={e => delete e.currentTarget.dataset.pressed}>
           <GameBenchCanvas sounds={sounds} normalizedFolds manualOnly require3D phase={phase}
             dyeReady={!!color} dna={dna} studioBaseId="carp" studioAccId={dna.accId}
             lang={lang} timeOfDay={hat ? 'golden' : 'morning'} glaze={hat} combActive={false}
@@ -112,12 +134,15 @@ export default function CarpDemo({ lang, onLangChange, onBack }: {
         <fieldset className="stitch-tools" disabled={renderer !== 'active'}>
           <div aria-live="polite">
             <div className="carp-steps" aria-hidden="true">{titles.map((t,i) => <i key={t} data-lit={i <= step} />)}</div>
-            <h2>{step + 1}/5 · {titles[step]}</h2>
+            {fair !== 'join' && <h2>{step + 1}/5 · {titles[step]}</h2>}
+            {fair === 'stage' && <strong className="craft-term">{[
+              'Bột gạo · Rice dough', 'Vê tròn · Roll', 'Miết · Smooth', 'Nón lá · Conical hat', 'Trao tặng · Give'
+            ][step]}</strong>}
           </div>
           {phase === 'dye' && <>
             <p>{!color ? (vi ? 'Chạm vào một màu cho thân cá.' : 'Pick a colour for your carp.')
               : mix >= KNEAD_READY_THRESHOLD ? (vi ? 'Bột đã dẻo. Bắt đầu tạo hình nhé!' : 'The dough is ready to shape!')
-              : (vi ? 'Ấn và rê tròn trên khối bột đến 80%.' : 'Press and drag in circles on the dough to reach 80%.')}</p>
+              : (vi ? 'Rê tròn trên bột đến 80%.' : 'Roll in circles until you reach 80%.')}</p>
             <div className="carp-colors">
               {FOLK_PIGMENTS.filter(p => p.id !== 'rice').map(p =>
                 <button key={p.id} aria-pressed={color === p.id} onClick={() => choose(p.id)}>
@@ -151,7 +176,7 @@ export default function CarpDemo({ lang, onLangChange, onBack }: {
             </button>
           </>}
           {!hat && <figure className="carp-study">
-            <CarpPrint pigment={color ? getPigmentMeta(color).hex : undefined}/>
+            <CarpModel/>
             <figcaption>{vi ? [
               'Chọn áo mới cho cá ngày hội.',
               'Vê tròn trong lòng bàn tay, cho bột đều màu.',
@@ -165,13 +190,14 @@ export default function CarpDemo({ lang, onLangChange, onBack }: {
             ][step]}</figcaption>
           </figure>}
           {hat && <>
-            <blockquote>{vi
+            {!fair && <blockquote>{vi
               ? 'Ở hội làng, bà vê một viên bột gạo, vuốt ra chiếc đuôi rồi đặt cá lên que tre. Cháu ngắt một nhúm bột, ép mỏng thành chiếc nón. “Để cá khỏi nắng, bà ạ.” Trên đường về, bóng hai bà cháu và chú cá nhỏ cùng bơi trên mặt đê.'
-              : 'At the village fair, Grandma rolled a ball of rice dough, pinched out a tail and set the carp on a bamboo stick. I pressed a pinch of dough into a tiny hat. “To keep the sun off, Grandma.” On the way home, our two shadows and a little fish swam along the riverbank.'}</blockquote>
-            <p>{vi ? 'Kéo để xoay cá trước khi lưu.' : 'Drag to turn your carp before saving.'}</p>
+              : 'At the village fair, Grandma rolled a ball of rice dough, pinched out a tail and set the carp on a bamboo stick. I pressed a pinch of dough into a tiny hat. “To keep the sun off, Grandma.” On the way home, our two shadows and a little fish swam along the riverbank.'}</blockquote>}
+            {fair !== 'join' && <p>{vi ? 'Kéo để xoay cá trước khi lưu.' : 'Drag to turn your carp before saving.'}</p>}
             <CarpGift vi={vi} capture={() => capture.current?.() ?? null} />
             {saveState === 'saved' ? <button className="stitch-action" onClick={onBack}>
-              {vi ? 'Đã lưu trên máy · Về làng' : 'Saved on this device · Back to village'}
+              {fair ? (vi ? 'Đã lưu · Nặn lượt mới' : 'Saved · Start again')
+                : (vi ? 'Đã lưu trên máy · Về làng' : 'Saved on this device · Back to village')}
             </button> : <button className="stitch-action" onClick={save}><Camera size={18} />
               {vi ? 'Lưu vào bộ sưu tập' : 'Save to collection'}</button>}
             {saveState === 'error' && <p role="alert">{vi ? 'Chưa lưu được. Kiểm tra bộ nhớ trình duyệt rồi thử lại.' : 'Unable to save. Check browser storage and try again.'}</p>}
