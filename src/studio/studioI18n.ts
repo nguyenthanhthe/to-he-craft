@@ -1,21 +1,41 @@
 import type { StudioLang } from './copy';
 import type { StudioFestivalId } from './culturalCodex';
+import { AR_UI, DE_UI, RU_UI, ZH_TW_UI } from './studioI18nExtendedA';
+import { ES_UI, ID_UI, PT_UI, TH_UI } from './studioI18nExtendedB';
 
 /**
- * The 6 core ULIS Innovation 2026 languages exposed in the UI switcher.
- * All 6 have matching pre-baked MP3 voice packs under `public/audio/voice/{vi,en,jp,kr,cn,fr}/`.
- * Data layers (`STUDIO_COPY`) retain all 12 locales for backward compatibility.
+ * All 14 languages exposed in the UI switcher (ULIS core + Traditional/Simplified Chinese,
+ * Russian, German, Arabic RTL, Spanish, Thai, Indonesian, Portuguese).
+ * 8 locales have matching pre-baked MP3 voice packs under `public/audio/voice/{vi,en,jp,kr,cn,fr,ru}/`
+ * (`zh-TW` shares Mandarin `cn/`); the other 6 fall back cleanly to Web Speech TTS.
  */
-export const VISIBLE_STUDIO_LANGS = ['vi', 'en', 'ja', 'ko', 'zh', 'fr'] as const;
+export const VISIBLE_STUDIO_LANGS = [
+  'vi',
+  'en',
+  'ja',
+  'ko',
+  'zh',
+  'zh-TW',
+  'fr',
+  'ru',
+  'de',
+  'ar',
+  'es',
+  'th',
+  'id',
+  'pt',
+] as const;
 export type UiLang = (typeof VISIBLE_STUDIO_LANGS)[number];
 
-export const VOICE_DIR_MAP: Record<UiLang, string> = {
+export const VOICE_DIR_MAP: Partial<Record<UiLang, string>> = {
   vi: 'vi',
   en: 'en',
   ja: 'jp',
   ko: 'kr',
   zh: 'cn',
+  'zh-TW': 'cn',
   fr: 'fr',
+  ru: 'ru',
 };
 
 export const TTS_LOCALE_MAP: Record<UiLang, string> = {
@@ -24,7 +44,15 @@ export const TTS_LOCALE_MAP: Record<UiLang, string> = {
   ja: 'ja-JP',
   ko: 'ko-KR',
   zh: 'zh-CN',
+  'zh-TW': 'zh-TW',
   fr: 'fr-FR',
+  ru: 'ru-RU',
+  de: 'de-DE',
+  ar: 'ar-SA',
+  es: 'es-ES',
+  th: 'th-TH',
+  id: 'id-ID',
+  pt: 'pt-BR',
 };
 
 export function resolveUiLang(lang: StudioLang | string): UiLang {
@@ -284,7 +312,7 @@ const VI: StudioUiBundle = {
       shelf: 'Ngắm lại và nặn tiếp các món quà đã lưu',
       chest: 'Mở tủ mẫu, phụ kiện và sắc men lễ hội',
       orders: 'Nhận đơn hàng từ khách đi hội (ông bà & bạn bè)',
-      globe: 'Chuyển đổi 6 ngôn ngữ chuẩn ULIS',
+      globe: 'Chuyển đổi 14 ngôn ngữ (gồm Giản/Phồn thể, Ả Rập RTL)',
       radio: 'Bật, tắt nhạc đàn tranh và âm thanh hội làng',
     },
   },
@@ -512,7 +540,7 @@ const EN: StudioUiBundle = {
       shelf: 'View and reshape your saved keepsakes',
       chest: 'Browse 22 figurines, headwear, and festival glazes',
       orders: 'Take timed orders from friends and elders at the fair',
-      globe: 'Switch between 6 ULIS-ready languages',
+      globe: 'Switch between 14 languages (incl. zh/zh-TW, RU, DE, AR RTL)',
       radio: 'Toggle the đàn tranh music and fairground sounds',
     },
   },
@@ -740,7 +768,7 @@ const JA: StudioUiBundle = {
       shelf: '保存した作品を眺めて手直しする',
       chest: '22種の形・飾り・祭りの釉薬を選ぶ',
       orders: '村祭りのお客さんからの注文を受ける',
-      globe: '6つの対応言語を切り替える',
+      globe: '14言語（簡体字・繁体字・RTL含む）を切り替え',
       radio: '伝統琴ダンチャインと効果音を切り替え',
     },
   },
@@ -953,7 +981,7 @@ const KO: StudioUiBundle = {
       shelf: '저장한 작품을 다시 보고 다듬어 보세요',
       chest: '22가지 모양·장식·축제 유약을 열어 보세요',
       orders: '친구와 어르신 손님의 주문을 받아 보세요',
-      globe: 'ULIS 지원 6개 언어를 전환하세요',
+      globe: '14개 언어(간체·번체·RTL 포함)를 전환하세요',
       radio: '베트남 전통 쟁(Đàn tranh) 음악과 축제 효과음을 켜고 끄세요',
     },
   },
@@ -1166,7 +1194,7 @@ const ZH: StudioUiBundle = {
       shelf: '欣赏并继续修改已保存的作品',
       chest: '浏览 22 种造型、头饰与节日釉面',
       orders: '接待庙会上的长辈与朋友订单',
-      globe: '切换 6 种 ULIS 核心语言',
+      globe: '切换 14 种语言（含简/繁中文、俄德阿语）',
       radio: '开关越南古筝（đàn tranh）音乐与庙会音效',
     },
   },
@@ -1379,7 +1407,7 @@ const FR: StudioUiBundle = {
       shelf: 'Admirez et reprenez vos créations sauvegardées',
       chest: 'Explorez 22 figurines, chapeaux et émaux de fête',
       orders: 'Prenez des commandes d’amis et d’aînés au village',
-      globe: 'Choisissez parmi 6 langues prêtes pour l’ULIS',
+      globe: 'Choisissez parmi 14 langues (incl. zh/zh-TW, RU, DE, AR RTL)',
       radio: 'Activez la musique đàn tranh et les sons de fête',
     },
   },
@@ -1557,7 +1585,22 @@ const FR: StudioUiBundle = {
   festivals: { default: 'Fête villageoise', tet: 'Nouvel An lunaire', trungthu: 'Mi-Automne', village: 'Pavillon de printemps' },
 };
 
-export const STUDIO_UI: Record<UiLang, StudioUiBundle> = { vi: VI, en: EN, ja: JA, ko: KO, zh: ZH, fr: FR };
+export const STUDIO_UI: Record<UiLang, StudioUiBundle> = {
+  vi: VI,
+  en: EN,
+  ja: JA,
+  ko: KO,
+  zh: ZH,
+  'zh-TW': ZH_TW_UI,
+  fr: FR,
+  ru: RU_UI,
+  de: DE_UI,
+  ar: AR_UI,
+  es: ES_UI,
+  th: TH_UI,
+  id: ID_UI,
+  pt: PT_UI,
+};
 
 export function getStudioUi(lang: StudioLang | string): StudioUiBundle {
   return STUDIO_UI[resolveUiLang(lang)];

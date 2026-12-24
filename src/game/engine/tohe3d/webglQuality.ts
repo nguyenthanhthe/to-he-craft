@@ -15,6 +15,14 @@ export interface WebGLQualityProfile {
   shadowMapSize: number;
   shadowFilter: WebGLShadowFilter;
   antialias: boolean;
+  /** Enable full HDR EffectComposer (N8AO + Bloom + ACES ToneMapping + SMAA). */
+  postProcessing: boolean;
+  /** Enable N8AO screen-space crevice ambient occlusion inside the composer. */
+  aoEnabled: boolean;
+  /** N8AO hemisphere sample count (0 when disabled). */
+  aoSamples: number;
+  /** Compute N8AO at half resolution (false on desktop for sharp petal/scale crevices). */
+  aoHalfRes: boolean;
 }
 
 export interface WebGLTierEnvironment {
@@ -30,6 +38,10 @@ const DESKTOP_PROFILE: WebGLQualityProfile = {
   shadowMapSize: 2048,
   shadowFilter: 'pcf-soft',
   antialias: true,
+  postProcessing: true,
+  aoEnabled: true,
+  aoSamples: 16,
+  aoHalfRes: false,
 };
 
 const MOBILE_PROFILE: WebGLQualityProfile = {
@@ -38,6 +50,10 @@ const MOBILE_PROFILE: WebGLQualityProfile = {
   shadowMapSize: 1024,
   shadowFilter: 'pcf',
   antialias: true,
+  postProcessing: false,
+  aoEnabled: false,
+  aoSamples: 0,
+  aoHalfRes: true,
 };
 
 /**

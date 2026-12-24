@@ -50,13 +50,15 @@ export interface AudioVolumes {
   voice: number;
 }
 
-const VOICE_DIR_MAP: Record<string, string> = {
+const VOICE_DIR_MAP: Partial<Record<string, string>> = {
   vi: 'vi',
   en: 'en',
   ja: 'jp',
   ko: 'kr',
   zh: 'cn',
+  'zh-TW': 'cn',
   fr: 'fr',
+  ru: 'ru',
 };
 
 const TTS_LOCALE_MAP: Record<string, string> = {
@@ -65,7 +67,15 @@ const TTS_LOCALE_MAP: Record<string, string> = {
   ja: 'ja-JP',
   ko: 'ko-KR',
   zh: 'zh-CN',
+  'zh-TW': 'zh-TW',
   fr: 'fr-FR',
+  ru: 'ru-RU',
+  de: 'de-DE',
+  ar: 'ar-SA',
+  es: 'es-ES',
+  th: 'th-TH',
+  id: 'id-ID',
+  pt: 'pt-BR',
 };
 
 let volumes: AudioVolumes = { bgm: 1.0, sfx: 0.9, voice: 1.0 };
@@ -1178,12 +1188,15 @@ export function playNativeVoice(
     } catch {}
   }
   const mySeq = voiceSeq;
-  const voiceDir = VOICE_DIR_MAP[lang] ?? 'en';
+  const voiceDir = VOICE_DIR_MAP[lang];
+  if (!voiceDir || !audioKey) {
+    speakFallbackTts(lang, fallbackText, mySeq);
+    return;
+  }
   const url = `/audio/voice/${voiceDir}/${audioKey}.mp3`;
 
   if (!ctx || !voiceGain) {
-    if (audioKey) playHtmlVoiceFallback(url, () => speakFallbackTts(lang, fallbackText, mySeq));
-    else speakFallbackTts(lang, fallbackText, mySeq);
+    playHtmlVoiceFallback(url, () => speakFallbackTts(lang, fallbackText, mySeq));
     return;
   }
 

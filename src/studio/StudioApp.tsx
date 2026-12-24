@@ -2,7 +2,7 @@
 
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import dynamic from 'next/dynamic';
-import { BookOpen, Presentation, Settings2, ShieldCheck } from 'lucide-react';
+import { BookOpen, Play, Presentation, Settings2, ShieldCheck } from 'lucide-react';
 import type { CraftSession } from '@/game/engine/craftSession';
 import { ensureMobileAudioUnlock, hydrateGameAudioPrefs, playGameSfx, unlockAndStartBgm } from '@/game/audio/soundEngine';
 import { moveBetweenScenes, type Destination, type Travel } from './boothTravel';
@@ -38,6 +38,14 @@ import {
 } from './studioKeepsakes';
 
 const STUDIO_LANG_STORAGE_KEY = 'tohe_studio_lang_v1';
+const STUDIO_INTRO_SEEN_KEY = 'tohe_intro_seen_v1';
+
+function computeBoothMaxDpr(): number {
+  const q = loadGraphicsQuality();
+  if (q === 'low') return 1;
+  if (q === 'high') return 2;
+  return typeof window !== 'undefined' && window.innerWidth <= 480 ? 1.25 : 1.5;
+}
 
 const StudioLanguageContext = createContext<StudioLang>('vi');
 
@@ -91,6 +99,9 @@ export function StudioApp() {
   const [transparencyOpen, setTransparencyOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [onboardingOpen, setOnboardingOpen] = useState(false);
+  const [introActive, setIntroActive] = useState(false);
+  const [introKey, setIntroKey] = useState(0);
+  const [maxDpr, setMaxDpr] = useState(1.5);
   const [scene, setScene] = useState<Scene | null>(null);
   const [fair, setFair] = useState<FairMode | null>(null);
   const [activeSnapshot, setActiveSnapshot] = useState<StudioKeepsakeSnapshot | null>(null);
@@ -155,16 +166,29 @@ export function StudioApp() {
       document.documentElement.dataset.graphics = loadGraphicsQuality();
       document.documentElement.dataset.reducedMotion = loadReducedMotionOverride() ? 'true' : 'false';
     } catch {}
+    if (
+      typeof window !== 'undefined' &&
+      'serviceWorker' in navigator &&
+      !['localhost', '127.0.0.1', '[::1]'].includes(window.location.hostname)
+    ) {
+      navigator.serviceWorker.register('/sw.js').catch(() => {});
+    }
     let cancelled = false;
     queueMicrotask(() => {
       if (cancelled) return;
+      try {
+        setMaxDpr(computeBoothMaxDpr());
+      } catch {}
       try {
         const stored = window.localStorage.getItem(STUDIO_LANG_STORAGE_KEY);
         if (stored && isVisibleStudioLang(stored)) {
           setLangState(stored);
         } else if (typeof navigator !== 'undefined' && navigator.language) {
-          const baseCode = navigator.language.toLowerCase().split('-')[0] ?? '';
-          if (isVisibleStudioLang(baseCode)) {
+          const full = navigator.language.toLowerCase();
+          const baseCode = full.split('-')[0] ?? '';
+          if (full === 'zh-tw' || full === 'zh-hk' || full === 'zh-mo' || full.startsWith('zh-hant')) {
+            setLangState('zh-TW');
+          } else if (isVisibleStudioLang(baseCode)) {
             setLangState(baseCode);
           } else {
             setLangState('en');
@@ -187,14 +211,25 @@ export function StudioApp() {
           setFair(mode);
           setBooth(false);
           setScene('modes');
-        } else if (query.get('intro') === '1') {
-          setBooth(false);
-          setScene('film');
+        } else if (query.get('intro') === '1' || query.get('present') === '1') {
+          setBooth(true);
+          setScene('modes');
+          setIntroActive(true);
+          setIntroKey((k) => k + 1);
         } else {
           // Living 3D Booth default landing!
           setBooth(true);
           setScene('modes');
-          if (!isOnboarded()) setOnboardingOpen(true);
+          let seen = false;
+          try {
+            seen = window.sessionStorage.getItem(STUDIO_INTRO_SEEN_KEY) === '1';
+          } catch {}
+          if (!seen) {
+            setIntroActive(true);
+            setIntroKey((k) => k + 1);
+          } else if (!isOnboarded()) {
+            setOnboardingOpen(true);
+          }
         }
       }
     });
@@ -230,6 +265,26 @@ export function StudioApp() {
     if (typeof window !== 'undefined') window.scrollTo(0, 0);
   }, []);
 
+  const handleIntroDone = useCallback(() => {
+    setIntroActive(false);
+    try {
+      window.sessionStorage.setItem(STUDIO_INTRO_SEEN_KEY, '1');
+    } catch {}
+    if (!isOnboarded()) setOnboardingOpen(true);
+  }, []);
+
+  const replayBoothIntro = useCallback(() => {
+    unlockAndStartBgm();
+    setCodexOpen(false);
+    setTransparencyOpen(false);
+    setSettingsOpen(false);
+    setOnboardingOpen(false);
+    setBooth(true);
+    setScene('modes');
+    setIntroActive(true);
+    setIntroKey((k) => k + 1);
+  }, []);
+
   const copy = STUDIO_COPY[lang];
   const ui = getStudioUi(lang);
   const codexUi = getCodexUi(lang);
@@ -239,7 +294,7 @@ export function StudioApp() {
   if (fair && scene === 'modes') {
     return (
       <StudioErrorBoundary lang={lang}>
-        <main className="stitch-studio" data-scene="welcome" data-fair={fair} lang={lang}>
+        <main className="stitch-studio" data-scene="welcome" data-fair={fair} lang={lang} dir={getStudioLangDir(lang)}>
           <FairEntry
             works={savedKeepsakes}
             reopen={openSavedKeepsake}
@@ -328,6 +383,15 @@ export function StudioApp() {
             </button>
             <button
               type="button"
+              className="stitch-shop-trigger stitch-replay-trigger"
+              aria-label={ui.topBar.replayIntro}
+              onClick={replayBoothIntro}
+            >
+              <Play size={15} aria-hidden="true" />
+              <span>{ui.topBar.replayIntro}</span>
+            </button>
+            <button
+              type="button"
               className="stitch-shop-trigger stitch-settings-trigger"
               aria-label={ui.topBar.settings}
               onClick={() => setSettingsOpen(true)}
@@ -355,14 +419,19 @@ export function StudioApp() {
             <StudioSettingsModal
               open={settingsOpen}
               lang={lang}
-              onClose={() => setSettingsOpen(false)}
+              onClose={() => {
+                setSettingsOpen(false);
+                try {
+                  setMaxDpr(computeBoothMaxDpr());
+                } catch {}
+              }}
               onResetOnboarding={() => {
                 setOnboarded(false);
                 setOnboardingOpen(true);
               }}
             />
             <StudioOnboarding
-              open={onboardingOpen && !codexOpen && !transparencyOpen && !settingsOpen}
+              open={onboardingOpen && !introActive && !codexOpen && !transparencyOpen && !settingsOpen}
               lang={lang}
               onDone={() => setOnboardingOpen(false)}
             />
@@ -376,6 +445,10 @@ export function StudioApp() {
                 live={scene === 'modes' && !trip && !codexOpen && !transparencyOpen && !settingsOpen}
                 lang={lang}
                 works={savedKeepsakes}
+                playIntroOnMount={introActive}
+                introKey={introKey}
+                onIntroDone={handleIntroDone}
+                maxDpr={maxDpr}
                 onOpen={(item) => {
                   depart('shelf');
                   openSavedKeepsake(item);

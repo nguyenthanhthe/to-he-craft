@@ -11,7 +11,10 @@ import {
   type StudioEconomyState,
   type StudioFinishId,
 } from './studioEconomy';
+import { getLocalizedFinish } from './studioCatalogExtraI18n';
 import {
+  getLocalizedAccessory,
+  getLocalizedFigurine,
   STUDIO_ACCESSORIES,
   STUDIO_FIGURINES,
   type StudioAccessoryId,
@@ -133,15 +136,14 @@ export function StudioShopModal({
               const unlocked = isItemUnlocked(economy, 'base', item.id);
               const equipped = unlocked && equippedBaseId === item.id;
               const canAfford = economy.coins >= item.price;
+              const loc = getLocalizedFigurine(item, lang);
               return (
                 <article key={item.id} className="stitch-shop-card">
                   <div className="stitch-shop-card-top">
-                    <strong>{lang === 'vi' ? item.nameVi : item.nameEn}</strong>
-                    <span className="stitch-shop-tag">
-                      {lang === 'vi' ? item.countryVi : item.countryEn}
-                    </span>
+                    <strong>{loc.name}</strong>
+                    <span className="stitch-shop-tag">{loc.country}</span>
                   </div>
-                  <p>{lang === 'vi' ? item.meaningVi : item.meaningEn}</p>
+                  <p>{loc.meaning}</p>
                   {unlocked ? (
                     <button
                       type="button"
@@ -177,15 +179,14 @@ export function StudioShopModal({
               const unlocked = isItemUnlocked(economy, 'accessory', item.id);
               const equipped = unlocked && equippedAccId === item.id;
               const canAfford = economy.coins >= item.price;
+              const loc = getLocalizedAccessory(item, lang);
               return (
                 <article key={item.id} className="stitch-shop-card">
                   <div className="stitch-shop-card-top">
-                    <strong>{lang === 'vi' ? item.nameVi : item.nameEn}</strong>
-                    <span className="stitch-shop-tag">
-                      {lang === 'vi' ? item.cultureVi : item.cultureEn}
-                    </span>
+                    <strong>{loc.name}</strong>
+                    <span className="stitch-shop-tag">{loc.culture}</span>
                   </div>
-                  <p>{lang === 'vi' ? item.heritageVi : item.heritageEn}</p>
+                  <p>{loc.heritage}</p>
                   {unlocked ? (
                     <button
                       type="button"
@@ -221,18 +222,19 @@ export function StudioShopModal({
               const unlocked = isItemUnlocked(economy, 'finish', item.id);
               const equipped = unlocked && equippedFinishId === item.id;
               const canAfford = economy.coins >= item.price;
+              const loc = getLocalizedFinish(item, lang);
               return (
                 <article key={item.id} className="stitch-shop-card">
                   <div className="stitch-shop-card-top">
                     <strong>
                       <Sparkles size={14} aria-hidden="true" />{' '}
-                      {lang === 'vi' ? item.nameVi : item.nameEn}
+                      {loc.name}
                     </strong>
                     <span className="stitch-shop-tag">
-                      {lang === 'vi' ? item.cultureVi : item.cultureEn}
+                      {loc.culture}
                     </span>
                   </div>
-                  <p>{lang === 'vi' ? item.descVi : item.descEn}</p>
+                  <p>{loc.desc}</p>
                   {unlocked ? (
                     <button
                       type="button"

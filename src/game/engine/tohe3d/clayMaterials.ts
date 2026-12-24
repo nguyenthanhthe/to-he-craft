@@ -161,7 +161,7 @@ export function getWovenTrayTexture(): THREE.CanvasTexture | null {
   if (!pair) return null;
   const { canvas, ctx } = pair;
   if (ctx) {
-    ctx.fillStyle = '#D4A86A';
+    ctx.fillStyle = '#B88446';
     ctx.fillRect(0, 0, size, size);
     const step = 16;
     for (let y = 0; y < size; y += step) {
@@ -170,21 +170,21 @@ export function getWovenTrayTexture(): THREE.CanvasTexture | null {
         const g = phase
           ? ctx.createLinearGradient(x, y, x + step, y)
           : ctx.createLinearGradient(x, y, x, y + step);
-        g.addColorStop(0, '#B98847');
-        g.addColorStop(0.5, '#E7C78E');
-        g.addColorStop(1, '#AE7C3E');
+        g.addColorStop(0, '#8E602B');
+        g.addColorStop(0.5, '#D2A665');
+        g.addColorStop(1, '#7D5122');
         ctx.fillStyle = g;
         ctx.fillRect(x + 1, y + 1, step - 2, step - 2);
-        ctx.strokeStyle = 'rgba(92, 54, 20, 0.24)';
-        ctx.lineWidth = 1;
+        ctx.strokeStyle = 'rgba(54, 28, 10, 0.42)';
+        ctx.lineWidth = 1.25;
         ctx.strokeRect(x + 0.5, y + 0.5, step - 1, step - 1);
       }
     }
-    // Soft radial warmth & woven rim shading
+    // Soft radial warmth & deeper woven rim shading so pale clay pops
     const rad = ctx.createRadialGradient(size * 0.45, size * 0.42, size * 0.08, size * 0.5, size * 0.5, size * 0.52);
-    rad.addColorStop(0, 'rgba(255, 248, 228, 0.20)');
-    rad.addColorStop(0.75, 'rgba(220, 175, 110, 0.0)');
-    rad.addColorStop(1, 'rgba(92, 52, 18, 0.34)');
+    rad.addColorStop(0, 'rgba(255, 240, 205, 0.14)');
+    rad.addColorStop(0.70, 'rgba(180, 128, 66, 0.0)');
+    rad.addColorStop(1, 'rgba(52, 26, 8, 0.52)');
     ctx.fillStyle = rad;
     ctx.fillRect(0, 0, size, size);
   }
@@ -242,17 +242,17 @@ export function getWoodTableTexture(): THREE.CanvasTexture | null {
   if (!pair) return null;
   const { canvas, ctx } = pair;
   if (ctx) {
-    ctx.fillStyle = '#B88450';
+    ctx.fillStyle = '#6B4223';
     ctx.fillRect(0, 0, size, size);
     const rnd = mulberry(91823);
     for (let y = 0; y < size; y += 2) {
-      const a = 0.04 + rnd() * 0.08;
-      ctx.fillStyle = rnd() > 0.5 ? `rgba(74, 42, 16, ${a})` : `rgba(245, 218, 175, ${a})`;
+      const a = 0.06 + rnd() * 0.11;
+      ctx.fillStyle = rnd() > 0.5 ? `rgba(34, 17, 7, ${a})` : `rgba(178, 128, 80, ${a})`;
       ctx.fillRect(0, y, size, 1.8);
     }
     for (const py of [64, 148, 218]) {
-      ctx.fillStyle = 'rgba(66, 36, 14, 0.28)';
-      ctx.fillRect(0, py, size, 2);
+      ctx.fillStyle = 'rgba(28, 13, 5, 0.44)';
+      ctx.fillRect(0, py, size, 2.5);
     }
   }
   const tex = new THREE.CanvasTexture(canvas);
@@ -278,10 +278,10 @@ export function getContactShadowTexture(): THREE.CanvasTexture | null {
   if (ctx) {
     const half = size * 0.5;
     const grad = ctx.createRadialGradient(half, half, size * 0.05, half, half, half);
-    grad.addColorStop(0, 'rgba(38, 20, 6, 0.44)');
-    grad.addColorStop(0.38, 'rgba(46, 24, 8, 0.28)');
-    grad.addColorStop(0.72, 'rgba(54, 28, 10, 0.09)');
-    grad.addColorStop(1, 'rgba(54, 28, 10, 0)');
+    grad.addColorStop(0, 'rgba(24, 10, 3, 0.62)');
+    grad.addColorStop(0.36, 'rgba(32, 14, 5, 0.36)');
+    grad.addColorStop(0.72, 'rgba(42, 20, 7, 0.11)');
+    grad.addColorStop(1, 'rgba(42, 20, 7, 0)');
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, size, size);
   }
@@ -594,34 +594,34 @@ export function resolveClayPalette(
   const accentMarble = accentOverride ? 0.10 : 0.34;
 
   const creamOverride = partColors?.cream ? getPigmentMeta(partColors.cream) : null;
-  const creamCol = new THREE.Color(creamOverride ? creamOverride.hex : '#FFF5E2');
-  const creamShadow = new THREE.Color(creamOverride ? creamOverride.shadowHex : '#D8C5A2');
-  const creamRim = new THREE.Color(creamOverride ? creamOverride.highlightHex : '#FFFDF4');
+  const creamCol = new THREE.Color(creamOverride ? creamOverride.hex : '#F7E9CE');
+  const creamShadow = new THREE.Color(creamOverride ? creamOverride.shadowHex : '#BA9766');
+  const creamRim = new THREE.Color(creamOverride ? creamOverride.highlightHex : '#FFF7E4');
 
   const blushOverride = partColors?.blush ? getPigmentMeta(partColors.blush) : null;
-  const blushCol = new THREE.Color(blushOverride ? blushOverride.hex : '#F27885');
-  const blushShadow = new THREE.Color(blushOverride ? blushOverride.shadowHex : '#B84252');
-  const blushRim = new THREE.Color(blushOverride ? blushOverride.highlightHex : '#FFC2C9');
+  const blushCol = new THREE.Color(blushOverride ? blushOverride.hex : '#E85E70');
+  const blushShadow = new THREE.Color(blushOverride ? blushOverride.shadowHex : '#9E2A3C');
+  const blushRim = new THREE.Color(blushOverride ? blushOverride.highlightHex : '#FFACB6');
 
   const crimsonOverride = partColors?.crimson ? getPigmentMeta(partColors.crimson) : null;
-  const crimsonCol = new THREE.Color(crimsonOverride ? crimsonOverride.hex : '#D63228');
-  const crimsonShadow = new THREE.Color(crimsonOverride ? crimsonOverride.shadowHex : '#8A1510');
-  const crimsonRim = new THREE.Color(crimsonOverride ? crimsonOverride.highlightHex : '#FF9888');
+  const crimsonCol = new THREE.Color(crimsonOverride ? crimsonOverride.hex : '#CC241C');
+  const crimsonShadow = new THREE.Color(crimsonOverride ? crimsonOverride.shadowHex : '#6F0D0A');
+  const crimsonRim = new THREE.Color(crimsonOverride ? crimsonOverride.highlightHex : '#FF826E');
 
   const jadeOverride = partColors?.jade ? getPigmentMeta(partColors.jade) : null;
-  const jadeCol = new THREE.Color(jadeOverride ? jadeOverride.hex : '#2D9A61');
-  const jadeShadow = new THREE.Color(jadeOverride ? jadeOverride.shadowHex : '#145C36');
-  const jadeRim = new THREE.Color(jadeOverride ? jadeOverride.highlightHex : '#8EE8B8');
+  const jadeCol = new THREE.Color(jadeOverride ? jadeOverride.hex : '#1F8A54');
+  const jadeShadow = new THREE.Color(jadeOverride ? jadeOverride.shadowHex : '#0B4628');
+  const jadeRim = new THREE.Color(jadeOverride ? jadeOverride.highlightHex : '#72D9A2');
 
   const navyOverride = partColors?.navy ? getPigmentMeta(partColors.navy) : null;
-  const navyCol = new THREE.Color(navyOverride ? navyOverride.hex : '#243354');
-  const navyShadow = new THREE.Color(navyOverride ? navyOverride.shadowHex : '#0F182D');
-  const navyRim = new THREE.Color(navyOverride ? navyOverride.highlightHex : '#6C84B8');
+  const navyCol = new THREE.Color(navyOverride ? navyOverride.hex : '#1D2C4D');
+  const navyShadow = new THREE.Color(navyOverride ? navyOverride.shadowHex : '#0A1224');
+  const navyRim = new THREE.Color(navyOverride ? navyOverride.highlightHex : '#5E78B0');
 
   const charcoalOverride = partColors?.charcoal ? getPigmentMeta(partColors.charcoal) : null;
-  const charcoalCol = new THREE.Color(charcoalOverride ? charcoalOverride.hex : '#2B2626');
-  const charcoalShadow = new THREE.Color(charcoalOverride ? charcoalOverride.shadowHex : '#120F0F');
-  const charcoalRim = new THREE.Color(charcoalOverride ? charcoalOverride.highlightHex : '#6B6262');
+  const charcoalCol = new THREE.Color(charcoalOverride ? charcoalOverride.hex : '#241F1F');
+  const charcoalShadow = new THREE.Color(charcoalOverride ? charcoalOverride.shadowHex : '#0E0B0B');
+  const charcoalRim = new THREE.Color(charcoalOverride ? charcoalOverride.highlightHex : '#5E5555');
 
   return {
     p1Hex: p1Meta.hex,
@@ -837,38 +837,42 @@ export function createClayMaterials(
   ];
 
   const gold = new THREE.MeshStandardMaterial({
-    color: '#F3B63A',
-    roughness: 0.32,
-    metalness: 0.24,
+    color: '#EBB032',
+    roughness: 0.26,
+    metalness: 0.76,
     bumpMap: bump,
     bumpScale: 0.008,
+    envMapIntensity: 1.25,
   });
 
   const eye = new THREE.MeshPhysicalMaterial({
-    color: '#171210',
-    roughness: 0.06,
+    color: '#120D0B',
+    roughness: 0.04,
     metalness: 0.02,
     clearcoat: 1.0,
-    clearcoatRoughness: 0.04,
+    clearcoatRoughness: 0.025,
+    envMapIntensity: 1.35,
   });
 
   const bamboo = new THREE.MeshStandardMaterial({
     map: getBambooTexture(),
-    roughness: 0.56,
+    roughness: 0.44,
     metalness: 0.0,
+    envMapIntensity: 0.9,
   });
 
   const straw = new THREE.MeshStandardMaterial({
     map: getStrawWeaveTexture(),
-    roughness: 0.72,
+    roughness: 0.64,
     metalness: 0.0,
     side: THREE.DoubleSide,
   });
 
   const wood = new THREE.MeshStandardMaterial({
     map: getWoodTableTexture(),
-    roughness: 0.66,
-    metalness: 0.0,
+    roughness: 0.48,
+    metalness: 0.04,
+    envMapIntensity: 0.85,
   });
 
   const fur = new THREE.MeshStandardMaterial({

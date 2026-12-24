@@ -279,10 +279,10 @@ function allCopyStrings(copy: StudioCopy): string[] {
   ];
 }
 
-test('studio copy: all 12 playable languages share every key, RTL metadata, and carry no legacy links', () => {
+test('studio copy: all 14 playable languages share every key, RTL metadata, and carry no legacy links', () => {
   const viKeys = leafKeys(STUDIO_COPY.vi).sort();
-  assert.deepEqual(STUDIO_LANGS, ['vi', 'en', 'ja', 'ko', 'zh', 'fr', 'es', 'de', 'th', 'id', 'pt', 'ar']);
-  assert.equal(Object.keys(STUDIO_LANG_META).length, 12);
+  assert.deepEqual(STUDIO_LANGS, ['vi', 'en', 'ja', 'ko', 'zh', 'zh-TW', 'fr', 'ru', 'de', 'ar', 'es', 'th', 'id', 'pt']);
+  assert.equal(Object.keys(STUDIO_LANG_META).length, 14);
   assert.equal(isStudioLang('ja'), true);
   assert.equal(isStudioLang('ar'), true);
   assert.equal(isStudioLang('xx'), false);

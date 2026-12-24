@@ -24,10 +24,11 @@
 .DS_Store
 *.pem
 
-# agent tool caches (Mimosa scan, video2code, video-agent-kit)
+# agent tool caches (Mimosa scan, video2code, video-agent-kit, codegraph)
 /.mimosa/
 /.v2c/
 /.video_agent/
+/.codegraph/
 
 # debug
 npm-debug.log*

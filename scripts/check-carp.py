@@ -101,7 +101,7 @@ def run(browser, width, height, lang):
     download.value.save_as(file)
     assert file.read_bytes()[:8] == bytes.fromhex('89504e470d0a1a0a')
     switch(lang)
-    assert ('hội làng' if lang == 'vi' else 'village fair') in page.inner_text('blockquote')
+    assert ('hội làng' if lang == 'vi' else 'village festival ceremonies') in page.inner_text('blockquote')
     action.click()
     page.get_by_text('Đã lưu trên máy' if lang == 'vi' else 'Saved on this device').click()
     if width >= 960:

@@ -8,13 +8,15 @@ export const STUDIO_LANGS = [
   'ja',
   'ko',
   'zh',
+  'zh-TW',
   'fr',
-  'es',
+  'ru',
   'de',
+  'ar',
+  'es',
   'th',
   'id',
   'pt',
-  'ar',
 ] as const;
 export type StudioLang = (typeof STUDIO_LANGS)[number];
 
@@ -29,14 +31,16 @@ export const STUDIO_LANG_META: Record<StudioLang, StudioLangMeta> = {
   en: { code: 'en', nativeLabel: 'English', dir: 'ltr' },
   ja: { code: 'ja', nativeLabel: '日本語', dir: 'ltr' },
   ko: { code: 'ko', nativeLabel: '한국어', dir: 'ltr' },
-  zh: { code: 'zh', nativeLabel: '中文', dir: 'ltr' },
+  zh: { code: 'zh', nativeLabel: '简体中文', dir: 'ltr' },
+  'zh-TW': { code: 'zh-TW', nativeLabel: '繁體中文', dir: 'ltr' },
   fr: { code: 'fr', nativeLabel: 'Français', dir: 'ltr' },
-  es: { code: 'es', nativeLabel: 'Español', dir: 'ltr' },
+  ru: { code: 'ru', nativeLabel: 'Русский', dir: 'ltr' },
   de: { code: 'de', nativeLabel: 'Deutsch', dir: 'ltr' },
+  ar: { code: 'ar', nativeLabel: 'العربية', dir: 'rtl' },
+  es: { code: 'es', nativeLabel: 'Español', dir: 'ltr' },
   th: { code: 'th', nativeLabel: 'ไทย', dir: 'ltr' },
   id: { code: 'id', nativeLabel: 'Bahasa Indonesia', dir: 'ltr' },
   pt: { code: 'pt', nativeLabel: 'Português', dir: 'ltr' },
-  ar: { code: 'ar', nativeLabel: 'العربية', dir: 'rtl' },
 };
 
 export function isStudioLang(value: string): value is StudioLang {

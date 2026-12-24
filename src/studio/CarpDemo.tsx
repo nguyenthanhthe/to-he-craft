@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { guidedTail, SCALE_LIMIT, type CarpForm, type CarpTool } from '@/atelier/engine/carpForm';
-import { ArrowLeft, Camera, Check, MessageSquareHeart, ShieldCheck, Undo2, Rotate3D, Waves, MoveDiagonal2 } from 'lucide-react';
+import { ArrowLeft, Camera, Check, ChevronDown, ChevronUp, MessageSquareHeart, ShieldCheck, Undo2, Rotate3D, Waves, MoveDiagonal2 } from 'lucide-react';
 import { createDefaultDna } from '@/atelier/engine/figurineDna';
 import { FOLK_PIGMENTS, type PigmentId } from '@/atelier/engine/pigmentRecipes';
 import { GameBenchCanvas } from '@/game/components/GameBenchCanvas';
@@ -64,6 +64,7 @@ export default function CarpDemo({ lang, onLangChange, onBack, fair }: {
   const [saveState, setSaveState] = useState<'idle' | 'saved' | 'error'>('idle');
   const [transparencyOpen, setTransparencyOpen] = useState(false);
   const [feedbackOpen, setFeedbackOpen] = useState(false);
+  const [drawerOpen, setDrawerOpen] = useState(true);
   const phase = sculpt.completed ? 'style' : shaping ? 'sculpt' : 'dye';
   const step = hat ? 4 : sculpt.completed ? 3 : shaping ? 2 : color ? 1 : 0;
   const titles = ui.titles;
@@ -186,121 +187,148 @@ export default function CarpDemo({ lang, onLangChange, onBack, fair }: {
     : { tail: 'Tail', scale: 'Scales', turn: 'Turn' };
 
   return (
-    <section className="stitch-bench carp-demo" data-step={step} data-tool={step === 3 ? tool : undefined}>
-      <header>
-        <button className="stitch-back" onClick={onBack} aria-label={ui.back}><ArrowLeft /></button>
-        <h1 aria-live="polite">{fair === 'join' ? titles[step] : ui.headerTitle}</h1>
-        <StudioAudioToggle lang={lang} />
-        {fair === 'stage' && <ShowInvitation lang={lang} />}
-        <StudioLangToggle lang={lang} onChange={onLangChange} />
+    <section
+      className="stitch-bench carp-demo studio-fullscreen"
+      data-step={step}
+      data-tool={step === 3 ? tool : undefined}
+      data-drawer-open={drawerOpen}
+    >
+      <div className="stitch-tray studio-viewport"
+        onPointerDownCapture={event => {
+          if (fair === 'stage' && event.pointerType === 'mouse') {
+            event.currentTarget.dataset.pressed = 'true';
+            trackContact(event);
+          }
+        }}
+        onPointerMoveCapture={trackContact}
+        onPointerUpCapture={e => delete e.currentTarget.dataset.pressed}
+        onPointerCancelCapture={e => delete e.currentTarget.dataset.pressed}
+        onPointerLeave={e => delete e.currentTarget.dataset.pressed}>
+        <GameBenchCanvas className="studio-bench-canvas" sounds={sounds} normalizedFolds manualOnly require3D phase={phase}
+          dyeReady={!!color} dna={dna} studioBaseId="carp" studioAccId={dna.accId}
+          lang={lang} timeOfDay={hat ? 'golden' : 'morning'} glaze={hat} combActive={false}
+          carpTool={step === 3 ? tool : 'turn'} onCarpEdit={editCarp}
+          sculptChallenge={sculpt} onSculptStroke={stroke} celebrationTick={0}
+          resetSimTick={reset} onMixChange={setMix} onAddGroove={noop}
+          onRegisterSnapshot={registerSnapshot}
+          rendererRetryTick={retry} onRendererStateChange={setRenderer} />
+      </div>
+      <header className="studio-hud-top carp-hud-top">
+        <div className="studio-hud-left">
+          <button type="button" className="stitch-back" onClick={onBack} aria-label={ui.back}><ArrowLeft size={18} aria-hidden="true" /></button>
+          <div className="carp-hud-title-wrap">
+            <h1 aria-live="polite">{fair === 'join' ? titles[step] : ui.headerTitle}</h1>
+            <div className="carp-step-pill" aria-hidden="true">
+              <span>{ui.stepOf(step + 1, 5)}</span>
+              <span className="carp-steps">{titles.map((t, i) => <i key={t} data-lit={i <= step} />)}</span>
+            </div>
+          </div>
+        </div>
+        <div className="studio-hud-right">
+          {fair === 'stage' && <ShowInvitation lang={lang} />}
+          <StudioAudioToggle lang={lang} />
+          <StudioLangToggle lang={lang} onChange={onLangChange} />
+        </div>
       </header>
       {(renderer === 'unavailable' || renderer === 'context-lost') && (
-        <div className="stitch-renderer-state" role="alert">
+        <div className="stitch-renderer-state studio-renderer-banner" role="alert">
           {renderer === 'unavailable' ? copy.webglUnavailableBody : copy.webglLostBody}
-          <button onClick={() => setRetry(n => n + 1)}>{copy.webglRetry}</button>
+          <button type="button" onClick={() => setRetry(n => n + 1)}>{copy.webglRetry}</button>
         </div>
       )}
-      <div className="stitch-workspace">
-        <div className="stitch-tray"
-          onPointerDownCapture={event => {
-            if (fair === 'stage' && event.pointerType === 'mouse') {
-              event.currentTarget.dataset.pressed = 'true';
-              trackContact(event);
-            }
-          }}
-          onPointerMoveCapture={trackContact}
-          onPointerUpCapture={e => delete e.currentTarget.dataset.pressed}
-          onPointerCancelCapture={e => delete e.currentTarget.dataset.pressed}
-          onPointerLeave={e => delete e.currentTarget.dataset.pressed}>
-          <GameBenchCanvas sounds={sounds} normalizedFolds manualOnly require3D phase={phase}
-            dyeReady={!!color} dna={dna} studioBaseId="carp" studioAccId={dna.accId}
-            lang={lang} timeOfDay={hat ? 'golden' : 'morning'} glaze={hat} combActive={false}
-            carpTool={step === 3 ? tool : 'turn'} onCarpEdit={editCarp}
-            sculptChallenge={sculpt} onSculptStroke={stroke} celebrationTick={0}
-            resetSimTick={reset} onMixChange={setMix} onAddGroove={noop}
-            onRegisterSnapshot={registerSnapshot}
-            rendererRetryTick={retry} onRendererStateChange={setRenderer} />
-        </div>
-        <fieldset className="stitch-tools" disabled={renderer !== 'active' && !hat}>
-          <div aria-live="polite">
-            <div className="carp-steps" aria-hidden="true">{titles.map((t, i) => <i key={t} data-lit={i <= step} />)}</div>
-            {fair !== 'join' && <h2>{ui.stepOf(step + 1, 5)} · {titles[step]}</h2>}
-            <p className="craft-note">{craftNotes[step]}</p>
-          </div>
-          {phase === 'dye' && <>
-            <p>{!color ? ui.prompts[0] : mix >= KNEAD_READY_THRESHOLD ? ui.kneadReady : ui.kneadHint}</p>
-            <div className="carp-colors">
-              {FOLK_PIGMENTS.filter(p => p.id !== 'rice').map(p =>
-                <button key={p.id} aria-pressed={color === p.id} onClick={() => choose(p.id)}>
-                  <i style={{ backgroundColor: p.hex }}>{color === p.id && <Check size={20} />}</i>
-                  {dyeLabel(p.id)}
-                </button>)}
+      <div className={`studio-drawer-shell carp-drawer-shell${drawerOpen ? ' is-open' : ' is-collapsed'}`}>
+        <button
+          type="button"
+          className="carp-drawer-toggle"
+          aria-expanded={drawerOpen}
+          onClick={() => setDrawerOpen(o => !o)}
+        >
+          <span>{fair !== 'join' ? `${ui.stepOf(step + 1, 5)} · ${titles[step]}` : titles[step]}</span>
+          {drawerOpen ? <ChevronDown size={18} aria-hidden="true" /> : <ChevronUp size={18} aria-hidden="true" />}
+        </button>
+        {drawerOpen && (
+          <fieldset className="stitch-tools studio-drawer-body carp-drawer-body" disabled={renderer !== 'active' && !hat}>
+            <div aria-live="polite">
+              {fair !== 'join' && <h2>{ui.stepOf(step + 1, 5)} · {titles[step]}</h2>}
+              <p className="craft-note">{craftNotes[step]}</p>
             </div>
-            {color && <div className="dough-recipe">
-              <span>{ui.doughRecipe} ({dyeLabel(color)})</span>
-              <progress value={Math.min(mix, KNEAD_READY_THRESHOLD)} max={KNEAD_READY_THRESHOLD}
-                aria-label={ui.progressLabel} />
-            </div>}
-            {color && <button className="stitch-action" disabled={mix < KNEAD_READY_THRESHOLD}
-              onClick={() => { setShaping(true); playGameSfx('sfx-bamboo-tap', 0.3); }}>
-              {ui.next}
+            {phase === 'dye' && <>
+              <p>{!color ? ui.prompts[0] : mix >= KNEAD_READY_THRESHOLD ? ui.kneadReady : ui.kneadHint}</p>
+              <div className="carp-colors">
+                {FOLK_PIGMENTS.filter(p => p.id !== 'rice').map(p =>
+                  <button key={p.id} type="button" aria-pressed={color === p.id} onClick={() => choose(p.id)}>
+                    <i style={{ backgroundColor: p.hex }}>{color === p.id && <Check size={20} />}</i>
+                    {dyeLabel(p.id)}
+                  </button>)}
+              </div>
+              {color && <div className="dough-recipe">
+                <span>{ui.doughRecipe} ({dyeLabel(color)})</span>
+                <progress value={Math.min(mix, KNEAD_READY_THRESHOLD)} max={KNEAD_READY_THRESHOLD}
+                  aria-label={ui.progressLabel} />
+              </div>}
+              {color && <button type="button" className="stitch-action" disabled={mix < KNEAD_READY_THRESHOLD}
+                onClick={() => { setShaping(true); playGameSfx('sfx-bamboo-tap', 0.3); }}>
+                {ui.next}
+              </button>}
+            </>}
+            {phase === 'sculpt' && <p role="status" data-missed={missed}>
+              {missed ? `${ui.sculptMissed} ` : ''}{ui.sculptHint}
+            </p>}
+            {step === 2 && sculpt.stepIndex > 0 && <button type="button" className="carp-undo" onClick={undoStroke}>
+              {ui.undo}
             </button>}
-          </>}
-          {phase === 'sculpt' && <p role="status" data-missed={missed}>
-            {missed ? `${ui.sculptMissed} ` : ''}{ui.sculptHint}
-          </p>}
-          {step === 2 && sculpt.stepIndex > 0 && <button className="carp-undo" onClick={undoStroke}>
-            {ui.undo}
-          </button>}
-          {step === 3 && <>
-            <div className="carp-toolbox" role="group" aria-label={ui.toolsLabel}>
-              {(['tail', 'scale', 'turn'] as const).map(id => {
-                const Icon = { tail: MoveDiagonal2, scale: Waves, turn: Rotate3D }[id];
-                return <button key={id} data-carp-tool={id} aria-pressed={tool === id}
-                  onClick={() => { setTool(id); setHint(false); }}><Icon size={20} aria-hidden />{toolLabels[id]}</button>;
-              })}
-              <button className="carp-undo" onClick={undoStroke}>
-                <Undo2 size={20} aria-hidden />{ui.undo}
+            {step === 3 && <>
+              <div className="carp-toolbox" role="group" aria-label={ui.toolsLabel}>
+                {(['tail', 'scale', 'turn'] as const).map(id => {
+                  const Icon = { tail: MoveDiagonal2, scale: Waves, turn: Rotate3D }[id];
+                  return <button key={id} type="button" data-carp-tool={id} aria-pressed={tool === id}
+                    onClick={() => { setTool(id); setHint(false); }}><Icon size={20} aria-hidden />{toolLabels[id]}</button>;
+                })}
+                <button type="button" className="carp-undo" onClick={undoStroke}>
+                  <Undo2 size={20} aria-hidden />{ui.undo}
+                </button>
+              </div>
+              <p role="status" data-missed={hint}>
+                {tool === 'scale' ? <b>{scales}/{SCALE_LIMIT} · </b> : null}
+                {ui.prompts[2]}
+              </p>
+              <button type="button" className="stitch-action" onClick={finishWithHat}>
+                {ui.titles[3]}
               </button>
-            </div>
-            <p role="status" data-missed={hint}>
-              {tool === 'scale' ? <b>{scales}/{SCALE_LIMIT} · </b> : null}
-              {ui.prompts[2]}
-            </p>
-            <button className="stitch-action" onClick={finishWithHat}>
-              {ui.titles[3]}
-            </button>
-          </>}
-          {step < 3 && <figure className="carp-study">
-            <CarpModel />
-            <figcaption>{ui.prompts[step]}</figcaption>
-          </figure>}
-          {hat && <>
-            {!fair && <blockquote>{ui.storyQuote}</blockquote>}
-            <p className="carp-fiction-cue">{ui.fictionCue}</p>
-            <CarpGift
-              lang={lang}
-              captureDisabled={renderer !== 'active'}
-              capture={() => capture.current?.() ?? null}
-            />
-            {saveState === 'saved' ? <button className="stitch-action" onClick={onBack}>
-              {ui.saved} · {ui.back}
-            </button> : <button className="stitch-action" disabled={renderer !== 'active'} onClick={save}><Camera size={18} />
-              {ui.keepsakeLabel}
-            </button>}
-            {saveState === 'error' && <p role="alert">{ui.saveError}</p>}
-            <div className="carp-trust-links">
-              <button type="button" onClick={() => setFeedbackOpen(true)}>
-                <MessageSquareHeart size={16} aria-hidden="true" />
-                {ui.feedbackLink}
-              </button>
-              <button type="button" onClick={() => setTransparencyOpen(true)}>
-                <ShieldCheck size={16} aria-hidden="true" />
-                {ui.sourcesLink}
-              </button>
-            </div>
-          </>}
-        </fieldset>
+            </>}
+            {step < 3 && <figure className="carp-study">
+              <CarpModel />
+              <figcaption>{ui.prompts[step]}</figcaption>
+            </figure>}
+            {hat && <>
+              {!fair && <blockquote>{ui.storyQuote}</blockquote>}
+              <p className="carp-fiction-cue">{ui.fictionCue}</p>
+              <div className="carp-gift-paper-wrap">
+                <CarpGift
+                  lang={lang}
+                  captureDisabled={renderer !== 'active'}
+                  capture={() => capture.current?.() ?? null}
+                />
+              </div>
+              {saveState === 'saved' ? <button type="button" className="stitch-action" onClick={onBack}>
+                {ui.saved} · {ui.back}
+              </button> : <button type="button" className="stitch-action" disabled={renderer !== 'active'} onClick={save}><Camera size={18} />
+                {ui.keepsakeLabel}
+              </button>}
+              {saveState === 'error' && <p role="alert">{ui.saveError}</p>}
+              <div className="carp-trust-links">
+                <button type="button" onClick={() => setFeedbackOpen(true)}>
+                  <MessageSquareHeart size={16} aria-hidden="true" />
+                  {ui.feedbackLink}
+                </button>
+                <button type="button" onClick={() => setTransparencyOpen(true)}>
+                  <ShieldCheck size={16} aria-hidden="true" />
+                  {ui.sourcesLink}
+                </button>
+              </div>
+            </>}
+          </fieldset>
+        )}
       </div>
       <TransparencyModal open={transparencyOpen} lang={lang} onClose={() => setTransparencyOpen(false)} />
       <FeedbackModal open={feedbackOpen} lang={lang} onClose={() => setFeedbackOpen(false)} />

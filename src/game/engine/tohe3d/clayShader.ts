@@ -35,58 +35,58 @@ export function getClayFinishProfile(
 ): ClayFinishProfile {
   if (activeFinish === 'lotus_glaze') {
     return {
-      roughness: 0.22,
-      clearcoat: 0.96,
-      clearcoatRoughness: 0.07,
+      roughness: 0.19,
+      clearcoat: 0.98,
+      clearcoatRoughness: 0.055,
       glazeAmount: 1.0,
-      finishTint: '#E9FFF6',
-      finishSheen: 0.28,
+      finishTint: '#D8FFF0',
+      finishSheen: 0.32,
     };
   }
   if (activeFinish === 'festival_gold') {
     return {
-      roughness: 0.24,
-      clearcoat: 0.92,
-      clearcoatRoughness: 0.09,
+      roughness: 0.21,
+      clearcoat: 0.94,
+      clearcoatRoughness: 0.075,
       glazeAmount: 1.0,
-      finishTint: '#FFD678',
-      finishSheen: 0.44,
+      finishTint: '#FFD264',
+      finishSheen: 0.48,
     };
   }
   if (activeFinish === 'celadon_porcelain') {
     return {
-      roughness: 0.18,
-      clearcoat: 0.98,
-      clearcoatRoughness: 0.06,
+      roughness: 0.15,
+      clearcoat: 1.0,
+      clearcoatRoughness: 0.045,
       glazeAmount: 1.0,
-      finishTint: '#D8F5E3',
-      finishSheen: 0.34,
+      finishTint: '#C8F2DA',
+      finishSheen: 0.38,
     };
   }
   if (activeFinish === 'lacquer_vermilion') {
     return {
-      roughness: 0.14,
+      roughness: 0.12,
       clearcoat: 1.0,
-      clearcoatRoughness: 0.04,
+      clearcoatRoughness: 0.035,
       glazeAmount: 1.0,
-      finishTint: '#FFBA86',
-      finishSheen: 0.52,
+      finishTint: '#FFB074',
+      finishSheen: 0.56,
     };
   }
   if (glaze) {
     return {
-      roughness: 0.28,
-      clearcoat: 0.82,
-      clearcoatRoughness: 0.11,
+      roughness: 0.24,
+      clearcoat: 0.86,
+      clearcoatRoughness: 0.09,
       glazeAmount: 1.0,
       finishTint: '#FFFFFF',
       finishSheen: 0.0,
     };
   }
   return {
-    roughness: 0.54,
-    clearcoat: 0.14,
-    clearcoatRoughness: 0.42,
+    roughness: 0.50,
+    clearcoat: 0.16,
+    clearcoatRoughness: 0.38,
     glazeAmount: 0.0,
     finishTint: '#FFFFFF',
     finishSheen: 0.0,
@@ -108,40 +108,40 @@ export interface StudioEnvParams {
 export function getStudioEnvParams(timeOfDay: FestivalTimeOfDay): StudioEnvParams {
   if (timeOfDay === 'golden') {
     return {
-      skyColor: '#FFD9A0',
-      horizonColor: '#F6B672',
-      groundColor: '#8B5628',
-      keyColor: '#FFD08A',
+      skyColor: '#FFC980',
+      horizonColor: '#D98B4A',
+      groundColor: '#4A2812',
+      keyColor: '#FFC470',
       keyDir: [-0.64, 0.56, 0.52],
-      rimColor: '#FFE0A0',
-      rimDir: [0.12, 0.62, -0.78],
-      envIntensity: 0.72,
-      sssWarmth: 1.28,
+      rimColor: '#FFD68A',
+      rimDir: [0.16, 0.60, -0.78],
+      envIntensity: 0.84,
+      sssWarmth: 1.32,
     };
   }
   if (timeOfDay === 'lantern') {
     return {
-      skyColor: '#48528A',
-      horizonColor: '#7C4B3E',
-      groundColor: '#4A2B18',
-      keyColor: '#FFBD66',
+      skyColor: '#3B4882',
+      horizonColor: '#693B32',
+      groundColor: '#2B180E',
+      keyColor: '#FFB85E',
       keyDir: [-0.42, 0.68, 0.60],
-      rimColor: '#FFB35C',
-      rimDir: [0.15, 0.56, -0.82],
-      envIntensity: 0.64,
-      sssWarmth: 1.42,
+      rimColor: '#FFA94D',
+      rimDir: [0.18, 0.56, -0.81],
+      envIntensity: 0.76,
+      sssWarmth: 1.48,
     };
   }
-  // Default: 'morning'
+  // Default: 'morning' — crisp warm studio softbox against grounded umber bounce
   return {
-    skyColor: '#FFFBF2',
-    horizonColor: '#F2E2C4',
-    groundColor: '#AE834E',
-    keyColor: '#FFF7E8',
-    keyDir: [-0.46, 0.72, 0.52],
-    rimColor: '#FFF3DC',
-    rimDir: [0.10, 0.65, -0.75],
-    envIntensity: 0.68,
+    skyColor: '#FFF6E3',
+    horizonColor: '#D9BC90',
+    groundColor: '#5B3A1E',
+    keyColor: '#FFF3DA',
+    keyDir: [-0.48, 0.72, 0.50],
+    rimColor: '#FFE5B2',
+    rimDir: [0.14, 0.62, -0.77],
+    envIntensity: 0.78,
     sssWarmth: 1.0,
   };
 }
@@ -399,14 +399,21 @@ void main() {
 
   vec3 baseAlbedo = mix(uSwatchColor, marbledPrimary, uMarbleStrength);
   // Keep subtle handmade organic variation even on solid secondary clay swatches
-  baseAlbedo *= mix(1.0, 0.965 + 0.07 * warp.x, 1.0 - uMarbleStrength * 0.7);
+  baseAlbedo *= mix(1.0, 0.94 + 0.12 * warp.x, 1.0 - uMarbleStrength * 0.65);
 
-  // 2. Procedural 3D rice-flour micro-grain & hand-kneaded normal perturbation (UV-free)
-  float kneadWave = fbm3D(vClayPos * 4.8 + seedOff * 0.5);
-  float flourGrain = noise3D(vClayPos * 38.0 + seedOff * 1.3);
-  float microHeight = kneadWave * 0.015 + flourGrain * 0.0048;
+  // Subtle botanical pigment richness boost (avoids chalky pastel washout while preserving warm creams)
+  float baseLuma = dot(baseAlbedo, vec3(0.2126, 0.7152, 0.0722));
+  float chroma = length(baseAlbedo - vec3(baseLuma));
+  float satBoost = mix(1.0, 1.22, smoothstep(0.03, 0.22, chroma));
+  baseAlbedo = clamp(mix(vec3(baseLuma), baseAlbedo, satBoost), vec3(0.0), vec3(1.0));
+  baseAlbedo = pow(max(baseAlbedo, vec3(0.0001)), vec3(mix(1.04, 1.12, smoothstep(0.02, 0.30, chroma))));
 
-  // Screen-space derivative tangent-plane normal perturbation + subtle contour cavity accent
+  // 2. Procedural 3D rice-flour micro-grain & subtle hand-smoothed normal perturbation (UV-free)
+  float kneadWave = fbm3D(vClayPos * 4.5 + seedOff * 0.5);
+  float flourGrain = noise3D(vClayPos * 36.0 + seedOff * 1.3);
+  float microHeight = kneadWave * 0.0072 + flourGrain * 0.0020;
+
+  // Screen-space derivative tangent-plane normal perturbation + tactile cavity accent
   vec3 dPosX = dFdx(vViewPosition);
   vec3 dPosY = dFdy(vViewPosition);
   float dHx = dFdx(microHeight);
@@ -417,37 +424,39 @@ void main() {
   vec3 N = Ngeom;
   if (abs(det) > 1e-6) {
     vec3 surfGrad = sign(det) * (dHx * r1 + dHy * r2);
-    float bumpStrength = mix(0.68, 0.36, uGlaze);
+    float bumpStrength = mix(0.26, 0.11, uGlaze);
     N = normalize(abs(det) * Ngeom - surfGrad * bumpStrength);
   }
 
-  // Subtle screen-space curvature accent keeps sculpted grooves, scales, and limb seams crisp
+  // Screen-space curvature cavity darkening tinted toward pigment shadowHex (sharpens lotus petals & grooves)
   vec3 dNx = dFdx(Ngeom);
   vec3 dNy = dFdy(Ngeom);
-  float curvatureMag = clamp(length(dNx) + length(dNy), 0.0, 0.65);
-  float cavityShade = 1.0 - smoothstep(0.06, 0.48, curvatureMag) * 0.085;
+  float curvatureMag = clamp(length(dNx) + length(dNy), 0.0, 0.72);
+  float cavityWeight = smoothstep(0.035, 0.42, curvatureMag) * 0.24;
+  float cavityShade = 1.0 - cavityWeight * 0.35;
+  vec3 cavityTint = mix(vec3(1.0), 0.42 + 0.58 * uShadowColor, cavityWeight);
 
-  // Subtle powdery rice-flour dust lift on unglazed clay
-  float flourSpeck = smoothstep(0.76, 0.96, flourGrain) * mix(0.042, 0.012, uGlaze);
-  baseAlbedo = mix(baseAlbedo, vec3(0.98, 0.95, 0.89), flourSpeck) * cavityShade;
+  // Sparse fine rice-flour glint only on unglazed dough (no milky white veil)
+  float flourSpeck = smoothstep(0.86, 0.98, flourGrain) * mix(0.024, 0.006, uGlaze);
+  baseAlbedo = mix(baseAlbedo, vec3(0.97, 0.92, 0.84), flourSpeck) * cavityTint * cavityShade;
   #ifdef USE_COLOR
   baseAlbedo *= vColor;
   #endif
 
-  // Spatially varying roughness (powdery flour patches vs thumb-smoothed satin clay)
-  float roughVar = (kneadWave - 0.5) * 0.11 + (flourGrain - 0.5) * 0.06;
-  float roughness = clamp(uRoughness + roughVar, 0.12, 0.88);
-  float clearcoatRough = clamp(uClearcoatRoughness + (kneadWave - 0.5) * 0.04, 0.06, 0.65);
+  // Spatially varying roughness (velvety rice-flour patches vs thumb-smoothed satin clay)
+  float roughVar = (kneadWave - 0.5) * 0.14 + (flourGrain - 0.5) * 0.08;
+  float roughness = clamp(uRoughness + roughVar, 0.10, 0.86);
+  float clearcoatRough = clamp(uClearcoatRoughness + (kneadWave - 0.5) * 0.045, 0.03, 0.58);
 
   // 3. Thickness-weighted Subsurface Scattering parameters
   float thinness = clamp(1.0 - vThickness, 0.0, 1.0);
-  float sssMask = pow(thinness, 1.35);
+  float sssMask = pow(thinness, 1.28);
   // Blend pigment shadowHex & rimHex so warm botanical pigments glow organically
-  vec3 sssTint = mix(uShadowColor, uRimColor, 0.65);
+  vec3 sssTint = mix(uShadowColor, uRimColor, 0.68);
   // Also harmonize sssTint gently with non-primary clay swatches (cream, jade, crimson, etc.)
-  vec3 swatchSssTint = mix(baseAlbedo * 0.85 + vec3(0.18, 0.09, 0.04), sssTint, max(uMarbleStrength, 0.35));
+  vec3 swatchSssTint = mix(baseAlbedo * 0.90 + vec3(0.16, 0.07, 0.03), sssTint, max(uMarbleStrength, 0.40));
 
-  // 4. Accumulate Direct + Subsurface Lighting from Three.js Lights & PCFSoftShadowMap
+  // 4. Accumulate Direct + Subsurface Lighting from Three.js Lights & PCF shadows
   vec3 diffuseAccum = vec3(0.0);
   vec3 specAccum = vec3(0.0);
   vec3 sssAccum = vec3(0.0);
@@ -475,24 +484,26 @@ void main() {
 
         vec3 L = normalize(directLight.direction);
         float diff = orenNayarDiffuse(N, L, V, roughness);
-        // Softly tint shadowed terminator with pigment shadowHex instead of dull grey
-        float shadowTintFactor = (1.0 - shadow) * 0.35;
-        vec3 shadowedAlbedo = mix(baseAlbedo, baseAlbedo * (0.45 + 0.55 * uShadowColor), shadowTintFactor);
-        diffuseAccum += directLight.color * shadowedAlbedo * (diff / PI) * shadow;
+        float ndlRaw = dot(N, L);
+        // Deepen Oren-Nayar terminator & cast shadows with saturated pigment shadowHex instead of chalky gray
+        float terminatorBand = 1.0 - smoothstep(-0.08, 0.46, ndlRaw);
+        float shadowTintFactor = clamp((1.0 - shadow) * 0.62 + terminatorBand * 0.44, 0.0, 0.85);
+        vec3 shadowedAlbedo = mix(baseAlbedo, baseAlbedo * (0.28 + 0.72 * uShadowColor), shadowTintFactor);
+        diffuseAccum += directLight.color * shadowedAlbedo * (diff / PI) * mix(0.14, 1.0, shadow);
 
-        // Dual-lobe specular: base satin clay + clearcoat glaze
-        float baseSpec = ggxSpecular(N, L, V, roughness, 0.04);
-        float coatSpec = ggxSpecular(Ngeom, L, V, clearcoatRough, 0.04) * uClearcoat;
-        specAccum += directLight.color * (baseSpec * 0.58 + coatSpec * 1.18) * shadow;
+        // Dual-lobe specular: satin rice-dough highlight + crisp lacquer clearcoat glaze
+        float baseSpec = ggxSpecular(N, L, V, roughness, 0.045);
+        float coatSpec = ggxSpecular(Ngeom, L, V, clearcoatRough, 0.045) * uClearcoat;
+        specAccum += directLight.color * (baseSpec * 0.68 + coatSpec * 1.42) * shadow;
 
         // Thickness-weighted back-lit & wrap subsurface scattering
-        vec3 H_sss = normalize(L + N * 0.42);
-        float backScatter = pow(clamp(dot(V, -H_sss), 0.0, 1.0), 2.8);
-        float wrapScatter = clamp((dot(N, L) + 0.55) / 1.55, 0.0, 1.0);
-        // Thin features transmit light even across self-shadowed silhouettes
-        float sssShadow = mix(0.45, 1.0, shadow);
+        vec3 H_sss = normalize(L + N * 0.38);
+        float backScatter = pow(clamp(dot(V, -H_sss), 0.0, 1.0), 3.1);
+        float wrapScatter = clamp((ndlRaw + 0.46) / 1.46, 0.0, 1.0);
+        // Thin petals/fins transmit saturated warm light even across self-shadowed silhouettes
+        float sssShadow = mix(0.42, 1.0, shadow);
         sssAccum += directLight.color * swatchSssTint * sssMask * uSssWarmth
-          * (backScatter * 0.85 * mix(0.75, 1.0, shadow) + wrapScatter * 0.24 * sssShadow);
+          * (backScatter * 1.05 * mix(0.72, 1.0, shadow) + wrapScatter * 0.22 * sssShadow);
       }
     }
     #pragma unroll_loop_end
@@ -509,22 +520,22 @@ void main() {
           float diff = orenNayarDiffuse(N, L, V, roughness);
           diffuseAccum += pointLight.color * baseAlbedo * (diff / PI);
 
-          float baseSpec = ggxSpecular(N, L, V, roughness, 0.04);
-          float coatSpec = ggxSpecular(Ngeom, L, V, clearcoatRough, 0.04) * uClearcoat;
-          specAccum += pointLight.color * (baseSpec * 0.52 + coatSpec * 1.08);
+          float baseSpec = ggxSpecular(N, L, V, roughness, 0.045);
+          float coatSpec = ggxSpecular(Ngeom, L, V, clearcoatRough, 0.045) * uClearcoat;
+          specAccum += pointLight.color * (baseSpec * 0.60 + coatSpec * 1.24);
 
-          vec3 H_sss = normalize(L + N * 0.45);
-          float backScatter = pow(clamp(dot(V, -H_sss), 0.0, 1.0), 2.6);
-          float wrapScatter = clamp((dot(N, L) + 0.50) / 1.50, 0.0, 1.0);
+          vec3 H_sss = normalize(L + N * 0.42);
+          float backScatter = pow(clamp(dot(V, -H_sss), 0.0, 1.0), 2.8);
+          float wrapScatter = clamp((dot(N, L) + 0.48) / 1.48, 0.0, 1.0);
           sssAccum += pointLight.color * swatchSssTint * sssMask * uSssWarmth
-            * (backScatter * 0.95 + wrapScatter * 0.22);
+            * (backScatter * 1.08 + wrapScatter * 0.24);
         }
       }
     }
     #pragma unroll_loop_end
   #endif
 
-  // 5. Indirect Hemisphere + Ambient Irradiance
+  // 5. Indirect Hemisphere + Ambient Irradiance (disciplined so crevices stay richly shaded)
   vec3 irradiance = getAmbientLightIrradiance(ambientLightColor);
   #if NUM_HEMI_LIGHTS > 0
     #pragma unroll_loop_start
@@ -533,11 +544,12 @@ void main() {
     }
     #pragma unroll_loop_end
   #endif
-  // Subtle thickness-aware indirect bounce so thin edges stay luminous in soft fill light
-  vec3 indirectDiffuse = (irradiance / PI) * baseAlbedo
-    + (irradiance / PI) * swatchSssTint * sssMask * 0.22 * uSssWarmth;
+  // Subtle pigment-tinted crevice ambient bounce keeps thin edges luminous without flattening shadows
+  vec3 indirectAlbedo = mix(baseAlbedo, baseAlbedo * (0.45 + 0.55 * uShadowColor), cavityWeight * 0.85);
+  vec3 indirectDiffuse = (irradiance / PI) * indirectAlbedo * 0.82
+    + (irradiance / PI) * swatchSssTint * sssMask * 0.20 * uSssWarmth;
 
-  // 6. Procedural Studio Environment Reflections (base satin + clearcoat glaze)
+  // 6. Procedural Studio Environment Reflections (base satin + crisp clearcoat glaze)
   vec3 Nworld = normalize(gl_FrontFacing ? vWorldNormal : -vWorldNormal);
   vec3 Vworld = normalize(cameraPosition - vWorldPos);
   vec3 Rworld = reflect(-Vworld, Nworld);
@@ -546,14 +558,14 @@ void main() {
   float fresnelBase = 0.04 + 0.96 * pow(1.0 - NdotV, 5.0);
   float fresnelCoat = 0.04 + 0.96 * pow(1.0 - max(dot(Ngeom, V), 0.0), 5.0);
 
-  vec3 envBase = sampleStudioEnv(Rworld, roughness) * fresnelBase * mix(0.28, 0.48, uGlaze);
-  vec3 envCoat = sampleStudioEnv(Rworld, clearcoatRough) * fresnelCoat * uClearcoat * 0.84 * mix(vec3(1.0), uFinishTint, uFinishSheen);
+  vec3 envBase = sampleStudioEnv(Rworld, roughness) * fresnelBase * mix(0.26, 0.52, uGlaze);
+  vec3 envCoat = sampleStudioEnv(Rworld, clearcoatRough) * fresnelCoat * uClearcoat * 1.08 * mix(vec3(1.0), uFinishTint, uFinishSheen);
 
-  // Crisp grazing rice-dough silhouette sheen + studio finish shimmer + thin-edge translucent rim glow
-  float grazing = pow(1.0 - NdotV, 3.1);
-  vec3 doughSheen = mix(vec3(1.0, 0.97, 0.91), uEnvRimColor, 0.48) * grazing * mix(0.13, 0.07, uGlaze);
-  vec3 finishShimmer = uFinishTint * uFinishSheen * (grazing * 0.34 + fresnelCoat * 0.16);
-  vec3 rimTranslucency = swatchSssTint * uEnvRimColor * grazing * sssMask * 0.38 * uSssWarmth;
+  // Tight warm grazing silhouette sheen + studio finish shimmer + thin-edge translucent rim glow
+  float grazing = pow(1.0 - NdotV, 3.6);
+  vec3 doughSheen = mix(vec3(1.0, 0.95, 0.86), uEnvRimColor, 0.58) * grazing * mix(0.095, 0.048, uGlaze);
+  vec3 finishShimmer = uFinishTint * uFinishSheen * (grazing * 0.42 + fresnelCoat * 0.22);
+  vec3 rimTranslucency = swatchSssTint * uEnvRimColor * grazing * sssMask * 0.48 * uSssWarmth;
 
   vec3 totalColor = diffuseAccum + indirectDiffuse + specAccum + sssAccum
     + envBase + envCoat + doughSheen + finishShimmer + rimTranslucency

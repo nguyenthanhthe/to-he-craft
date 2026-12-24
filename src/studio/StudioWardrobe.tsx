@@ -9,9 +9,11 @@ import type { FestivalTimeOfDay } from '@/game/engine/craftLoopEngine';
 import { playGameSfx, playNativeVoice } from '@/game/audio/soundEngine';
 import type { StudioLang } from './copy';
 import { isItemUnlocked, STUDIO_FINISHES, type StudioEconomyState, type StudioFinishId } from './studioEconomy';
+import { getLocalizedFaceName, getLocalizedFinish, getLocalizedPigmentShort } from './studioCatalogExtraI18n';
 import { getStudioUi } from './studioI18n';
 import {
-  isWorldBaseId,
+  getLocalizedAccessory,
+  getLocalizedFigurine,
   STUDIO_ACCESSORIES,
   STUDIO_FIGURINES,
   type StudioAccessoryId,
@@ -22,17 +24,13 @@ export type WardrobeTab = 'shapes' | 'faces' | 'dyes' | 'accessories' | 'lightin
 export type WardrobeFilter = 'all' | 'vietnam' | 'world' | 'unlocked';
 
 function baseThumbUrl(id: StudioBaseId): string {
-  // Starter 10 already have high-res 3D renders under /game-art/clay-*.webp; expanded 12 use /game-art/thumbs/.
-  return isWorldBaseId(id) ? `/game-art/thumbs/base-${id}.webp` : `/game-art/clay-${id}.webp`;
+  // All 22 figurines use 1:1 live 3D renders under /game-art/thumbs/.
+  return `/game-art/thumbs/base-${id}.webp`;
 }
-
-const STARTER_ACC_THUMBS = new Set(['nonla', 'hanbok', 'sensu', 'beret', 'ushanka', 'lantern']);
 
 function accThumbUrl(id: StudioAccessoryId): string | null {
   if (id === 'none') return null;
-  return STARTER_ACC_THUMBS.has(id)
-    ? `/game-art/acc-${id}.webp`
-    : `/game-art/thumbs/acc-${id}.webp`;
+  return `/game-art/thumbs/acc-${id}.webp`;
 }
 
 export interface StudioWardrobeProps {
@@ -46,6 +44,10 @@ export interface StudioWardrobeProps {
   activeP2: PigmentId;
   activeLight: FestivalTimeOfDay;
   activeFinish: StudioFinishId | null;
+  visibleTabs?: WardrobeTab[];
+  activeTab?: WardrobeTab;
+  onTabChange?: (tab: WardrobeTab) => void;
+  hideTabsWhenSingle?: boolean;
   onSelectBase: (id: StudioBaseId) => void;
   onSelectFace: (id: FigurineDNA['faceId']) => void;
   onSelectPigment: (slot: 'p1' | 'p2', id: PigmentId) => void;
@@ -66,6 +68,10 @@ export function StudioWardrobe({
   activeP2,
   activeLight,
   activeFinish,
+  visibleTabs,
+  activeTab,
+  onTabChange,
+  hideTabsWhenSingle = false,
   onSelectBase,
   onSelectFace,
   onSelectPigment,
@@ -74,17 +80,24 @@ export function StudioWardrobe({
   onSelectFinish,
   onRequestUnlock,
 }: StudioWardrobeProps) {
-  const vi = lang === 'vi';
   const ui = getStudioUi(lang).wardrobe;
   const wsUi = getStudioUi(lang).workshop;
-  const [tab, setTab] = useState<WardrobeTab>('shapes');
+  const defaultTabs: WardrobeTab[] = free
+    ? ['shapes', 'faces', 'dyes', 'accessories', 'lighting', 'finishes']
+    : ['dyes', 'shapes', 'faces', 'accessories', 'lighting'];
+  const tabOrder = visibleTabs && visibleTabs.length > 0 ? visibleTabs : defaultTabs;
+  const [internalTab, setInternalTab] = useState<WardrobeTab>(tabOrder[0]);
   const [filter, setFilter] = useState<WardrobeFilter>('all');
   const [dyeSlot, setDyeSlot] = useState<'p1' | 'p2'>('p1');
   const [brokenImgs, setBrokenImgs] = useState<Record<string, boolean>>({});
 
-  const tabOrder: WardrobeTab[] = free
-    ? ['shapes', 'faces', 'dyes', 'accessories', 'lighting', 'finishes']
-    : ['dyes', 'shapes', 'faces', 'accessories', 'lighting'];
+  const requestedTab = activeTab ?? internalTab;
+  const tab: WardrobeTab = tabOrder.includes(requestedTab) ? requestedTab : tabOrder[0];
+  const selectTab = (next: WardrobeTab) => {
+    setInternalTab(next);
+    onTabChange?.(next);
+  };
+  const showTabBar = !(hideTabsWhenSingle && tabOrder.length <= 1);
 
   const filteredShapes = useMemo(() => {
     const list = free ? STUDIO_FIGURINES : STUDIO_FIGURINES.filter((b) => !b.isWorld);
@@ -112,48 +125,53 @@ export function StudioWardrobe({
   }
 
   return (
-    <section className="studio-wardrobe" aria-label={ui.heading}>
-      <div
-        className="wardrobe-tabs"
-        role="tablist"
-        aria-label={ui.heading}
-        onKeyDown={(e) => {
-          if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp' && e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return;
-          e.preventDefault();
-          const idx = tabOrder.indexOf(tab);
-          const dir = e.key === 'ArrowDown' || e.key === 'ArrowRight' ? 1 : -1;
-          const nextTab = tabOrder[(idx + dir + tabOrder.length) % tabOrder.length];
-          setTab(nextTab);
-          window.requestAnimationFrame(() => {
-            document.getElementById(`wardrobe-tab-${nextTab}`)?.focus();
-          });
-        }}
-      >
-        {tabOrder.map((t) => (
-          <button
-            key={t}
-            id={`wardrobe-tab-${t}`}
-            type="button"
-            role="tab"
-            aria-selected={tab === t}
-            aria-controls={`wardrobe-panel-${t}`}
-            tabIndex={tab === t ? 0 : -1}
-            onClick={() => {
-              setTab(t);
-              playGameSfx('sfx-bamboo-tap', 0.22, 80);
-            }}
-          >
-            {ui.tabs[t]}
-          </button>
-        ))}
-      </div>
+    <section
+      className={`studio-wardrobe${showTabBar ? '' : ' is-single-tab'}`}
+      aria-label={ui.heading}
+    >
+      {showTabBar && (
+        <div
+          className="wardrobe-tabs"
+          role="tablist"
+          aria-label={ui.heading}
+          onKeyDown={(e) => {
+            if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp' && e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return;
+            e.preventDefault();
+            const idx = tabOrder.indexOf(tab);
+            const dir = e.key === 'ArrowDown' || e.key === 'ArrowRight' ? 1 : -1;
+            const nextTab = tabOrder[(idx + dir + tabOrder.length) % tabOrder.length];
+            selectTab(nextTab);
+            window.requestAnimationFrame(() => {
+              document.getElementById(`wardrobe-tab-${nextTab}`)?.focus();
+            });
+          }}
+        >
+          {tabOrder.map((t) => (
+            <button
+              key={t}
+              id={`wardrobe-tab-${t}`}
+              type="button"
+              role="tab"
+              aria-selected={tab === t}
+              aria-controls={`wardrobe-panel-${t}`}
+              tabIndex={tab === t ? 0 : -1}
+              onClick={() => {
+                selectTab(t);
+                playGameSfx('sfx-bamboo-tap', 0.22, 80);
+              }}
+            >
+              {ui.tabs[t]}
+            </button>
+          ))}
+        </div>
+      )}
 
       <div
         className="wardrobe-panel"
         id={`wardrobe-panel-${tab}`}
-        role="tabpanel"
-        aria-labelledby={`wardrobe-tab-${tab}`}
-        tabIndex={0}
+        role={showTabBar ? 'tabpanel' : undefined}
+        aria-labelledby={showTabBar ? `wardrobe-tab-${tab}` : undefined}
+        tabIndex={showTabBar ? 0 : undefined}
       >
         {(tab === 'shapes' || tab === 'accessories') && free && (
           <div className="wardrobe-filters" role="group">
@@ -177,8 +195,9 @@ export function StudioWardrobe({
               const selected = activeBaseId === b.id;
               const thumb = baseThumbUrl(b.id);
               const showImg = !brokenImgs[thumb];
-              const name = vi ? b.nameVi : b.nameEn;
-              const country = vi ? b.countryVi : b.countryEn;
+              const loc = getLocalizedFigurine(b, lang);
+              const name = loc.name;
+              const country = loc.country;
               return (
                 <button
                   key={b.id}
@@ -219,7 +238,7 @@ export function StudioWardrobe({
           <div className="wardrobe-grid wardrobe-grid-compact">
             {CLAY_FACES.map((f) => {
               const selected = activeFaceId === f.id;
-              const name = vi ? f.nameVi : f.nameEn;
+              const name = getLocalizedFaceName(f, lang);
               const thumb = `/game-art/thumbs/face-${f.id}.webp`;
               return (
                 <button
@@ -264,7 +283,7 @@ export function StudioWardrobe({
             <div className="wardrobe-dye-grid">
               {FOLK_PIGMENTS.map((p) => {
                 const selected = (dyeSlot === 'p1' ? activeP1 : activeP2) === p.id;
-                const name = vi ? p.shortVi : p.shortEn;
+                const name = getLocalizedPigmentShort(p, lang);
                 const voiceKey = p.id === 'rice' ? 'dye_rice' : `dye_${p.id}`;
                 return (
                   <div key={p.id} className={`wardrobe-dye-card${selected ? ' is-selected' : ''}`}>
@@ -303,8 +322,9 @@ export function StudioWardrobe({
               const unlocked = a.id === 'none' || !free || isItemUnlocked(economy, 'accessory', a.id);
               const selected = activeAccId === a.id;
               const thumb = accThumbUrl(a.id);
-              const name = a.id === 'none' ? ui.noneOption : vi ? a.nameVi : a.nameEn;
-              const culture = a.id === 'none' ? '' : vi ? a.cultureVi : a.cultureEn;
+              const locAcc = getLocalizedAccessory(a, lang);
+              const name = a.id === 'none' ? ui.noneOption : locAcc.name;
+              const culture = a.id === 'none' ? '' : locAcc.culture;
               return (
                 <button
                   key={a.id}
@@ -390,7 +410,7 @@ export function StudioWardrobe({
             {STUDIO_FINISHES.map((fin) => {
               const unlocked = isItemUnlocked(economy, 'finish', fin.id);
               const selected = activeFinish === fin.id;
-              const name = vi ? fin.nameVi : fin.nameEn;
+              const name = getLocalizedFinish(fin, lang).name;
               return (
                 <button
                   key={fin.id}

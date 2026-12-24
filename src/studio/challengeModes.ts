@@ -277,6 +277,26 @@ const CHALLENGE_UI_BY_LANG: Record<StudioLang, ChallengeModeUiStrings> = {
       alchemy_sprint: 'مزج الألوان · 45ث',
     },
   },
+  'zh-TW': {
+    selectorLabel: '選擇挑戰模式',
+    modeBonusLabel: (extra) => `挑戰獎勵 +${extra}`,
+    modeNames: {
+      classic: '經典 · 60秒',
+      festival_rush: '廟會衝刺 · 90秒',
+      precision_trial: '匠心精雕 · 75秒',
+      alchemy_sprint: '草木調色 · 45秒',
+    },
+  },
+  ru: {
+    selectorLabel: 'Выберите испытание',
+    modeBonusLabel: (extra) => `Бонус режима +${extra}`,
+    modeNames: {
+      classic: 'Классика · 60с',
+      festival_rush: 'Ритм ярмарки · 90с',
+      precision_trial: 'Точность мастера · 75с',
+      alchemy_sprint: 'Алхимия цвета · 45с',
+    },
+  },
 };
 
 export function getChallengeModeUi(lang: StudioLang): ChallengeModeUiStrings {

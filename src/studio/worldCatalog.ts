@@ -9,6 +9,9 @@
 import { CULTURAL_ACCESSORIES, FOLK_BASES } from '@/atelier/data/atelierCatalog';
 import type { AccessoryId, FolkBaseId } from '@/atelier/engine/figurineDna';
 import type { PigmentId } from '@/atelier/engine/pigmentRecipes';
+import type { StudioLang } from './copy';
+import { ACCESSORY_I18N } from './worldCatalogAccI18n';
+import { FIGURINE_I18N } from './worldCatalogI18n';
 
 export const WORLD_BASE_IDS = [
   'maneki',
@@ -453,4 +456,26 @@ export function getStudioFigurineMeta(id: StudioBaseId): StudioFigurineMeta {
 
 export function getStudioAccessoryMeta(id: StudioAccessoryId): StudioAccessoryMeta {
   return STUDIO_ACCESSORIES.find((a) => a.id === id) ?? STUDIO_ACCESSORIES[0];
+}
+
+export function getLocalizedFigurine(
+  meta: StudioFigurineMeta,
+  lang: StudioLang,
+): { name: string; country: string; meaning: string } {
+  if (lang === 'vi') return { name: meta.nameVi, country: meta.countryVi, meaning: meta.meaningVi };
+  if (lang === 'en') return { name: meta.nameEn, country: meta.countryEn, meaning: meta.meaningEn };
+  const entry = FIGURINE_I18N[lang]?.[meta.id];
+  if (entry) return { name: entry[0], country: entry[1], meaning: entry[2] };
+  return { name: meta.nameEn, country: meta.countryEn, meaning: meta.meaningEn };
+}
+
+export function getLocalizedAccessory(
+  meta: StudioAccessoryMeta,
+  lang: StudioLang,
+): { name: string; culture: string; heritage: string } {
+  if (lang === 'vi') return { name: meta.nameVi, culture: meta.cultureVi, heritage: meta.heritageVi };
+  if (lang === 'en') return { name: meta.nameEn, culture: meta.cultureEn, heritage: meta.heritageEn };
+  const entry = ACCESSORY_I18N[lang]?.[meta.id];
+  if (entry) return { name: entry[0], culture: entry[1], heritage: entry[2] };
+  return { name: meta.nameEn, culture: meta.cultureEn, heritage: meta.heritageEn };
 }

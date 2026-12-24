@@ -8,19 +8,23 @@ import {
   Camera,
   Check,
   ChevronDown,
-  ChevronUp,
   Coins,
   Flame,
   FlaskConical,
+  Hand,
+  Palette,
   Play,
   RotateCcw,
+  Shapes,
   Share2,
   ShoppingBag,
   Sparkles,
+  Sun,
   Target,
   Timer,
   Trash2,
   Volume2,
+  X,
   Zap,
 } from 'lucide-react';
 import { GameBenchCanvas } from '@/game/components/GameBenchCanvas';
@@ -61,7 +65,7 @@ import {
 } from '@/game/audio/soundEngine';
 import { STUDIO_COPY, type StudioLang } from './copy';
 import { getStudioUi } from './studioI18n';
-import { StudioWardrobe } from './StudioWardrobe';
+import { StudioWardrobe, type WardrobeTab } from './StudioWardrobe';
 import { getSculptBrushCopy } from './sculptBrushCopy';
 import {
   getCodexUi,
@@ -92,6 +96,7 @@ import {
   recordKeepsakeReward,
   recordOrderCompletion,
   saveStudioEconomy,
+  STUDIO_FINISHES,
   type OrderRewardBreakdown,
   type ShopItemKind,
   type StudioEconomyState,
@@ -108,6 +113,8 @@ import {
   type StudioKeepsakeSnapshot,
 } from './studioKeepsakes';
 import {
+  getLocalizedAccessory,
+  getLocalizedFigurine,
   getStudioAccessoryMeta,
   getStudioFigurineMeta,
   isWorldAccessoryId,
@@ -115,6 +122,8 @@ import {
   type StudioAccessoryId,
   type StudioBaseId,
 } from './worldCatalog';
+
+type StudioDockTab = 'wardrobe' | 'sculpt' | 'paint' | 'light' | 'save';
 
 const STUDIO_SOUNDS = {
   playGameSfx,
@@ -167,6 +176,7 @@ export default function StudioWorkshop({
 }: Props) {
   const copy = STUDIO_COPY[lang];
   const ui = getStudioUi(lang).workshop;
+  const wardrobeUi = getStudioUi(lang).wardrobe;
   const brushCopy = getSculptBrushCopy(lang);
   const codexUi = getCodexUi(lang);
   const challengeUi = getChallengeModeUi(lang);
@@ -239,7 +249,11 @@ export default function StudioWorkshop({
   const [keepsakeFlash, setKeepsakeFlash] = useState(false);
   const [keepsakeNotice, setKeepsakeNotice] = useState<string | null>(null);
   const [keepsakeStorageError, setKeepsakeStorageError] = useState<KeepsakeStorageError | null>(null);
-  const [mobileToolsOpen, setMobileToolsOpen] = useState(true);
+  const [activeDock, setActiveDock] = useState<StudioDockTab | null>(() => {
+    if (typeof window !== 'undefined' && window.innerWidth <= 760) return null;
+    return mode === 'orders' ? 'paint' : 'wardrobe';
+  });
+  const [wardrobeTab, setWardrobeTab] = useState<WardrobeTab>('shapes');
   const [resetTick, setResetTick] = useState(0);
   const [retryGreeting, setRetryGreeting] = useState(false);
   const [rendererState, setRendererState] = useState<BenchRendererState>('initializing');
@@ -345,12 +359,12 @@ export default function StudioWorkshop({
   const nameOfBase = (id: StudioBaseId) => {
     const meta = getStudioFigurineMeta(id);
     if (lang === 'id' && id === 'carp') return 'Ikan mas pembawa keberuntungan';
-    return lang === 'vi' ? meta.nameVi : meta.nameEn;
+    return getLocalizedFigurine(meta, lang).name;
   };
   const nameOfAccessory = (id: StudioAccessoryId) => {
     const meta = getStudioAccessoryMeta(id);
     if (lang === 'id' && id === 'nonla') return 'Topi nón lá';
-    return lang === 'vi' ? meta.nameVi : meta.nameEn;
+    return getLocalizedAccessory(meta, lang).name;
   };
   const recipe = [
     nameOfBase(activeOrder.targetBase),
@@ -365,7 +379,10 @@ export default function StudioWorkshop({
     const result = recordSculptStroke(sculpt, accuracy);
     setSculpt(result.next);
     if (result.stepJustCompleted) playGameSfx(result.finishedNow ? 'sfx-sculpt-pop' : 'sfx-clay-pop', .42);
-    if (result.finishedNow) setPhase('style');
+    if (result.finishedNow) {
+      setPhase('style');
+      setActiveDock('wardrobe');
+    }
   }
 
   function startOrder() {
@@ -402,6 +419,7 @@ export default function StudioWorkshop({
     setRendererState('initializing');
     setResetTick((n) => n + 1);
     setRetryGreeting(false);
+    setActiveDock(typeof window !== 'undefined' && window.innerWidth <= 760 ? null : 'paint');
   }
 
   function deliver(pickedTier: PolitenessTier, nowMs: number) {
@@ -608,7 +626,7 @@ export default function StudioWorkshop({
       name.replace(/\s*·\s*\d+\s*(?:s|giây|d|秒|초)$/i, '');
 
     return (
-      <section className="stitch-ticket" aria-label={copy.briefingTitle}>
+      <section className="stitch-ticket studio-ticket-screen" aria-label={copy.briefingTitle}>
         <div className="stitch-ticket-top">
           <div className="stitch-ticket-nav">{back}</div>
           <div className="stitch-head-right">
@@ -908,18 +926,52 @@ export default function StudioWorkshop({
 
   if (readOnlyViewer) {
     return (
-      <section className="stitch-bench stitch-viewer">
-        <header>
-          {back}
-          <h1>{copy.sharedViewerTitle}</h1>
-          <div className="stitch-head-right">
+      <section className="stitch-bench stitch-viewer studio-fullscreen">
+        <div className="stitch-tray studio-viewport">
+          <GameBenchCanvas
+            className="studio-bench-canvas"
+            sounds={STUDIO_SOUNDS}
+            normalizedFolds
+            phase="style"
+            dyeReady
+            dna={dna}
+            partColors={partColors}
+            studioBaseId={activeBaseId}
+            studioAccId={activeAccId}
+            lang={lang}
+            timeOfDay={light}
+            glaze={glaze}
+            activeFinish={activeFinish}
+            solidPrimary={solidPrimary}
+            swirlAngle={swirlAngle}
+            combActive={false}
+            sculptOps={sculptOps}
+            sculptChallenge={null}
+            onSculptStroke={() => {}}
+            onKneadMetrics={() => {}}
+            celebrationTick={0}
+            resetSimTick={0}
+            onMixChange={() => {}}
+            onAddGroove={() => {}}
+            onRegisterSnapshot={handleRegisterSnapshot}
+            require3D
+            rendererRetryTick={rendererRetryTick}
+            onRendererStateChange={handleRendererState}
+          />
+        </div>
+        <header className="studio-hud-top">
+          <div className="studio-hud-left">
+            {back}
+            <h1 className="studio-hud-title">{copy.sharedViewerTitle}</h1>
+          </div>
+          <div className="studio-hud-right">
             <StudioAudioToggle lang={lang} />
             <StudioLangToggle lang={lang} onChange={onLangChange} />
           </div>
         </header>
         {rendererFailed && (
           <div
-            className="stitch-renderer-state"
+            className="stitch-renderer-state studio-renderer-banner"
             role={rendererState === 'unavailable' ? 'alert' : 'status'}
             data-renderer-state={rendererState}
           >
@@ -934,69 +986,38 @@ export default function StudioWorkshop({
             </button>
           </div>
         )}
-        <div className="stitch-workspace">
-          <div className="stitch-tray">
-            <GameBenchCanvas
-              sounds={STUDIO_SOUNDS}
-              normalizedFolds
-              phase="style"
-              dyeReady
-              dna={dna}
-              partColors={partColors}
-              studioBaseId={activeBaseId}
-              studioAccId={activeAccId}
-              lang={lang}
-              timeOfDay={light}
-              glaze={glaze}
-              activeFinish={activeFinish}
-              solidPrimary={solidPrimary}
-              swirlAngle={swirlAngle}
-              combActive={false}
-              sculptOps={sculptOps}
-              sculptChallenge={null}
-              onSculptStroke={() => {}}
-              onKneadMetrics={() => {}}
-              celebrationTick={0}
-              resetSimTick={0}
-              onMixChange={() => {}}
-              onAddGroove={() => {}}
-              onRegisterSnapshot={handleRegisterSnapshot}
-              require3D
-              rendererRetryTick={rendererRetryTick}
-              onRendererStateChange={handleRendererState}
-            />
-          </div>
-          <div className="stitch-tools stitch-viewer-card">
-            <span className="stitch-order-pill">{copy.sharedViewerBadge}</span>
-            <h2>{nameOfBase(activeBaseId)}</h2>
+        <aside className="stitch-tools stitch-viewer-card studio-viewer-card">
+          <span className="stitch-order-pill">{copy.sharedViewerBadge}</span>
+          <h2>{nameOfBase(activeBaseId)}</h2>
+          <p className="stitch-heritage-note">
+            <strong>
+              {getLocalizedFigurine(activeBaseMeta, lang).country}:
+            </strong>{' '}
+            {getLocalizedFigurine(activeBaseMeta, lang).meaning}
+          </p>
+          {activeAccId !== 'none' && (
             <p className="stitch-heritage-note">
               <strong>
-                {lang === 'vi' ? activeBaseMeta.countryVi : activeBaseMeta.countryEn}:
+                {getLocalizedAccessory(activeAccMeta, lang).name} (
+                {getLocalizedAccessory(activeAccMeta, lang).culture}):
               </strong>{' '}
-              {lang === 'vi' ? activeBaseMeta.meaningVi : activeBaseMeta.meaningEn}
+              {getLocalizedAccessory(activeAccMeta, lang).heritage}
             </p>
-            {activeAccId !== 'none' && (
-              <p className="stitch-heritage-note">
-                <strong>
-                  {lang === 'vi' ? activeAccMeta.nameVi : activeAccMeta.nameEn} (
-                  {lang === 'vi' ? activeAccMeta.cultureVi : activeAccMeta.cultureEn}):
-                </strong>{' '}
-                {lang === 'vi' ? activeAccMeta.heritageVi : activeAccMeta.heritageEn}
-              </p>
-            )}
-            <p>{copy.sharedViewerHint}</p>
-            <div className="wardrobe-light-pills" role="group" aria-label={copy.lightLabel}>
-              {(['morning', 'golden', 'lantern'] as const).map((preset) => (
-                <button
-                  key={preset}
-                  type="button"
-                  aria-pressed={light === preset}
-                  onClick={() => setLight(preset)}
-                >
-                  {copy.lights[preset]}
-                </button>
-              ))}
-            </div>
+          )}
+          <p>{copy.sharedViewerHint}</p>
+          <div className="wardrobe-light-pills" role="group" aria-label={copy.lightLabel}>
+            {(['morning', 'golden', 'lantern'] as const).map((preset) => (
+              <button
+                key={preset}
+                type="button"
+                aria-pressed={light === preset}
+                onClick={() => setLight(preset)}
+              >
+                {copy.lights[preset]}
+              </button>
+            ))}
+          </div>
+          <div className="studio-viewer-actions">
             <button
               type="button"
               className="stitch-action"
@@ -1015,7 +1036,7 @@ export default function StudioWorkshop({
               {copy.craftYourOwn}
             </button>
           </div>
-        </div>
+        </aside>
       </section>
     );
   }
@@ -1039,37 +1060,180 @@ export default function StudioWorkshop({
     showNotice(codexUi.blendAppliedToast(blendName));
   }
 
+  const activeFinishMeta = activeFinish ? STUDIO_FINISHES.find((f) => f.id === activeFinish) ?? null : null;
+  const activeFinishLabel = activeFinishMeta
+    ? lang === 'vi'
+      ? activeFinishMeta.nameVi
+      : activeFinishMeta.nameEn
+    : wardrobeUi.finishDefault;
+
+  const dockItems: Array<{ id: StudioDockTab; label: string; icon: typeof Shapes }> = [
+    { id: 'wardrobe', label: wardrobeUi.tabs.shapes, icon: Shapes },
+    { id: 'sculpt', label: brushCopy.toggleOn, icon: Hand },
+    { id: 'paint', label: wardrobeUi.tabs.dyes, icon: Palette },
+    { id: 'light', label: wardrobeUi.tabs.lighting, icon: Sun },
+    { id: 'save', label: !free && phase === 'serve' ? copy.handOver : copy.saveKeepsake, icon: Camera },
+  ];
+
+  const activeDockMeta = activeDock ? dockItems.find((d) => d.id === activeDock) ?? null : null;
+
+  function toggleDock(id: StudioDockTab) {
+    setActiveDock((cur) => (cur === id ? null : id));
+    playGameSfx('sfx-bamboo-tap', 0.2, 70);
+  }
+
+  const heritageCard = (
+    <div className="studio-heritage-stack">
+      <p className="stitch-heritage-note">
+        <strong>{getLocalizedFigurine(activeBaseMeta, lang).country}:</strong>{' '}
+        {getLocalizedFigurine(activeBaseMeta, lang).meaning}
+        <span className="studio-pronounce-row">
+          <button
+            type="button"
+            className="stitch-pronounce"
+            aria-label={`${ui.hearName}: ${nameOfBase(activeBaseId)}`}
+            onClick={() =>
+              playNativeVoice(
+                lang,
+                isWorldBaseId(activeBaseId) ? '' : `base_${activeBaseId}`,
+                nameOfBase(activeBaseId),
+                { forceUnmute: true },
+              )
+            }
+          >
+            <Volume2 size={15} aria-hidden="true" />
+            <span>{nameOfBase(activeBaseId)}</span>
+          </button>
+          {lang !== 'vi' && (
+            <button
+              type="button"
+              className="stitch-pronounce stitch-pronounce-vi"
+              aria-label={`${ui.hearInVi}: ${activeBaseMeta.nameVi}`}
+              onClick={() =>
+                playNativeVoice(
+                  'vi',
+                  isWorldBaseId(activeBaseId) ? '' : `base_${activeBaseId}`,
+                  activeBaseMeta.nameVi,
+                  { forceUnmute: true },
+                )
+              }
+            >
+              <Volume2 size={14} aria-hidden="true" />
+              <span lang="vi">{ui.hearInVi}</span>
+            </button>
+          )}
+        </span>
+      </p>
+      {activeAccId !== 'none' && (
+        <p className="stitch-heritage-note">
+          <strong>
+            {getLocalizedAccessory(activeAccMeta, lang).name} (
+            {getLocalizedAccessory(activeAccMeta, lang).culture}):
+          </strong>{' '}
+          {getLocalizedAccessory(activeAccMeta, lang).heritage}
+        </p>
+      )}
+    </div>
+  );
+
   return (
-    <section className="stitch-bench">
-      <header>
-        {back}
-        <h1>{free ? copy.freeBenchTitle : copy.challengeBenchTitle}</h1>
-        <div className="stitch-head-right">
+    <section className="stitch-bench studio-fullscreen" data-dock-open={activeDock !== null}>
+      <div className="stitch-tray studio-viewport">
+        <GameBenchCanvas
+          className="studio-bench-canvas"
+          sounds={STUDIO_SOUNDS}
+          normalizedFolds
+          phase={phase}
+          dyeReady
+          dna={dna}
+          partColors={partColors}
+          studioBaseId={activeBaseId}
+          studioAccId={activeAccId}
+          lang={lang}
+          timeOfDay={light}
+          glaze={glaze}
+          activeFinish={activeFinish}
+          swirlAngle={free && phase === 'style' ? swirlAngle : undefined}
+          combActive={phase === 'style' && carving}
+          brushActive={free && phase === 'style' && brushMode && !carving && !paintMode}
+          brushTool={brushTool}
+          brushRadius={brushRadius}
+          brushStrength={brushStrength}
+          brushSymmetry={brushSymmetry}
+          sculptOps={sculptOps}
+          onAddSculptOps={handleAddSculptOps}
+          paintActive={phase === 'style' && paintMode && !carving && !brushMode}
+          paintSwatchHex={FOLK_PIGMENTS.find((p) => p.id === activePaintPigment)?.hex}
+          solidPrimary={solidPrimary}
+          onPickClayChannel={(channel) => {
+            setActivePartChannel(channel);
+            setPartColors((prev) => ({ ...prev, [channel]: activePaintPigment }));
+            playGameSfx('sfx-clay-pop');
+          }}
+          sculptChallenge={free ? null : sculpt}
+          onSculptStroke={stroke}
+          onKneadMetrics={setMetrics}
+          celebrationTick={0}
+          resetSimTick={resetTick}
+          onMixChange={(mix) => edit({ mix })}
+          onAddGroove={(stroke) => setSession((s) => editCraftGrooves(s, { type: 'add', stroke }))}
+          onRegisterSnapshot={handleRegisterSnapshot}
+          require3D
+          rendererRetryTick={rendererRetryTick}
+          onRendererStateChange={handleRendererState}
+        />
+      </div>
+
+      <header className="studio-hud-top">
+        <div className="studio-hud-left">
+          {back}
+          <div className="studio-mode-pill">
+            <h1>{free ? copy.freeBenchTitle : copy.challengeBenchTitle}</h1>
+            {remaining !== null && (
+              <span role="timer" aria-label={copy.timerLabel}>{Math.ceil(remaining / 1000)}s</span>
+            )}
+          </div>
+        </div>
+        <div className="studio-hud-right">
           {economyHud}
           <button
             type="button"
             className="stitch-shop-trigger stitch-codex-trigger"
             onClick={() => setCodexOpen(true)}
+            aria-label={codexUi.buttonLabel}
           >
             <BookOpen size={15} aria-hidden="true" />
             <span>{codexUi.buttonLabel}</span>
           </button>
           <StudioAudioToggle lang={lang} />
           <StudioLangToggle lang={lang} onChange={onLangChange} />
-          {remaining !== null && (
-            <span role="timer" aria-label={copy.timerLabel}>{Math.ceil(remaining / 1000)}s</span>
-          )}
         </div>
       </header>
+
       {session.mode === 'orders' && (
-        <p>
-          {recipe} · {lang === 'vi' ? session.hint.first.shortVi : session.hint.first.shortEn} +{' '}
-          {lang === 'vi' ? session.hint.second.shortVi : session.hint.second.shortEn}
-        </p>
+        <div className="studio-order-pill" role="status">
+          <span>
+            {recipe} · {lang === 'vi' ? session.hint.first.shortVi : session.hint.first.shortEn} +{' '}
+            {lang === 'vi' ? session.hint.second.shortVi : session.hint.second.shortEn}
+          </span>
+          {phase === 'style' && (
+            <button
+              type="button"
+              className="studio-order-serve-chip"
+              onClick={() => {
+                setPhase('serve');
+                setActiveDock('save');
+              }}
+            >
+              {copy.handOver}
+            </button>
+          )}
+        </div>
       )}
+
       {rendererFailed && (
         <div
-          className="stitch-renderer-state"
+          className="stitch-renderer-state studio-renderer-banner"
           role={rendererState === 'unavailable' ? 'alert' : 'status'}
           data-renderer-state={rendererState}
         >
@@ -1084,509 +1248,621 @@ export default function StudioWorkshop({
           </button>
         </div>
       )}
-      <div className="stitch-workspace">
-        <div className="stitch-tray">
-          <GameBenchCanvas
-            sounds={STUDIO_SOUNDS}
-            normalizedFolds
-            phase={phase}
-            dyeReady
-            dna={dna}
-            partColors={partColors}
-            studioBaseId={activeBaseId}
-            studioAccId={activeAccId}
-            lang={lang}
-            timeOfDay={light}
-            glaze={glaze}
-            activeFinish={activeFinish}
-            swirlAngle={free && phase === 'style' ? swirlAngle : undefined}
-            combActive={phase === 'style' && carving}
-            brushActive={free && phase === 'style' && brushMode && !carving && !paintMode}
-            brushTool={brushTool}
-            brushRadius={brushRadius}
-            brushStrength={brushStrength}
-            brushSymmetry={brushSymmetry}
-            sculptOps={sculptOps}
-            onAddSculptOps={handleAddSculptOps}
-            paintActive={phase === 'style' && paintMode && !carving && !brushMode}
-            paintSwatchHex={FOLK_PIGMENTS.find((p) => p.id === activePaintPigment)?.hex}
-            solidPrimary={solidPrimary}
-            onPickClayChannel={(channel) => {
-              setActivePartChannel(channel);
-              setPartColors((prev) => ({ ...prev, [channel]: activePaintPigment }));
-              playGameSfx('sfx-clay-pop');
-            }}
-            sculptChallenge={free ? null : sculpt}
-            onSculptStroke={stroke}
-            onKneadMetrics={setMetrics}
-            celebrationTick={0}
-            resetSimTick={resetTick}
-            onMixChange={(mix) => edit({ mix })}
-            onAddGroove={(stroke) => setSession((s) => editCraftGrooves(s, { type: 'add', stroke }))}
-            onRegisterSnapshot={handleRegisterSnapshot}
-            require3D
-            rendererRetryTick={rendererRetryTick}
-            onRendererStateChange={handleRendererState}
-          />
-          {phase === 'style' && (
+
+      {activeDock && activeDockMeta && (
+        <div className="studio-drawer-shell" data-tab={activeDock}>
+          <div className="studio-drawer-handle" aria-hidden="true" />
+          <div className="studio-drawer-head">
+            <span className="studio-drawer-title">
+              <activeDockMeta.icon size={16} aria-hidden="true" />
+              <strong>{activeDockMeta.label}</strong>
+            </span>
             <button
               type="button"
-              className="stitch-glaze"
-              disabled={!rendererReady}
-              aria-pressed={glaze}
-              onClick={() => {
-                setGlaze(!glaze);
-                if (glaze) {
-                  setActiveFinish(null);
-                  playGameSfx('sfx-bamboo-tap', .25);
-                } else playGameSfx('sfx-glaze', .55, 900, activeBaseId);
-              }}
+              className="studio-drawer-close"
+              aria-label={copy.shopClose}
+              onClick={() => setActiveDock(null)}
             >
-              <Sparkles size={16} aria-hidden="true" />
-              {copy.glaze}
+              <ChevronDown size={17} className="studio-close-mobile-icon" aria-hidden="true" />
+              <X size={17} className="studio-close-desktop-icon" aria-hidden="true" />
             </button>
-          )}
-        </div>
-        <button
-          type="button"
-          className="stitch-tools-toggle"
-          aria-expanded={mobileToolsOpen}
-          onClick={() => setMobileToolsOpen((open) => !open)}
-        >
-          {mobileToolsOpen ? <ChevronUp size={16} aria-hidden="true" /> : <ChevronDown size={16} aria-hidden="true" />}
-          <span>{mobileToolsOpen ? copy.toggleToolsHide : copy.toggleToolsShow}</span>
-        </button>
-        <fieldset
-          className={`stitch-tools${mobileToolsOpen ? '' : ' is-collapsed-mobile'}`}
-          disabled={!rendererReady}
-        >
-          <StudioWardrobe
-            lang={lang}
-            free={free}
-            economy={economy}
-            activeBaseId={activeBaseId}
-            activeFaceId={dna.faceId}
-            activeAccId={activeAccId}
-            activeP1={dna.p1}
-            activeP2={dna.p2}
-            activeLight={light}
-            activeFinish={activeFinish}
-            onSelectBase={(nextBase) => handleEquipBase(nextBase)}
-            onSelectFace={(faceId) => edit({ faceId })}
-            onSelectPigment={(slot, pigment) => {
-              const mix = free ? dna.mix : 0;
-              edit(slot === 'p1' ? { p1: pigment, mix } : { p2: pigment, mix });
-              if (!free) {
-                setMetrics(createInitialKneadMetrics());
-                setResetTick((n) => n + 1);
-              }
-            }}
-            onSelectAccessory={(nextAcc) => handleEquipAccessory(nextAcc)}
-            onSelectLight={(nextLight) => setLight(nextLight)}
-            onSelectFinish={(finId) => {
-              if (finId === null) {
-                setActiveFinish(null);
-                setGlaze(false);
-              } else {
-                handleEquipFinish(finId);
-              }
-            }}
-            onRequestUnlock={(kind) => openShopToTab(kind)}
-          />
+          </div>
 
-          {(free || phase === 'dye') && (
-            <>
-              {!free && <p>{copy.pickPigments(KNEAD_READY_THRESHOLD)}</p>}
-              {free && (
-                <>
-                  <div className="stitch-row">
-                    <label>
-                      {`${ui.marblingLabel} (${dna.mix}%)`}
-                      <input
-                        type="range"
-                        min="0"
-                        max="100"
-                        value={dna.mix}
-                        onChange={(e) => edit({ mix: e.target.valueAsNumber })}
-                      />
-                    </label>
-                    <label>
-                      {`${ui.swirlLabel} (${Math.round((swirlAngle / (Math.PI * 2)) * 360)}°)`}
-                      <input
-                        type="range"
-                        min="0"
-                        max="6.28"
-                        step="0.05"
-                        value={swirlAngle}
-                        onChange={(e) => setSwirlAngle(e.target.valueAsNumber)}
-                      />
-                    </label>
-                  </div>
-                  <div className="stitch-row">
+          <fieldset className="stitch-tools studio-drawer-body" disabled={!rendererReady}>
+            {activeDock === 'wardrobe' && (
+              <>
+                <StudioWardrobe
+                  lang={lang}
+                  free={free}
+                  economy={economy}
+                  activeBaseId={activeBaseId}
+                  activeFaceId={dna.faceId}
+                  activeAccId={activeAccId}
+                  activeP1={dna.p1}
+                  activeP2={dna.p2}
+                  activeLight={light}
+                  activeFinish={activeFinish}
+                  visibleTabs={free ? ['shapes', 'faces', 'accessories', 'finishes'] : ['shapes', 'faces', 'accessories']}
+                  activeTab={wardrobeTab}
+                  onTabChange={setWardrobeTab}
+                  onSelectBase={(nextBase) => handleEquipBase(nextBase)}
+                  onSelectFace={(faceId) => edit({ faceId })}
+                  onSelectPigment={(slot, pigment) => {
+                    const mix = free ? dna.mix : 0;
+                    edit(slot === 'p1' ? { p1: pigment, mix } : { p2: pigment, mix });
+                    if (!free) {
+                      setMetrics(createInitialKneadMetrics());
+                      setResetTick((n) => n + 1);
+                    }
+                  }}
+                  onSelectAccessory={(nextAcc) => handleEquipAccessory(nextAcc)}
+                  onSelectLight={(nextLight) => setLight(nextLight)}
+                  onSelectFinish={(finId) => {
+                    if (finId === null) {
+                      setActiveFinish(null);
+                      setGlaze(false);
+                    } else {
+                      handleEquipFinish(finId);
+                    }
+                  }}
+                  onRequestUnlock={(kind) => openShopToTab(kind)}
+                />
+                {(phase === 'sculpt' || phase === 'style') && heritageCard}
+              </>
+            )}
+
+            {activeDock === 'sculpt' && (
+              <div className="studio-panel-stack">
+                {phase === 'sculpt' && (
+                  <div className="studio-section-card">
+                    <p>{copy.traceHint}</p>
                     <button
                       type="button"
-                      aria-pressed={phase === 'dye'}
-                      onClick={() => {
-                        if (phase !== 'dye' && dna.mix >= 95) edit({ mix: 35 });
-                        setPhase(phase === 'dye' ? 'style' : 'dye');
-                      }}
+                      className="stitch-action"
+                      onClick={() => stroke(SCULPT_TAP_ASSIST_ACCURACY)}
                     >
-                      {phase === 'dye' ? copy.shapeDough : ui.kneadAction}
+                      {copy.strokeButton(sculpt.stepIndex + 1)}
                     </button>
                   </div>
-                </>
-              )}
-            </>
-          )}
-          {phase === 'dye' && !free && (
-            <button type="button" className="stitch-action" disabled={dna.mix < KNEAD_READY_THRESHOLD}
-              onClick={() => setPhase('sculpt')}>{copy.shapeDough}</button>
-          )}
-          {(phase === 'sculpt' || phase === 'style') && (
-            <p className="stitch-heritage-note">
-              <strong>
-                {lang === 'vi' ? activeBaseMeta.countryVi : activeBaseMeta.countryEn}:
-              </strong>{' '}
-              {lang === 'vi' ? activeBaseMeta.meaningVi : activeBaseMeta.meaningEn}
-              <button
-                type="button"
-                className="stitch-pronounce"
-                aria-label={`${ui.hearName}: ${nameOfBase(activeBaseId)}`}
-                onClick={() =>
-                  playNativeVoice(
-                    lang,
-                    isWorldBaseId(activeBaseId) ? '' : `base_${activeBaseId}`,
-                    nameOfBase(activeBaseId),
-                    { forceUnmute: true },
-                  )
-                }
-              >
-                <Volume2 size={15} aria-hidden="true" />
-                <span>{nameOfBase(activeBaseId)}</span>
-              </button>
-              {lang !== 'vi' && (
-                <button
-                  type="button"
-                  className="stitch-pronounce stitch-pronounce-vi"
-                  aria-label={`${ui.hearInVi}: ${activeBaseMeta.nameVi}`}
-                  onClick={() =>
-                    playNativeVoice(
-                      'vi',
-                      isWorldBaseId(activeBaseId) ? '' : `base_${activeBaseId}`,
-                      activeBaseMeta.nameVi,
-                      { forceUnmute: true },
-                    )
-                  }
-                >
-                  <Volume2 size={14} aria-hidden="true" />
-                  <span lang="vi">{ui.hearInVi}</span>
-                </button>
-              )}
-            </p>
-          )}
-          {phase === 'sculpt' && (
-            <>
-              <p>{copy.traceHint}</p>
-              <button type="button" onClick={() => stroke(SCULPT_TAP_ASSIST_ACCURACY)}>
-                {copy.strokeButton(sculpt.stepIndex + 1)}
-              </button>
-            </>
-          )}
-          {phase === 'style' && (
-            <>
-              {activeAccId !== 'none' && (
-                <p className="stitch-heritage-note">
-                  <strong>
-                    {lang === 'vi' ? activeAccMeta.nameVi : activeAccMeta.nameEn} (
-                    {lang === 'vi' ? activeAccMeta.cultureVi : activeAccMeta.cultureEn}):
-                  </strong>{' '}
-                  {lang === 'vi' ? activeAccMeta.heritageVi : activeAccMeta.heritageEn}
-                </p>
-              )}
-              <div className="stitch-part-palette">
-                <div className="stitch-part-palette-head">
-                  <span>{copy.paintPartsTitle}</span>
-                  {Boolean(partColors.primary) && (
+                )}
+
+                {phase === 'style' && (
+                  <>
+                    <div className="studio-section-card">
+                      <label>
+                        {copy.plumpnessLabel} ({dna.squash > 0 ? `+${dna.squash}` : dna.squash})
+                        <input
+                          type="range"
+                          min="-30"
+                          max="30"
+                          value={dna.squash}
+                          onChange={(e) => edit({ squash: e.target.valueAsNumber })}
+                        />
+                      </label>
+                      <div className="stitch-row">
+                        {free && (
+                          <button
+                            type="button"
+                            className="stitch-brush-toggle"
+                            aria-pressed={brushMode}
+                            onClick={() => {
+                              const nextBrush = !brushMode;
+                              setBrushMode(nextBrush);
+                              if (nextBrush) {
+                                setCarving(false);
+                                setPaintMode(false);
+                              }
+                            }}
+                          >
+                            {brushMode ? brushCopy.toggleOff : brushCopy.toggleOn}
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          aria-pressed={carving}
+                          onClick={() => {
+                            const nextCarving = !carving;
+                            setCarving(nextCarving);
+                            if (nextCarving) {
+                              setPaintMode(false);
+                              setBrushMode(false);
+                            }
+                          }}
+                        >
+                          {carving ? copy.rotate : copy.carve}
+                        </button>
+                      </div>
+                      <p className="studio-hint-copy">
+                        {carving
+                          ? copy.carveHint(dna.grooves.length, MAX_GROOVES)
+                          : free && brushMode
+                            ? brushCopy.hint(sculptOps.length, MAX_SCULPT_OPS)
+                            : copy.rotateHint}
+                      </p>
+                      {dna.grooves.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => setSession((s) => editCraftGrooves(s, { type: 'undo' }))}
+                        >
+                          {copy.undoCarve}
+                        </button>
+                      )}
+                    </div>
+
+                    {free && brushMode && (
+                      <div className="stitch-part-palette" aria-label={brushCopy.panelTitle}>
+                        <div className="stitch-part-palette-head">
+                          <span>{brushCopy.panelTitle}</span>
+                          <button
+                            type="button"
+                            className="stitch-link-btn"
+                            aria-pressed={brushSymmetry}
+                            onClick={() => setBrushSymmetry((v) => !v)}
+                          >
+                            {brushSymmetry ? brushCopy.symmetryOn : brushCopy.symmetryOff}
+                          </button>
+                        </div>
+                        <div className="stitch-part-tabs" role="group" aria-label={brushCopy.panelTitle}>
+                          {CLAY_BRUSH_TOOLS.map((tool) => (
+                            <button
+                              key={tool}
+                              type="button"
+                              aria-pressed={brushTool === tool}
+                              onClick={() => setBrushTool(tool)}
+                            >
+                              {brushCopy.tools[tool]}
+                            </button>
+                          ))}
+                        </div>
+                        <div className="stitch-row studio-slider-pair">
+                          <label>
+                            {brushCopy.sizeLabel} ({Math.round(brushRadius * 100)}%)
+                            <input
+                              type="range"
+                              min={BRUSH_MIN_RADIUS}
+                              max={BRUSH_MAX_RADIUS}
+                              step="0.02"
+                              value={brushRadius}
+                              onChange={(e) => setBrushRadius(e.target.valueAsNumber)}
+                            />
+                          </label>
+                          <label>
+                            {brushCopy.strengthLabel} ({Math.round((brushStrength / BRUSH_MAX_STRENGTH) * 100)}%)
+                            <input
+                              type="range"
+                              min={BRUSH_MIN_STRENGTH}
+                              max={BRUSH_MAX_STRENGTH}
+                              step="0.01"
+                              value={brushStrength}
+                              onChange={(e) => setBrushStrength(e.target.valueAsNumber)}
+                            />
+                          </label>
+                        </div>
+                        {sculptHistory.length > 0 && (
+                          <div className="stitch-row">
+                            <button
+                              type="button"
+                              onClick={() => setSculptHistory((prev) => prev.slice(0, -1))}
+                            >
+                              {brushCopy.undoStroke}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setSculptHistory([])}
+                            >
+                              {brushCopy.resetSculpt}
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </>
+                )}
+
+                {phase === 'dye' && !free && (
+                  <div className="studio-section-card">
+                    <p>{copy.pickPigments(KNEAD_READY_THRESHOLD)}</p>
                     <button
                       type="button"
-                      className="stitch-link-btn"
-                      aria-pressed={solidPrimary}
-                      onClick={() => setSolidPrimary((v) => !v)}
+                      className="stitch-action"
+                      disabled={dna.mix < KNEAD_READY_THRESHOLD}
+                      onClick={() => setPhase('sculpt')}
                     >
-                      {solidPrimary ? copy.paintSolid : copy.paintMarbled}
+                      {copy.shapeDough}
                     </button>
-                  )}
-                  {hasPartOverrides && (
+                  </div>
+                )}
+
+                {phase === 'serve' && (
+                  <div className="studio-section-card">
                     <button
                       type="button"
-                      className="stitch-link-btn"
-                      onClick={() => {
-                        setPartColors({});
-                        setSolidPrimary(false);
-                      }}
+                      className="stitch-action"
+                      onClick={() => setActiveDock('save')}
                     >
-                      {copy.paintReset}
+                      {copy.handOver}
                     </button>
-                  )}
-                </div>
-                <div className="stitch-part-tabs" role="group" aria-label={copy.paintPartsTitle}>
-                  {CLAY_PART_CHANNELS.map((ch) => (
-                    <button
-                      key={ch}
-                      type="button"
-                      aria-pressed={activePartChannel === ch}
-                      onClick={() => setActivePartChannel(ch)}
-                    >
-                      {copy.paintPartChannels[ch]}
-                    </button>
-                  ))}
-                </div>
-                <div className="stitch-swatches">
-                  {FOLK_PIGMENTS.map((p) => {
-                    const active = paintMode
-                      ? activePaintPigment === p.id
-                      : partColors[activePartChannel] === p.id;
-                    return (
-                      <button
-                        key={p.id}
-                        type="button"
-                        className="stitch-swatch"
-                        style={{ backgroundColor: p.hex }}
-                        aria-label={`${copy.paintPartChannels[activePartChannel]}: ${lang === 'vi' ? p.shortVi : p.shortEn}`}
-                        aria-pressed={active}
-                        title={lang === 'vi' ? p.shortVi : p.shortEn}
-                        onClick={() => {
-                          setActivePaintPigment(p.id);
-                          if (!paintMode) {
-                            setPartColors((prev) => ({ ...prev, [activePartChannel]: p.id }));
-                          }
-                          playGameSfx('sfx-clay-pop');
-                        }}
-                      />
-                    );
-                  })}
-                </div>
+                  </div>
+                )}
               </div>
-              <label>{copy.plumpnessLabel}
-                <input type="range" min="-30" max="30" value={dna.squash}
-                  onChange={(e) => edit({ squash: e.target.valueAsNumber })} />
-              </label>
-              <div className="stitch-row">
-                {free && (
+            )}
+
+            {activeDock === 'paint' && (
+              <div className="studio-panel-stack">
+                <StudioWardrobe
+                  lang={lang}
+                  free={free}
+                  economy={economy}
+                  activeBaseId={activeBaseId}
+                  activeFaceId={dna.faceId}
+                  activeAccId={activeAccId}
+                  activeP1={dna.p1}
+                  activeP2={dna.p2}
+                  activeLight={light}
+                  activeFinish={activeFinish}
+                  visibleTabs={['dyes']}
+                  hideTabsWhenSingle
+                  onSelectBase={(nextBase) => handleEquipBase(nextBase)}
+                  onSelectFace={(faceId) => edit({ faceId })}
+                  onSelectPigment={(slot, pigment) => {
+                    const mix = free ? dna.mix : 0;
+                    edit(slot === 'p1' ? { p1: pigment, mix } : { p2: pigment, mix });
+                    if (!free) {
+                      setMetrics(createInitialKneadMetrics());
+                      setResetTick((n) => n + 1);
+                    }
+                  }}
+                  onSelectAccessory={(nextAcc) => handleEquipAccessory(nextAcc)}
+                  onSelectLight={(nextLight) => setLight(nextLight)}
+                  onSelectFinish={(finId) => {
+                    if (finId === null) {
+                      setActiveFinish(null);
+                      setGlaze(false);
+                    } else {
+                      handleEquipFinish(finId);
+                    }
+                  }}
+                  onRequestUnlock={(kind) => openShopToTab(kind)}
+                />
+
+                {(free || phase === 'dye') && (
+                  <div className="studio-section-card">
+                    {!free && <p className="studio-hint-copy">{copy.pickPigments(KNEAD_READY_THRESHOLD)}</p>}
+                    {free && (
+                      <>
+                        <div className="stitch-row studio-slider-pair">
+                          <label>
+                            {`${ui.marblingLabel} (${dna.mix}%)`}
+                            <input
+                              type="range"
+                              min="0"
+                              max="100"
+                              value={dna.mix}
+                              onChange={(e) => edit({ mix: e.target.valueAsNumber })}
+                            />
+                          </label>
+                          <label>
+                            {`${ui.swirlLabel} (${Math.round((swirlAngle / (Math.PI * 2)) * 360)}°)`}
+                            <input
+                              type="range"
+                              min="0"
+                              max="6.28"
+                              step="0.05"
+                              value={swirlAngle}
+                              onChange={(e) => setSwirlAngle(e.target.valueAsNumber)}
+                            />
+                          </label>
+                        </div>
+                        <button
+                          type="button"
+                          aria-pressed={phase === 'dye'}
+                          onClick={() => {
+                            if (phase !== 'dye' && dna.mix >= 95) edit({ mix: 35 });
+                            setPhase(phase === 'dye' ? 'style' : 'dye');
+                          }}
+                        >
+                          {phase === 'dye' ? copy.shapeDough : ui.kneadAction}
+                        </button>
+                      </>
+                    )}
+                    {phase === 'dye' && !free && (
+                      <button
+                        type="button"
+                        className="stitch-action"
+                        disabled={dna.mix < KNEAD_READY_THRESHOLD}
+                        onClick={() => {
+                          setPhase('sculpt');
+                          setActiveDock('sculpt');
+                        }}
+                      >
+                        {copy.shapeDough}
+                      </button>
+                    )}
+                  </div>
+                )}
+
+                {phase === 'style' && (
+                  <div className="stitch-part-palette">
+                    <div className="stitch-part-palette-head">
+                      <span>{copy.paintPartsTitle}</span>
+                      <div className="studio-inline-chips">
+                        {Boolean(partColors.primary) && (
+                          <button
+                            type="button"
+                            className="stitch-link-btn"
+                            aria-pressed={solidPrimary}
+                            onClick={() => setSolidPrimary((v) => !v)}
+                          >
+                            {solidPrimary ? copy.paintSolid : copy.paintMarbled}
+                          </button>
+                        )}
+                        {hasPartOverrides && (
+                          <button
+                            type="button"
+                            className="stitch-link-btn"
+                            onClick={() => {
+                              setPartColors({});
+                              setSolidPrimary(false);
+                            }}
+                          >
+                            {copy.paintReset}
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      aria-pressed={paintMode}
+                      onClick={() => {
+                        const nextPaint = !paintMode;
+                        setPaintMode(nextPaint);
+                        if (nextPaint) {
+                          setCarving(false);
+                          setBrushMode(false);
+                        }
+                      }}
+                    >
+                      {paintMode ? copy.rotate : copy.paint}
+                    </button>
+                    <div className="stitch-part-tabs" role="group" aria-label={copy.paintPartsTitle}>
+                      {CLAY_PART_CHANNELS.map((ch) => (
+                        <button
+                          key={ch}
+                          type="button"
+                          aria-pressed={activePartChannel === ch}
+                          onClick={() => setActivePartChannel(ch)}
+                        >
+                          {copy.paintPartChannels[ch]}
+                        </button>
+                      ))}
+                    </div>
+                    <div className="stitch-swatches">
+                      {FOLK_PIGMENTS.map((p) => {
+                        const active = paintMode
+                          ? activePaintPigment === p.id
+                          : partColors[activePartChannel] === p.id;
+                        return (
+                          <button
+                            key={p.id}
+                            type="button"
+                            className="stitch-swatch"
+                            style={{ backgroundColor: p.hex }}
+                            aria-label={`${copy.paintPartChannels[activePartChannel]}: ${lang === 'vi' ? p.shortVi : p.shortEn}`}
+                            aria-pressed={active}
+                            title={lang === 'vi' ? p.shortVi : p.shortEn}
+                            onClick={() => {
+                              setActivePaintPigment(p.id);
+                              if (!paintMode) {
+                                setPartColors((prev) => ({ ...prev, [activePartChannel]: p.id }));
+                              }
+                              playGameSfx('sfx-clay-pop');
+                            }}
+                          />
+                        );
+                      })}
+                    </div>
+                    <p className="studio-hint-copy">{paintMode ? copy.paintHint : copy.rotateHint}</p>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {activeDock === 'light' && (
+              <div className="studio-panel-stack">
+                <StudioWardrobe
+                  lang={lang}
+                  free={free}
+                  economy={economy}
+                  activeBaseId={activeBaseId}
+                  activeFaceId={dna.faceId}
+                  activeAccId={activeAccId}
+                  activeP1={dna.p1}
+                  activeP2={dna.p2}
+                  activeLight={light}
+                  activeFinish={activeFinish}
+                  visibleTabs={['lighting']}
+                  hideTabsWhenSingle
+                  onSelectBase={(nextBase) => handleEquipBase(nextBase)}
+                  onSelectFace={(faceId) => edit({ faceId })}
+                  onSelectPigment={(slot, pigment) => {
+                    const mix = free ? dna.mix : 0;
+                    edit(slot === 'p1' ? { p1: pigment, mix } : { p2: pigment, mix });
+                    if (!free) {
+                      setMetrics(createInitialKneadMetrics());
+                      setResetTick((n) => n + 1);
+                    }
+                  }}
+                  onSelectAccessory={(nextAcc) => handleEquipAccessory(nextAcc)}
+                  onSelectLight={(nextLight) => setLight(nextLight)}
+                  onSelectFinish={(finId) => {
+                    if (finId === null) {
+                      setActiveFinish(null);
+                      setGlaze(false);
+                    } else {
+                      handleEquipFinish(finId);
+                    }
+                  }}
+                  onRequestUnlock={(kind) => openShopToTab(kind)}
+                />
+
+                <div className="studio-section-card">
                   <button
                     type="button"
-                    className="stitch-brush-toggle"
-                    aria-pressed={brushMode}
+                    className="stitch-glaze studio-glaze-btn"
+                    disabled={!rendererReady}
+                    aria-pressed={glaze}
                     onClick={() => {
-                      const nextBrush = !brushMode;
-                      setBrushMode(nextBrush);
-                      if (nextBrush) {
-                        setCarving(false);
-                        setPaintMode(false);
+                      setGlaze(!glaze);
+                      if (glaze) {
+                        setActiveFinish(null);
+                        playGameSfx('sfx-bamboo-tap', .25);
+                      } else {
+                        playGameSfx('sfx-glaze', .55, 900, activeBaseId);
                       }
                     }}
                   >
-                    {brushMode ? brushCopy.toggleOff : brushCopy.toggleOn}
+                    <Sparkles size={16} aria-hidden="true" />
+                    <span>{copy.glaze}</span>
                   </button>
-                )}
-                <button
-                  type="button"
-                  aria-pressed={paintMode}
-                  onClick={() => {
-                    const nextPaint = !paintMode;
-                    setPaintMode(nextPaint);
-                    if (nextPaint) {
-                      setCarving(false);
-                      setBrushMode(false);
-                    }
-                  }}
-                >
-                  {paintMode ? copy.rotate : copy.paint}
-                </button>
-                <button
-                  type="button"
-                  aria-pressed={carving}
-                  onClick={() => {
-                    const nextCarving = !carving;
-                    setCarving(nextCarving);
-                    if (nextCarving) {
-                      setPaintMode(false);
-                      setBrushMode(false);
-                    }
-                  }}
-                >
-                  {carving ? copy.rotate : copy.carve}
-                </button>
-              </div>
-              {free && brushMode && (
-                <div className="stitch-part-palette" aria-label={brushCopy.panelTitle}>
-                  <div className="stitch-part-palette-head">
-                    <span>{brushCopy.panelTitle}</span>
+
+                  {free && (
                     <button
                       type="button"
-                      className="stitch-link-btn"
-                      aria-pressed={brushSymmetry}
-                      onClick={() => setBrushSymmetry((v) => !v)}
+                      className="studio-finish-badge"
+                      onClick={() => {
+                        setWardrobeTab('finishes');
+                        setActiveDock('wardrobe');
+                      }}
                     >
-                      {brushSymmetry ? brushCopy.symmetryOn : brushCopy.symmetryOff}
+                      <span>{wardrobeUi.tabs.finishes}</span>
+                      <strong>{activeFinishLabel}</strong>
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {activeDock === 'save' && (
+              <div className="studio-panel-stack">
+                {!free && phase === 'style' && (
+                  <div className="studio-section-card">
+                    <button
+                      type="button"
+                      className="stitch-action"
+                      onClick={() => setPhase('serve')}
+                    >
+                      {copy.handOver}
                     </button>
                   </div>
-                  <div className="stitch-part-tabs" role="group" aria-label={brushCopy.panelTitle}>
-                    {CLAY_BRUSH_TOOLS.map((tool) => (
-                      <button
-                        key={tool}
-                        type="button"
-                        aria-pressed={brushTool === tool}
-                        onClick={() => setBrushTool(tool)}
-                      >
-                        {brushCopy.tools[tool]}
+                )}
+
+                {phase === 'serve' && (
+                  <div className="studio-section-card studio-serve-stack">
+                    <p role="status">
+                      {retryGreeting
+                        ? activeOrder.targetTier === 'respectful' ? ui.elderRetryHint : ui.peerRetryHint
+                        : activeOrder.targetTier === 'respectful' ? ui.elderServePrompt : ui.peerServePrompt}
+                    </p>
+                    {copy.greetingCards.map((card) => (
+                      <button type="button" key={card.tier} onClick={() => deliver(card.tier, performance.now())}>
+                        {card.label}
                       </button>
                     ))}
                   </div>
+                )}
+
+                <div className="stitch-keepsake-panel">
                   <div className="stitch-row">
-                    <label>
-                      {brushCopy.sizeLabel} ({Math.round(brushRadius * 100)}%)
-                      <input
-                        type="range"
-                        min={BRUSH_MIN_RADIUS}
-                        max={BRUSH_MAX_RADIUS}
-                        step="0.02"
-                        value={brushRadius}
-                        onChange={(e) => setBrushRadius(e.target.valueAsNumber)}
-                      />
-                    </label>
-                    <label>
-                      {brushCopy.strengthLabel} ({Math.round((brushStrength / BRUSH_MAX_STRENGTH) * 100)}%)
-                      <input
-                        type="range"
-                        min={BRUSH_MIN_STRENGTH}
-                        max={BRUSH_MAX_STRENGTH}
-                        step="0.01"
-                        value={brushStrength}
-                        onChange={(e) => setBrushStrength(e.target.valueAsNumber)}
-                      />
-                    </label>
+                    <button type="button" className="stitch-action stitch-keepsake-btn" onClick={handleSaveKeepsake}>
+                      <Camera size={16} aria-hidden="true" />
+                      <span>{keepsakeFlash ? copy.keepsakeRewardToast(KEEPSAKE_REWARD_COINS) : copy.saveKeepsake}</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="stitch-keepsake-share-btn"
+                      onClick={() => void handleShareSnapshot(buildCurrentSnapshot())}
+                    >
+                      <Share2 size={15} aria-hidden="true" />
+                      <span>{copy.shareKeepsake}</span>
+                    </button>
                   </div>
-                  {sculptHistory.length > 0 && (
-                    <div className="stitch-row">
-                      <button
-                        type="button"
-                        onClick={() => setSculptHistory((prev) => prev.slice(0, -1))}
-                      >
-                        {brushCopy.undoStroke}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setSculptHistory([])}
-                      >
-                        {brushCopy.resetSculpt}
-                      </button>
+                  {keepsakeNotice && (
+                    <p
+                      className={`stitch-keepsake-notice${keepsakeStorageError ? ' is-error' : ''}`}
+                      role={keepsakeStorageError ? 'alert' : 'status'}
+                    >
+                      {keepsakeNotice}
+                    </p>
+                  )}
+                  {free && keepsakes.length > 0 && (
+                    <div className="stitch-keepsakes">
+                      <span className="stitch-keepsakes-label">{copy.keepsakesTitle} ({keepsakes.length})</span>
+                      <div className="stitch-keepsake-grid">
+                        {keepsakes.map((item) => (
+                          <div key={item.id} className="stitch-keepsake-card">
+                            <button
+                              type="button"
+                              className="stitch-keepsake-open"
+                              aria-label={`${copy.reopenKeepsake}: ${nameOfBase(item.baseId)}`}
+                              title={copy.reopenKeepsake}
+                              onClick={() => handleReopenKeepsake(item)}
+                            >
+                              {/* eslint-disable-next-line @next/next/no-img-element */}
+                              <img src={item.dataUrl} alt={nameOfBase(item.baseId)} />
+                              <span className="stitch-keepsake-reopen-badge" aria-hidden="true">
+                                <RotateCcw size={11} />
+                              </span>
+                            </button>
+                            <button
+                              type="button"
+                              className="stitch-keepsake-share-mini"
+                              aria-label={`${copy.shareKeepsake}: ${nameOfBase(item.baseId)}`}
+                              title={copy.shareKeepsake}
+                              onClick={() => void handleShareSnapshot(snapshotFromKeepsake(item))}
+                            >
+                              <Share2 size={11} aria-hidden="true" />
+                            </button>
+                            <button
+                              type="button"
+                              className="stitch-keepsake-del"
+                              aria-label={`${copy.deleteKeepsake}: ${nameOfBase(item.baseId)}`}
+                              onClick={() => setKeepsakes(deleteStudioKeepsake(item.id))}
+                            >
+                              <Trash2 size={12} aria-hidden="true" />
+                            </button>
+                          </div>
+                        ))}
+                      </div>
                     </div>
                   )}
                 </div>
-              )}
-              <p>
-                {carving
-                  ? copy.carveHint(dna.grooves.length, MAX_GROOVES)
-                  : free && brushMode
-                    ? brushCopy.hint(sculptOps.length, MAX_SCULPT_OPS)
-                    : paintMode
-                      ? copy.paintHint
-                      : copy.rotateHint}
-              </p>
-              {dna.grooves.length > 0 && (
-                <button type="button" onClick={() => setSession((s) => editCraftGrooves(s, { type: 'undo' }))}>
-                  {copy.undoCarve}
-                </button>
-              )}
-              <div className="stitch-keepsake-panel">
-                <div className="stitch-row">
-                  <button type="button" className="stitch-action stitch-keepsake-btn" onClick={handleSaveKeepsake}>
-                    <Camera size={16} aria-hidden="true" />
-                    <span>{keepsakeFlash ? copy.keepsakeRewardToast(KEEPSAKE_REWARD_COINS) : copy.saveKeepsake}</span>
-                  </button>
-                  <button
-                    type="button"
-                    className="stitch-keepsake-share-btn"
-                    onClick={() => void handleShareSnapshot(buildCurrentSnapshot())}
-                  >
-                    <Share2 size={15} aria-hidden="true" />
-                    <span>{copy.shareKeepsake}</span>
-                  </button>
-                </div>
-                {keepsakeNotice && (
-                  <p
-                    className={`stitch-keepsake-notice${keepsakeStorageError ? ' is-error' : ''}`}
-                    role={keepsakeStorageError ? 'alert' : 'status'}
-                  >
-                    {keepsakeNotice}
-                  </p>
-                )}
-                {free && keepsakes.length > 0 && (
-                  <div className="stitch-keepsakes">
-                    <span className="stitch-keepsakes-label">{copy.keepsakesTitle} ({keepsakes.length})</span>
-                    <div className="stitch-keepsake-grid">
-                      {keepsakes.map((item) => (
-                        <div key={item.id} className="stitch-keepsake-card">
-                          <button
-                            type="button"
-                            className="stitch-keepsake-open"
-                            aria-label={`${copy.reopenKeepsake}: ${nameOfBase(item.baseId)}`}
-                            title={copy.reopenKeepsake}
-                            onClick={() => handleReopenKeepsake(item)}
-                          >
-                            {/* eslint-disable-next-line @next/next/no-img-element */}
-                            <img src={item.dataUrl} alt={nameOfBase(item.baseId)} />
-                            <span className="stitch-keepsake-reopen-badge" aria-hidden="true">
-                              <RotateCcw size={11} />
-                            </span>
-                          </button>
-                          <button
-                            type="button"
-                            className="stitch-keepsake-share-mini"
-                            aria-label={`${copy.shareKeepsake}: ${nameOfBase(item.baseId)}`}
-                            title={copy.shareKeepsake}
-                            onClick={() => void handleShareSnapshot(snapshotFromKeepsake(item))}
-                          >
-                            <Share2 size={11} aria-hidden="true" />
-                          </button>
-                          <button
-                            type="button"
-                            className="stitch-keepsake-del"
-                            aria-label={`${copy.deleteKeepsake}: ${nameOfBase(item.baseId)}`}
-                            onClick={() => setKeepsakes(deleteStudioKeepsake(item.id))}
-                          >
-                            <Trash2 size={12} aria-hidden="true" />
-                          </button>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                )}
+
+                {heritageCard}
               </div>
-              {!free && (
-                <button type="button" className="stitch-action" onClick={() => setPhase('serve')}>
-                  {copy.handOver}
-                </button>
-              )}
-            </>
-          )}
-          {phase === 'serve' && (
-            <>
-              <p role="status">
-                {retryGreeting
-                  ? activeOrder.targetTier === 'respectful' ? ui.elderRetryHint : ui.peerRetryHint
-                  : activeOrder.targetTier === 'respectful' ? ui.elderServePrompt : ui.peerServePrompt}
-              </p>
-              {copy.greetingCards.map((card) => (
-                <button type="button" key={card.tier} onClick={() => deliver(card.tier, performance.now())}>
-                  {card.label}
-                </button>
-              ))}
-            </>
-          )}
-        </fieldset>
-      </div>
+            )}
+          </fieldset>
+        </div>
+      )}
+
+      <nav className="studio-dock" aria-label={wardrobeUi.heading}>
+        {dockItems.map(({ id, label, icon: Icon }) => {
+          const active = activeDock === id;
+          return (
+            <button
+              key={id}
+              type="button"
+              className={`studio-dock-btn${active ? ' is-active' : ''}`}
+              aria-pressed={active}
+              data-dock={id}
+              onClick={() => toggleDock(id)}
+            >
+              <Icon size={19} aria-hidden="true" />
+              <span>{label}</span>
+            </button>
+          );
+        })}
+      </nav>
+
       {shopModal}
       <StudioCodexModal
         open={codexOpen}

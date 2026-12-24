@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import {
   INTRO_DURATION_SEC,
   INTRO_SHOTS,
@@ -57,4 +59,18 @@ test('reducedMotion holds static hero settle frame with zero motion', () => {
   assert.equal(s.spiritBurst, 0);
   assert.equal(s.carpBlink, 0);
   assert.equal(s.carpWag, 0);
+});
+
+test('Booth in-engine 3D fly-in intro exposes playIntro, skipIntro, setMaxDpr and respects reduced motion', () => {
+  const sceneSrc = fs.readFileSync(path.join(process.cwd(), 'src', 'studio', 'boothScene.ts'), 'utf8');
+  assert.ok(sceneSrc.includes('const INTRO_DURATION = 5.5;'));
+  assert.ok(sceneSrc.includes('playIntro('));
+  assert.ok(sceneSrc.includes('skipIntro()'));
+  assert.ok(sceneSrc.includes('setMaxDpr('));
+  assert.ok(sceneSrc.includes('isReducedMotion()'));
+
+  const boothSrc = fs.readFileSync(path.join(process.cwd(), 'src', 'studio', 'Booth.tsx'), 'utf8');
+  assert.ok(boothSrc.includes('playIntroOnMount'));
+  assert.ok(boothSrc.includes('booth-intro-hud'));
+  assert.ok(boothSrc.includes('skipIntro'));
 });

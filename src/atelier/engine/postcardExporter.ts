@@ -51,6 +51,8 @@ const SHARE_TEXT: Record<StudioLang, string> = {
   id: 'Figur Tò He buatanku sendiri di Tò He Studio!',
   pt: 'Minha figura Tò He feita à mão no Tò He Studio!',
   ar: 'مجسم Tò He الذي صنعته يدوياً في Tò He Studio!',
+  'zh-TW': '我在 Tò He Studio 親手捏製的 3D 泥塑作品！',
+  ru: 'Моя фигурка Tò He ручной работы из Tò He Studio!',
 };
 
 interface PostcardLabels {

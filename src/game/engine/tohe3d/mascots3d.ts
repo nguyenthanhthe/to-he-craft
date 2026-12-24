@@ -323,16 +323,33 @@ function buildCarp(faceId: FaceId, mats: ClayMaterialSet, form?: CarpForm): Buil
     }
   }
 
-  // Sculpted flared pectoral fins & graceful fan-shaped forked V-tail
+  // Sculpted plush rounded rice-dough pectoral fins & curved teardrop forked tail
+  const makePlushFinGeo = (maxR: number, len: number, radialSegs = 28) => {
+    const h = len * 0.5;
+    const pts = [
+      new THREE.Vector2(0.002, -h),
+      new THREE.Vector2(maxR * 0.46, -h * 0.80),
+      new THREE.Vector2(maxR * 0.88, -h * 0.36),
+      new THREE.Vector2(maxR * 1.00, h * 0.08),
+      new THREE.Vector2(maxR * 0.82, h * 0.56),
+      new THREE.Vector2(maxR * 0.42, h * 0.88),
+      new THREE.Vector2(0.002, h),
+    ];
+    return new THREE.LatheGeometry(new THREE.SplineCurve(pts).getPoints(24), radialSegs);
+  };
+  const pectoralGeo = makePlushFinGeo(0.145, 0.40);
+  const pelvicGeo = makePlushFinGeo(0.095, 0.25, 24);
+  const tailLobeGeo = makePlushFinGeo(0.175, 0.54, 32);
+
   for (const side of [-1, 1] as const) {
-    const fin = new THREE.Mesh(new THREE.ConeGeometry(0.18, 0.38, 28, 12), mats.accent);
+    const fin = new THREE.Mesh(pectoralGeo.clone(), mats.accent);
     fin.scale.set(0.95, 1.0, 0.34);
     fin.position.set(side * 0.52, 0.20, 0.02);
     fin.rotation.set(0.14, -side * 0.22, -side * 1.15);
     attachClayThickness(fin, 'thin');
     g.add(fin);
 
-    const pFin = new THREE.Mesh(new THREE.ConeGeometry(0.11, 0.24, 22, 10), mats.accent);
+    const pFin = new THREE.Mesh(pelvicGeo.clone(), mats.accent);
     pFin.scale.set(0.9, 1.0, 0.32);
     pFin.position.set(side * 0.34, -0.24, 0.02);
     pFin.rotation.z = -side * 1.25;
@@ -348,14 +365,17 @@ function buildCarp(faceId: FaceId, mats: ClayMaterialSet, form?: CarpForm): Buil
       g.add(leaf);
       continue;
     }
-    // Sweeping curved carp tail fin lobe (flared cone-fan instead of blunt oval)
-    const tailLobe = new THREE.Mesh(new THREE.ConeGeometry(0.24, 0.56, 32, 16), mats.accent);
+    // Soft hand-pinched teardrop carp tail lobe (no sharp triangular corners)
+    const tailLobe = new THREE.Mesh(tailLobeGeo.clone(), mats.accent);
     tailLobe.scale.set(0.92, 1.0, 0.30);
-    tailLobe.position.set(side * 0.26, -0.66, 0.01);
+    tailLobe.position.set(side * 0.24, -0.66, 0.01);
     tailLobe.rotation.z = side * 2.52;
     attachClayThickness(tailLobe, 'thin');
     g.add(tailLobe);
   }
+  pectoralGeo.dispose();
+  pelvicGeo.dispose();
+  tailLobeGeo.dispose();
 
   // Dorsal spine ridge on back
   for (let i = 0; i < 4; i += 1) {

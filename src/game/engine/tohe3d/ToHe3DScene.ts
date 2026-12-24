@@ -12,6 +12,19 @@ import { previewTail } from './carpRelief';
  *    physically attached 3D accessories + 3D carved comb grooves + interactive 360° turntable!
  */
 import * as THREE from 'three';
+import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
+import {
+  BloomEffect,
+  EffectComposer,
+  EffectPass,
+  RenderPass,
+  SMAAEffect,
+  SMAAPreset,
+  ToneMappingEffect,
+  ToneMappingMode,
+} from 'postprocessing';
+// @ts-expect-error n8ao 2.1.2 ships ESM JavaScript without bundled TypeScript declarations.
+import { N8AOPostPass } from 'n8ao';
 import { awakeningAccent, awakeningPose } from '../awakening';
 import { CarpAwakeningController, CarpTailShadow } from './carpAwakening';
 import { GlazeLight } from './glazeLight';
@@ -251,10 +264,78 @@ export function serializePartColorsKey(
   return `${channels}|${solidPrimary ? '1' : '0'}`;
 }
 
+interface DisposableLike {
+  dispose?: () => void;
+}
+
+interface N8AOPassHandle {
+  configuration: {
+    aoRadius: number;
+    distanceFalloff: number;
+    intensity: number;
+    color: THREE.Color;
+    gammaCorrection: boolean;
+    halfRes: boolean;
+    biasOffset: number;
+    biasMultiplier: number;
+    accumulate: boolean;
+  };
+  setQualityMode: (mode: string) => void;
+  effectShaderQuad?: DisposableLike | null;
+  poissonBlurQuad?: DisposableLike | null;
+  standardDenoiseMaterial?: DisposableLike | null;
+  neuralDenoiseMaterial?: DisposableLike | null;
+  effectCompositerQuad?: DisposableLike | null;
+  standardCompositerMaterial?: DisposableLike | null;
+  neuralCompositerMaterial?: DisposableLike | null;
+  copyQuad?: DisposableLike | null;
+  accumulationQuad?: DisposableLike | null;
+  depthDownsampleQuad?: DisposableLike | null;
+  depthDownsampleTarget?: DisposableLike | null;
+  depthCopyPass?: DisposableLike | null;
+  transparencyRenderTargetDWFalse?: DisposableLike | null;
+  transparencyRenderTargetDWTrue?: DisposableLike | null;
+  writeTargetInternal?: DisposableLike | null;
+  readTargetInternal?: DisposableLike | null;
+  outputTargetInternal?: DisposableLike | null;
+  accumulationRenderTarget?: DisposableLike | null;
+  depthMipAtlas?: DisposableLike | null;
+  bluenoise?: DisposableLike | null;
+}
+
+function disposeN8AOPassResources(pass: N8AOPassHandle | null): void {
+  if (!pass) return;
+  pass.effectShaderQuad?.dispose?.();
+  pass.poissonBlurQuad?.dispose?.();
+  pass.standardDenoiseMaterial?.dispose?.();
+  pass.neuralDenoiseMaterial?.dispose?.();
+  pass.effectCompositerQuad?.dispose?.();
+  pass.standardCompositerMaterial?.dispose?.();
+  pass.neuralCompositerMaterial?.dispose?.();
+  pass.copyQuad?.dispose?.();
+  pass.accumulationQuad?.dispose?.();
+  pass.depthDownsampleQuad?.dispose?.();
+  pass.depthDownsampleTarget?.dispose?.();
+  pass.depthCopyPass?.dispose?.();
+  pass.transparencyRenderTargetDWFalse?.dispose?.();
+  pass.transparencyRenderTargetDWTrue?.dispose?.();
+  pass.writeTargetInternal?.dispose?.();
+  pass.readTargetInternal?.dispose?.();
+  pass.outputTargetInternal?.dispose?.();
+  pass.accumulationRenderTarget?.dispose?.();
+  pass.depthMipAtlas?.dispose?.();
+  pass.bluenoise?.dispose?.();
+}
+
 export class ToHe3DStudio {
   private renderer: THREE.WebGLRenderer;
   private scene: THREE.Scene;
   private camera: THREE.PerspectiveCamera;
+  private composer: EffectComposer | null = null;
+  private n8aoPass: N8AOPassHandle | null = null;
+  private pmremGenerator: THREE.PMREMGenerator | null = null;
+  private studioEnvRT: THREE.WebGLRenderTarget | null = null;
+  private postProcessingFailed = false;
   private keyLight: THREE.DirectionalLight;
   private fillLight: THREE.DirectionalLight;
   private rimLight: THREE.DirectionalLight;
@@ -293,8 +374,8 @@ export class ToHe3DStudio {
   private readonly glazeLight = new GlazeLight();
   private readonly carpAwakening = new CarpAwakeningController();
   private readonly carpTailShadow = new CarpTailShadow();
-  private readonly baseKeyLightPos = new THREE.Vector3(-3.1, 5.5, 4.3);
-  private baseKeyLightIntensity = 2.15;
+  private readonly baseKeyLightPos = new THREE.Vector3(-3.2, 5.2, 4.2);
+  private baseKeyLightIntensity = 2.85;
   private particlePositions: Float32Array;
   private particleSeeds: Float32Array;
   private lanternPropsGroup: THREE.Group;
@@ -361,44 +442,63 @@ export class ToHe3DStudio {
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.08;
+    this.renderer.toneMappingExposure = 1.02;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
 
     this.scene = new THREE.Scene();
+    this.scene.fog = new THREE.FogExp2('#3C2518', 0.042);
 
     this.camera = new THREE.PerspectiveCamera(34, 1, 0.1, 40);
     this.camera.position.set(0, 1.35, 6.2);
     this.camera.lookAt(0, -0.05, 0);
 
-    // 3-point warm studio lighting (crisp key/rim separation + tight shadow frustum)
-    this.hemiLight = new THREE.HemisphereLight('#FFF8EC', '#C89B62', 1.08);
+    // Studio IBL reflections via PMREM + RoomEnvironment (glazed clay, brass, sesame eyes)
+    try {
+      const pmrem = new THREE.PMREMGenerator(this.renderer);
+      pmrem.compileEquirectangularShader();
+      const roomEnv = new RoomEnvironment();
+      this.studioEnvRT = pmrem.fromScene(roomEnv, 0.04);
+      roomEnv.dispose();
+      this.pmremGenerator = pmrem;
+      this.scene.environment = this.studioEnvRT.texture;
+      this.scene.environmentIntensity = 0.72;
+    } catch {
+      this.studioEnvRT = null;
+      this.pmremGenerator = null;
+      this.scene.environment = getStudioEnvironmentTexture('morning');
+    }
+
+    // 3-point softbox lighting: warm crisp Key + cool soft Fill + warm silhouette Rim
+    this.hemiLight = new THREE.HemisphereLight('#FFF6E6', '#4A2B14', 0.52);
     this.scene.add(this.hemiLight);
 
-    this.keyLight = new THREE.DirectionalLight('#FFF5E0', 2.15);
-    this.keyLight.position.set(-3.1, 5.5, 4.3);
+    this.keyLight = new THREE.DirectionalLight('#FFF4DF', 2.85);
+    this.keyLight.position.set(-3.2, 5.2, 4.2);
     this.keyLight.castShadow = true;
     this.keyLight.shadow.mapSize.set(
       this.qualityProfile.shadowMapSize,
       this.qualityProfile.shadowMapSize,
     );
     this.keyLight.shadow.camera.near = 1.4;
-    this.keyLight.shadow.camera.far = 13;
-    this.keyLight.shadow.camera.left = -2.05;
-    this.keyLight.shadow.camera.right = 2.05;
-    this.keyLight.shadow.camera.top = 2.05;
-    this.keyLight.shadow.camera.bottom = -2.05;
-    this.keyLight.shadow.bias = -0.00022;
-    this.keyLight.shadow.normalBias = 0.018;
-    this.keyLight.shadow.radius = this.qualityProfile.shadowFilter === 'pcf-soft' ? 1.8 : 1;
+    this.keyLight.shadow.camera.far = 14;
+    this.keyLight.shadow.camera.left = -2.35;
+    this.keyLight.shadow.camera.right = 2.35;
+    this.keyLight.shadow.camera.top = 2.35;
+    this.keyLight.shadow.camera.bottom = -2.35;
+    this.keyLight.shadow.bias = -0.0002;
+    this.keyLight.shadow.normalBias = 0.016;
+    this.keyLight.shadow.radius = this.qualityProfile.shadowFilter === 'pcf-soft' ? 2.4 : 1;
     this.scene.add(this.keyLight);
 
-    this.fillLight = new THREE.DirectionalLight('#FFE4B8', 0.72);
-    this.fillLight.position.set(3.8, 2.2, 3.2);
+    this.fillLight = new THREE.DirectionalLight('#C6DCFF', 0.58);
+    this.fillLight.position.set(4.0, 2.2, 2.6);
     this.scene.add(this.fillLight);
 
-    this.rimLight = new THREE.DirectionalLight('#FFD89B', 0.78);
-    this.rimLight.position.set(0.5, 3.8, -4.2);
+    this.rimLight = new THREE.DirectionalLight('#FFCF8A', 1.35);
+    this.rimLight.position.set(0.9, 3.6, -4.4);
     this.scene.add(this.rimLight);
+
+    this.initPostProcessing(Math.max(1, canvas.width || 512), Math.max(1, canvas.height || 512));
 
     // 1. Handcrafted wooden tabletop + 3D braided bamboo tray ("mẹt tre")
     this.tableGroup = this.buildWorkbenchEnvironment();
@@ -574,15 +674,89 @@ export class ToHe3DStudio {
     this.scene.add(this.particlePoints);
   }
 
+  private initPostProcessing(width: number, height: number): void {
+    if (!this.qualityProfile.postProcessing || !this.renderer.capabilities.isWebGL2) {
+      return;
+    }
+    try {
+      const composer = new EffectComposer(this.renderer, {
+        frameBufferType: THREE.HalfFloatType,
+        depthBuffer: true,
+        stencilBuffer: false,
+      });
+      composer.addPass(new RenderPass(this.scene, this.camera));
+
+      let aoPass: N8AOPassHandle | null = null;
+      if (this.qualityProfile.aoEnabled) {
+        const created = new N8AOPostPass(this.scene, this.camera, width, height) as N8AOPassHandle;
+        created.setQualityMode('Medium');
+        created.configuration.aoRadius = 0.85;
+        created.configuration.distanceFalloff = 0.72;
+        created.configuration.intensity = 2.8;
+        created.configuration.color = new THREE.Color(0x2a1408);
+        created.configuration.gammaCorrection = false;
+        created.configuration.halfRes = this.qualityProfile.aoHalfRes;
+        created.configuration.biasOffset = 0.004;
+        created.configuration.accumulate = false;
+        composer.addPass(created as unknown as RenderPass);
+        aoPass = created;
+      }
+
+      const bloomEffect = new BloomEffect({
+        mipmapBlur: true,
+        luminanceThreshold: 1.04,
+        luminanceSmoothing: 0.24,
+        intensity: 0.26,
+        radius: 0.6,
+      });
+      const toneMappingEffect = new ToneMappingEffect({
+        mode: ToneMappingMode.ACES_FILMIC,
+      });
+      composer.addPass(new EffectPass(this.camera, bloomEffect, toneMappingEffect));
+
+      // Run SMAA after tone mapping so edge detection sees perceptual LDR luminance.
+      const smaaEffect = new SMAAEffect({ preset: SMAAPreset.HIGH });
+      composer.addPass(new EffectPass(this.camera, smaaEffect));
+
+      this.renderer.toneMapping = THREE.NoToneMapping;
+      this.composer = composer;
+      this.n8aoPass = aoPass;
+    } catch {
+      this.disablePostProcessing();
+    }
+  }
+
+  private disablePostProcessing(): void {
+    this.postProcessingFailed = true;
+    disposeN8AOPassResources(this.n8aoPass);
+    this.n8aoPass = null;
+    this.composer?.dispose();
+    this.composer = null;
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  }
+
+  private renderActivePipeline(): void {
+    if (this.composer && !this.postProcessingFailed) {
+      try {
+        this.composer.render();
+        return;
+      } catch {
+        this.disablePostProcessing();
+      }
+    }
+    this.renderer.render(this.scene, this.camera);
+  }
+
   private buildWorkbenchEnvironment(): THREE.Group {
     const env = new THREE.Group();
     env.position.set(0, -1.72, 0);
 
-    // Warm handcrafted wooden tabletop
+    // Oiled warm-lacquer wooden tabletop
     const tableMat = new THREE.MeshStandardMaterial({
       map: getWoodTableTexture(),
-      roughness: 0.72,
-      metalness: 0.0,
+      roughness: 0.48,
+      metalness: 0.05,
+      envMapIntensity: 0.9,
     });
     const tabletop = new THREE.Mesh(new THREE.CylinderGeometry(6.5, 6.5, 0.28, 48), tableMat);
     tabletop.position.y = -0.18;
@@ -592,19 +766,34 @@ export class ToHe3DStudio {
     // Circular woven bamboo craft tray ("mẹt tre")
     const trayMat = new THREE.MeshStandardMaterial({
       map: getWovenTrayTexture(),
-      roughness: 0.76,
+      roughness: 0.66,
       metalness: 0.0,
+      envMapIntensity: 0.75,
     });
     const trayDisc = new THREE.Mesh(new THREE.CylinderGeometry(2.38, 2.30, 0.08, 48), trayMat);
     trayDisc.position.y = 0.02;
     trayDisc.receiveShadow = true;
     env.add(trayDisc);
 
+    // Subtle inlaid brass bezel ring around tray base for studio craft polish
+    const brassMat = new THREE.MeshStandardMaterial({
+      color: '#D9A546',
+      roughness: 0.28,
+      metalness: 0.78,
+      envMapIntensity: 1.25,
+    });
+    const inlay = new THREE.Mesh(new THREE.TorusGeometry(2.49, 0.022, 10, 64), brassMat);
+    inlay.rotation.x = Math.PI * 0.5;
+    inlay.position.y = -0.028;
+    inlay.receiveShadow = true;
+    env.add(inlay);
+
     // Braided bamboo outer rim torus
     const bambooMat = new THREE.MeshStandardMaterial({
       map: getBambooTexture(),
-      roughness: 0.56,
+      roughness: 0.44,
       metalness: 0.0,
+      envMapIntensity: 0.95,
     });
     const rim = new THREE.Mesh(new THREE.TorusGeometry(2.38, 0.105, 14, 56), bambooMat);
     rim.rotation.x = Math.PI * 0.5;
@@ -613,25 +802,36 @@ export class ToHe3DStudio {
     rim.receiveShadow = true;
     env.add(rim);
 
-    // Subtle handcrafted ceramic dye bowls resting outside the back-left & back-right of the tray
-    const bowlColors = ['#D63228', '#EAB308', '#2D9A61'];
+    // Handcrafted glazed ceramic dye bowls resting behind the tray
+    const bowlColors = ['#C4241C', '#E2A212', '#1F8A54'];
     const bowlCoords: Array<[number, number]> = [
       [-2.48, -1.55],
       [2.52, -1.45],
       [2.05, -2.05],
     ];
-    const ceramicMat = new THREE.MeshStandardMaterial({ color: '#F5EFE2', roughness: 0.35 });
+    const ceramicMat = new THREE.MeshPhysicalMaterial({
+      color: '#EDE3CE',
+      roughness: 0.22,
+      clearcoat: 0.85,
+      clearcoatRoughness: 0.12,
+      envMapIntensity: 1.15,
+    });
     for (let i = 0; i < bowlColors.length; i += 1) {
       const [bx, bz] = bowlCoords[i];
-      const bowl = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.22, 0.16, 20), ceramicMat);
+      const bowl = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.22, 0.16, 24), ceramicMat);
       bowl.position.set(bx, 0.06, bz);
       bowl.castShadow = true;
       bowl.receiveShadow = true;
       env.add(bowl);
 
       const dye = new THREE.Mesh(
-        new THREE.SphereGeometry(0.24, 14, 10),
-        new THREE.MeshStandardMaterial({ color: bowlColors[i], roughness: 0.52 }),
+        new THREE.SphereGeometry(0.24, 16, 12),
+        new THREE.MeshPhysicalMaterial({
+          color: bowlColors[i],
+          roughness: 0.34,
+          clearcoat: 0.55,
+          clearcoatRoughness: 0.18,
+        }),
       );
       dye.scale.set(1, 0.52, 1);
       dye.position.set(bx, 0.12, bz);
@@ -645,11 +845,16 @@ export class ToHe3DStudio {
     const group = new THREE.Group();
     const silkMat = new THREE.MeshStandardMaterial({
       color: '#D93025',
-      emissive: '#FF7A2E',
-      emissiveIntensity: 0.85,
-      roughness: 0.55,
+      emissive: '#FF7824',
+      emissiveIntensity: 1.45,
+      roughness: 0.52,
     });
-    const goldMat = new THREE.MeshStandardMaterial({ color: '#F2B438', roughness: 0.35, metalness: 0.25 });
+    const goldMat = new THREE.MeshStandardMaterial({
+      color: '#EBB032',
+      roughness: 0.28,
+      metalness: 0.74,
+      envMapIntensity: 1.25,
+    });
 
     for (const [lx, ly, lz] of [
       [-2.15, 1.95, -1.35],
@@ -781,65 +986,77 @@ export class ToHe3DStudio {
     c.height = h;
     const ctx = c.getContext('2d');
     if (ctx) {
+      // Rich dark warm-lacquer studio backdrop gradient with soft atmospheric depth
       const grad = ctx.createLinearGradient(0, 0, 0, h);
       if (timeOfDay === 'morning') {
-        grad.addColorStop(0, '#F7ECD5');
-        grad.addColorStop(0.55, '#EFE0BE');
-        grad.addColorStop(1, '#DEC497');
+        grad.addColorStop(0, '#2B1B11');
+        grad.addColorStop(0.42, '#4A3120');
+        grad.addColorStop(0.78, '#5E3E26');
+        grad.addColorStop(1, '#2B190E');
       } else if (timeOfDay === 'golden') {
-        grad.addColorStop(0, '#F4C688');
-        grad.addColorStop(0.52, '#E9AE72');
-        grad.addColorStop(1, '#CC8650');
+        grad.addColorStop(0, '#26140C');
+        grad.addColorStop(0.46, '#5A2E1A');
+        grad.addColorStop(0.80, '#6B381E');
+        grad.addColorStop(1, '#24110A');
       } else {
-        grad.addColorStop(0, '#18142B');
-        grad.addColorStop(0.55, '#292142');
-        grad.addColorStop(1, '#3D2938');
+        grad.addColorStop(0, '#0B0917');
+        grad.addColorStop(0.52, '#1A1530');
+        grad.addColorStop(0.82, '#2B1B2B');
+        grad.addColorStop(1, '#120C17');
       }
       ctx.fillStyle = grad;
       ctx.fillRect(0, 0, w, h);
 
-      // Soft warm sunlit window / lantern halo behind the center workbench
-      const glow = ctx.createRadialGradient(w * 0.36, h * 0.26, 20, w * 0.44, h * 0.36, w * 0.62);
+      // Soft studio key halo behind centerpiece figurine for unmistakable figure-ground separation
+      const glow = ctx.createRadialGradient(w * 0.48, h * 0.42, 18, w * 0.48, h * 0.44, w * 0.56);
       if (timeOfDay === 'morning') {
-        glow.addColorStop(0, 'rgba(255, 253, 244, 0.65)');
-        glow.addColorStop(1, 'rgba(255, 248, 224, 0)');
+        glow.addColorStop(0, 'rgba(246, 214, 160, 0.58)');
+        glow.addColorStop(0.42, 'rgba(186, 134, 82, 0.24)');
+        glow.addColorStop(1, 'rgba(43, 27, 17, 0)');
       } else if (timeOfDay === 'golden') {
-        glow.addColorStop(0, 'rgba(255, 232, 168, 0.58)');
-        glow.addColorStop(1, 'rgba(255, 190, 110, 0)');
+        glow.addColorStop(0, 'rgba(255, 192, 112, 0.62)');
+        glow.addColorStop(0.44, 'rgba(196, 102, 52, 0.26)');
+        glow.addColorStop(1, 'rgba(38, 20, 12, 0)');
       } else {
-        glow.addColorStop(0, 'rgba(255, 186, 86, 0.36)');
-        glow.addColorStop(1, 'rgba(255, 140, 60, 0)');
+        glow.addColorStop(0, 'rgba(255, 168, 76, 0.34)');
+        glow.addColorStop(0.45, 'rgba(130, 62, 68, 0.16)');
+        glow.addColorStop(1, 'rgba(11, 9, 23, 0)');
       }
       ctx.fillStyle = glow;
       ctx.fillRect(0, 0, w, h);
 
-      // Subtle painted wooden stall eaves & dappled bamboo leaf silhouettes at top corners
-      ctx.fillStyle = timeOfDay === 'lantern' ? 'rgba(18, 10, 22, 0.52)' : 'rgba(122, 76, 36, 0.14)';
-      ctx.fillRect(0, 0, w, 28);
-      for (let x = 0; x < w; x += 48) {
-        ctx.beginPath();
-        ctx.arc(x + 24, 28, 22, 0, Math.PI);
-        ctx.fill();
-      }
-      // Delicate dappled bamboo leaves upper-left & upper-right
+      // Subtle out-of-focus warm lacquer bokeh / lantern globes deep in stall background
       ctx.save();
-      ctx.fillStyle = timeOfDay === 'lantern' ? 'rgba(255, 210, 130, 0.08)' : 'rgba(116, 86, 44, 0.09)';
-      for (const [lx, ly, rot, sx] of [
-        [52, 78, 0.45, 1],
-        [94, 62, 0.68, 0.85],
-        [36, 116, 0.22, 0.78],
-        [462, 86, -0.52, 1],
-        [424, 64, -0.75, 0.82],
+      const bokehColor =
+        timeOfDay === 'lantern'
+          ? 'rgba(255, 174, 82, 0.14)'
+          : timeOfDay === 'golden'
+            ? 'rgba(255, 208, 136, 0.11)'
+            : 'rgba(255, 236, 196, 0.08)';
+      for (const [bx, by, br] of [
+        [72, 118, 46],
+        [136, 86, 26],
+        [436, 124, 52],
+        [378, 92, 28],
+        [458, 232, 34],
+        [52, 248, 30],
       ]) {
-        ctx.save();
-        ctx.translate(lx, ly);
-        ctx.rotate(rot);
+        const bg = ctx.createRadialGradient(bx, by, 2, bx, by, br);
+        bg.addColorStop(0, bokehColor);
+        bg.addColorStop(1, 'rgba(0,0,0,0)');
+        ctx.fillStyle = bg;
         ctx.beginPath();
-        ctx.ellipse(0, 0, 48 * sx, 11 * sx, 0, 0, Math.PI * 2);
+        ctx.arc(bx, by, br, 0, Math.PI * 2);
         ctx.fill();
-        ctx.restore();
       }
       ctx.restore();
+
+      // Gentle dark radial vignette anchoring edges under the floating lacquer HUD
+      const vig = ctx.createRadialGradient(w * 0.5, h * 0.46, w * 0.22, w * 0.5, h * 0.5, w * 0.72);
+      vig.addColorStop(0, 'rgba(0,0,0,0)');
+      vig.addColorStop(1, 'rgba(12,6,4,0.52)');
+      ctx.fillStyle = vig;
+      ctx.fillRect(0, 0, w, h);
     }
     const tex = new THREE.CanvasTexture(c);
     tex.colorSpace = THREE.SRGBColorSpace;
@@ -852,7 +1069,7 @@ export class ToHe3DStudio {
     this.lastAtmo = timeOfDay;
     const pMat = this.particlePoints.material as THREE.PointsMaterial;
     this.scene.background = this.getBackdropTexture(timeOfDay);
-    this.scene.environment = getStudioEnvironmentTexture(timeOfDay);
+    this.scene.environment = this.studioEnvRT?.texture ?? getStudioEnvironmentTexture(timeOfDay);
     this.activeClayMats?.applyAtmosphere(timeOfDay);
     this.clayBodyGroup.traverse((child) => {
       const m = child as THREE.Mesh;
@@ -862,52 +1079,65 @@ export class ToHe3DStudio {
     });
     updateClayMaterialAtmosphere(this.doughMat, timeOfDay);
 
+    const fog = this.scene.fog instanceof THREE.FogExp2 ? this.scene.fog : null;
     if (timeOfDay === 'morning') {
-      this.scene.environmentIntensity = 0.92;
-      this.renderer.toneMappingExposure = .94;
-      this.hemiLight.color.set('#FFF9EE');
-      this.hemiLight.groundColor.set('#CCA268');
-      this.hemiLight.intensity = .92;
-      this.keyLight.color.set('#FFF6E5');
-      this.keyLight.intensity = 2.05;
-      this.keyLight.position.set(-3.0, 5.4, 4.4);
-      this.fillLight.color.set('#FFE9C4');
-      this.fillLight.intensity = .52;
-      this.rimLight.color.set('#FFF2D6');
-      this.rimLight.intensity = 0.55;
+      if (fog) {
+        fog.color.set('#3F291A');
+        fog.density = 0.042;
+      }
+      this.scene.environmentIntensity = 0.72;
+      this.renderer.toneMappingExposure = 1.02;
+      this.hemiLight.color.set('#FFF6E6');
+      this.hemiLight.groundColor.set('#4A2B14');
+      this.hemiLight.intensity = 0.52;
+      this.keyLight.color.set('#FFF4DF');
+      this.keyLight.intensity = 2.85;
+      this.keyLight.position.set(-3.2, 5.2, 4.2);
+      this.fillLight.color.set('#C6DCFF');
+      this.fillLight.intensity = 0.58;
+      this.rimLight.color.set('#FFCF8A');
+      this.rimLight.intensity = 1.35;
       this.lanternPropsGroup.visible = false;
-      pMat.color.set('#FFF8DF');
+      pMat.color.set('#FFF2C8');
       pMat.size = 0.075;
     } else if (timeOfDay === 'golden') {
-      this.scene.environmentIntensity = 0.96;
-      this.renderer.toneMappingExposure = 1.08;
-      this.hemiLight.color.set('#FFE4BA');
-      this.hemiLight.groundColor.set('#B4773C');
-      this.hemiLight.intensity = 1.12;
-      this.keyLight.color.set('#FFC978');
-      this.keyLight.intensity = 2.25;
-      this.keyLight.position.set(-4.4, 3.8, 3.6);
-      this.fillLight.color.set('#FFAE78');
-      this.fillLight.intensity = 0.68;
-      this.rimLight.color.set('#FFD482');
-      this.rimLight.intensity = 0.92;
+      if (fog) {
+        fog.color.set('#422114');
+        fog.density = 0.046;
+      }
+      this.scene.environmentIntensity = 0.76;
+      this.renderer.toneMappingExposure = 1.06;
+      this.hemiLight.color.set('#FFD7A0');
+      this.hemiLight.groundColor.set('#3D1F0D');
+      this.hemiLight.intensity = 0.48;
+      this.keyLight.color.set('#FFC168');
+      this.keyLight.intensity = 3.1;
+      this.keyLight.position.set(-4.3, 3.8, 3.6);
+      this.fillLight.color.set('#99B2E6');
+      this.fillLight.intensity = 0.48;
+      this.rimLight.color.set('#FFAE54');
+      this.rimLight.intensity = 1.65;
       this.lanternPropsGroup.visible = false;
-      pMat.color.set('#FFB6C1');
+      pMat.color.set('#FFC090');
       pMat.size = 0.11;
     } else {
-      // Lantern Night: moody indigo backdrop with rich warm lantern pools lighting the bamboo & clay!
-      this.scene.environmentIntensity = 0.80;
-      this.renderer.toneMappingExposure = 1.12;
-      this.hemiLight.color.set('#808AC4');
-      this.hemiLight.groundColor.set('#7A4B24');
-      this.hemiLight.intensity = 0.82;
-      this.keyLight.color.set('#FFCE84');
-      this.keyLight.intensity = 1.95;
+      // Lantern Night: moody indigo-lacquer backdrop with rich glowing lantern warmth
+      if (fog) {
+        fog.color.set('#141026');
+        fog.density = 0.052;
+      }
+      this.scene.environmentIntensity = 0.62;
+      this.renderer.toneMappingExposure = 1.14;
+      this.hemiLight.color.set('#5E6BB0');
+      this.hemiLight.groundColor.set('#361C0E');
+      this.hemiLight.intensity = 0.42;
+      this.keyLight.color.set('#FFC470');
+      this.keyLight.intensity = 2.45;
       this.keyLight.position.set(-2.4, 4.8, 4.6);
-      this.fillLight.color.set('#FF9C54');
-      this.fillLight.intensity = 0.65;
-      this.rimLight.color.set('#96A8FF');
-      this.rimLight.intensity = 0.78;
+      this.fillLight.color.set('#7A94E0');
+      this.fillLight.intensity = 0.52;
+      this.rimLight.color.set('#8FA6FF');
+      this.rimLight.intensity = 1.35;
       this.lanternPropsGroup.visible = true;
       pMat.color.set('#FFE175');
       pMat.size = 0.17;
@@ -1210,6 +1440,7 @@ export class ToHe3DStudio {
     const h = Math.max(1, Math.round(heightCss));
     this.renderer.setPixelRatio(clampStudioDpr(dpr, this.qualityProfile));
     this.renderer.setSize(w, h, false);
+    this.composer?.setSize(w, h, false);
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
   }
@@ -1226,7 +1457,8 @@ export class ToHe3DStudio {
   ): string | null {
     if (this.disposed || typeof document === 'undefined') return null;
     if (this.renderer.getContext().isContextLost()) return null;
-    this.renderer.render(this.scene, this.camera);
+    if (this.composer && !this.postProcessingFailed) this.renderActivePipeline();
+    else this.renderer.render(this.scene, this.camera);
     const src = this.renderer.domElement;
     if (src.width === 0 || src.height === 0) return null;
     const scale = Math.min(1, maxSize / Math.max(src.width, src.height));
@@ -1563,7 +1795,7 @@ export class ToHe3DStudio {
 
     // Subtle warm breathing on the pooled lantern PointLight at night
     if (this.pooledLanternLight && this.lanternPropsGroup.visible) {
-      this.pooledLanternLight.intensity = 2.95 + Math.sin(timeSec * 3.1) * 0.18;
+      this.pooledLanternLight.intensity = 3.8 + Math.sin(timeSec * 3.1) * 0.24;
     }
 
     // Update ambient motes / petals / fireflies
@@ -1817,7 +2049,7 @@ export class ToHe3DStudio {
     }
 
     this.updateSurfaceCursorAndComb(state);
-    this.renderer.render(this.scene, this.camera);
+    this.renderActivePipeline();
   }
 
   /** Returns true when the latest render frame raycasted a hit on the active clay mesh. */
@@ -2036,6 +2268,14 @@ export class ToHe3DStudio {
     for (const tex of Object.values(this.bgTextures)) tex?.dispose();
     this.particlePoints.material.map?.dispose();
     this.doughMat.dispose();
+    disposeN8AOPassResources(this.n8aoPass);
+    this.n8aoPass = null;
+    this.composer?.dispose();
+    this.composer = null;
+    this.studioEnvRT?.dispose();
+    this.studioEnvRT = null;
+    this.pmremGenerator?.dispose();
+    this.pmremGenerator = null;
     disposeObjectTree(this.scene);
     this.renderer.dispose();
   }
@@ -2142,12 +2382,19 @@ export function renderToHe3DSnapshot(
     );
 
     if (options.transparentBg) {
-      // Re-render once with null background for crisp RGBA alpha cutout
+      // Re-render directly with ACESFilmicToneMapping and null background for crisp RGBA alpha cutout
       const prevBg = sceneRef.scene.background;
+      const prevFog = sceneRef.scene.fog;
+      const rendererRef = (sharedOffscreenStudio as unknown as { renderer: THREE.WebGLRenderer }).renderer;
+      const prevToneMapping = rendererRef.toneMapping;
       sceneRef.scene.background = null;
-      (sharedOffscreenStudio as unknown as { renderer: THREE.WebGLRenderer }).renderer.setClearColor(0x000000, 0);
-      (sharedOffscreenStudio as unknown as { renderer: THREE.WebGLRenderer }).renderer.render(sceneRef.scene, sceneRef.camera);
+      sceneRef.scene.fog = null;
+      rendererRef.toneMapping = THREE.ACESFilmicToneMapping;
+      rendererRef.setClearColor(0x000000, 0);
+      rendererRef.render(sceneRef.scene, sceneRef.camera);
+      rendererRef.toneMapping = prevToneMapping;
       sceneRef.scene.background = prevBg;
+      sceneRef.scene.fog = prevFog;
       sceneRef.tableGroup.visible = prevTableVis;
       sceneRef.particlePoints.visible = prevPartVis;
       sceneRef.carpTailShadow.group.visible = prevShadowVis;

@@ -1,4 +1,4 @@
-import type { UiLang } from './studioI18n';
+import { isVisibleStudioLang, type UiLang } from './studioI18n';
 
 export type FeedbackRole = 'international' | 'ulis' | 'visitor';
 
@@ -38,7 +38,8 @@ export function loadFeedbackEntries(storage?: Pick<Storage, 'getItem'>): Feedbac
         Boolean(item) &&
         typeof item.id === 'string' &&
         typeof item.createdAt === 'string' &&
-        (item.lang === 'vi' || item.lang === 'en' || item.lang === 'ja' || item.lang === 'ko' || item.lang === 'zh' || item.lang === 'fr') &&
+        typeof item.lang === 'string' &&
+        isVisibleStudioLang(item.lang) &&
         (item.role === 'international' || item.role === 'ulis' || item.role === 'visitor') &&
         typeof item.recalledTwoDetails === 'boolean' &&
         typeof item.surpriseAnswer === 'string' &&

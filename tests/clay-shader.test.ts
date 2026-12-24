@@ -131,9 +131,9 @@ test('clay thickness: thin sculpted features encode lower aThickness than solid 
       if (!m.isMesh || !m.geometry) return;
       const thick = m.geometry.getAttribute('aThickness') as THREE.BufferAttribute | undefined;
       if (!thick) return;
-      if (m.geometry.type === 'LatheGeometry') {
+      if (m.material === mats.primary && m.geometry.type === 'LatheGeometry') {
         carpBodyThickness = meanAttribute(thick);
-      } else if (m.geometry.type === 'ConeGeometry') {
+      } else if (m.material === mats.accent && (m.geometry.type === 'LatheGeometry' || m.geometry.type === 'ConeGeometry')) {
         carpFinThicknesses.push(meanAttribute(thick));
       }
     });

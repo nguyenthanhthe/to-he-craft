@@ -52,9 +52,9 @@ async function rewritePathAliases(outRoot) {
   for (const file of files) {
     const original = await readFile(file, 'utf8');
     let rewritten = original;
-    if (rewritten.includes('.module.css')) {
+    if (rewritten.includes('.css')) {
       rewritten = rewritten.replace(
-        /require\((['"])[^'"]+\.module\.css\1\)/g,
+        /require\((['"])[^'"]+\.css\1\)/g,
         '({ __esModule: true, default: {} })',
       );
     }
@@ -80,7 +80,7 @@ try {
   const cssDts = join(workDir, 'css-modules.d.ts');
   await writeFile(
     cssDts,
-    "declare module '*.module.css' { const styles: Record<string, string>; export default styles; }\n",
+    "declare module '*.module.css' { const styles: Record<string, string>; export default styles; }\ndeclare module '*.css';\n",
     'utf8',
   );
   const rootFiles = [...testEntries, cssDts];

@@ -232,6 +232,42 @@ export const SCULPT_BRUSH_COPY: Record<StudioLang, SculptBrushCopy> = {
     resetSculpt: 'إعادة تعيين النحت',
     hint: (used, max) => `اسحب مباشرة على المجسم لنحت الصلصال (${used}/${max}).`,
   },
+  'zh-TW': {
+    toggleOn: '3D塑形',
+    toggleOff: '旋轉查看',
+    panelTitle: '3D泥塑畫筆',
+    tools: {
+      push: '按壓',
+      inflate: '膨起',
+      pinch: '捏尖',
+      smooth: '抹平',
+    },
+    sizeLabel: '筆刷大小',
+    strengthLabel: '力度',
+    symmetryOn: '左右對稱：開',
+    symmetryOff: '左右對稱：關',
+    undoStroke: '復原塑形',
+    resetSculpt: '重設塑形',
+    hint: (used, max) => `直接在人偶表面拖曳塑形 (${used}/${max})。`,
+  },
+  ru: {
+    toggleOn: '3D-лепка',
+    toggleOff: 'Вращать',
+    panelTitle: 'Кисти 3D-лепки',
+    tools: {
+      push: 'Вдавить',
+      inflate: 'Раздуть',
+      pinch: 'Щипок',
+      smooth: 'Сгладить',
+    },
+    sizeLabel: 'Размер',
+    strengthLabel: 'Сила',
+    symmetryOn: 'Симметрия X: Вкл',
+    symmetryOff: 'Симметрия X: Выкл',
+    undoStroke: 'Отменить мазок',
+    resetSculpt: 'Сбросить лепку',
+    hint: (used, max) => `Тяните по фигурке для лепки (${used}/${max}).`,
+  },
 };
 
 export function getSculptBrushCopy(lang: StudioLang): SculptBrushCopy {

@@ -48,6 +48,7 @@ export const ATELIER_LANG_IDS = [
   'ja',
   'ko',
   'zh',
+  'zh-TW',
   'fr',
   'es',
   'de',

@@ -11,7 +11,7 @@
  *     (không obfuscate để tránh phình bundle và tăng thời gian parse).
  *  3. Báo cáo số lượng file đã quét và trạng thái secret scan.
  */
-import { readFile, readdir } from 'node:fs/promises';
+import { readFile, readdir, writeFile } from 'node:fs/promises';
 import { join, relative } from 'node:path';
 
 const root = process.cwd();
@@ -51,6 +51,26 @@ async function scanSecrets() {
   return { scannedCount: files.length, hits: [...new Set(hits)] };
 }
 
+// Initial scripts and styles load before the first service worker controls the page.
+// Include their hashed URLs in the exported worker before scanning the finished output.
+async function prepareOfflineShell() {
+  if (!(await readdir(outDir)).includes('sw.js')) return;
+  const worker = join(outDir, 'sw.js');
+  const source = await readFile(worker, 'utf8');
+  const paths = await readdir(outDir, { recursive: true });
+  const assets = paths
+    .map((file) => '/' + file.replaceAll('\\', '/'))
+    .filter((url) => /^\/_next\/static\/.+\.(?:css|js|woff2)$/.test(url)
+      || /^\/game-art\/(?:thumbs\/[^/]+|clay-[^/]+|bg-fair-16x9|carp-studio)\.webp$/.test(url)
+      || /^\/audio\/sfx\/[^/]+\.mp3$/.test(url))
+    .sort();
+  if (!assets.length || !source.includes('const BUILD_ASSETS = ')) {
+    throw new Error('Missing offline assets or service worker asset list');
+  }
+  await writeFile(worker, source.replace(/^const BUILD_ASSETS = .*;$/m, () => `const BUILD_ASSETS = ${JSON.stringify(assets)};`));
+}
+
+await prepareOfflineShell();
 const { scannedCount, hits: secretHits } = await scanSecrets();
 if (secretHits.length > 0) {
   console.error('[harden] SECRET VALUE FOUND in build output:');

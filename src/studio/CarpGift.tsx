@@ -4,7 +4,7 @@ import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { Camera, Download, ExternalLink, RotateCcw } from 'lucide-react';
 import type { StudioLang } from './copy';
 import { getStudioUi } from './studioI18n';
-import './CarpGift.module.css';
+import './CarpGift.css';
 
 export const GIFT_CARD_WIDTH = 720;
 export const GIFT_CARD_HEIGHT = 960;
